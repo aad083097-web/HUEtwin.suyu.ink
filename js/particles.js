@@ -1,8 +1,18 @@
 // 粒子系统：雨 / 雪 / 落叶共用一套“对象池”思路
 // - 每种粒子一次性分配固定容量的缓冲区，运行中不再创建/销毁对象
 // - 粒子掉出体积底部就回到顶部复用（环绕），强度只改 drawRange（实际绘制数量）
-// - 粒子坐标存在 [0,1) 单位立方体里，整体跟随相机并按相机距离缩放，远看近看密度都合适
+// - 粒子坐标存在 [0,1) 单位立方体里。轨道相机：体积放在相机与观察点之间，边长随距离缩放。
+//   第一人称漫游：观察点仍停在进入前的轨道目标上，沿用那套距离会把人留在盒子边缘，
+//   雪花也会按几百米的体积放大。漫游改为以眼睛为中心的小体积，点精灵按眼高缩放。
 import * as THREE from 'three';
+
+// 校园归一化后 1 单位约 1.74 m。漫游体积边长约 48 单位（约 80 m），包住眼前的街道和树。
+const WALK_VOLUME = 48;
+// 屏幕上的点大小 ≈ size / 距离。轨道总览雪花约 2.5、距离上百，漫游里要在几米到十几米外看成同样的小雪点。
+const WALK_SNOW_SIZE = 0.16;    // 约 28 cm 的软边雪花，亮核更小，近处不会铺满画面
+const WALK_LEAF_SIZE = 0.22;    // 约 38 cm，落叶比雪花更大、也更有颜色
+// 单位速度是按轨道大体积调的；漫游体积小得多，同样的单位速度会变成暴风。按体积比例放慢。
+const WALK_MOTION = 0.42;
 
 function spriteTexture(draw) {
   const c = document.createElement('canvas');
@@ -73,13 +83,26 @@ class Pool {
     this.object.renderOrder = 2;
   }
 
+  /** 体积跟着相机平移时，把局部坐标反向挪回去，粒子才留在世界里而不是粘在镜头上 */
+  nudge(dx, dy, dz) {
+    const { pos, capacity } = this;
+    for (let i = 0; i < capacity; i++) {
+      const k = i * 3;
+      const x = pos[k] + dx, y = pos[k + 1] + dy, z = pos[k + 2] + dz;
+      pos[k] = x - Math.floor(x);
+      pos[k + 1] = y - Math.floor(y);
+      pos[k + 2] = z - Math.floor(z);
+    }
+  }
+
   /** 更新：dt 秒，size = 体积边长（世界单位），wind = 单位立方体内的水平风速 */
-  update(dt, t, size, wind) {
+  update(dt, t, size, wind, pointScale = 1, motion = 1) {
     const active = Math.floor(this.capacity * this.intensity);
     this.object.visible = active > 0;
     if (!active) return;
     const { pos, vel, phase, verts, kind } = this;
     const len = 0.025;                                   // 雨丝长度（单位立方体内）
+    const step = dt * motion;
     for (let i = 0; i < active; i++) {
       const k = i * 3;
       let x = pos[k], y = pos[k + 1], z = pos[k + 2];
@@ -89,7 +112,7 @@ class Pool {
         vx += Math.sin(t * 1.3 + phase[i]) * sway;
         vz += Math.cos(t * 1.1 + phase[i] * 1.7) * sway;
       }
-      x += vx * dt; y += vel[k + 1] * dt; z += vz * dt;
+      x += vx * step; y += vel[k + 1] * step; z += vz * step;
       // 环绕复用：出界就从另一侧回来，不新建对象
       if (y < 0) y += 1;
       x -= Math.floor(x); z -= Math.floor(z);
@@ -107,8 +130,8 @@ class Pool {
     geo.setDrawRange(0, kind === 'rain' ? active * 2 : active);
     const base = kind === 'rain' ? 0.32 : kind === 'snow' ? 0.9 : 1;
     this.material.opacity = base * Math.min(1, this.intensity * 2);
-    if (kind === 'snow') this.material.size = size * 0.004;
-    if (kind === 'leaf') this.material.size = size * 0.0045;
+    if (kind === 'snow') this.material.size = size * 0.004 * pointScale;
+    if (kind === 'leaf') this.material.size = size * 0.0045 * pointScale;
   }
 }
 
@@ -123,6 +146,8 @@ export class Particles {
     scene.add(this.group);
     this.t = 0;
     this.wind = new THREE.Vector3(0.08, 0, 0.03);
+    this.anchor = new THREE.Vector3();
+    this.anchored = false;
   }
 
   /** 强度 0~1，由过渡系统平滑地给出 */
@@ -138,16 +163,46 @@ export class Particles {
 
   get active() { return this.rain.intensity + this.snow.intensity + this.leaf.intensity > 0.001; }
 
-  update(dt, camera, target) {
+  update(dt, camera, target, walking = false) {
     this.t += dt;
-    // 粒子体积放在相机与观察点之间，边长随观察距离变化
-    const dist = camera.position.distanceTo(target);
-    const size = THREE.MathUtils.clamp(dist * 0.9, 60, 650);
-    const center = camera.position.clone().lerp(target, 0.45);
+    let size, x, y, z, snowScale = 1, leafScale = 1, motion = 1;
+    if (walking) {
+      // 体积中心略高于眼睛：多留一些雪花在头顶，人仍在盒子内部
+      size = WALK_VOLUME;
+      x = camera.position.x - size / 2;
+      y = camera.position.y + size * 0.12 - size / 2;
+      z = camera.position.z - size / 2;
+      snowScale = WALK_SNOW_SIZE / (size * 0.004);
+      leafScale = WALK_LEAF_SIZE / (size * 0.0045);
+      motion = WALK_MOTION;
+    } else {
+      // 粒子体积放在相机与观察点之间，边长随观察距离变化
+      const dist = camera.position.distanceTo(target);
+      size = THREE.MathUtils.clamp(dist * 0.9, 60, 650);
+      const center = camera.position.clone().lerp(target, 0.45);
+      x = center.x - size / 2;
+      y = Math.max(center.y - size / 2, -size * 0.05);
+      z = center.z - size / 2;
+      this.anchored = false;
+    }
+    if (walking && this.anchored) {
+      const dx = (this.anchor.x - x) / size;
+      const dy = (this.anchor.y - y) / size;
+      const dz = (this.anchor.z - z) / size;
+      if (dx || dy || dz) {
+        this.rain.nudge(dx, dy, dz);
+        this.snow.nudge(dx, dy, dz);
+        this.leaf.nudge(dx, dy, dz);
+      }
+    }
     this.group.scale.setScalar(size);
-    this.group.position.set(center.x - size / 2, Math.max(center.y - size / 2, -size * 0.05), center.z - size / 2);
-    this.rain.update(dt, this.t, size, this.wind);
-    this.snow.update(dt, this.t, size, this.wind);
-    this.leaf.update(dt, this.t, size, this.wind);
+    this.group.position.set(x, y, z);
+    if (walking) {
+      this.anchor.set(x, y, z);
+      this.anchored = true;
+    }
+    this.rain.update(dt, this.t, size, this.wind, 1, motion);
+    this.snow.update(dt, this.t, size, this.wind, snowScale, motion);
+    this.leaf.update(dt, this.t, size, this.wind, leafScale, motion);
   }
 }

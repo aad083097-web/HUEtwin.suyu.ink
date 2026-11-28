@@ -170,7 +170,8 @@ async function start() {
       }
       env.follow(camera);
       for (const layer of plants) layer.update(camera.position, performance.now());
-      if (particles.active) particles.update(dt, camera, interaction.controls.target);
+      // 漫游时轨道观察点停在进入前的位置，粒子体积要改以相机为中心
+      if (particles.active) particles.update(dt, camera, interaction.controls.target, walk.active);
       renderer.render(scene, camera);
       frames++;
     }
