@@ -19,6 +19,9 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: #0a0f17; col
 .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 10px var(--accent); }
 .status { display: flex; gap: 14px; color: var(--muted); font-variant-numeric: tabular-nums; }
 .status span { padding: 2px 10px; border: 1px solid var(--line); border-radius: 12px; background: var(--bg); }
+.campus-link { padding: 2px 10px; border: 1px solid var(--line); border-radius: 12px; background: var(--bg);
+  color: var(--muted); text-decoration: none; pointer-events: auto; white-space: nowrap; }
+.campus-link:hover { color: #fff; border-color: var(--accent); }
 
 .panel { position: fixed; background: var(--bg); border: 1px solid var(--line); border-radius: 10px;
   backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px); box-shadow: 0 8px 30px rgba(0, 0, 0, 0.35); }
