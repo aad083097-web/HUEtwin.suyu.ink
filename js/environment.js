@@ -50,7 +50,7 @@ function patchSky(sky) {
     uOvercast: { value: 0 }, uFog: { value: 0 }, uNight: { value: 0 }, uGain: { value: 1 },
     uFogColor: { value: new THREE.Color() }, uMoonDir: { value: new THREE.Vector3(0, -1, 0) },
   });
-  const A = 'vec3 texColor = ( Lin + L0 ) * 0.04 + sundiscColor + vec3( 0.0, 0.0003, 0.00075 );';
+  const A = 'vec3 texColor = ( Lin + L0 ) * 0.04 + vec3( 0.0, 0.0003, 0.00075 );';
   const B = 'gl_FragColor = vec4( texColor, 1.0 );';
   let fs = m.fragmentShader;
   if (!fs.includes(A) || !fs.includes(B)) throw new Error('Sky.js 结构变了，天空补丁需要更新');
@@ -150,9 +150,9 @@ export class Environment {
       const d = qx > 0 || qz > 0 ? Math.hypot(Math.max(qx, 0), Math.max(qz, 0)) : Math.max(qx, qz);
       let h;
       if (d < 0) {
-        h = THREE.MathUtils.lerp(0.9, 1.6, smoothstep(d, -10, 0));    // 藏在校园底座下面
+        h = THREE.MathUtils.lerp(-0.65, -0.07, smoothstep(d, -10, 0));    // 藏在校园底座下面
       } else {
-        h = 1.6;
+        h = -0.07;
         h += smoothstep(d, 20, 700) * 38 * (fbm(x / 420, z / 420) - 0.35);          // 近处缓坡
         h += smoothstep(d, 500, 4500) * 260 * fbm(x / 1600 + 3, z / 1600 - 7, 4);  // 中景丘陵
         const r = Math.hypot(x, z);

@@ -18,7 +18,8 @@ const WATER = /湖水$|湿地水$/;
 
 /** 按 mesh / 材质名决定材质效果类型（见 materialFx.js）*/
 function materialKind(mesh, m) {
-  if (WATER.test(mesh.name)) return 'water';
+  if (WATER.test(mesh.name) || WATER.test(m.name)) return 'water';
+  if (m.name === '裸地 · 土色') return 'grass';
   if (/· veg$/.test(m.name)) return /grass|campus/.test(m.name) ? 'grass' : 'veg';   // 植被材质在压缩阶段已单独拆出
   if (/橙砖/.test(m.name)) return 'facade';
   return 'base';
@@ -66,7 +67,7 @@ function fixModel(model) {
     o.receiveShadow = true;
 
     // 水面单独克隆一份材质（它们和铺装共用调色板材质），这样才能做到“不积雪、冬天结冰”
-    if (WATER.test(o.name)) o.material = o.material.clone();
+    if (WATER.test(o.name) || WATER.test(o.material.name)) o.material = o.material.clone();
     // 底座同理：单独一份材质，好给它设置深度偏移
     if (/^site_base/.test(o.name)) o.material = o.material.clone();
 
@@ -76,7 +77,8 @@ function fixModel(model) {
       if (m.metalness === 1 && !m.metalnessMap) m.metalness = 0;
       if (m.map) m.map.anisotropy = 4;
       // 几层几乎重合的地面（底座 1.80 / 校园草地 1.84 / 草坪 1.85 / 铺装 1.85）：越靠下的层往后推得越多，避免远看闪烁
-      const offset = /^site_base/.test(o.name) ? 4 : /· campus · veg$/.test(m.name) ? 2 : /· grass · veg$/.test(m.name) ? 1 : 0;
+      if (m.name === '裸地 · 土色') m.color.setRGB(0.3992933, 0.6940805, 0.1904629);
+      const offset = /^site_base/.test(o.name) ? 4 : /^landscape__/.test(o.userData.name || o.name) ? 2 : /· campus · veg$/.test(m.name) ? 2 : /· grass · veg$/.test(m.name) ? 1 : 0;
       if (offset) Object.assign(m, { polygonOffset: true, polygonOffsetFactor: offset, polygonOffsetUnits: offset * 2 });
       patchMaterial(m, materialKind(o, m));
     }
@@ -117,15 +119,23 @@ function normalize(model) {
 function buildPickMap(model) {
   const meshes = [];
   const byId = new Map();
-  for (const root of model.children) {
-    const id = rootId(root);
-    const meta = BUILDINGS[id];
-    if (!meta || NOT_PICKABLE.test(id) || NOT_PICKABLE_CATEGORY.has(meta.category)) continue;
-    byId.set(id, { id, root, ...meta });
-    root.traverse((o) => {
-      if (o.isMesh) { o.userData.pickId = id; meshes.push(o); }
-    });
+  function visit(node, owner) {
+    const id = node.userData.id || rootId(node);
+    const meta = Object.hasOwn(BUILDINGS, id) ? BUILDINGS[id] : null;
+    if (meta) {
+      owner = null;
+      if (!NOT_PICKABLE.test(id) && !NOT_PICKABLE_CATEGORY.has(meta.category)) {
+        if (!byId.has(id)) byId.set(id, { id, root: node, ...meta });
+        owner = id;
+      }
+    }
+    if (owner && node.isMesh) {
+      node.userData.pickId = owner;
+      meshes.push(node);
+    }
+    for (const child of node.children) visit(child, owner);
   }
+  visit(model, null);
   return { meshes, byId };
 }
 

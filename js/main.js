@@ -8,7 +8,11 @@ import { composeClimate } from './climate.js';
 import { DayTime } from './daytime.js';
 import { Particles } from './particles.js';
 import { Interaction } from './interaction.js';
+import { Walk } from './walk.js';
 import { UI } from './ui.js';
+import { createTrees } from './trees.js';
+import { createGrass } from './grass.js';
+import { createPlantGround } from './plantGround.js';
 
 const isMobile = matchMedia('(pointer: coarse)').matches || Math.min(innerWidth, innerHeight) < 600;
 const ui = new UI();
@@ -49,6 +53,22 @@ async function start() {
   console.info('[model] 修复统计', stats);
   scene.add(model);
 
+  const plantHeight = createPlantGround(model);
+  const plants = [];
+  const layers = [['trees', createTrees], ['grass', createGrass]];
+  await Promise.all(layers.map(async ([name, create]) => {
+    try {
+      const response = await fetch(new URL(`./data/${name}.json`, import.meta.url));
+      if (!response.ok) throw new Error(`HTTP ${response.status}`);
+      const layer = create(await response.json(), plantHeight);
+      layer.attach(model);
+      scene.add(layer.group);
+      plants.push(layer);
+    } catch (error) {
+      console.error(`校园植被加载失败（${name}）`, error);
+    }
+  }));
+
   const env = new Environment(renderer, scene, box, { shadowMapSize: isMobile ? 2048 : 4096, mobile: isMobile });
   const time = new DayTime();
   const weather = new WeatherSystem();
@@ -65,6 +85,7 @@ async function start() {
     onSelect: (item, hit) => { ui.showInfo(item, item ? nodePath(hit, model) : ''); requestRender(); },
   });
   scene.add(interaction.highlight);
+  const walk = new Walk(camera, canvas, campus, interaction, requestRender);
 
   const views = interaction.presets();
   const overview = views[0];
@@ -86,7 +107,7 @@ async function start() {
     animation: { clips: animations },
     onWeather: (k) => { weather.set(k); requestRender(); },
     onSeason: (k) => { season.set(k); requestRender(); },
-    onTime: () => requestRender(),
+    onTime: () => { applyClimate(); requestRender(); },
     onView: (v) => { interaction.goPreset(v); requestRender(); },
     onAnim: () => {
       playing = !playing;
@@ -109,6 +130,8 @@ async function start() {
   };
   applyClimate();
 
+  for (const layer of plants) layer.update(camera.position, performance.now());
+
   // 预编译着色器，避免首帧卡顿
   await renderer.compileAsync(scene, camera);
   ui.hideLoading();
@@ -117,7 +140,7 @@ async function start() {
   if (q.get('pick')) interaction.select(q.get('pick'), pick.byId.get(q.get('pick'))?.root);
 
   // 开发调试用：控制台里可以直接访问
-  window.twin = { scene, camera, renderer, weather, season, time, interaction, env, particles, applyClimate, requestRender };
+  window.twin = { scene, camera, renderer, weather, season, time, interaction, env, particles, plants, walk, applyClimate, requestRender };
 
   // ---------- 主循环 ----------
   const timer = new THREE.Timer();
@@ -131,7 +154,7 @@ async function start() {
     if (timeMoving) ui.clock();
     const climateMoving = weather.update(dt) | season.update(dt) | timeMoving;
     if (climateMoving) applyClimate();
-    const cameraMoving = interaction.update(dt);
+    const cameraMoving = walk.active ? walk.update(dt) : interaction.update(dt);
     if (playing) mixer.update(dt);
 
     const animating = climateMoving || cameraMoving || playing || particles.active;
@@ -140,8 +163,13 @@ async function start() {
     if (dirtyFrames > 0) {
       dirtyFrames--;
       if (env.tick(dt)) requestRender(1);
-      updateNear(interaction.controls.target);
+      if (walk.active) {
+        if (camera.near !== .12) { camera.near = .12; camera.updateProjectionMatrix(); }
+      } else {
+        updateNear(interaction.controls.target);
+      }
       env.follow(camera);
+      for (const layer of plants) layer.update(camera.position, performance.now());
       if (particles.active) particles.update(dt, camera, interaction.controls.target);
       renderer.render(scene, camera);
       frames++;

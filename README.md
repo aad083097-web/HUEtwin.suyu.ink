@@ -17,10 +17,14 @@ URL 参数可以直接打开指定状态：`?weather=rainy&season=autumn&view=01
 
 坐标方向：+x 为东，-z 为北，+z 为南（南门、图书馆南广场在 +z 一侧）。
 
+## 第一人称漫游
+
+在视角区点击「第一人称漫游」，从南门内朝北出发。鼠标转向，WASD 或方向键移动，Shift 奔跑，空格跳跃。Esc 退出并恢复之前的观察视角。触屏端滑动转向，用屏幕上的方向键和跳跃键移动。
+
 ## 文件结构
 
 ```
-index.html            页面骨架 + import map（three r186 走 jsDelivr CDN）
+index.html            页面骨架 + import map（three.js 本地模块）
 css/style.css         深色面板样式、手机适配
 js/main.js            入口：渲染器、相机、按需渲染循环、把各模块串起来
 js/model.js           模型加载、修复、居中缩放接地、拾取映射
@@ -37,12 +41,13 @@ js/ui.js              面板按钮与信息面板
 js/data/presets.js    天气、季节参数表（调效果改这里）
 js/data/buildings.js  拾取映射表：节点 id → 名称、分类、介绍（介绍文案是占位，改这里）
 libs/draco/           Draco 解码器（本地放置，不依赖 Google CDN）
-models/hebeu-campus.glb  压缩后的模型（15 MB）
+models/hebeu-campus.glb  日漫轻量版 v94 模型（13.7 MB，Draco）
+js/trees.js、js/grass.js  按 v94 道路和地形生成植被，接入季节颜色
 tools/split-veg.mjs   模型压缩时拆分植被材质的脚本
 serve.mjs             零依赖本地静态服务
 ```
 
-## 模型压缩流程
+## 原模型压缩流程（历史参考）
 
 原始 238 MB，主要是未压缩的几何体（235 MB），贴图只有 2 MB。
 

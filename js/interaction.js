@@ -119,10 +119,12 @@ export class Interaction {
     // 只有“点击”（按下与抬起位置几乎不变）才拾取，拖拽旋转不会误触
     let down = null;
     dom.addEventListener('pointerdown', (e) => {
+      if (!this.controls.enabled) return;
       down = e.button === 0 ? { x: e.clientX, y: e.clientY } : null;
       this.tween = null;                      // 用户操作时打断飞行
     });
     dom.addEventListener('pointerup', (e) => {
+      if (!this.controls.enabled) { down = null; return; }
       if (!down || Math.hypot(e.clientX - down.x, e.clientY - down.y) > 5) return;
       const r = dom.getBoundingClientRect();
       const ndc = new THREE.Vector2(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1);

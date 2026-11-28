@@ -67,3 +67,21 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: #0a0f17; col
 /* 时间滑块 */
 .control h2 .clock { float: right; font-variant-numeric: tabular-nums; color: var(--accent); font-weight: 600; }
 #time-range { width: 100%; margin: 4px 0 8px; accent-color: var(--accent); }
+
+.walking .control, .walking .info, .walking .tip { display: none; }
+.walking #scene { touch-action: none; }
+#walk-hud { position: fixed; inset: 0; pointer-events: none; }
+.walk-tools { position: absolute; left: 12px; right: 12px; bottom: 18px; display: flex; gap: 8px; justify-content: center; align-items: center; }
+.walk-tools span, #walk-hud button { border: 1px solid var(--line); border-radius: 8px; padding: 7px 10px; background: var(--bg); color: var(--text); font: inherit; }
+#walk-hud button { cursor: pointer; pointer-events: auto; touch-action: none; }
+.walk-crosshair { position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%); color: #fff; text-shadow: 0 0 3px #091322; font-size: 22px; line-height: 1; }
+.walk-touch { display: none; }
+@media (pointer: coarse) {
+  .walk-tools { bottom: auto; top: 62px; }
+  .walk-touch { position: absolute; bottom: max(16px, env(safe-area-inset-bottom)); left: 16px; right: 16px; display: grid; gap: 4px; grid-template-columns: repeat(3, 46px) 1fr 46px; grid-template-rows: repeat(2, 46px); }
+  .walk-touch button:first-child { grid-column: 2; }
+  .walk-touch button:nth-child(2) { grid-area: 2 / 1; }
+  .walk-touch button:nth-child(3) { grid-area: 2 / 2; }
+  .walk-touch button:nth-child(4) { grid-area: 2 / 3; }
+  .walk-touch button:nth-child(5) { grid-area: 2 / 5; }
+}
