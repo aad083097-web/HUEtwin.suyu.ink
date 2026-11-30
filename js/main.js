@@ -25,17 +25,59 @@ import { loadPureNature } from './pureNatureAssets.js';
 import { createPureNaturePlants } from './pureNaturePlants.js';
 import { applyPureSurfaces, PURE_WATER } from './pureNatureSurfaces.js';
 import { createPerformance, QUALITY_NAMES, resizeRenderer } from './performance.js';
+import { track, trackVisit } from './analytics.js';
 
 const isMobile = matchMedia('(pointer: coarse)').matches || Math.min(innerWidth, innerHeight) < 600;
 const ui = new UI();
 const q = new URLSearchParams(location.search);
+const isDebug = q.has('debug');
+// 弱网 / 省流 / 低端机：默认走轻量档，先让人进得来，再谈画质
+const connection = navigator.connection || {};
+const saveData = connection.saveData === true || ['slow-2g', '2g', '3g'].includes(connection.effectiveType || '');
+const lowEnd = !isDebug && (saveData || (isMobile && (navigator.deviceMemory || 4) <= 2));
+let echoMode = q.get('echo') === '1';
+// 从落地层第一次进游戏时不要套图书馆俯拍机位：落在南门地面，才有欢迎页和引导
+let skipPreviewPose = false;
 const libraryView = q.get('view') === 'library-preview' ||
   (!q.has('view') && !q.has('board') && !q.has('trail') && !q.has('pose'));
 const libraryPreview = libraryView && q.get('library') !== 'original';
 
+// ---------- 打不开 3D 时的兜底：给一张图和一条出路，不要停在 0% ----------
+function showFatal(title, detail) {
+  const loading = document.getElementById('loading');
+  if (loading) loading.hidden = true;
+  document.getElementById('landing')?.remove();
+  document.body.insertAdjacentHTML('beforeend', `
+    <div class="fatal" role="alert">
+      <img src="./assets/cover.webp" alt="校园俯瞰" />
+      <div class="fatal-body">
+        <h2></h2><p></p>
+        <p class="fatal-actions">
+          <button type="button" onclick="location.reload()">重新加载</button>
+          <a href="./assets/campus-map.webp">看校园平面图</a>
+        </p>
+      </div>
+    </div>`);
+  const box = document.querySelector('.fatal');
+  box.querySelector('h2').textContent = title;
+  box.querySelector('p').textContent = detail;
+}
+
 // ---------- 渲染器与相机 ----------
 const canvas = document.getElementById('scene');
-const renderer = new THREE.WebGLRenderer({ canvas, antialias: libraryPreview && !isMobile && q.get('quality') === 'high', powerPreference: 'high-performance' });
+let renderer;
+try {
+  renderer = new THREE.WebGLRenderer({ canvas, antialias: libraryPreview && !isMobile && q.get('quality') === 'high', powerPreference: 'high-performance' });
+} catch (error) {
+  console.error('[webgl] 初始化失败', error);
+  showFatal('这台设备暂时打不开 3D 校园', '浏览器没有可用的 WebGL。可以更新浏览器、关掉省电模式后重试，或者先看平面图和照片。');
+  throw error;
+}
+canvas.addEventListener('webglcontextlost', (event) => {
+  event.preventDefault();
+  showFatal('3D 画面被系统中断了', '多半是显存不够，或者切到后台太久。回到页面点「重新加载」就能恢复。');
+});
+canvas.addEventListener('pointerdown', () => track('first_interact'), { once: true });
 resizeRenderer(renderer, isMobile ? 0 : 1);
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
 renderer.shadowMap.enabled = true;
@@ -55,19 +97,28 @@ let dirtyFrames = 2;
 const requestRender = (frames = 2) => { dirtyFrames = Math.max(dirtyFrames, frames); };
 
 async function start() {
-  const natureLoading = q.get('nature') === 'original' ? null : loadPureNature().catch(error => {
+  const skipNature = lowEnd || q.get('nature') === 'original';
+  const slowTimer = setTimeout(() => {
+    document.getElementById('loading')?.classList.add('is-slow');
+    const note = document.getElementById('loading-note');
+    if (note) note.textContent = '网速一般的话可以先把这一屏放着。加载完一次，下次会快很多。';
+  }, 7000);
+  const natureLoading = skipNature ? null : loadPureNature().catch(error => {
     console.error('Pure Nature 资源加载失败，已切回原版环境', error);
     return null;
   });
   let campus;
   try {
-    campus = await loadCampus((p) => ui.progress(p * 0.9, `下载模型 ${Math.round(p * 100)}%`));
+    campus = await loadCampus((p, meta) => ui.progress(p * 0.9,
+      meta ? `校园模型 ${(meta.loaded / 1048576).toFixed(1)} / ${(meta.total / 1048576).toFixed(1)} MB` : '校园模型'));
   } catch (err) {
     console.error(err);
-    ui.error('模型加载失败：请用本地静态服务打开（见 README），不要直接双击 index.html');
+    clearTimeout(slowTimer);
+    showFatal('校园模型没下下来', '多半是网络中断或者被浏览器拦了。检查一下网络，点「重新加载」再来一次。');
     return;
   }
-  ui.progress(0.95, '编译着色器…');
+  ui.stage('正在编译场景，第一次会慢几秒');
+  ui.progress(0.95, '95%');
   const { model, animations, box, pick, stats } = campus;
   console.info('[model] 修复统计', stats);
   if (libraryPreview) applyLibraryPreview(model);
@@ -80,6 +131,8 @@ async function start() {
   const surfaceAt = createSurfaceHeight(model, (m) =>
     !m.isInstancedMesh && !/^(terrain|site_base)/.test(m.name) &&
     !/屋面|屋盖|围墙|外墙/.test(m.userData.name || m.name) && !PURE_WATER.test(m.userData.name || m.name));
+  // 调试用：直接查某点的草坪高度 / 最高非地形面 / 铺装高度，排查“这块地为什么不长草”
+  const plantQuery = { height: plantHeight, surface: surfaceAt };
   const addPlants = layer => {
     layer.attach(model);
     scene.add(layer.group);
@@ -100,7 +153,11 @@ async function start() {
         const isVegetation = materials.some(mat => mat.defines?.IS_LAWN !== undefined || mat.defines?.PN_MIXED_GROUND !== undefined);
         return !isVegetation && /铺装|地砖|硬化|盲道|栈道|停车|球场|塑胶跑道|水泥地/.test(name);
       }, .35);
-      const blockedAt = (x, z, ground) => (hardscapeAt(x, z) ?? -Infinity) >= ground - .12;
+      // 广场草坪是直接铺在铺装基层上的（草坪面比石材低几厘米），旧判定 ground-.12 会把整块草坪判成“铺装”，
+      // 于是北广场、图书馆广场这些地方看着是草地却一根草都不长。现在只有铺装高过种植面才算被盖住：
+      // 铺装只要高过草坪面（4 毫米以上）就算压住了草，铺装压在草坪下面（广场草坪的常见做法）则照常长草。
+      const blockedAt = (x, z, ground) => (hardscapeAt(x, z) ?? -Infinity) >= ground + .004;
+      Object.assign(plantQuery, { hardscape: hardscapeAt, blocked: blockedAt, water: waterAt });
       purePlants = createPureNaturePlants(nature, data, plantHeight, surfaceAt, waterAt, blockedAt);
       addPlants(purePlants);
       treeRows = purePlants.campusTrees.trees;
@@ -188,7 +245,7 @@ async function start() {
   const qualitySelect = document.getElementById('quality-mode');
   let currentQuality;
   performanceSettings = createPerformance({
-    mobile: isMobile, mode: q.get('quality'),
+    mobile: isMobile, mode: q.get('quality') || (lowEnd ? 'low' : undefined),
     apply: (level, resolution) => {
       resizeRenderer(renderer, level, resolution);
       if (currentQuality !== level) {
@@ -244,8 +301,15 @@ async function start() {
   for (const layer of plants) layer.update?.(camera.position, performance.now());
 
   // 只预编译初始场景，避免白天页面先编译一套夜间灯光材质。
-  await renderer.compileAsync(scene, camera);
+  // 显存不够时 compileAsync 会抛错，这时不该卡在「编译着色器」上，直接让首帧自己慢慢编译。
+  try {
+    await renderer.compileAsync(scene, camera);
+  } catch (error) {
+    console.warn('[shader] 预编译失败，改为首帧即时编译', error);
+  }
+  clearTimeout(slowTimer);
   ui.hideLoading();
+  track('model_ready');
   const startView = views.find((v) => v.key === q.get('view'));
   if (startView) interaction.goPreset(startView);
   if (q.get('pick')) interaction.select(q.get('pick'), pick.byId.get(q.get('pick'))?.root);
@@ -255,22 +319,24 @@ async function start() {
     if ([x, z].every(Number.isFinite)) { walk.start(); walk.setPose({ x, z, height, bearing, pitch }); }
   }
 
-  // 开发调试用：控制台里可以直接访问
-  window.twin = { scene, camera, renderer, weather, season, time, interaction, env, particles, plants, night, walk, explore, nature: purePlants ? { plants: purePlants, surfaces: natureSurfaces } : null, applyClimate, requestRender, performance: performanceSettings };
+  const twin = { scene, camera, renderer, weather, season, time, interaction, env, particles, plants, night, walk, explore, plant: plantQuery, nature: purePlants ? { plants: purePlants, surfaces: natureSurfaces } : null, applyClimate, requestRender, performance: performanceSettings };
+  // 调试口子只对 ?debug=1 打开：生产环境不给外部随便改场景状态
+  if (isDebug) window.twin = twin;
 
   let game = null;
-  {
+  if (echoMode) {
     try {
       const { startEcho } = await import('./echo/game.js');
-      game = startEcho(window.twin, ui, libraryView ? LIBRARY_PREVIEW_POSE : null);
-      window.twin.echo = game;
+      game = startEcho(twin, ui, libraryView && !skipPreviewPose ? LIBRARY_PREVIEW_POSE : null);
+      twin.echo = game;
     } catch (error) {
       console.error('[校园回声]', error);
       document.body.classList.remove('echo-play');
+      echoMode = false;
     }
   }
 
-  if (libraryView && !game) {
+  if (!game && libraryView) {
     walk.start({ lock: false });
     walk.setPose(LIBRARY_PREVIEW_POSE);
   }
@@ -296,6 +362,8 @@ async function start() {
     const animating = climateMoving || cameraMoving || playing || particles.active || env.flashing;
     if (animating) requestRender(1);
     if (!document.hidden && natureSurfaces?.update(performance.now() / 1000, camera.position, currentQuality)) requestRender(1);
+
+    if(!document.hidden&&purePlants?.tickWind(performance.now()/1000,weather.values.rain)) requestRender(1);
 
     if (dirtyFrames > 0) {
       dirtyFrames--;
@@ -339,4 +407,42 @@ addEventListener('resize', () => {
   requestRender();
 });
 
-start();
+// ---------- 入口：先落地，再加载 ----------
+// 带分享参数的链接（board / trail / place / pose / pick）直接进内容，不挡一层。
+const deepLink = ['board', 'trail', 'place', 'pose', 'pick', 'view'].some((key) => q.has(key)) || q.get('echo') === '1';
+const landing = document.getElementById('landing');
+
+function begin(mode) {
+  echoMode = mode === 'play';
+  skipPreviewPose = mode === 'play' && !q.has('view');
+  track('enter', mode);
+  if (mode === 'browse') document.body.classList.remove('echo-play');
+  if (landing) {
+    landing.classList.add('landed');
+    setTimeout(() => landing.remove(), 260);
+  }
+  const loading = document.getElementById('loading');
+  if (loading) loading.hidden = false;
+  if (lowEnd && mode === 'play') {
+    const note = document.getElementById('loading-note');
+    if (note) note.textContent = '检测到省流模式或较慢的网络，这一次先按轻量画质加载。';
+  }
+  start().catch((error) => {
+    console.error('[start]', error);
+    showFatal('校园没能加载起来', '可能是网络中断或浏览器限制。点「重新加载」再试一次。');
+  });
+}
+
+if (landing && !deepLink) {
+  landing.hidden = false;
+  track('landing_view');
+  trackVisit();
+  document.getElementById('landing-play')?.addEventListener('click', () => begin('play'));
+  document.getElementById('landing-browse')?.addEventListener('click', () => begin('browse'));
+  let visited = false;
+  try { visited = Boolean(localStorage.getItem('campus-echo-play')); } catch { /* 无痕模式 */ }
+  const play = document.getElementById('landing-play');
+  if (visited && play) play.textContent = '继续上次';
+} else {
+  begin(q.get('echo') === '1' ? 'play' : 'browse');
+}

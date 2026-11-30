@@ -1,7 +1,10 @@
 import * as T from 'three';
 import { NPCS, PLACE } from './world.mjs';
 import { nameTag } from './scene.js';
-import { makeCharacter } from './character.js';
+import { makePackCharacter } from './packCharacter.js';
+
+const npcModels={he:'man-cyclist',lin:'woman-casual',zhao:'woman-business',wen:'man-skate',
+  xu:'man-basketball-player',lan:'woman-cyclist',song:'woman-skate',qiao:'man-lumberjack'};
 
 const sphereGeometry = new T.SphereGeometry(1, 12, 9);
 const coneGeometry = new T.ConeGeometry(1,1,5);
@@ -92,7 +95,7 @@ export function createActors({scene,camera,walk,requestRender}, world, {onTalk,o
   group.position.copy(walk.model.position);group.scale.copy(walk.model.scale);
   scene.add(group);
   const cast=rand(castSeed(Date.now()));
-  const player=makeCharacter({color:0x4d685b,skin:0xdca683,hair:0x30312d},1);
+  const player=makePackCharacter('man-casual',{colors:{color:0x4d685b,skin:0xdca683,hair:0x30312d},style:1,backpack:true},requestRender);
   player.root.name='玩家';
   const dog=puppy();dog.root.name='小狗麦芽';dog.root.visible=false;
   const dogLabel=nameTag('麦芽');dogLabel.position.y=.95;dogLabel.scale.multiplyScalar(.28);
@@ -131,7 +134,7 @@ export function createActors({scene,camera,walk,requestRender}, world, {onTalk,o
     pos ||= {x:place.spot[0],z:place.spot[1]};
     const actorsWithBags=['he','lan','wen','xu'];
     const look={he:2,lin:0,zhao:3,wen:1,xu:2,lan:0,song:3,qiao:1}[npc.id];
-    const actor=makeCharacter(npc,look,{backpack:actorsWithBags.includes(npc.id)});
+    const actor=makePackCharacter(npcModels[npc.id],{colors:npc,style:look,backpack:actorsWithBags.includes(npc.id)},requestRender);
     actor.root.name=npc.name;
     actor.root.userData.npc=npc.id;
     const label=nameTag(npc.name);
@@ -143,6 +146,9 @@ export function createActors({scene,camera,walk,requestRender}, world, {onTalk,o
   }
 
   const chase=new T.PerspectiveCamera();
+  const headingTarget=new T.Quaternion();
+  const up=new T.Vector3(0,1,0);
+  let facing, wasVisible=false;
   const cursor=new T.Vector2();
   const ray=new T.Raycaster();
   const snapshots=[];
@@ -181,8 +187,10 @@ export function createActors({scene,camera,walk,requestRender}, world, {onTalk,o
       chase.updateProjectionMatrix();chase.updateMatrixWorld();
       return chase;
     }
-    const d=3.8*s;
-    const sx=-a*d+b*.48*s,sz=b*d+a*.48*s,y=origin.y+1.25*s;
+    // 追尾镜头：镜头离地约 2.1 米（眼睛上方 0.42 米），比之前压在 2.9 米更接近 GTA 这类越肩视角，
+    // 人物在画面里更大、周围草和台阶看得更清楚，也不容易一眼看到隔壁楼顶。
+    const d=3.6*s;
+    const sx=-a*d+b*.48*s,sz=b*d+a*.48*s,y=origin.y+.42*s;
     chase.position.set(origin.x+sx,y,origin.z+sz);
     walk.clipCamera(origin,chase.position);
     if(chase.position.distanceToSquared(origin)<(.65*s)**2) {
@@ -190,7 +198,7 @@ export function createActors({scene,camera,walk,requestRender}, world, {onTalk,o
       return camera;
     }
     player.root.visible=true;
-    chase.lookAt(origin.x+a*4.2*s,origin.y+Math.sin(T.MathUtils.degToRad(p.pitch))*4.65*s-.40*s,origin.z-b*4.2*s);
+    chase.lookAt(origin.x+a*4.2*s,origin.y+Math.sin(T.MathUtils.degToRad(p.pitch))*4.65*s-.18*s,origin.z-b*4.2*s);
     chase.aspect=camera.aspect;chase.fov=53;chase.near=.12;chase.far=camera.far;
     chase.updateProjectionMatrix();
     chase.updateMatrixWorld();
@@ -211,7 +219,10 @@ export function createActors({scene,camera,walk,requestRender}, world, {onTalk,o
   }
   function tick(now,dt) {
     const p=walk.pose();
-    const speed=playerLast?Math.min(12,distance(p,playerLast)/Math.max(.002,dt)):0;
+    const dx=playerLast?p.x-playerLast.x:0, dz=playerLast?p.z-playerLast.z:0;
+    const displacement=Math.hypot(dx,dz);
+    const relocated=displacement>Math.max(1.3,dt*13);
+    const speed=relocated?0:Math.min(12,displacement/Math.max(.002,dt));
     const moved=!lastPose||distance(p,lastPose)>.004||Math.abs(p.bearing-lastPose.bearing)>.02||Math.abs(p.pitch-lastPose.pitch)>.04;
     playerLast=p;
     lastPose=p;
@@ -219,9 +230,21 @@ export function createActors({scene,camera,walk,requestRender}, world, {onTalk,o
     if(visible) {
       const footY=p.height-(walk.eyeHeight??1.68);
       player.root.position.set(p.x,footY,p.z);
-      player.root.rotation.y=-T.MathUtils.degToRad(p.bearing);
+      const cameraYaw=-T.MathUtils.degToRad(p.bearing);
+      if(!wasVisible||relocated||facing===undefined||walk.actorFishing) {
+        facing=cameraYaw;
+        player.root.rotation.y=facing;
+      }
+      // 镜头不跟着转身；用碰撞求解后的移动方向更新人物朝向。
+      if(speed>.35&&!walk.actorFishing) facing=Math.atan2(-dx,-dz);
+      headingTarget.setFromAxisAngle(up,facing);
+      if(player.root.quaternion.angleTo(headingTarget)>1e-4) {
+        player.root.quaternion.rotateTowards(headingTarget,16*dt);
+        requestRender(1);
+      }
       walkPhase+=Math.min(10,speed)*2.7*dt;
-      player.animate(walkPhase,speed,dt,{jump:T.MathUtils.smoothstep(walk.lift,.05,.58)});
+      if(player.animate(walkPhase,speed,dt,{airborne:!walk.grounded&&walk.lift>.05,
+        jump:T.MathUtils.smoothstep(walk.lift,.05,.58)})) requestRender(1);
       player.groundFeet(walk.physics,walk.grounded);
 
       const s=walk.scale, eye=walk.camera.position;
@@ -231,6 +254,7 @@ export function createActors({scene,camera,walk,requestRender}, world, {onTalk,o
         playerShadow.position.y=((floor-group.position.y)/s-footY+.012)/player.root.scale.y;
       }
     }
+    wasVisible=visible;
     if(walk.flying) {
       dog.root.visible=false;
     } else {
@@ -267,6 +291,14 @@ export function createActors({scene,camera,walk,requestRender}, world, {onTalk,o
     }
     after=true;
     if(moved) requestRender();
+    if(walk.active&&!walk.flying) {
+      for(const {actor,pos} of assigned) {
+        if(distance(p,pos)<24&&actor.animate(0,0,dt)) {
+          actor.groundFeet(walk.physics,true);
+          requestRender(1);
+        }
+      }
+    }
     if(now>=recalc) {
       recalc=now+120;
       for(const record of assigned) {

@@ -36,7 +36,7 @@ const searchKey=value=>value.normalize('NFKC').toLowerCase().replace(/\s+/g,'');
 const date=(value)=>new Intl.DateTimeFormat('zh-CN',{month:'long',day:'numeric',timeZone:'Asia/Shanghai'}).format(value);
 
 export function createMenus(game) {
-  const {state,dialog,world,api,sync,say,go,selectMode,startMission,startRoute,stopMission,persist,updateClimate,twin,life}=game;
+  const {state,dialog,world,api,sync,resync,say,go,selectMode,startMission,startRoute,stopMission,persist,updateClimate,twin,life}=game;
   const contents=document.getElementById('echo-content');
   const close=document.getElementById('echo-close');
   const note=el('p','','echo-form-status');note.setAttribute('role','status');
@@ -113,6 +113,9 @@ export function createMenus(game) {
       caption(twin.walk.coarse?'用方向键移动，拖动画面看四周。靠近物件后点交互按钮。':'WASD 移动，鼠标或拖动画面转向。靠近物件后按 Q 交互。'),
       button('进入校园',()=>dialog.close(),'echo-primary'),
       row(button('试试雨夜送件',()=>startMission('rain')),button('玩法地图',()=>explore())));
+    const privacy=el('a','隐私说明');privacy.href='./privacy.html';
+    const browse=el('a','只想看建筑');browse.href='?view=overview';
+    p.append(row(privacy,browse));
   }
   function placeDetails(place,query='') {
     const p=show(place.name,'place');
@@ -378,9 +381,34 @@ export function createMenus(game) {
   function journal() {
     const p=show('我的地点日记','journal');
     p.append(caption('日记只显示在你的账号里。也可以在某个地点放一封未来信。'),
-      row(button('写新日记',()=>writeJournal(),'echo-primary'),button('写未来信',()=>writeJournal('',true))));
+      row(button('写新日记',()=>writeJournal(),'echo-primary'),button('写未来信',()=>writeJournal('',true))),
+      row(button('换设备继续',()=>transfer())));
     if(!state.journal.length) p.append(caption('还没有记录。先把今天的一小段留在这里。'));
     for(const item of state.journal) p.append(button(item.title+' · '+PLACE[item.place].name+(item.unlock>Date.now()?' · '+date(item.unlock)+'开启':''),()=>readJournal(item),'echo-list-item'));
+  }
+  function transfer() {
+    const p=show('换设备继续','transfer');
+    const out=el('p','','echo-story');
+    const code=entry('input',6);
+    code.placeholder='六位码';
+    code.setAttribute('autocapitalize','characters');
+    p.append(caption('换手机、换浏览器的时候用它把游客身份带过去。存档码只管身份，不含日记内容，24 小时内有效，用一次就作废。'),
+      row(action('生成存档码',async()=>{
+        try{
+          const result=await api('transfer',{method:'POST',data:{action:'create'}});
+          out.textContent='这台设备的存档码：'+result.code+'（24 小时内有效，用过一次就失效）';
+          if(!out.isConnected) p.prepend(out);
+        }catch(error){convey(error.message);}
+      },'echo-primary')),
+      row(field('已有存档码',code),action('认领',async()=>{
+        try{
+          await api('transfer',{method:'POST',data:{action:'claim',code:code.value}});
+          out.textContent='已经换到这台设备，正在重新读取记录…';
+          if(!out.isConnected) p.prepend(out);
+          await resync();
+          journal();
+        }catch(error){convey(error.message);}
+      })));
   }
   function writeJournal(initial='',capsule=false) {
     const p=show(capsule?'给未来的自己':'写日记','journal-editor');
@@ -428,7 +456,7 @@ export function createMenus(game) {
   function partner() {
     const p=show('同行搭档','partner');
     p.append(caption('我们在 '+state.closest.name+'。你可以聊一会儿，也可以只说给搭档听。'));
-    if(state.provider==='aliyun') p.append(caption('由阿里云 AI 生成回复'));
+    if(state.provider==='aliyun') p.append(caption('AI 生成 · 阿里云百炼。内容为虚构角色即兴回复，不代表学校或真实同学。'));
     const log=el('div',undefined,'echo-chat');
     log.setAttribute('role','log');
     const draw=()=>{
@@ -467,7 +495,7 @@ export function createMenus(game) {
   function npc(character) {
     const p=show('和 '+character.name+' 对话','npc');
     p.append(caption(character.job+' · '+PLACE[character.place].name));
-    if(state.provider==='aliyun') p.append(caption('由阿里云 AI 生成回复'));
+    if(state.provider==='aliyun') p.append(caption('AI 生成 · 阿里云百炼。内容为虚构角色即兴回复，不代表学校或真实同学。'));
     const log=el('div',undefined,'echo-chat');
     log.setAttribute('role','log');
     if(!npcHistory.has(character.id)) npcHistory.set(character.id,[]);
@@ -498,6 +526,42 @@ export function createMenus(game) {
       }
     },'echo-primary'));
   }
+  // 把当前机位拍成一张卡片：上面是画面，下面是地点、季节、天气和时间
+  function makePoster(shot) {
+    return new Promise((resolve) => {
+      const img = new Image();
+      img.onload = () => {
+        const W = 1080, H = 1350;
+        const canvas = document.createElement('canvas');
+        canvas.width = W; canvas.height = H;
+        const x = canvas.getContext('2d');
+        x.fillStyle = '#0a0f17'; x.fillRect(0, 0, W, H);
+        const scale = Math.max(W / img.width, 1080 / img.height);
+        const dw = img.width * scale, dh = img.height * scale;
+        x.drawImage(img, (W - dw) / 2, (1080 - dh) / 2, dw, dh);
+        const fade = x.createLinearGradient(0, 690, 0, 1080);
+        fade.addColorStop(0, 'rgba(10,15,23,0)');
+        fade.addColorStop(1, 'rgba(10,15,23,.94)');
+        x.fillStyle = fade; x.fillRect(0, 690, W, 390);
+        x.fillStyle = '#4fc3ff';
+        x.font = '600 26px -apple-system,"PingFang SC",sans-serif';
+        x.fillText('河北工程大学 · 校园数字孪生', 64, 1178);
+        x.fillStyle = '#ffffff';
+        x.font = '700 62px -apple-system,"PingFang SC",sans-serif';
+        x.fillText(shot.place||shot.name.split(' · ')[0], 64, 1252);
+        x.fillStyle = '#9fb4c9';
+        x.font = '400 26px -apple-system,"PingFang SC",sans-serif';
+        x.fillText(shot.meta||'', 64, 1296);
+        x.textAlign = 'right';
+        x.fillStyle = '#4fc3ff';
+        x.font = '700 30px -apple-system,"PingFang SC",sans-serif';
+        x.fillText('校园回声', W - 64, 1252);
+        x.textAlign = 'left';
+        resolve(canvas.toDataURL('image/jpeg', .86));
+      };
+      img.src = shot.data;
+    });
+  }
   function photos() {
     const p=show('拍照与相册','photos');
     const choose=el('select');
@@ -506,17 +570,30 @@ export function createMenus(game) {
     choose.addEventListener('change',()=>updateClimate({season:choose.value,weather:choose.value==='winter'?'snowy':'clear'}));
     p.append(row(field('选择季节',choose),button('拍下当前机位',()=>{
       const canvas=document.createElement('canvas');
-      canvas.width=480;canvas.height=Math.round(480*twin.renderer.domElement.height/twin.renderer.domElement.width);
+      canvas.width=960;canvas.height=Math.round(960*twin.renderer.domElement.height/twin.renderer.domElement.width);
       twin.renderer.render(twin.scene,twin.echo?.viewCamera()||twin.camera);
       canvas.getContext('2d').drawImage(twin.renderer.domElement,0,0,canvas.width,canvas.height);
-      state.photos.unshift({name:state.closest.name+' · '+choose.options[choose.selectedIndex].text,data:canvas.toDataURL('image/jpeg',.77)});
+      const seasonText=choose.options[choose.selectedIndex].text;
+      state.photos.unshift({
+        name:state.closest.name+' · '+seasonText,
+        place:state.closest.name,
+        meta:`${seasonText}季 · ${twin.weather.label} · ${twin.time.label}`,
+        data:canvas.toDataURL('image/jpeg',.8),
+      });
       state.photos=state.photos.slice(0,8);persist();photos();
     })));
-    p.append(caption('在同一机位切换四季，照片保存在当前设备。'));
+    p.append(caption('在同一机位切换四季，照片存在当前设备。「存成卡片」会合成一张带地点和天气的图，适合发朋友圈。'));
     for(const shot of state.photos) {
       const img=el('img');img.alt=shot.name;img.src=shot.data;
-      const a=el('a','下载 '+shot.name);a.href=shot.data;a.download=shot.name+'.jpg';
-      p.append(img,a);
+      const bar=el('div',undefined,'echo-list');
+      const a=el('a','下载原图');a.href=shot.data;a.download=shot.name+'.jpg';
+      bar.append(a,button('存成卡片',async()=>{
+        const data=await makePoster(shot);
+        const link=el('a','保存卡片');link.href=data;link.download='校园回声 · '+shot.name+'.jpg';
+        document.body.append(link);link.click();link.remove();
+        convey('已生成分享卡片');
+      }));
+      p.append(img,bar);
     }
   }
   function quiz() {

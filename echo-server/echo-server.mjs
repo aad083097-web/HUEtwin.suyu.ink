@@ -17,6 +17,9 @@ CREATE INDEX IF NOT EXISTS items_owner ON items(owner,type,date);
 CREATE INDEX IF NOT EXISTS items_type ON items(type,date);
 CREATE TABLE IF NOT EXISTS replies (id TEXT PRIMARY KEY, item TEXT NOT NULL REFERENCES items(id) ON DELETE CASCADE, owner TEXT NOT NULL REFERENCES visitors(id), text TEXT NOT NULL, date INTEGER NOT NULL);
 CREATE INDEX IF NOT EXISTS replies_item ON replies(item,date);
+CREATE TABLE IF NOT EXISTS transfers (code TEXT PRIMARY KEY, owner TEXT NOT NULL REFERENCES visitors(id), date INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS events (id INTEGER PRIMARY KEY AUTOINCREMENT, kind TEXT NOT NULL, date INTEGER NOT NULL, meta TEXT);
+CREATE INDEX IF NOT EXISTS events_kind ON events(kind,date);
 `);
 const port = Number(process.env.ECHO_PORT || 9420);
 const providerFile=process.env.ECHO_AI_CONFIG;
@@ -37,8 +40,30 @@ const site = process.env.ECHO_WEB && resolve(process.env.ECHO_WEB);
 const types = {'.js':'text/javascript','.mjs':'text/javascript','.css':'text/css','.html':'text/html','.json':'application/json','.wasm':'application/wasm','.glb':'model/gltf-binary','.svg':'image/svg+xml','.webp':'image/webp','.png':'image/png','.jpg':'image/jpeg'};
 const live = new Map();
 let busy = 0;
+const waiters = [];
+// 上游只允许少量并发，但不要一满就拒绝：先让人排队，排超过 waitMs 再说「忙」
+function acquireAi(limit=3, waitMs=6000) {
+  if (busy < limit) { busy++; return Promise.resolve(); }
+  return new Promise((resolve, reject) => {
+    const entry = { resolve: null };
+    const timer = setTimeout(() => {
+      const at = waiters.indexOf(entry);
+      if (at >= 0) waiters.splice(at, 1);
+      reject(fail(503, '搭档正忙着，等一会儿再问它'));
+    }, waitMs);
+    entry.resolve = () => { clearTimeout(timer); busy++; resolve(); };
+    waiters.push(entry);
+  });
+}
+function releaseAi() {
+  busy = Math.max(0, busy - 1);
+  waiters.shift()?.resolve();
+}
 
 const id = () => randomBytes(10).toString('hex');
+// 存档码：去掉 0/O/1/I 这些看着一样的字符，六位够用又不难念
+const CODE_CHARS = '23456789ABCDEFGHJKLMNPQRSTUVWXYZ';
+const newCode = () => Array.from({ length: 6 }, () => CODE_CHARS[randomBytes(1)[0] % CODE_CHARS.length]).join('');
 const digest = value => createHash('sha256').update(value).digest('hex');
 const fail = (status, message) => Object.assign(new Error(message), {status});
 const goodPlace = value => typeof value==='string' && Object.hasOwn(PLACE,value);
@@ -48,6 +73,16 @@ function text(value,max,min=1) {
   if(clean.length<min || clean.length>max) throw fail(400,`请输入 ${min} 到 ${max} 个字`);
   return clean;
 }
+function clientIp(req) {
+  // 经过 CDN / nginx 时 x-forwarded-for 的第一跳才是真实客户端；只有都没有才退回 socket
+  const forwarded = req.headers['x-forwarded-for'];
+  if (typeof forwarded === 'string' && forwarded.trim()) return forwarded.split(',')[0].trim();
+  return (typeof req.headers['x-real-ip'] === 'string' && req.headers['x-real-ip']) || req.socket.remoteAddress || 'unknown';
+}
+function issueCookie(res, req, key) {
+  const secure = req.headers['x-forwarded-proto'] === 'https';
+  res.setHeader('set-cookie', `echo_session=${key}; Path=${prefix}; Max-Age=31536000; HttpOnly; SameSite=Lax${secure ? '; Secure' : ''}`);
+}
 function session(req,res) {
   const token = /(?:^|;\s*)echo_session=([a-f0-9]{64})(?:;|$)/.exec(req.headers.cookie||'')?.[1];
   const existing = token && db.prepare('SELECT id,name FROM visitors WHERE digest=?').get(digest(token));
@@ -55,8 +90,7 @@ function session(req,res) {
   const key = randomBytes(32).toString('hex');
   const visitor = {id:id(), name:'同学 '+id().slice(0,4).toUpperCase()};
   db.prepare('INSERT INTO visitors VALUES (?,?,?)').run(visitor.id,digest(key),visitor.name);
-  const secure = req.headers['x-forwarded-proto']==='https';
-  res.setHeader('set-cookie',`echo_session=${key}; Path=${prefix}; Max-Age=31536000; HttpOnly; SameSite=Lax${secure?'; Secure':''}`);
+  issueCookie(res, req, key);
   return visitor;
 }
 async function body(req) {
@@ -79,11 +113,20 @@ async function body(req) {
 }
 const rows = sql => db.prepare(sql);
 function item(row) {
-  return {...JSON.parse(row.data), id:row.id, type:row.type, owner:row.owner, date:row.date, author:row.name};
+  let data;
+  try { data = JSON.parse(row.data); } catch { console.warn('跳过一条格式损坏的记录', row.id); return null; }
+  if (!data || typeof data !== 'object' || Array.isArray(data)) return null;
+  return {...data, id:row.id, type:row.type, owner:row.owner, date:row.date, author:row.name};
 }
 function visible(row) {
   const record=item(row);
-  if(record.type==='journal'&&record.unlock>Date.now()) delete record.text;
+  if(!record) return null;
+  // 没到时间的未来信：正文和标题都不返回，标题本身往往就是剧透
+  if(record.type==='journal'&&record.unlock>Date.now()) {
+    delete record.text;
+    record.title='一封还没到时间的信';
+    record.sealed=true;
+  }
   return record;
 }
 function store(owner,type,data) {
@@ -118,8 +161,7 @@ function route(input) {
 
 async function infer(messages, maxTokens=190, schema) {
   if(!aiBase) throw fail(503,'AI 暂未连接，可以继续自由探索或手动记录');
-  if(busy>=3) throw fail(503,'搭档正在忙，请稍等再试');
-  busy++;
+  await acquireAi();
   try {
     const payload={model:aiModel,messages,temperature:.40,max_tokens:maxTokens};
     if(aiProvider==='aliyun' && /^qwen/.test(aiModel)) payload.enable_thinking=false;
@@ -142,7 +184,7 @@ async function infer(messages, maxTokens=190, schema) {
     return output;
   } catch {
     throw fail(503,'搭档暂时没有回应，请稍后再试');
-  } finally { busy--; }
+  } finally { releaseAi(); }
 }
 const routeSchema={type:'object',additionalProperties:false,required:['title','stops','ending'],properties:{
   title:{type:'string',maxLength:34},stops:{type:'array',minItems:3,maxItems:3,items:{enum:PLACES.map(p=>p.id)}},
@@ -201,7 +243,7 @@ async function ai(input,who) {
   if(!goodPlace(input.place)) throw fail(400,'找不到当前地点');
   const place=PLACE[input.place];
   const mem=rows("SELECT * FROM items WHERE type='journal' AND owner=? ORDER BY date DESC LIMIT 35").all(who)
-    .map(item).find(m=>m.place===place.id && (!m.unlock || m.unlock<=Date.now()));
+    .map(item).filter(Boolean).find(m=>m.place===place.id && (!m.unlock || m.unlock<=Date.now()));
   if(input.action==='journal') {
     const sentences=question.match(/[^。！？!?\n]+[。！？!?]*|[。！？!?]+|\n+/gu)||[question];
     // The model suggests a title and paragraph breaks. Only the user's own words enter the body.
@@ -239,23 +281,34 @@ async function ai(input,who) {
   return {answer, memory:mem?{id:mem.id,text:mem.text,date:mem.date}:null,model:aiModel};
 }
 
-async function api(req,res,path) {
+async function api(req,res,path,url) {
   const method=req.method;
   if(method==='GET' && path==='health') return {ok:true,ai:!!aiBase,model:aiBase?aiModel:null,provider:aiBase?aiProvider:null};
-  const remote=req.headers['x-real-ip'] || req.socket.remoteAddress;
-  rate('ip:'+remote,240,60000);
+  const remote=clientIp(req);
+  rate('ip:'+remote,600,60000);
   const who=session(req,res);
   if(method==='GET' && path==='bootstrap') {
-    const catalog=rows("SELECT i.*,v.name FROM items i JOIN visitors v ON i.owner=v.id WHERE i.type IN ('board','route') ORDER BY i.date DESC LIMIT 180").all().map(item);
-    const journal=rows("SELECT * FROM items WHERE type='journal' AND owner=? ORDER BY date DESC LIMIT 160").all(who.id).map(visible);
-    return {visitor:who,boards:catalog.filter(i=>i.type==='board'),routes:catalog.filter(i=>i.type==='route'),journal,ai:!!aiBase,provider:aiBase?aiProvider:null};
+    // 带 since 就只发这之后的新内容，客户端合并，不再每 24 秒拉一遍全站
+    const since=Math.max(0, Number(url?.searchParams.get('since'))||0);
+    const catalogSql=since
+      ? "SELECT i.*,v.name FROM items i JOIN visitors v ON i.owner=v.id WHERE i.type IN ('board','route') AND i.date>? ORDER BY i.date DESC LIMIT 180"
+      : "SELECT i.*,v.name FROM items i JOIN visitors v ON i.owner=v.id WHERE i.type IN ('board','route') ORDER BY i.date DESC LIMIT 180";
+    const catalog=rows(catalogSql).all(...(since?[since]:[])).map(item).filter(Boolean);
+    const journalSql=since
+      ? "SELECT * FROM items WHERE type='journal' AND owner=? AND date>? ORDER BY date DESC LIMIT 160"
+      : "SELECT * FROM items WHERE type='journal' AND owner=? ORDER BY date DESC LIMIT 160";
+    const journal=rows(journalSql).all(...(since?[who.id,since]:[who.id])).map(visible).filter(Boolean);
+    return {visitor:who,boards:catalog.filter(i=>i.type==='board'),routes:catalog.filter(i=>i.type==='route'),journal,
+      ai:!!aiBase,provider:aiBase?aiProvider:null,partial:since>0,serverTime:Date.now()};
   }
   const hit=/^item\/([a-f0-9]{20})(\/replies)?$/.exec(path);
   const row=hit && rows('SELECT i.*,v.name FROM items i JOIN visitors v ON i.owner=v.id WHERE i.id=?').get(hit[1]);
   if(hit && (!row || (row.type==='journal' && row.owner!==who.id))) throw fail(404,'内容不存在或已撤回');
   if(method==='GET' && row && !hit[2]) {
+    const view=visible(row);
+    if(!view) throw fail(404,'内容不存在或已撤回');
     const replies=rows('SELECT r.id,r.text,r.date,v.name as author FROM replies r JOIN visitors v ON v.id=r.owner WHERE r.item=? ORDER BY r.date DESC LIMIT 40').all(row.id);
-    return {item:visible(row),replies};
+    return {item:view,replies};
   }
   if(method==='DELETE' && row && !hit[2]) {
     if(row.owner!==who.id) throw fail(403,'只有作者可以撤回');
@@ -266,6 +319,43 @@ async function api(req,res,path) {
   if(!['POST','PATCH'].includes(method)) throw fail(404,'没有这个入口');
   const input=await body(req);
   rate('write:'+who.id,45,60000);
+  if(path==='event') {
+    const kinds=new Set(['landing_view','enter','model_ready','first_interact','return_visit','share']);
+    const kind=String(input.kind||'');
+    if(!kinds.has(kind)) throw fail(400,'未知事件');
+    rows('INSERT INTO events (kind,date,meta) VALUES (?,?,?)').run(kind,Date.now(),String(input.meta||'').slice(0,180));
+    return {ok:true};
+  }
+  if(path==='transfer') {
+    if(input.action==='create') {
+      rate('code:'+who.id,3,600000);
+      rows('DELETE FROM transfers WHERE owner=? AND date<?').run(who.id,Date.now()-86400000);
+      let code=null;
+      for(let i=0;i<8&&!code;i++) {
+        const next=newCode();
+        if(!db.prepare('SELECT 1 FROM transfers WHERE code=?').get(next)) code=next;
+      }
+      if(!code) throw fail(503,'暂时生成不了存档码，稍后再试');
+      rows('INSERT INTO transfers VALUES (?,?,?)').run(code,who.id,Date.now());
+      return {code,expires:Date.now()+86400000};
+    }
+    if(input.action==='claim') {
+      const code=String(input.code||'').toUpperCase().trim();
+      if(!/^[23456789A-HJ-NP-Z]{6}$/.test(code)) throw fail(400,'存档码是六位字母数字');
+      const found=db.prepare('SELECT * FROM transfers WHERE code=?').get(code);
+      if(!found||Date.now()-found.date>86400000) {
+        if(found) rows('DELETE FROM transfers WHERE code=?').run(code);
+        throw fail(404,'这个存档码已经用掉或过期了');
+      }
+      // 换设备：把这条游客身份绑到新 Cookie 上，旧设备自然失效
+      const key=randomBytes(32).toString('hex');
+      db.prepare('UPDATE visitors SET digest=? WHERE id=?').run(digest(key),found.owner);
+      rows('DELETE FROM transfers WHERE code=?').run(code);
+      issueCookie(res,req,key);
+      return {visitor:db.prepare('SELECT id,name FROM visitors WHERE id=?').get(found.owner)};
+    }
+    throw fail(400,'未知操作');
+  }
   if(method==='PATCH' && row && !hit[2] && row.owner===who.id && row.type==='board') {
     const data=board(input);
     rows('UPDATE items SET data=? WHERE id=?').run(JSON.stringify(data),row.id);
@@ -305,8 +395,8 @@ async function api(req,res,path) {
 function staticFile(req,res,pathname) {
   if(!site || !['GET','HEAD'].includes(req.method)) throw fail(404,'页面不存在');
   const relative=decodeURIComponent(pathname === '/' ? '/index.html' : pathname);
-  if (!(relative === '/index.html' || /^\/(?:assets|css|js|libs|models)\//.test(relative)) ||
-      relative.split('/').some(part => part.startsWith('.'))) throw fail(404,'页面不存在');
+  const allowed = relative === '/index.html' || /^\/[\w-]+\.html$/.test(relative) || /^\/(?:assets|css|js|libs|models)\//.test(relative);
+  if (!allowed || relative.split('/').some(part => part.startsWith('.'))) throw fail(404,'页面不存在');
   const filename=resolve(site, '.'+relative);
   if(!filename.startsWith(site+sep) && filename!==site) throw fail(404,'页面不存在');
   let file=filename;
@@ -316,7 +406,40 @@ function staticFile(req,res,pathname) {
   if(!Object.hasOwn(types,extension)) throw fail(404,'页面不存在');
   let stats;
   try {stats=statSync(file);} catch {throw fail(404,'页面不存在');}
-  res.writeHead(200,{'content-type':types[extension],'content-length':stats.size,'cache-control':'no-cache'});
+  // 缓存策略：模型和资源带版本号、可以放久一点；脚本样式走 ETag 复验；HTML 永远回源
+  const cache=relative.startsWith('/models/')||relative.startsWith('/assets/')
+    ? 'public, max-age=604800'
+    : extension==='.html' ? 'no-cache' : 'public, max-age=0, must-revalidate';
+  const etag=`"${stats.mtimeMs.toString(16)}-${stats.size.toString(16)}"`;
+  const headers={
+    'content-type':types[extension],
+    'cache-control':cache,
+    etag,
+    'last-modified':stats.mtime.toUTCString(),
+    'x-content-type-options':'nosniff',
+    'referrer-policy':'strict-origin-when-cross-origin',
+  };
+  if(extension==='.html') {
+    headers['content-security-policy']=[
+      "default-src 'self'",
+      "script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval'",
+      "style-src 'self' 'unsafe-inline'",
+      "img-src 'self' data: blob:",
+      "font-src 'self' data:",
+      "connect-src 'self' blob: data:",
+      "worker-src 'self' blob:",
+      "object-src 'none'",
+      "base-uri 'self'",
+      "form-action 'self'",
+      "frame-ancestors 'none'",
+    ].join('; ');
+    headers['x-frame-options']='SAMEORIGIN';
+  }
+  if(req.headers['if-none-match']===etag) {
+    res.writeHead(304,headers);
+    return res.end();
+  }
+  res.writeHead(200,{...headers,'content-length':stats.size});
   if(req.method==='HEAD') res.end();
   else createReadStream(file).pipe(res);
 }
@@ -324,20 +447,34 @@ const server=createServer(async(req,res)=>{
   try {
     const url=new URL(req.url,'http://local');
     const { pathname }=url;
-    if(site && (pathname==='/' || pathname===prefix.slice(0,-1) || (pathname===prefix && !url.search))) {
-      res.writeHead(302, { Location: prefix+'?echo=1&view=library-preview', 'Cache-Control':'no-store' });
+    if(site && (pathname==='/' || pathname===prefix.slice(0,-1))) {
+      // 根路径只做一次跳转，落到落地页；进不进入游戏由用户点
+      res.writeHead(302, { Location: prefix, 'Cache-Control':'no-store' });
       return res.end();
     }
+    res.setHeader('x-content-type-options','nosniff');
+    res.setHeader('referrer-policy','strict-origin-when-cross-origin');
+    res.setHeader('permissions-policy','geolocation=(), camera=(), microphone=()');
+    if(req.headers['x-forwarded-proto']==='https') res.setHeader('strict-transport-security','max-age=31536000');
     if(site && !pathname.startsWith(prefix)) throw fail(404,'页面不存在');
     const local=pathname.startsWith(prefix)?'/'+pathname.slice(prefix.length):pathname;
     if(local.startsWith('/echo-api/')) {
       res.setHeader('content-type','application/json; charset=utf-8');
       res.setHeader('cache-control','private, no-store');
       res.setHeader('x-content-type-options','nosniff');
-      return res.end(JSON.stringify(await api(req,res,local.slice(10))));
+      return res.end(JSON.stringify(await api(req,res,local.slice(10),url)));
     }
     staticFile(req,res,local);
   } catch(error) {
+    // 页面请求走自己的 404，别把 nginx 那行字甩给用户
+    if(error.status===404 && site && (req.method==='GET'||req.method==='HEAD') && !req.url.includes('/echo-api/')) {
+      try {
+        const page=resolve(site,'.','404.html');
+        const stats=statSync(page);
+        res.writeHead(404,{'content-type':'text/html; charset=utf-8','content-length':stats.size,'cache-control':'no-store'});
+        return req.method==='HEAD'?res.end():createReadStream(page).pipe(res);
+      } catch { /* 没有 404.html 就退回原来的 JSON */ }
+    }
     res.writeHead(error.status||500,{'content-type':'application/json; charset=utf-8','cache-control':'no-store'});
     if(!error.status) console.error('echo error',error.code||error.name);
     res.end(JSON.stringify({error:error.status?error.message:'校园服务暂时不可用'}));

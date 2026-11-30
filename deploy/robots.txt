@@ -1,0 +1,5 @@
+User-agent: *
+Allow: /
+Disallow: /model-v2/echo-api/
+
+Sitemap: https://twin.suyu.ink/sitemap.xml

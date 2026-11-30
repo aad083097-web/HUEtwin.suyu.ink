@@ -12,13 +12,17 @@ export function createPlantGround(model) {
   model.traverse((mesh) => {
     if (!mesh.isMesh) return;
     const name = mesh.userData.name || mesh.name;
-    if (mesh.material.defines?.IS_LAWN === undefined && !/^(landscape__|学院湖畔连体草坡__)|树池/.test(name)) return;
+    const base=/^(landscape__|学院湖畔连体草坡__)|树池/.test(name);
+    const materials=Array.isArray(mesh.material)?mesh.material:[mesh.material];
+    const lawn=i=>materials[i]?.defines?.IS_LAWN!==undefined;
+    if(!base&&!materials.some((_,i)=>lawn(i))) return;
     const { attributes: { position }, index } = mesh.geometry;
     const transform = new THREE.Matrix4().multiplyMatrices(local, mesh.matrixWorld);
     const vertices = Array.from({ length: position.count }, (_, i) =>
       new THREE.Vector3().fromBufferAttribute(position, i).applyMatrix4(transform));
     const corners = index ? index.count : position.count;
-    for (let i = 0; i + 2 < corners; i += 3) {
+    const ranges=materials.length>1&&!base?mesh.geometry.groups.filter(g=>lawn(g.materialIndex)):[{start:0,count:corners}];
+    for(const {start,count} of ranges) for(let i=start;i+2<Math.min(start+count,corners);i+=3) {
       const [a, b, c] = [i, i + 1, i + 2].map(j => vertices[index ? index.getX(j) : j]);
       const bx = b.x - a.x, bz = b.z - a.z, cx = c.x - a.x, cz = c.z - a.z;
       const area = bx * cz - bz * cx;

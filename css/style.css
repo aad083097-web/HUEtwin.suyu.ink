@@ -246,3 +246,80 @@ kbd { font: inherit; font-size: .8em; opacity: .65; }
 @media (prefers-reduced-motion: reduce) {
   .info, .loading, .bar i, .btn-group button, #walk-hud button { transition: none; }
 }
+
+/* ---------- 调试信息：只有 ?debug=1 才出现 ---------- */
+.dev-only { display: none !important; }
+html.debug #st-fps.dev-only { display: inline !important; }
+html.debug .info dl.dev-only { display: grid !important; }
+
+/* ---------- 落地层 ---------- */
+.landing { position: fixed; inset: 0; z-index: 9; display: flex; align-items: flex-end;
+  overflow: hidden; background: #070b12; }
+.landing[hidden] { display: none; }
+.landing-cover { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover;
+  filter: saturate(1.05) brightness(.82); animation: landingDrift 24s ease-in-out infinite alternate; }
+@keyframes landingDrift { from { transform: scale(1.02) translate3d(0, 0, 0); } to { transform: scale(1.08) translate3d(-1.4%, -1%, 0); } }
+.landing::after { content: ""; position: absolute; inset: 0;
+  background: linear-gradient(180deg, rgba(7, 11, 18, .55) 0%, rgba(7, 11, 18, .18) 38%, rgba(7, 11, 18, .92) 100%); }
+.landing-body { position: relative; z-index: 1; width: min(560px, 100%); padding: 0 28px 44px;
+  animation: landingIn .7s cubic-bezier(.2, .8, .2, 1) both; }
+@keyframes landingIn { from { opacity: 0; transform: translateY(18px); } to { opacity: 1; transform: none; } }
+.landing-kicker { margin: 0; color: var(--accent); font-size: 13px; letter-spacing: 2px; }
+.landing-title { margin: 8px 0 14px; font-size: clamp(40px, 9vw, 68px); line-height: 1; letter-spacing: 4px;
+  color: #fff; text-shadow: 0 4px 30px rgba(0, 0, 0, .55); }
+.landing-lead { margin: 0 0 22px; max-width: 30em; color: #c3d3e6; font-size: 15px; line-height: 1.7; }
+.landing-actions { display: flex; flex-wrap: wrap; gap: 10px; }
+.landing-actions button { min-height: 46px; padding: 0 22px; border-radius: 999px; font: inherit; font-size: 15px;
+  color: var(--text); cursor: pointer; background: rgba(255, 255, 255, .06); border: 1px solid rgba(160, 210, 255, .28);
+  backdrop-filter: blur(8px); transition: transform .18s, border-color .18s, background .18s; }
+.landing-actions button:hover { transform: translateY(-1px); border-color: var(--accent); }
+.landing-actions .landing-primary { background: linear-gradient(135deg, #2a7fff, #4fc3ff); border-color: transparent;
+  color: #06121f; font-weight: 700; box-shadow: 0 8px 26px rgba(50, 150, 255, .35); }
+.landing-meta { margin: 18px 0 0; color: #7e93aa; font-size: 12px; }
+.landing-meta a { color: #9fc4e6; }
+
+/* ---------- 加载屏 ---------- */
+.loading[hidden] { display: none; }
+.loading { background: #070b12; }
+.loading-cover { position: absolute; inset: 0; background: url("../assets/cover.webp") center / cover no-repeat;
+  filter: blur(14px) brightness(.45) saturate(1.1); transform: scale(1.1); }
+.loading-box { position: relative; width: min(320px, 78vw); text-align: center; color: var(--muted);
+  padding: 26px 24px 22px; border-radius: 16px; background: rgba(10, 16, 26, .55);
+  border: 1px solid rgba(120, 190, 255, .16); backdrop-filter: blur(10px); }
+.loading-title { margin: 0; color: #fff; font-size: 22px; letter-spacing: 6px; }
+.loading-sub { margin: 6px 0 0; font-size: 13px; }
+.loading-note { margin: 12px 0 0; color: #6f8398; font-size: 12px; line-height: 1.6; }
+.loading-box .bar { margin: 16px 0 8px; }
+#loading-text { font-variant-numeric: tabular-nums; font-size: 12px; }
+
+/* 加载慢的时候给一句可以看的东西，而不是干等 */
+.loading.is-slow .loading-note { color: #9fc4e6; }
+
+@media (max-width: 560px) {
+  .landing-body { padding: 0 20px 34px; }
+  .landing-lead { font-size: 14px; }
+  .landing-actions button { flex: 1 1 100%; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .landing-cover { animation: none; }
+  .landing-body { animation: none; }
+}
+
+/* 落地层离场 */
+.landing.landed { opacity: 0; transition: opacity .25s ease; pointer-events: none; }
+
+/* ---------- 打不开 3D 时的兜底页 ---------- */
+.fatal { position: fixed; inset: 0; z-index: 20; display: grid; place-items: center;
+  padding: 24px; background: #070b12; overflow: auto; }
+.fatal img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover;
+  filter: brightness(.45) blur(6px); }
+.fatal-body { position: relative; width: min(420px, 100%); padding: 26px 24px; border-radius: 16px;
+  background: rgba(10, 16, 26, .78); border: 1px solid rgba(120, 190, 255, .18); text-align: center; }
+.fatal-body h2 { margin: 0 0 10px; font-size: 20px; color: #fff; }
+.fatal-body p { margin: 0 0 8px; color: var(--muted); line-height: 1.7; }
+.fatal-actions { display: flex; gap: 10px; justify-content: center; margin-top: 18px; }
+.fatal-actions button, .fatal-actions a { min-height: 40px; display: inline-flex; align-items: center;
+  padding: 0 18px; border-radius: 999px; font: inherit; text-decoration: none; cursor: pointer;
+  color: var(--text); background: rgba(255, 255, 255, .06); border: 1px solid rgba(160, 210, 255, .28); }
+.fatal-actions button { background: linear-gradient(135deg, #2a7fff, #4fc3ff); border-color: transparent; color: #06121f; font-weight: 600; }

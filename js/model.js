@@ -98,15 +98,20 @@ export async function loadCampus(onProgress) {
 
   const total = blocks.reduce((sum, block) => sum + block.bytes, 0);
   const loaded = new Array(blocks.length).fill(0);
-  const report = () => onProgress?.(loaded.reduce((sum, bytes) => sum + bytes, 0) / total);
+  const report = () => onProgress?.(loaded.reduce((sum, bytes) => sum + bytes, 0) / total, {
+    loaded: loaded.reduce((sum, bytes) => sum + bytes, 0),
+    total,
+    blocks: [loaded.filter(Boolean).length, blocks.length],
+  });
   const draco = new DRACOLoader().setDecoderPath('./libs/draco/');
   const loader = new GLTFLoader().setDRACOLoader(draco);
   const fragments = new Array(blocks.length);
+  // 先下小的、把校园轮廓拼出来，再下最大的那块（J01 单块 11 MB），进度条不会在最后 5% 卡住很久
+  const order = blocks.map((block, index) => ({ block, index })).sort((a, b) => a.block.bytes - b.block.bytes);
   let next = 0;
   async function download() {
-    while (next < blocks.length) {
-      const index = next++;
-      const block = blocks[index];
+    while (next < order.length) {
+      const { block, index } = order[next++];
       try {
         const url = new URL(block.file, manifestUrl);
         url.searchParams.set('v', block.revision);

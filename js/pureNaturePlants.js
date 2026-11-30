@@ -5,6 +5,9 @@ import { patchMaterial } from './materialFx.js';
 const TAU = Math.PI * 2;
 const HILL_TREES = ['Pine3', 'Fir1', 'Spruce1', 'Fir3', 'Spruce3', 'Pine3'];
 const TREE_CELL = 9;
+// 草只能长在“最上层就是这块草坪”的地方：广场石材压在草坪上面时（图书馆广场的草坪是一层垫在石砖下 1.6 厘米的
+// 低草坪），再往上长草就会从石板缝里钻出来。留 4 毫米容差只吸收网格之间的共面误差。
+const SURFACE_LIMIT = .004;
 const isMeadow = (x, z) => x > -225 && x < -104 && z > 210 && z < 413;
 // 情人坡与思政亭所在的北侧起伏区。高度限制把山脚道路和平地留给校园原有树种。
 const onConiferHill = (x, z, ground) => x >= -122 && x <= 145 && z >= -648 && z <= -436 && ground > 4;
@@ -37,24 +40,37 @@ function makeBatches(group, parts, capacity, cast = false) {
 }
 
 // Fade at the instance origin, so nearby clumps remain fixed as the camera moves.
-function fadeWithDistance(material, limits) {
+function fadeWithDistance(material, limits, wind) {
   const compile = material.onBeforeCompile;
   const cacheKey = material.customProgramCacheKey();
   material.onBeforeCompile = (shader, renderer) => {
     compile(shader, renderer);
     shader.uniforms.plantRange = { value: limits };
+    if(wind) shader.uniforms.plantWind=wind;
     shader.vertexShader = shader.vertexShader
-      .replace('#include <common>', '#include <common>\nuniform vec4 plantRange;')
+      .replace('#include <common>', '#include <common>\nuniform vec4 plantRange;' + (wind ? '\nuniform vec3 plantWind;' : ''))
       .replace('#include <begin_vertex>', /* glsl */ `
         #include <begin_vertex>
         vec3 plantOrigin = (modelMatrix * instanceMatrix[3]).xyz;
         float range = distance(cameraPosition, plantOrigin);
         float incoming = plantRange.y > 0.0 ? smoothstep(plantRange.x, plantRange.y, range) : 1.0;
         float outgoing = 1.0 - smoothstep(plantRange.z, plantRange.w, range);
+        ${wind ? `
+        // 把校园坐标中的统一风向转换到每株随机旋转后的局部坐标。
+        vec2 gp = instanceMatrix[3].xz;
+        float gust = .62 * sin(plantWind.x * 2.1 - dot(gp, vec2(.16,.087)))
+                   + .38 * sin(plantWind.x * 4.2 - dot(gp, vec2(.29,-.22)));
+        vec3 direction = vec3(.88,0.,.48);
+        vec2 localWind = vec2(dot(direction, normalize(instanceMatrix[0].xyz)),
+                              dot(direction, normalize(instanceMatrix[2].xyz)));
+        float tip = max(0., transformed.y);
+        transformed.xz += localWind * tip * smoothstep(0.,.28,tip) * (.2+gust) * plantWind.y
+                       * (1.-smoothstep(35.,70.,range*plantWind.z));
+        ` : ''}
         transformed *= incoming * outgoing;
       `);
   };
-  material.customProgramCacheKey = () => cacheKey + '-plant-distance';
+  material.customProgramCacheKey = () => cacheKey + (wind ? '-plant-wind' : '-plant-distance');
 }
 
 function addInstance(batches, matrix, color) {
@@ -183,6 +199,9 @@ export function createPureNaturePlants(assets, data, groundAt, surfaceAt, waterA
 
   const grassBands = [new THREE.Vector4(), new THREE.Vector4(), new THREE.Vector4()];
   const decorationFade = new THREE.Vector4();
+  const wind={value:new THREE.Vector3()};
+  const reducedMotion=matchMedia('(prefers-reduced-motion: reduce)');
+  let lastWind=-Infinity, nearPlants=false;
   const small = [...GRASSES, ...DETAILS, 'GroundShrub', 'GrassHorizon'];
   const decorations = Object.fromEntries(small.map(name => {
     const alias = name === 'GroundShrub' ? 'Bush2' : name === 'GrassHorizon' ? 'GrassMountain1' : name;
@@ -202,7 +221,8 @@ export function createPureNaturePlants(assets, data, groundAt, surfaceAt, waterA
     const batches = makeBatches(group, parts, capacity);
     for (const { mesh } of batches) {
       mesh.material.color.set(DECOR_COLORS[name === 'GrassHorizon' ? 'GrassMountain1' : name] || '#ffffff');
-      fadeWithDistance(mesh.material, grassBands[band] ?? decorationFade);
+      fadeWithDistance(mesh.material, grassBands[band] ?? decorationFade,
+        band>=0||name==='Daisy'||name==='Lupin1'||name==='Reeds'?wind:null);
     }
     return [name, batches];
   }));
@@ -221,7 +241,7 @@ export function createPureNaturePlants(assets, data, groundAt, surfaceAt, waterA
       const tx = x + dx, tz = z + dz;
       const ground = groundAt(tx, tz);
       if (ground === undefined || Math.abs(ground - y) > .57 ||
-          (surfaceAt(tx, tz) ?? ground) - ground > .085 || blockedAt(tx, tz, ground) ||
+          (surfaceAt(tx, tz) ?? ground) - ground > SURFACE_LIMIT || blockedAt(tx, tz, ground) ||
           waterAt(tx, tz) !== undefined) return;
     }
     return y;
@@ -265,7 +285,7 @@ export function createPureNaturePlants(assets, data, groundAt, surfaceAt, waterA
   let modelScale = 1;
 
   function canGrow(x, z, y) {
-    return y !== undefined && (surfaceAt(x, z) ?? y) - y <= .085 &&
+    return y !== undefined && (surfaceAt(x, z) ?? y) - y <= SURFACE_LIMIT &&
       !blockedAt(x, z, y) && waterAt(x, z) === undefined;
   }
 
@@ -276,7 +296,7 @@ export function createPureNaturePlants(assets, data, groundAt, surfaceAt, waterA
     const x = (i + .1 + a * .8) * step, z = (j + .1 + b * .8) * step;
     const y = groundAt(x, z);
     let point = null;
-    if (r > .075 && canGrow(x, z, y)) {
+    if (canGrow(x, z, y)) {
       const kind = tier === 2 ? 'GrassHorizon' : tier === 1 ? 'GrassMountain1' : GRASSES[Math.floor(r * 3)];
       const factor = [1.27, 1.42, 1.50][tier] * (isMeadow(x, z) ? 1.13 : 1);
       point = { x, y, z, kind, factor, shade: b };
@@ -298,7 +318,7 @@ export function createPureNaturePlants(assets, data, groundAt, surfaceAt, waterA
     } else {
       const shore = shoreOffsets.some(([dx, dz]) => waterAt(x + dx, z + dz) !== undefined);
       const rock = r > .975, shrub = !meadow && r > .932 && !rock;
-      if (r >= (meadow ? .38 : .76) || (shore && r > .30)) {
+      if (r >= (meadow ? .24 : .58) || (shore && r > .30)) {
         const y = safeSurface(x, z, rock ? 1.0 : shrub ? .78 : .46);
         if (y !== undefined) {
           let kind, factor, stat;
@@ -346,7 +366,7 @@ export function createPureNaturePlants(assets, data, groundAt, surfaceAt, waterA
     for (const { mesh } of groups) mesh.count = 0;
     Object.assign(stats, { grass: 0, flowers: 0, ferns: 0, shrubs: 0, reeds: 0, rocks: 0 });
     const bands = [[0, 0, 15, 25], [14, 24, 43, 61], [42, 60, 85, 116]];
-    const steps = [[1.46, 1.97, 3.9], [1.09, 1.63, 3.42], [.92, 1.49, 3.05]][quality];
+    const steps = [[1.13, 1.97, 3.9], [.83, 1.58, 3.42], [.70, 1.43, 3.05]][quality];
     const altitude = p.y - (groundAt(p.x, p.z) ?? 2);
     if (season !== 'winter') {
       for (const [tier, band] of bands.entries()) {
@@ -356,6 +376,7 @@ export function createPureNaturePlants(assets, data, groundAt, surfaceAt, waterA
     }
     decorationFade.set(0, 0, 116 * modelScale, 150 * modelScale);
     if (altitude < 158) fill(150, 0, 5.4, detailAt);
+    nearPlants=altitude<34&&(stats.grass+stats.flowers+stats.reeds)>0;
     if (grassCache.size > 200000) grassCache.clear();
     upload(groups);
   }
@@ -370,6 +391,18 @@ export function createPureNaturePlants(assets, data, groundAt, surfaceAt, waterA
 
   return {
     group, stats, campusTrees, update,
+    tickWind(now, rain) {
+      const strength=reducedMotion.matches?0:.48+.24*(rain||0);
+      if(!strength) {
+        if(!wind.value.y) return false;
+        wind.value.y=0;
+        return true;
+      }
+      if(!nearPlants||season==='winter'||now-lastWind<1/24) return false;
+      lastWind=now;
+      wind.value.set(now,strength,1/modelScale);
+      return true;
+    },
     attach(model) {
       group.position.copy(model.position);
       group.scale.copy(model.scale);

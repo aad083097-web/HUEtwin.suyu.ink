@@ -27,6 +27,11 @@ export class UI {
     this.loadingText = $('loading-text');
   }
 
+  stage(text) {
+    const sub = $('loading-sub');
+    if (sub) sub.textContent = text;
+  }
+
   progress(p, text) {
     this.loadingBar.style.width = `${Math.round(p * 100)}%`;
     this.loadingText.textContent = text ?? `${Math.round(p * 100)}%`;

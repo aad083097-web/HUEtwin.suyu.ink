@@ -71,9 +71,29 @@
   transform:translateX(-50%);width:max-content;max-width:calc(100% - 28px);padding:.5rem .75rem;margin:0;
   color:#fff9ec;background:#213d33;border:1px solid #67816e;border-radius:7px;font-size:.86rem;text-align:center;pointer-events:none;
 }
+.echo-keys {
+  position:fixed;z-index:6;left:50%;top:50%;transform:translate(-50%,-50%);
+  box-sizing:border-box;width:min(540px,calc(100% - 28px));max-height:min(76dvh,660px);overflow:auto;
+  padding:.92rem 1.05rem 1rem;background:var(--echo-dark);color:#f8f7e8;
+  border:1px solid #3d5c4e;border-radius:12px;box-shadow:0 18px 48px #0a151040;
+}
+.echo-keys[hidden] {display:none}
+.echo-keys header {display:flex;align-items:center;justify-content:space-between;gap:1rem;margin-bottom:.55rem}
+.echo-keys h2 {margin:0;font-size:1rem;letter-spacing:.02em}
+.echo-keys header button {
+  appearance:none;border:1px solid #4d6a5a;border-radius:6px;background:transparent;
+  color:#e9f4de;font:inherit;font-size:.8rem;padding:.24rem .6rem;cursor:pointer;
+}
+.echo-keys header button:hover {background:#2e4c41}
+.echo-keys dl {display:grid;gap:.1rem;margin:0}
+.echo-keys dl>div {display:grid;grid-template-columns:9.6rem 1fr;gap:.72rem;padding:.34rem .1rem;
+  border-bottom:1px solid #24392f;font-size:.85rem;line-height:1.42}
+.echo-keys dl>div:last-child {border-bottom:0}
+.echo-keys dt {color:var(--echo-lime);font-weight:600;font-variant-numeric:tabular-nums}
+.echo-keys dd {margin:0;color:#e6efdc}
+.echo-keys-note {margin:.6rem 0 0;font-size:.76rem;color:#a9bda6}
 .echo-dialog {
-  box-sizing:border-box;width:min(530px,calc(100% - 26px));max-height:min(78dvh,770px);margin:auto;
-  padding:0;border:1px solid #b6c5b7;border-radius:13px;
+  box-sizing:border-box;width:min(530px,calc(100% - 26px));max-height:min(78dvh,770px);margin:auto;  padding:0;border:1px solid #b6c5b7;border-radius:13px;
   background:var(--echo-surface);color:var(--echo-ink);
 }
 .echo-dialog::backdrop {background:#101c1582}
@@ -144,6 +164,9 @@ body:has(.echo-dialog[open][data-view="quiz"]) .echo-mark small {visibility:hidd
     position:fixed;inset:auto 0 0;margin:0;width:100%;max-width:none;max-height:74dvh;border-radius:12px 12px 0 0;
     padding-bottom:var(--echo-safe-bottom)
   }
+  .echo-keys {width:calc(100% - 18px);max-height:70dvh}
+  .echo-keys dl>div {grid-template-columns:7.4rem 1fr;font-size:.8rem;gap:.5rem}
+  #echo-help {display:none}
   .echo-row>.echo-field {min-width:125px}
   .echo-dialog[data-view="placement"] {max-height:57dvh}
   .echo-launch {margin-left:.28rem;font-size:.72rem;padding:.2rem .45rem}
@@ -157,6 +180,13 @@ body:has(.echo-dialog[open][data-view="quiz"]) .echo-mark small {visibility:hidd
 @media(max-width:420px) {
   .echo-top-actions {gap:0;padding:.2rem}
   .echo-top-actions :is(button,a) {padding:.18rem .24rem;font-size:.79rem}
+}
+/* 小屏顶栏放不下六个入口：先把「回图书馆」收掉，再窄就收起状态胶囊 */
+@media(max-width:480px) {
+  #echo-library {display:none}
+}
+@media(max-width:400px) {
+  .echo-mode {display:none}
 }
 
 .echo-minimap {

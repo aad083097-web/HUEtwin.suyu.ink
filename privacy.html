@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <title>隐私说明 · 校园回声</title>
+  <meta name="description" content="校园回声收集哪些信息、存在哪里、保留多久，以及 AI 生成内容的说明。" />
+  <meta name="theme-color" content="#0a0f17" />
+  <link rel="stylesheet" href="./css/style.css" />
+  <style>
+    body { overflow: auto; background: #0a0f17; }
+    .doc { width: min(720px, 100%); margin: 0 auto; padding: 56px 24px 96px; }
+    .doc h1 { margin: 0 0 6px; font-size: 26px; letter-spacing: 2px; color: #fff; }
+    .doc .updated { margin: 0 0 28px; color: var(--muted); font-size: 13px; }
+    .doc h2 { margin: 30px 0 10px; font-size: 16px; color: #fff; }
+    .doc p, .doc li { color: #c3d3e6; line-height: 1.85; }
+    .doc ul { padding-left: 20px; }
+    .doc a { color: var(--accent); }
+    .doc .back { display: inline-block; margin-bottom: 26px; color: var(--muted); text-decoration: none; }
+    .doc .note { padding: 12px 16px; border-left: 2px solid var(--accent); background: rgba(79,195,255,.06); border-radius: 0 8px 8px 0; }
+  </style>
+</head>
+<body>
+  <main class="doc">
+    <a class="back" href="./">← 回到校园回声</a>
+    <h1>隐私说明</h1>
+    <p class="updated">适用于 twin.suyu.ink · 更新于 2026 年 12 月</p>
+
+    <p>「校园回声」是一个校园展示与轻量互动项目。这份说明写清楚它到底存了什么、存在哪里，以及你能怎么处理。</p>
+
+    <h2>一、不收集什么</h2>
+    <ul>
+      <li>不需要注册，也不要手机号、学号、身份证，任何真实身份信息。</li>
+      <li>不读取设备通讯录、相册、位置。<b>拍照</b>只是把当前画面画到你自己的浏览器画布上，不会上传。</li>
+      <li>不接入第三方统计、广告或用户画像脚本。</li>
+    </ul>
+
+    <h2>二、会存什么，存在哪里</h2>
+    <ul>
+      <li><b>一个游客标识</b>：第一次打开时，服务器给你发一个 <code>echo_session</code> Cookie（HttpOnly，有效期一年），只用来把你和你的留言、日记对应起来。清掉 Cookie 就变成了新的游客，之前的日记会找不回来——所以我们在「日记」里提供了六位存档码，换设备时可以带走。</li>
+      <li><b>你主动写的内容</b>：留言板、留言回应、寻宝路线、校园日记。它们保存在本站服务器的 SQLite 数据库里。留言板和路线默认是公开的，日记默认只有你自己能看到（未来信到期后才对你自己解锁）。</li>
+      <li><b>只存在你设备上的东西</b>：探索进度、拾取记录、计时成绩、拍照相册、路线草稿。这些放在浏览器 localStorage 里，不上传，换浏览器就没了。</li>
+      <li><b>和 AI 同学的对话</b>：只在当次对话中使用，不写入数据库，刷新就消失。服务端为了生成回复，会把最近几句对话和当前地点发给模型服务，不包含你的游客标识。</li>
+    </ul>
+
+    <h2>三、保留多久</h2>
+    <p>留言板、路线、日记会一直保留到你主动删除或撤回。删除后数据库里对应记录会被直接移除，没有回收站。</p>
+
+    <h2>四、AI 生成内容</h2>
+    <div class="note">页面里标有「AI」的回复由大模型实时生成，是虚构角色的即兴回答，不代表学校、老师或任何真实同学的意见，也不构成办事依据。涉及校务、流程、政策的问题，请以学校官方通知为准。</div>
+
+    <h2>五、你可以在任何时候</h2>
+    <ul>
+      <li>在「日记」「创造」里删除自己的内容；</li>
+      <li>清空浏览器 Cookie 和本站数据，退出游客身份；</li>
+      <li>发邮件要求删除某条公开内容。</li>
+    </ul>
+
+    <h2>六、联系</h2>
+    <p>这是个人项目，由在校学生维护。内容问题、侵权投诉、数据删除请求，请发到 <a href="mailto:hello@suyu.ink">hello@suyu.ink</a>。</p>
+  </main>
+</body>
+</html>

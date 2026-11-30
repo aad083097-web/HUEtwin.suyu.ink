@@ -12,7 +12,6 @@ const timed=(seconds)=>[Math.floor(seconds/60),Math.floor(seconds%60)].map(n=>St
 const installed=(new URL(location.href)).searchParams;
 const seed={id:'intro',place:'lake',kind:'clue',x:-37,z:-35,angle:0,title:'试游路标',text:'找见倒映在水里的那一小片天空。下一站去有红砖步桥的教学楼。',author:'校园回声 · 试玩',type:'board'};
 const byId=id=>document.getElementById(id);
-let visitorPromise;
 export async function api(path,options={}) {
   const {method='GET',data}=options;
   const response=await fetch(new URL('echo-api/'+path,location.href), {method,cache:'no-store',
@@ -31,7 +30,7 @@ export function startEcho(twin, ui, previewPose = null) {
   <header class="echo-top">
     <div class="echo-mark"><span aria-hidden="true">↟</span><div><strong>校园回声</strong><small id="echo-place">南门</small></div></div>
     <div class="echo-mode" id="echo-current-mode">自由探索</div>
-    <div class="echo-top-actions"><button id="echo-view" type="button" aria-label="切换第一和第三人称">视角</button><button id="echo-map" type="button">地图</button><button id="echo-env" type="button">环境</button><a href="?echo=1&amp;view=library-preview" aria-label="回到图书馆预览">回图书馆</a></div>
+    <div class="echo-top-actions"><button id="echo-view" type="button" aria-label="切换第一和第三人称" title="切换第一 / 第三人称（V）">视角</button><button id="echo-map" type="button" title="校园地图（M）">地图</button><button id="echo-env" type="button" title="环境与画质（E）">环境</button><button id="echo-help" type="button" title="快捷键（H）" aria-controls="echo-keys">按键</button><a id="echo-library" href="?echo=1&amp;view=library-preview" aria-label="回到图书馆预览">回图书馆</a><a id="echo-exit" href="?view=overview" aria-label="退出游戏，只看建筑">只看建筑</a></div>
   </header>
   <aside id="echo-mission" class="echo-mission" aria-label="当前任务" hidden>
     <button type="button" class="echo-quest-menu" id="echo-quest-menu" aria-label="当前任务详情">↗</button>
@@ -50,6 +49,11 @@ export function startEcho(twin, ui, previewPose = null) {
     <button type="button" data-tab="partner">搭档</button>
   </nav>
   <p class="echo-toast" id="echo-toast" role="status" hidden></p>
+  <section class="echo-keys" id="echo-keys" aria-label="快捷键" hidden>
+    <header><h2>快捷键</h2><button type="button" id="echo-keys-close" aria-label="关闭快捷键">关闭</button></header>
+    <dl id="echo-keys-list"></dl>
+    <p class="echo-keys-note">按 H 开关这张表 · Esc 也能关</p>
+  </section>
   <dialog class="echo-dialog" id="echo-dialog">
     <header><h2 id="echo-dialog-title"></h2><button type="button" id="echo-close">关闭</button></header>
     <div class="echo-content" id="echo-content"></div>
@@ -81,13 +85,37 @@ export function startEcho(twin, ui, previewPose = null) {
     clearTimeout(noticeTimer);noticeTimer=setTimeout(()=>{el.hidden=true;},3300);
   };
   const reportError=error=>say(error?.message||'操作暂未完成');
-  const sync=async()=>{
-    visitorPromise ||= api('bootstrap').finally(()=>{visitorPromise=null;});
-    Object.assign(state,await visitorPromise);
-    state.boards=[seed,...state.boards];
-    world.updateBoards(state.boards);
-    return state;
+  let syncing=null, syncedAt=0;
+  const merge=(list,incoming)=>{
+    const map=new Map(list.filter(Boolean).map(item=>[item.id,item]));
+    for(const item of incoming||[]) map.set(item.id,item);
+    return [...map.values()].sort((a,b)=>b.date-a.date);
   };
+  const sync=async()=>{
+    syncing ||= (async()=>{
+      // 第一次全量，之后只问「这次之后有什么新的」，别再每 24 秒拉一遍全站
+      const data=await api('bootstrap'+(syncedAt?`?since=${syncedAt}`:''));
+      if(data.partial) {
+        state.boards=merge(state.boards,data.boards);
+        state.routes=merge(state.routes,data.routes);
+        state.journal=merge(state.journal,data.journal);
+      } else {
+        state.boards=data.boards||[];
+        state.routes=data.routes||[];
+        state.journal=data.journal||[];
+        state.ai=data.ai;
+        state.provider=data.provider;
+      }
+      state.visitor=data.visitor;
+      syncedAt=data.serverTime||Date.now();
+      state.boards=[seed,...state.boards.filter(board=>board.id!==seed.id)];
+      world.updateBoards(state.boards);
+      return state;
+    })().finally(()=>{syncing=null;});
+    return syncing;
+  };
+  // 认领了新身份之后要整份重来
+  const resync=async()=>{syncedAt=0;state.boards=[];state.routes=[];state.journal=[];return sync();};
   const updateClimate=(changes)=>{
     if(changes.weather) {weather.set(changes.weather);weather.blend.jump();}
     if(changes.season) {season.set(changes.season);season.blend.jump();}
@@ -234,7 +262,7 @@ export function startEcho(twin, ui, previewPose = null) {
     } catch { say('叮铃'); }
   }
   const menus=createMenus({
-    state,dialog,world,api,sync,say,reportError,go,selectMode,startMission,startRoute,stopMission,updateClimate,persist,twin,minimap,life,
+    state,dialog,world,api,sync,resync,say,reportError,go,selectMode,startMission,startRoute,stopMission,updateClimate,persist,twin,minimap,life,
     overview:actors.overview,
     changeOverview() {
       actors.setOverview(!actors.overview());
@@ -272,23 +300,73 @@ export function startEcho(twin, ui, previewPose = null) {
   const activate=()=>{if(action) action();};
   interact.addEventListener('click',activate);
   byId('echo-view').setAttribute('aria-pressed',String(actors.third()));
-  byId('echo-view').addEventListener('click',()=>{
-    const third=actors.viewToggle();
-    byId('echo-view').setAttribute('aria-pressed',String(third));
-    say(third?'已切换到第三人称':'已切换到第一人称');
-  });
   byId('echo-env').addEventListener('click',()=>byId('walk-env').click());
   byId('echo-map').addEventListener('click',()=>menus.open('explore'));
   byId('echo-bell').addEventListener('click',ringBell);
   byId('echo-quest-menu').addEventListener('click',()=>menus.open(state.quest?'survival':'explore'));
   document.querySelectorAll('.echo-dock [data-tab]').forEach(b=>b.addEventListener('click',()=>menus.open(b.dataset.tab)));
+
+  // ---------- 快捷键 ----------
+  const toggleView=()=>{
+    const third=actors.viewToggle();
+    byId('echo-view').setAttribute('aria-pressed',String(third));
+    say(third?'已切换到第三人称':'已切换到第一人称');
+  };
+  byId('echo-view').addEventListener('click',toggleView);
+  const toggleOverview=()=>{
+    const next=!actors.overview();
+    actors.setOverview(next);
+    byId('echo-view').setAttribute('aria-pressed','true');
+    say(next?'俯视漫游 · 方向键沿地图移动':'已回到第三人称');
+  };
+  const KEYS_GUIDE=[
+    ['W A S D / 方向键','走动，按 A、D 会转身再走'],
+    ['Shift','奔跑；骑车时加速'],
+    ['空格','跳跃；飞行时上升'],
+    ['F','起飞 / 降落'],
+    ['C','飞行时下降'],
+    ['鼠标拖动','转视角；点一下画面锁定鼠标'],
+    ['V','第一 / 第三人称'],
+    ['O','俯视漫游'],
+    ['M','校园地图'],
+    ['E','环境、天气与画质'],
+    ['T','当前任务详情'],
+    ['1 – 5','探索 / 挑战 / 创造 / 日记 / 搭档'],
+    ['Q','交互：借车 · 对话 · 查看 · 打卡 · 交付'],
+    ['B','车铃（骑车时）'],
+    ['L','手电（夜间任务）'],
+    ['X','下车'],
+    ['H','显示 / 关闭这张快捷键表'],
+    ['Esc','关闭面板、结束对话、释放鼠标'],
+  ];
+  const keysPanel=byId('echo-keys');
+  byId('echo-keys-list').innerHTML=KEYS_GUIDE.map(([key,what])=>`<div><dt>${key}</dt><dd>${what}</dd></div>`).join('');
+  const showKeys=(show)=>{
+    keysPanel.hidden=!(show??keysPanel.hidden);
+    byId('echo-help').setAttribute('aria-pressed',String(!keysPanel.hidden));
+    walk.inputPaused=!keysPanel.hidden;
+  };
+  byId('echo-help').addEventListener('click',()=>showKeys());
+  byId('echo-keys-close').addEventListener('click',()=>showKeys(false));
+  const TABS=['explore','survival','create','journal','partner'];
   document.addEventListener('keydown',e=>{
-    if(!walk.active||e.repeat||dialog.open||e.ctrlKey||e.metaKey||e.altKey) return;
+    if(!walk.active||e.repeat||e.ctrlKey||e.metaKey||e.altKey) return;
+    if(e.code==='Escape'&&!keysPanel.hidden) {showKeys(false);return;}
+    if(dialog.open) return;
+    if(e.code==='KeyH') {e.preventDefault();showKeys();return;}
     if(e.code==='KeyQ') {e.preventDefault();activate();}
     if(e.code==='KeyB') ringBell();
     if(e.code==='KeyM') {e.preventDefault();menus.open('explore');}
     if(e.code==='KeyL') menus.toggleLamp();
     if(e.code==='KeyX'&&!state.quest) dismount();
+    if(e.code==='KeyV') {e.preventDefault();toggleView();}
+    if(e.code==='KeyO') {e.preventDefault();toggleOverview();}
+    if(e.code==='KeyE') {e.preventDefault();byId('walk-env').click();}
+    if(e.code==='KeyT') {e.preventDefault();menus.open(state.quest?'survival':'explore');}
+    if(/^Digit[1-5]$/.test(e.code)) {
+      const tab=TABS[Number(e.code.slice(5))-1];
+      if(tab) {e.preventDefault();menus.open(tab);}
+    }
   });
   walk.start({lock:false});walk.flightDisabled=true;
   dialog.addEventListener('close',()=>{
@@ -299,7 +377,9 @@ export function startEcho(twin, ui, previewPose = null) {
   if (previewPose) {
     go(PLACE.library);
     walk.flightDisabled=false;
-    walk.setPose(previewPose);
+    // 图书馆预览机位原本是 91 米高空俯拍（用来看建筑体量）。进游戏还停在那儿就是“一进来就悬在半空”，
+    // 所以落在同一地点的地面上，只是把视线放平：既保留朝图书馆的方向，也从站在校园里开始。
+    walk.setPose({...previewPose, height: walk.eyeHeight ?? 1.68, pitch: -2});
   } else go(PLACE.gate);
   const shared=installed.get('board')||installed.get('trail');
   sync().then(async()=>{
@@ -339,7 +419,7 @@ export function startEcho(twin, ui, previewPose = null) {
     if(flashlight.visible!==light) {flashlight.visible=light;requestRender();}
     if(now<lastTick) return;
     lastTick=now+100;
-    if(now-lastRefresh>24000) {lastRefresh=now;sync().catch(()=>{});}
+    if(!document.hidden&&now-lastRefresh>60000) {lastRefresh=now;sync().catch(()=>{});}
     const current=walk.pose();
     const nearest=PLACES.reduce((a,b)=>dist(current,a)<dist(current,b)?a:b);
     state.closest=nearest;
