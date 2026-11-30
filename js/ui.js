@@ -108,3 +108,54 @@ export class UI {
     panel.classList.remove('hidden');
   }
 }
+
+
+// 手机浏览、漫游共用环境表单；桌面上的侧栏继续由原有快捷键负责。
+export function bindMobileControls(walk, explore) {
+  const responsive = matchMedia('(max-width: 760px), (pointer: coarse)');
+  const env = $('mobile-environment'), view = $('mobile-view'), enter = $('mobile-walk');
+  const sheet = $('control'), close = $('mobile-sheet-close'), walkEnv = $('walk-env');
+  let open = null;
+
+  function show(name) {
+    open = name;
+    if (name) document.body.dataset.mobileSheet = name;
+    else delete document.body.dataset.mobileSheet;
+    env.setAttribute('aria-expanded', String(name === 'environment'));
+    view.setAttribute('aria-expanded', String(name === 'view'));
+    $('mobile-sheet-title').textContent = name === 'view' ? '视角与设置' : '环境';
+    sheet.scrollTop = 0;
+  }
+
+  function dismiss(restoreFocus = true) {
+    const trigger = walk.active ? walkEnv : open === 'view' ? view : env;
+    if (walk.active) explore.setEnvironment(false);
+    else show(null);
+    if (restoreFocus && responsive.matches) trigger.focus({ preventScroll: true });
+  }
+
+  const toggle = name => {
+    if (open === name) dismiss();
+    else { show(name); close.focus({ preventScroll: true }); }
+  };
+  enter.disabled = false;
+  enter.addEventListener('click', () => walk.start());
+  env.addEventListener('click', () => toggle('environment'));
+  view.addEventListener('click', () => toggle('view'));
+  close.addEventListener('click', () => dismiss());
+  $('mobile-scrim').addEventListener('click', () => dismiss());
+  $('view-btns').addEventListener('click', event => {
+    if (open === 'view' && event.target.closest('button')) dismiss(false);
+  });
+  walk.addEventListener('start', () => show(null));
+  walkEnv.addEventListener('click', () => {
+    if (!responsive.matches || walkEnv.getAttribute('aria-expanded') !== 'true') return;
+    $('mobile-sheet-title').textContent = '环境';
+    sheet.scrollTop = 0;
+    close.focus({ preventScroll: true });
+  });
+  responsive.addEventListener('change', () => { if (!responsive.matches) show(null); });
+  document.addEventListener('keydown', event => {
+    if (event.key === 'Escape' && responsive.matches && open) dismiss();
+  });
+}

@@ -58,33 +58,191 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: #0a0f17; col
 .bar { height: 4px; margin: 12px 0 6px; background: rgba(255, 255, 255, 0.08); border-radius: 2px; overflow: hidden; }
 .bar i { display: block; height: 100%; width: 0; background: linear-gradient(90deg, var(--accent-2), var(--accent)); transition: width .2s; }
 
-@media (max-width: 760px) {
-  .control { top: auto; bottom: 46px; left: 8px; right: 8px; width: auto; max-height: 40%; }
-  .info { top: 60px; right: 8px; left: 8px; width: auto; }
-  .brand h1 { font-size: 15px; }
-  #st-fps, .tip { display: none; }
-  .status { gap: 6px; }
-  .control { bottom: 10px; }
-}
-
 /* 时间滑块 */
 .control h2 .clock { float: right; font-variant-numeric: tabular-nums; color: var(--accent); font-weight: 600; }
 #time-range { width: 100%; margin: 4px 0 8px; accent-color: var(--accent); }
 
+/* ---------- 漫游（第一人称 / 飞行） ---------- */
 .walking .control, .walking .info, .walking .tip { display: none; }
-.walking #scene { touch-action: none; }
-#walk-hud { position: fixed; inset: 0; pointer-events: none; }
-.walk-tools { position: absolute; left: 12px; right: 12px; bottom: 18px; display: flex; gap: 8px; justify-content: center; align-items: center; }
-.walk-tools span, #walk-hud button { border: 1px solid var(--line); border-radius: 8px; padding: 7px 10px; background: var(--bg); color: var(--text); font: inherit; }
-#walk-hud button { cursor: pointer; pointer-events: auto; touch-action: none; }
+.walking.env-open .control { display: block; }
+.walking #scene { touch-action: none; cursor: crosshair; }
+#walk-hud { position: fixed; inset: 0; pointer-events: none; z-index: 2; }
+#walk-hud[hidden], #flight-status[hidden], #walk-notice[hidden] { display: none; }
+#walk-hud button { pointer-events: auto; cursor: pointer; border: 1px solid var(--line); border-radius: 8px; padding: 6px 12px;
+  background: var(--bg); color: var(--text); font: inherit; backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px); transition: border-color .2s; }
+#walk-hud button:hover { border-color: var(--accent); color: #fff; }
+#walk-hud button:focus-visible, .marker:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+#walk-hud button[aria-pressed="true"], #walk-hud button[aria-expanded="true"] { background: linear-gradient(135deg, var(--accent-2), var(--accent)); border-color: transparent; color: #fff; }
+kbd { font: inherit; font-size: .8em; opacity: .65; }
+
+.compass { position: absolute; top: 12px; left: 50%; transform: translateX(-50%); padding: 4px 16px; border: 1px solid var(--line);
+  border-radius: 16px; background: var(--bg); letter-spacing: 1px; white-space: nowrap; }
+.walk-toolbar { position: absolute; top: 60px; right: 16px; display: flex; gap: 6px; flex-wrap: wrap; justify-content: flex-end; max-width: calc(100% - 32px); }
+#flight-status { position: absolute; left: 50%; top: 48px; transform: translateX(-50%); width: max-content; max-width: calc(100% - 2rem);
+  padding: 5px 14px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); color: #fff3b0; font-size: 13px; text-align: center; }
 .walk-crosshair { position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%); color: #fff; text-shadow: 0 0 3px #091322; font-size: 22px; line-height: 1; }
+#walk-notice { position: absolute; left: 50%; bottom: 64px; transform: translateX(-50%); padding: 6px 16px; border: 1px solid var(--line);
+  border-radius: 8px; background: var(--bg); color: #fff3b0; white-space: nowrap; }
+.walk-hint { position: absolute; left: 50%; bottom: 18px; transform: translateX(-50%); padding: 6px 16px; border: 1px solid var(--line);
+  border-radius: 8px; background: var(--bg); white-space: nowrap; }
+.walk-hint:empty { display: none; }
 .walk-touch { display: none; }
-@media (pointer: coarse) {
-  .walk-tools { bottom: auto; top: 62px; }
-  .walk-touch { position: absolute; bottom: max(16px, env(safe-area-inset-bottom)); left: 16px; right: 16px; display: grid; gap: 4px; grid-template-columns: repeat(3, 46px) 1fr 46px; grid-template-rows: repeat(2, 46px); }
+.walk-down { display: none; }
+/* ---------- 校园地图 ---------- */
+#campus-map { width: min(760px, 94vw); max-height: 94dvh; padding: 14px 18px; color: var(--text); background: rgba(14, 22, 34, .96);
+  border: 1px solid var(--line); border-radius: 12px; }
+#campus-map::backdrop { background: rgba(5, 9, 16, .72); }
+#campus-map header { display: flex; justify-content: space-between; align-items: center; gap: 16px; }
+#campus-map h2 { margin: 0; font-size: 16px; color: #fff; letter-spacing: 1px; }
+#campus-map header p, #map-description { margin: 4px 0 10px; font-size: 13px; color: var(--muted); }
+#campus-map button { cursor: pointer; border: 1px solid var(--line); border-radius: 8px; padding: 5px 12px; background: rgba(255,255,255,.05); color: var(--text); font: inherit; }
+#campus-map button:hover { border-color: var(--accent); color: #fff; }
+.map-frame { position: relative; width: 100%; aspect-ratio: 9 / 7; max-height: 66dvh; }
+.map-frame img { display: block; width: 100%; height: 100%; border-radius: 6px; }
+.marker, #map-location { position: absolute; transform: translate(-50%, -50%); }
+.marker { padding: 2px 6px !important; font-size: 11px !important; white-space: nowrap; background: rgba(20, 40, 60, .92) !important; }
+.marker.visited { color: #fff3b0 !important; background: rgba(60, 100, 60, .92) !important; border-color: #9fcf7a !important; }
+#map-location { z-index: 3; width: 11px; height: 11px; border: 2px solid #fff; border-radius: 50%; background: var(--accent); box-shadow: 0 0 0 3px rgba(79, 195, 255, .35); pointer-events: none; }
+
+#quality-mode {
+  width: 100%;
+  padding: 7px 9px;
+  color: inherit;
+  color-scheme: dark;
+  background: #26384b;
+  border: 1px solid #516479;
+  border-radius: 7px;
+  font: inherit;
+}
+
+.mobile-title, .mobile-dock, .mobile-sheet-header, .mobile-scrim, .mobile-unity { display: none; }
+
+@media (max-width: 760px), (pointer: coarse) {
+  :root {
+    --phone-left: max(12px, env(safe-area-inset-left));
+    --phone-right: max(12px, env(safe-area-inset-right));
+    --phone-top: max(10px, env(safe-area-inset-top));
+    --phone-bottom: max(12px, env(safe-area-inset-bottom));
+    --phone-shelf: calc(var(--phone-bottom) + 58px);
+    --phone-surface: #111d2c;
+  }
+
+  .topbar {
+    height: auto;
+    padding: var(--phone-top) var(--phone-right) 14px var(--phone-left);
+    gap: 8px;
+  }
+  .brand { gap: 6px; min-width: 0; }
+  .brand h1 { font-size: 14px; letter-spacing: 0; white-space: nowrap; }
+  .brand .dot { width: 6px; height: 6px; flex: none; box-shadow: none; }
+  .mobile-title { display: inline; }
+  .desktop-title, .status .campus-link, #st-fps, .tip { display: none; }
+  .status {
+    flex: none; gap: 6px; align-items: center;
+    border-radius: 8px; padding: 4px 8px;
+    background: #132030; color: #e1ebf6; font-size: 12px;
+  }
+  .status span { padding: 0; border: 0; background: none; white-space: nowrap; }
+
+  .mobile-dock {
+    position: fixed; left: var(--phone-left); right: var(--phone-right); bottom: var(--phone-bottom);
+    z-index: 6; display: grid; grid-template-columns: 1fr 1fr 1.22fr; gap: 6px;
+    width: auto; max-width: 430px; margin-inline: auto;
+    padding: 5px; background: var(--phone-surface); border: 1px solid var(--line); border-radius: 12px;
+  }
+  .mobile-dock button, .mobile-sheet-header button, .mobile-unity .campus-link {
+    min-height: 44px; display: grid; place-items: center; padding: 6px 10px;
+    border: 1px solid var(--line); border-radius: 8px; background: #1c2d41; color: var(--text);
+    font: inherit; font-weight: 600; cursor: pointer;
+  }
+  .mobile-dock button[aria-expanded="true"] { border-color: var(--accent); color: #a5e3ff; }
+  .mobile-dock .mobile-primary { background: #2172d5; color: #fff; border-color: transparent; }
+  .mobile-dock button:disabled { opacity: .5; }
+  .mobile-scrim {
+    position: fixed; inset: 0; z-index: 4;
+    border: 0; padding: 0; background: rgba(7, 12, 22, .40);
+  }
+  body[data-mobile-sheet] .mobile-scrim, .walking.env-open .mobile-scrim { display: block; }
+
+  .control, .walking.env-open .control {
+    display: none; z-index: 5; width: auto; top: auto; left: var(--phone-left); right: var(--phone-right);
+    bottom: var(--phone-shelf); max-width: 480px; max-height: min(66dvh, 570px);
+    margin-inline: auto; padding: 0 14px 14px;
+    background: var(--phone-surface); box-shadow: none; border-radius: 14px;
+    backdrop-filter: none; -webkit-backdrop-filter: none; overscroll-behavior: contain;
+  }
+  body[data-mobile-sheet] .control, .walking.env-open .control { display: block; }
+  .walking.env-open .control { bottom: var(--phone-bottom); }
+  .mobile-sheet-header {
+    display: flex; position: sticky; top: 0; z-index: 1; align-items: center; justify-content: space-between;
+    min-height: 62px; padding: 7px 0;
+    background: var(--phone-surface); margin-bottom: 8px; border-bottom: 1px solid var(--line);
+  }
+  .mobile-sheet-header h2 { margin: 0; color: #f1f6ff; font-size: 17px; letter-spacing: 0; }
+  .control section:not([data-control-group]), .desktop-walk-hint, .control #walk-enter { display: none; }
+  body[data-mobile-sheet="environment"] .control [data-control-group="view"],
+  body[data-mobile-sheet="view"] .control [data-control-group="environment"],
+  .walking.env-open .control [data-control-group="view"] { display: none; }
+  body[data-mobile-sheet="view"] .mobile-unity { display: block; }
+  .control section + section { padding-top: 0; margin-top: 0; border-top: 0; }
+  .control section[data-control-group="environment"] + section[data-control-group="environment"],
+  .control section[data-control-group="view"] + section[data-control-group="view"] {
+    padding-top: 12px; margin-top: 12px; border-top: 1px solid var(--line);
+  }
+  .control .btn-group { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  #weather-btns { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  #season-btns { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  .control .btn-group button, #quality-mode, #time-range { min-height: 44px; }
+  .control .btn-group button { min-width: 0; padding-inline: 4px; }
+  .control .btn-group button.active { background: #205da9; color: #fff; }
+  .mobile-unity .campus-link { white-space: normal; }
+  .control :focus-visible, .mobile-dock button:focus-visible, .info button:focus-visible {
+    outline: 2px solid var(--accent); outline-offset: 2px;
+  }
+
+  .info {
+    z-index: 3; top: auto; left: var(--phone-left); right: var(--phone-right);
+    bottom: var(--phone-shelf); width: auto; max-width: 480px; margin-inline: auto;
+    max-height: 44dvh; overflow-y: auto; background: var(--phone-surface); box-shadow: none;
+    backdrop-filter: none; -webkit-backdrop-filter: none;
+  }
+  .info.hidden, .info dl { display: none; }
+  .info .close { width: 44px; height: 44px; top: 4px; right: 4px; }
+  .info .primary { min-height: 44px; }
+
+  .walking .topbar, .walking .mobile-dock, .walk-hint, #walk-hud kbd { display: none; }
+  .compass {
+    left: var(--phone-left); top: var(--phone-top); transform: none; padding: 5px 10px;
+    border-radius: 8px; background: var(--phone-surface);
+  }
+  .walk-toolbar {
+    top: auto; left: var(--phone-left); right: var(--phone-right);
+    bottom: calc(var(--phone-bottom) + 106px); max-width: none;
+    display: grid; grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 5px; max-width: 430px; margin-inline: auto;
+  }
+  #walk-hud button {
+    min-height: 44px; padding-inline: 3px; background: var(--phone-surface);
+    backdrop-filter: none; -webkit-backdrop-filter: none;
+  }
+  #walk-exit {
+    position: fixed; top: var(--phone-top); right: var(--phone-right); padding-inline: 10px !important;
+  }
+  #flight-status { top: calc(var(--phone-top) + 52px); }
+  #walk-notice { max-width: calc(100% - 24px); bottom: calc(var(--phone-bottom) + 158px); white-space: normal; }
+  .walk-touch {
+    display: grid; position: absolute; left: var(--phone-left); right: var(--phone-right); bottom: var(--phone-bottom);
+    grid-template-columns: repeat(3, 46px) minmax(0, 1fr) 46px; grid-template-rows: repeat(2, 46px); gap: 4px;
+  }
   .walk-touch button:first-child { grid-column: 2; }
   .walk-touch button:nth-child(2) { grid-area: 2 / 1; }
   .walk-touch button:nth-child(3) { grid-area: 2 / 2; }
   .walk-touch button:nth-child(4) { grid-area: 2 / 3; }
   .walk-touch button:nth-child(5) { grid-area: 2 / 5; }
+  .flying .walk-down { display: block; grid-area: 1 / 5; }
+  #map-close { min-height: 44px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .info, .loading, .bar i, .btn-group button, #walk-hud button { transition: none; }
 }

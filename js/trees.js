@@ -2,46 +2,46 @@
 import * as THREE from 'three';
 import { Tree, TreePreset, Billboard } from '../libs/ez-tree/ez-tree.es.js';
 import { patchMaterial } from './materialFx.js';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 
-// 树种配置：preset 决定叶片贴图和叶型，height 是期望树高（米），color 是树冠色
+// 树形保留校园树种差异。春夏用自然绿，秋季按树种转为金黄或铜橙。
 const SPECIES = {
-  broad:      { preset: 'Oak Medium',  height: [5.5, 9.0],  color: '#7cbe4e', leaf: 4.6, kids: 4, bark: '#8a6a4a' },
-  plane:      { preset: 'Ash Medium',  height: [6.0, 9.5],  color: '#8ec95c', leaf: 4.4, kids: 4, bark: '#cfc6ae' },
-  ginkgo:     { preset: 'Aspen Medium', height: [5.5, 8.0], color: '#dfd84f', leaf: 4.0, kids: 4, bark: '#9a7f5c' },
-  golden:     { preset: 'Ash Medium',  height: [4.5, 7.0], color: '#cfda50', leaf: 4.0, kids: 3, bark: '#c8a34a' },
-  cherry:     { preset: 'Oak Small',   height: [3.2, 4.8], color: '#f6a9c4', leaf: 3.4, kids: 3, bark: '#7d5d45' },
-  crabapple:  { preset: 'Oak Small',   height: [3.2, 4.8], color: '#f7bccb', leaf: 3.4, kids: 3, bark: '#7d5d45' },
-  maple:      { preset: 'Oak Small',   height: [3.5, 5.2], color: '#ea8a52', leaf: 3.4, kids: 3, bark: '#6f5540' },
-  bush:       { preset: 'Bush 2',      height: [1.2, 2.0], color: '#8ccb58', leaf: 2.2, kids: 4, bark: '#6a523c' },
-  willow:     { preset: 'Oak Medium',  height: [5.5, 8.5], color: '#a9d966', leaf: 4.2, kids: 4, bark: '#7a6650', droop: true },
+  broad:     { preset: 'Ash Medium', height: [6.0, 9.8], green: '#547834', autumn: '#d6ac34', bark: '#725643' },
+  plane:     { preset: 'Ash Medium', height: [6.5, 10.5], green: '#517434', autumn: '#c97a27', bark: '#a4957c', lobed: true },
+  ginkgo:    { preset: 'Aspen Medium', height: [5.5, 8.5], green: '#658641', autumn: '#e5b931', bark: '#7c6752' },
+  golden:    { preset: 'Ash Medium', height: [5.0, 8.0], green: '#688c3e', autumn: '#e1b92c', bark: '#796044' },
+  cherry:    { preset: 'Oak Small', height: [3.2, 4.8], green: '#648441', spring: '#ead1d8', autumn: '#ba8138', bark: '#705546' },
+  crabapple: { preset: 'Oak Small', height: [3.2, 4.8], green: '#56793b', spring: '#d9869f', autumn: '#cb8a36', bark: '#705546' },
+  maple:     { preset: 'Oak Small', height: [3.8, 5.8], green: '#58793c', autumn: '#bd6027', bark: '#695446', lobed: true },
+  bush:      { preset: 'Bush 2', height: [1.2, 2.0], green: '#4f7637', autumn: '#8e863f', bark: '#6a523c', shrub: true },
+  willow:    { preset: 'Ash Medium', height: [5.5, 8.5], green: '#6b873c', autumn: '#ad992e', bark: '#746555', droop: true },
 };
 
-// 用 ez-tree 生成一棵树：detail = true 时枝干三级，远处只要两级
 function generate(sp, seed, detail) {
   const t = new Tree(structuredClone(TreePreset[sp.preset]));
   const b = t.options.branch;
   t.options.seed = seed;
-  b.levels = detail ? 2 : 1;
-  b.children = { 0: sp.kids, 1: detail ? sp.kids - 1 : 2, 2: 3 };
-  b.sections = { 0: detail ? 6 : 5, 1: detail ? 5 : 3, 2: 3, 3: 3 };
-  b.segments = { 0: detail ? 5 : 4, 1: detail ? 4 : 3, 2: 3, 3: 3 };
-  b.length = { 0: 3.0, 1: 2.2, 2: 1.5, 3: 1.0 };
-  b.radius = { 0: 0.30, 1: 0.12, 2: 0.05, 3: 0.02 };
-  b.angle = { 1: sp.droop ? 62 : 52, 2: 46, 3: 50 };
-  b.taper = { 0: 0.72, 1: 0.7, 2: 0.7, 3: 0.7 };
-  // 柳树：枝条向外下垂
+  b.levels = detail ? 3 : 2;
+  b.start = { 1: sp.shrub ? 0.12 : 0.46, 2: 0.28, 3: 0.24 };
+  b.children = { 0: detail ? 6 : 4, 1: detail ? 3 : 2, 2: 2 };
+  b.sections = { 0: detail ? 8 : 3, 1: detail ? 5 : 2, 2: detail ? 3 : 1, 3: 2 };
+  b.segments = { 0: detail ? 8 : 4, 1: detail ? 5 : 3, 2: 3, 3: 3 };
+  b.length = { 0: sp.shrub ? 1.5 : 4.3, 1: sp.lobed ? 2.3 : 2.7, 2: 1.5, 3: 0.85 };
+  b.radius = { 0: 0.28, 1: 0.73, 2: 0.60, 3: 0.49 };
+  b.angle = { 1: sp.droop ? 67 : 48, 2: 40, 3: 42 };
+  b.taper = { 0: 0.85, 1: 0.79, 2: 0.83, 3: 0.9 };
   b.force = sp.droop
-    ? { direction: { x: 0, y: -1, z: 0 }, strength: 0.022 }
-    : { direction: { x: 0, y: 1, z: 0 }, strength: 0.01 };
-  b.gnarliness = sp.droop ? { 0: 0.1, 1: 0.3, 2: 0.4, 3: 0.2 } : { 0: 0.12, 1: 0.18, 2: 0.22, 3: 0.1 };
-  const L = t.options.leaves;
-  L.count = 1;
-  L.size = sp.leaf;
-  L.sizeVariance = 0.5;
-  L.angle = sp.droop ? 70 : 35;
-  L.start = sp.droop ? 0.3 : 0.15;
-  L.billboard = Billboard.Double;
-  L.tint = new THREE.Color(sp.color).getHex();
+    ? { direction: { x: 0, y: -1, z: 0 }, strength: 0.008 }
+    : { direction: { x: 0, y: 1, z: 0 }, strength: 0.005 };
+  b.gnarliness = { 0: 0.035, 1: 0.075, 2: 0.12, 3: 0.17 };
+  const leaves = t.options.leaves;
+  leaves.count = detail ? 4 : 2;
+  leaves.size = detail ? 1.70 : 2.75;
+  leaves.sizeVariance = 0.38;
+  leaves.angle = sp.droop ? 68 : 48;
+  leaves.start = 0.06;
+  leaves.billboard = Billboard.Double;
+  t.options.bark.textured = false;
   t.generate();
   return t;
 }
@@ -59,7 +59,6 @@ function geometryOf(t) {
   const bb = branches.boundingBox;
   return {
     branches, leaves,
-    leafMap: t.leavesMesh.material.map,
     height: bb.max.y, width: Math.max(bb.max.x - bb.min.x, bb.max.z - bb.min.z),
   };
 }
@@ -70,25 +69,31 @@ function geometryOf(t) {
  */
 export function createTrees(data, heightAt) {
   const group = new THREE.Group();
+  group.name = 'ez-tree · 校园原有树种';
 
   // 每种树生成一份远近两级的几何（几何共享，靠 InstancedMesh 复制）
   const kinds = new Map();
   for (const name of data.species) {
     const sp = SPECIES[name];
     const detail = geometryOf(generate(sp, 7, true));
-    const low = geometryOf(generate(sp, 11, false));
+    const low = geometryOf(generate(sp, 7, false));
     kinds.set(name, { sp, detail, low });
   }
 
-  const barkMat = (sp) => new THREE.MeshStandardMaterial({ color: sp.bark, roughness: .92 });
-  // 叶片贴图先转成灰度，再用材质颜色乘上去，这样每个树种都能有自己的冠色
-  const leafMat = (sp, map) => {
-    const color = new THREE.Color(sp.color);
+  const barkMat = (sp) => {
+    const material = new THREE.MeshStandardMaterial({ color: sp.bark, roughness: .92 });
+    patchMaterial(material, 'bark');
+    return material;
+  };
+  const foliageMaps = [leafCluster(false), leafCluster(true)];
+  const leafMat = (sp, atlas) => {
+    const color = new THREE.Color(sp.green);
     const material = new THREE.MeshStandardMaterial({
-      color, map: gray(map), alphaTest: 0.5, side: THREE.DoubleSide, roughness: .9,
-      emissive: color.clone().multiplyScalar(0.10),
+      color, map: atlas ?? foliageMaps[Number(Boolean(sp.lobed))], alphaTest: atlas ? .18 : .23,
+      side: THREE.DoubleSide, roughness: .88,
+      emissive: color.clone().multiplyScalar(0.14),
     });
-    patchMaterial(material, 'veg');
+    patchMaterial(material, atlas ? 'treeImpostor' : 'foliage');
     return material;
   };
 
@@ -102,7 +107,7 @@ export function createTrees(data, heightAt) {
     const wantH = THREE.MathUtils.clamp((y + h - referenceGround) * 1.1, hMin, hMax);
     const hScale = wantH / k.detail.height;
     // 树冠宽度尽量还原原模型，不设下限，避免树冠过大盖住建筑
-    const wScale = hScale * THREE.MathUtils.clamp((w || k.detail.width) / k.detail.width, 0.35, 1.3);
+    const wScale = hScale * THREE.MathUtils.clamp((w || k.detail.width) / k.detail.width, 0.62, 1.45);
     const s = new THREE.Vector3(wScale, hScale, wScale);
     const q = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), rand() * Math.PI * 2);
     const color = 0.86 + rand() * 0.22;
@@ -113,13 +118,20 @@ export function createTrees(data, heightAt) {
     items.get(name).push({ pos, q, s, mat: new THREE.Matrix4().compose(pos, q, s), color });
   }
 
-  // 每棵树对应两个 InstancedMesh：近处精细、远处简化
+  // 每个距离层各有一个枝干网格和一个叶冠网格
   const entries = [];
   for (const [name, list] of items) {
     const k = kinds.get(name);
-    const mk = (g, cast) => {
-      const nb = new THREE.InstancedMesh(g.branches, barkMat(k.sp), list.length);
-      const nl = new THREE.InstancedMesh(g.leaves, leafMat(k.sp, g.leafMap), list.length);
+    const mk = (g, cast, maps) => {
+      const bark = barkMat(k.sp);
+      const leaf = leafMat(k.sp, maps?.leaves);
+      if (maps) {
+        bark.map = maps.bark;
+        bark.side = THREE.DoubleSide;
+        bark.alphaTest = .22;
+      }
+      const nb = new THREE.InstancedMesh(g.branches, bark, list.length);
+      const nl = new THREE.InstancedMesh(g.canopy ?? g.leaves, leaf, list.length);
       for (const m of [nb, nl]) {
         m.frustumCulled = false; m.receiveShadow = true; m.castShadow = cast; m.count = 0;
         m.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
@@ -127,72 +139,197 @@ export function createTrees(data, heightAt) {
       }
       return { branch: nb, leaves: nl };
     };
-    const entry = { list, near: mk(k.detail, true), far: mk(k.low, false) };
-    // 每棵树的颜色微差
-    for (const set of [entry.near, entry.far]) {
-      const c = new THREE.Color();
-      list.forEach((t, i) => { c.setRGB(t.color, t.color, t.color); set.leaves.setColorAt(i, c); });
-      set.leaves.instanceColor.needsUpdate = true;
-    }
+    const sprite = treeImpostor(k.low, foliageMaps[Number(Boolean(k.sp.lobed))]);
+    const entry = { list, sp: k.sp, near: mk(k.detail, true), middle: mk(k.low, false), far: mk(sprite, false, sprite) };
     entries.push(entry);
   }
 
-  const tmp = new THREE.Matrix4();
-  let last = new THREE.Vector3(1e9, 0, 0), lastT = -1;
-  /** 按相机距离分配远近两级（相机移动超过 15 米或每 0.3 秒重算）*/
-  function update(camPos, now) {
-    if (camPos.distanceToSquared(last) < 225 && now - lastT < 300) return;
-    last.copy(camPos); lastT = now;
-    // 相机位置从世界坐标换回模型坐标
-    const inv = new THREE.Matrix4().copy(group.matrixWorld).invert();
-    const p = camPos.clone().applyMatrix4(inv);
-    for (const e of entries) {
-      let kn = 0, kf = 0;
-      for (const t of e.list) {
-        const d2 = (t.pos.x - p.x) ** 2 + (t.pos.z - p.z) ** 2;
-        if (d2 < 330 * 330) { e.near.branch.setMatrixAt(kn, t.mat); e.near.leaves.setMatrixAt(kn, t.mat); kn++; }
-        else { e.far.branch.setMatrixAt(kf, t.mat); e.far.leaves.setMatrixAt(kf, t.mat); kf++; }
-      }
-      e.near.branch.count = e.near.leaves.count = kn;
-      e.far.branch.count = e.far.leaves.count = kf;
-      e.near.branch.instanceMatrix.needsUpdate = e.near.leaves.instanceMatrix.needsUpdate = true;
-      e.far.branch.instanceMatrix.needsUpdate = e.far.leaves.instanceMatrix.needsUpdate = true;
-    }
-    group.userData.dirty = true;
+  const inverse = new THREE.Matrix4(), p = new THREE.Vector3(), shade = new THREE.Color();
+  const last = new THREE.Vector3(Infinity, 0, 0);
+  let nearRadius = 55, middleRadius = 115;
+
+  function setQuality(level) {
+    nearRadius = [17, 24, 33][level];
+    middleRadius = [52, 72, 96][level];
+    last.x = Infinity;
   }
 
-  /** 让树的根节点跟着模型一起缩放、平移 */
+  function update(camPos) {
+    p.copy(camPos).applyMatrix4(inverse);
+    if (p.distanceToSquared(last) < 12 * 12) return;
+    last.copy(p);
+    for (const { list, near, middle, far } of entries) {
+      near.branch.count = middle.branch.count = far.branch.count = 0;
+      for (const t of list) {
+        const d2 = t.pos.distanceToSquared(p);
+        // Stagger the changes across neighboring trees while retaining every far silhouette.
+        const distanceScale = .91 + (t.color - .86) * .82;
+        const lod = d2 < (nearRadius * distanceScale) ** 2 ? near :
+          d2 < (middleRadius * distanceScale) ** 2 ? middle : far;
+        const i = lod.branch.count++;
+        lod.branch.setMatrixAt(i, t.mat);
+        lod.leaves.setMatrixAt(i, t.mat);
+        lod.leaves.setColorAt(i, shade.setScalar(t.color));
+      }
+      for (const { branch, leaves } of [near, middle, far]) {
+        leaves.count = branch.count;
+        if (branch.count) {
+          branch.instanceMatrix.needsUpdate = leaves.instanceMatrix.needsUpdate = true;
+          leaves.instanceColor.needsUpdate = true;
+        }
+      }
+    }
+  }
+
   function attach(model) {
     group.position.copy(model.position);
     group.scale.copy(model.scale);
     group.updateMatrixWorld(true);
-    last.set(1e9, 0, 0);
+    inverse.copy(group.matrixWorld).invert();
+    last.x = Infinity;
   }
 
-  return { group, update, attach, count: entries.reduce((count, entry) => count + entry.list.length, 0), kinds };
+  let season;
+  function setSeason(key) {
+    if (key === season) return false;
+    const shadowChanged = key === 'winter' || season === 'winter';
+    season = key;
+    for (const { sp, near, middle, far } of entries) {
+      for (const { leaves } of [near, middle, far]) {
+        leaves.visible = key !== 'winter';
+        leaves.material.color.set(key === 'autumn' ? sp.autumn : sp.green);
+        if (key === 'spring') {
+          if (sp.spring) leaves.material.color.set(sp.spring);
+          else leaves.material.color.lerp(new THREE.Color('#94a950'), 0.22);
+        }
+        leaves.material.emissive.copy(leaves.material.color).multiplyScalar(0.14);
+      }
+    }
+    return shadowChanged;
+  }
+
+  return { group, update, attach, setSeason, setQuality, count: entries.reduce((count, entry) => count + entry.list.length, 0), kinds };
 }
 
-// 把彩色叶片贴图转成灰度（保留透明度），给树种上色用
-const grayCache = new Map();
-function gray(map) {
-  if (!map || grayCache.has(map)) return grayCache.get(map);
-  const img = map.image;
-  if (!img || !img.width) return null;
-  const c = document.createElement('canvas');
-  c.width = img.width; c.height = img.height;
-  const g = c.getContext('2d');
-  g.drawImage(img, 0, 0);
-  const d = g.getImageData(0, 0, c.width, c.height), a = d.data;
-  for (let i = 0; i < a.length; i += 4) {
-    const l = (a[i] * 0.299 + a[i + 1] * 0.587 + a[i + 2] * 0.114) * 1.35 + 40;   // 提亮，乘上冠色后不发闷
-    a[i] = a[i + 1] = a[i + 2] = Math.min(255, l);
+// 把简化树的枝干投影和叶簇烘成两张透明贴图，远处每棵树只画少量三角形。
+function treeImpostor(tree, leafMap) {
+  const size = 256;
+  const bounds = tree.branches.boundingBox.clone().union(tree.leaves.boundingBox);
+  const radius = Math.max(Math.abs(bounds.min.x), Math.abs(bounds.max.x), Math.abs(bounds.min.z), Math.abs(bounds.max.z)) * 1.06;
+  const bottom = Math.min(0, bounds.min.y);
+  const height = (bounds.max.y - bottom) * 1.03;
+  const yOf = y => (1 - (y - bottom) / height) * size;
+  const xOf = x => (x / (radius * 2) + .5) * size;
+  function texture(paint) {
+    const canvas = document.createElement('canvas');
+    canvas.width = canvas.height = size;
+    paint(canvas.getContext('2d'));
+    const map = new THREE.CanvasTexture(canvas);
+    map.colorSpace = THREE.SRGBColorSpace;
+    return map;
   }
-  g.putImageData(d, 0, 0);
-  const tex = new THREE.CanvasTexture(c);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  tex.needsUpdate = true;
-  grayCache.set(map, tex);
-  return tex;
+  const bark = texture(ctx => {
+    const { index, attributes: { position } } = tree.branches;
+    ctx.fillStyle = '#ddd';
+    for (let i = 0; i < index.count; i += 3) {
+      ctx.beginPath();
+      for (let j = 0; j < 3; j++) {
+        const v = index.getX(i + j), x = xOf(position.getX(v)), y = yOf(position.getY(v));
+        if (j === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+      }
+      ctx.fill();
+    }
+  });
+  const atlas = document.createElement('canvas');
+  atlas.width = size * 2;
+  atlas.height = size;
+  const ctx = atlas.getContext('2d');
+  const { position } = tree.leaves.attributes;
+  const rand = mulberry(348);
+  const clusters = [];
+  // ez-tree 双面叶簇每 8 个顶点共用同一个中心。
+  for (let i = 0; i < position.count; i += 8) {
+    const a = i, b = i + 2;
+    clusters.push({
+      x: (position.getX(a) + position.getX(b)) * .5,
+      y: (position.getY(a) + position.getY(b)) * .5,
+      z: (position.getZ(a) + position.getZ(b)) * .5,
+      radius: (22 + rand() * 23) * (2.7 / Math.max(2.7, radius)),
+      angle: rand() * Math.PI * 2,
+    });
+  }
+  // 侧视和俯视均从三维叶簇重新投影，俯视图保留真实的 X/Z 冠幅。
+  for (const overhead of [false, true]) {
+    const start = overhead ? size : 0;
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(start + 2, 2, size - 4, size - 4);
+    ctx.clip();
+    const sorted = clusters.slice().sort((a, b) => overhead ? a.y - b.y : a.z - b.z);
+    for (const cluster of sorted) {
+      const w = cluster.radius;
+      const x = xOf(cluster.x), y = overhead ? xOf(cluster.z) : yOf(cluster.y);
+      ctx.save();
+      ctx.translate(start + x, y);
+      ctx.rotate(cluster.angle);
+      ctx.drawImage(leafMap.image, -w, -w, w * 2, w * 2);
+      ctx.restore();
+    }
+    ctx.restore();
+  }
+  const leaves = new THREE.CanvasTexture(atlas);
+  leaves.colorSpace = THREE.SRGBColorSpace;
+  leaves.anisotropy = 2;
+  const side = new THREE.PlaneGeometry(radius * 2, height).translate(0, bottom + height / 2, 0);
+  const cross = side.clone().rotateY(Math.PI / 2);
+  const branches = mergeGeometries([side, cross]);
+  const top = new THREE.PlaneGeometry(radius * 2, radius * 2).rotateX(-Math.PI / 2)
+    .translate(0, bottom + height * .72, 0);
+  for (const [face, plane] of [side, cross, top].entries()) {
+    const { uv } = plane.attributes;
+    for (let i = 0; i < uv.count; i++) uv.setX(i, (uv.getX(i) + Number(face === 2)) * .5);
+    plane.setAttribute('aTreeFace', new THREE.Float32BufferAttribute(new Float32Array(uv.count).fill(face), 1));
+  }
+  const canopy = mergeGeometries([side, cross, top]);
+  side.dispose(); cross.dispose(); top.dispose();
+  return { branches, leaves, bark, canopy };
+}
+
+// 透明叶簇贴图有独立叶片和疏密变化，远近两级都保留透光的空隙。
+function leafCluster(lobed) {
+  const canvas = document.createElement('canvas');
+  canvas.width = canvas.height = 256;
+  const ctx = canvas.getContext('2d');
+  const random = mulberry(lobed ?  31  : 84);
+  for (let i = 0; i < 240; i++) {
+    const radial = Math.pow(random(), 0.56);
+    const angle = random() * Math.PI * 2;
+    const x = Math.cos(angle) * radial * 105;
+    const y = Math.sin(angle) * radial * 108;
+    const length = 13 + random() * 17;
+    const width = length * (lobed ? 0.68 : 0.40);
+    const value = 159 + Math.floor(random() * 96);
+    ctx.save();
+    ctx.translate(128 + x, 128 + y);
+    ctx.rotate(angle + (random() - 0.5) * 2.7);
+    ctx.fillStyle = `rgb(${value}, ${value}, ${value})`;
+    ctx.beginPath();
+    ctx.moveTo(-length * 0.43, 0);
+    if (lobed) {
+      for (const [u, v] of [[-.26,-.68],[.02,-.5],[.15,-.86],[.28,-.27],[.63,0],
+        [.28,.27],[.15,.86],[.02,.5],[-.26,.68]]) ctx.lineTo(u * length, v * width);
+    } else {
+      ctx.quadraticCurveTo(0, -width, length * 0.63, 0);
+      ctx.quadraticCurveTo(0, width, -length * 0.43, 0);
+    }
+    ctx.closePath();
+    ctx.fill();
+    ctx.restore();
+  }
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  texture.anisotropy = 4;
+  return texture;
 }
 
 // 可复现的伪随机

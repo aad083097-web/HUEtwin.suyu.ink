@@ -12,7 +12,7 @@ export function createPlantGround(model) {
   model.traverse((mesh) => {
     if (!mesh.isMesh) return;
     const name = mesh.userData.name || mesh.name;
-    if (mesh.material.name !== '裸地 · 土色' && !/^(landscape__|学院湖畔连体草坡__)|树池/.test(name)) return;
+    if (mesh.material.defines?.IS_LAWN === undefined && !/^(landscape__|学院湖畔连体草坡__)|树池/.test(name)) return;
     const { attributes: { position }, index } = mesh.geometry;
     const transform = new THREE.Matrix4().multiplyMatrices(local, mesh.matrixWorld);
     const vertices = Array.from({ length: position.count }, (_, i) =>

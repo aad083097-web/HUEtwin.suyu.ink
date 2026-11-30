@@ -1,0 +1,160 @@
+import { PLACE } from './world.mjs';
+
+const ns='http://www.w3.org/2000/svg';
+const toSvg=(name,attrs={})=>{
+  const item=document.createElementNS(ns,name);
+  for(const [key,value] of Object.entries(attrs)) item.setAttribute(key,value);
+  return item;
+};
+const distance=(a,b)=>Math.hypot(a.x-b.x,a.z-b.z);
+const originalBounds=[-900,-700,1800,1400];
+function pathData(points) {
+  return points?.length?'M'+points.map(p=>p.join(',')).join(' '):'';
+}
+export function createMinimap(onOpen) {
+  const section=document.createElement('aside');
+  section.className='echo-minimap';
+  section.setAttribute('aria-label','校园小地图');
+  const button=document.createElement('button');
+  button.className='echo-map-button';button.type='button';button.setAttribute('aria-label','打开校园全图');
+  button.addEventListener('click',onOpen);
+  const rotate=document.createElement('button');
+  rotate.className='echo-map-rotate';rotate.type='button';rotate.setAttribute('aria-label','切换地图朝向');
+  rotate.title='切换朝向';
+  const meter=document.createElement('output');
+  meter.className='echo-map-meter';
+  meter.setAttribute('aria-live','off');
+  section.append(button,rotate,meter);
+  document.body.append(section);
+
+  let layers=null,bounds=originalBounds,pose=null,goal=null,route=null;
+  let pattern='',series=0,sent=0,since=0,origin,pending=false;
+  let heading=false;
+  try {heading=localStorage.getItem('campus-echo-map-rotation')==='follow';} catch { /* fixed north is the default */ }
+  const views=[];
+  let worker, status='loading';
+  function attach(host,overview=false) {
+    const map=toSvg('svg',{viewBox:bounds.join(' '),'aria-hidden':'true',class:overview?'echo-vector-full':'echo-vector-map'});
+    const plane=toSvg('g');
+    const land=toSvg('g');
+    const lineBack=toSvg('path',{class:'echo-vector-line-back','vector-effect':'non-scaling-stroke'});
+    const line=toSvg('path',{class:'echo-vector-line','vector-effect':'non-scaling-stroke'});
+    const target=toSvg('g',{visibility:'hidden'});
+    target.append(toSvg('path',{class:'echo-map-goal',d:'M0,-5 5,0 0,5 -5,0Z','vector-effect':'non-scaling-stroke'}));
+    const pointer=toSvg('g',{visibility:'hidden'});
+    pointer.append(toSvg('circle',{class:'echo-map-radar',r:7}),toSvg('path',{class:'echo-map-player',d:'M0,-6 4.3,4 0,2 -4.3,4Z','vector-effect':'non-scaling-stroke'}));
+    plane.append(land,lineBack,line,target,pointer);map.append(plane);
+    host.prepend(map);
+    const view={map,plane,land,lineBack,line,target,pointer,overview};
+    if(layers) paint(view);
+    views.push(view);
+    draw(view);
+    return map;
+  }
+  function paint(v) {
+    v.land.replaceChildren(...layers.map(layer=>layer.cloneNode(true)));
+  }
+  function draw(v) {
+    const world=pose||{x:0,z:550,bearing:0};
+    if(v.overview) {
+      v.map.setAttribute('viewBox',bounds.join(' '));
+      v.plane.removeAttribute('transform');
+    } else {
+      const range=180,ratio=1.48;
+      v.map.setAttribute('viewBox',[world.x-range/2,world.z-range/ratio/2,range,range/ratio].join(' '));
+      if(heading) v.plane.setAttribute('transform',`rotate(${-world.bearing} ${world.x} ${world.z})`);
+      else v.plane.removeAttribute('transform');
+    }
+    const line=pathData(route?.points);
+    v.line.setAttribute('d',line);v.lineBack.setAttribute('d',line);
+    v.pointer.setAttribute('visibility',pose?'visible':'hidden');
+    v.pointer.setAttribute('transform',`translate(${world.x} ${world.z}) rotate(${world.bearing}) scale(${v.overview?2.9:1})`);
+    v.target.setAttribute('visibility',goal?'visible':'hidden');
+    if(goal) v.target.setAttribute('transform',`translate(${goal.x} ${goal.z}) scale(${v.overview?2.45:1})`);
+  }
+  function render() {
+    for(let i=views.length-1;i>=0;i--) {
+      const view=views[i];
+      if(!view.map.isConnected&&view.overview) views.splice(i,1);
+      else draw(view);
+    }
+    rotate.textContent=heading?'↑':'北';
+    rotate.setAttribute('aria-pressed',String(heading));
+    meter.textContent=goal
+      ? (route?route.distance+' 米':status==='crashed'?'导航不可用':pending||status==='loading'?'正在规划':'未找到通路')
+      : (status==='crashed'?'小地图暂不可用':'校园地图');
+  }
+  attach(button);
+  rotate.addEventListener('click',()=>{
+    heading=!heading;
+    try {localStorage.setItem('campus-echo-map-rotation',heading?'follow':'north');} catch { /* active only */ }
+    render();
+  });
+  Promise.all([
+    fetch(new URL('../../assets/echo-campus-vector.svg',import.meta.url)).then(r=>{if(!r.ok)throw Error();return r.text();}),
+    fetch(new URL('../../assets/echo-navigation.json',import.meta.url)).then(r=>{if(!r.ok)throw Error();return r.json();}),
+  ]).then(([markup,data])=>{
+    const doc=new DOMParser().parseFromString(markup,'image/svg+xml');
+    layers=[...doc.documentElement.children].filter(n=>n.localName==='path'||n.localName==='rect');
+    if(!layers.length||!data.grid) throw Error('Missing map layers');
+    bounds=data.bounds;
+    for(const view of views) paint(view);
+    worker=new Worker(new URL('./route-worker.js',import.meta.url),{type:'module'});
+    worker.postMessage({type:'grid',config:data});
+    worker.onmessage=({data})=>{
+      if(data.id!==sent) return;
+      pending=false;route=data.route;
+      render();
+    };
+    worker.onerror=()=>{worker.terminate();worker=null;status='crashed';pending=false;render();};
+    status='ready';render();
+  }).catch(()=>{status='crashed';render();});
+
+  function update(current,target,cycling,now) {
+    const next=target?`${target.x},${target.z},${cycling}`:'';
+    const changed=next!==pattern;
+    const shifted=!pose||distance(pose,current)>.08||Math.abs(pose.bearing-current.bearing)>.17;
+    if(shifted) pose={...current};
+    goal=target;
+    if(changed) {
+      pattern=next;series++;sent=series;route=null;origin=null;pending=false;
+    }
+    if(goal&&worker&&!pending&&(!origin||(now-since>1200&&distance(pose,origin)>7))) {
+      since=now;origin=pose;
+      pending=true;sent=++series;
+      worker.postMessage({id:sent,from:pose,to:{x:goal.x,z:goal.z},cycling});
+    }
+    if(shifted||changed) render();
+  }
+  function turn(current) {
+    if(!route?.points?.length) return goal;
+    let index=0,best=Infinity;
+    const points=route.points;
+    for(let i=0;i+1<points.length;i++) {
+      const [ax,az]=points[i],[bx,bz]=points[i+1];
+      const dx=bx-ax,dz=bz-az,length=dx*dx+dz*dz;
+      if(!length) continue;
+      const t=Math.max(0,Math.min(1,((current.x-ax)*dx+(current.z-az)*dz)/length));
+      const offset=Math.hypot(current.x-ax-t*dx,current.z-az-t*dz);
+      if(offset<best) {index=i+1;best=offset;}
+    }
+    for(let i=index;i<points.length;i++) {
+      const [x,z]=points[i];
+      if(Math.hypot(current.x-x,current.z-z)>9) return {x,z};
+    }
+    return goal;
+  }
+  function placePins(host,handler,disabled) {
+    const upper=attach(host,true);
+    for(const place of Object.values(PLACE)) {
+      const pin=document.createElement('button');
+      pin.type='button';pin.textContent=place.name;pin.disabled=disabled;
+      pin.style.left=(100*(place.x-bounds[0])/bounds[2])+'%';
+      pin.style.top=(100*(place.z-bounds[1])/bounds[3])+'%';
+      pin.addEventListener('click',()=>handler(place));
+      host.append(pin);
+    }
+    return upper;
+  }
+  return {update,turn,placePins,routeDistance:()=>route?.distance};
+}

@@ -1,0 +1,277 @@
+{
+  "version": 1,
+  "blocks": [
+    {
+      "id": 1,
+      "name": "第一社区",
+      "file": "block-01.glb",
+      "bytes": 393108,
+      "revision": "8046f37fd5eb9b3d",
+      "primitives": 80
+    },
+    {
+      "id": 2,
+      "name": "第一餐厅",
+      "file": "block-02.glb",
+      "bytes": 96600,
+      "revision": "a6f249254e8a0e6c",
+      "primitives": 25
+    },
+    {
+      "id": 3,
+      "name": "一二社区之间球场",
+      "file": "block-03.glb",
+      "bytes": 49328,
+      "revision": "5bb00c70e08a9661",
+      "primitives": 8
+    },
+    {
+      "id": 4,
+      "name": "第二社区",
+      "file": "block-04.glb",
+      "bytes": 272056,
+      "revision": "ec8b6a9ca7f95735",
+      "primitives": 43
+    },
+    {
+      "id": 5,
+      "name": "第二食堂",
+      "file": "block-05.glb",
+      "bytes": 84468,
+      "revision": "ad5da5b24e90d595",
+      "primitives": 20
+    },
+    {
+      "id": 6,
+      "name": "情人坡与思政亭",
+      "file": "block-06.glb",
+      "bytes": 191000,
+      "revision": "5774456d67a4e8d0",
+      "primitives": 8
+    },
+    {
+      "id": 7,
+      "name": "第三社区",
+      "file": "block-07.glb",
+      "bytes": 308168,
+      "revision": "59383d2d98258fdc",
+      "primitives": 50
+    },
+    {
+      "id": 8,
+      "name": "后勤与校医院",
+      "file": "block-08.glb",
+      "bytes": 89064,
+      "revision": "7a7938b09f19c767",
+      "primitives": 27
+    },
+    {
+      "id": 9,
+      "name": "东北球场区",
+      "file": "block-09.glb",
+      "bytes": 61272,
+      "revision": "0c1219b25d0defa5",
+      "primitives": 14
+    },
+    {
+      "id": 10,
+      "name": "机械与信电区",
+      "file": "block-10.glb",
+      "bytes": 183612,
+      "revision": "3406635c78bf74fd",
+      "primitives": 13
+    },
+    {
+      "id": 11,
+      "name": "材料与矿测地学区",
+      "file": "block-11.glb",
+      "bytes": 157296,
+      "revision": "9f7cd41e89bb7553",
+      "primitives": 14
+    },
+    {
+      "id": 12,
+      "name": "文法与管商区",
+      "file": "block-12.glb",
+      "bytes": 163776,
+      "revision": "148e69344d3208f4",
+      "primitives": 20
+    },
+    {
+      "id": 13,
+      "name": "西侧荷塘景观",
+      "file": "block-13.glb",
+      "bytes": 11936,
+      "revision": "e6ed88aca6f9a0aa",
+      "primitives": 7
+    },
+    {
+      "id": 14,
+      "name": "第一操场与体育综合馆",
+      "file": "block-14.glb",
+      "bytes": 100800,
+      "revision": "9386a5675c62d18a",
+      "primitives": 29
+    },
+    {
+      "id": 15,
+      "name": "体育中心与训练场",
+      "file": "block-15.glb",
+      "bytes": 665304,
+      "revision": "6636497fe5b0deea",
+      "primitives": 60
+    },
+    {
+      "id": 16,
+      "name": "精工湖",
+      "file": "block-16.glb",
+      "bytes": 151040,
+      "revision": "fcdebf9dd18fc048",
+      "primitives": 18
+    },
+    {
+      "id": 17,
+      "name": "J01与西侧前场",
+      "file": "block-17.glb",
+      "bytes": 11617764,
+      "revision": "7a5589a6913fad4c",
+      "primitives": 352
+    },
+    {
+      "id": 18,
+      "name": "J02与东侧前场",
+      "file": "block-18.glb",
+      "bytes": 166512,
+      "revision": "4f075761df071544",
+      "primitives": 16
+    },
+    {
+      "id": 19,
+      "name": "图书馆与南广场",
+      "file": "block-19.glb",
+      "bytes": 180084,
+      "revision": "c6382485500f0f24",
+      "primitives": 33
+    },
+    {
+      "id": 20,
+      "name": "能源与土木区",
+      "file": "block-20.glb",
+      "bytes": 313312,
+      "revision": "b148cdb47cb809f9",
+      "primitives": 28
+    },
+    {
+      "id": 21,
+      "name": "水利与水工区",
+      "file": "block-21.glb",
+      "bytes": 221636,
+      "revision": "c3cd7fa456910cd3",
+      "primitives": 32
+    },
+    {
+      "id": 22,
+      "name": "东侧学院楼群",
+      "file": "block-22.glb",
+      "bytes": 206280,
+      "revision": "dd04903ce04269fe",
+      "primitives": 19
+    },
+    {
+      "id": 23,
+      "name": "东侧湿地",
+      "file": "block-23.glb",
+      "bytes": 31160,
+      "revision": "f6b03e95b130f580",
+      "primitives": 16
+    },
+    {
+      "id": 24,
+      "name": "第三食堂与第三操场",
+      "file": "block-24.glb",
+      "bytes": 99256,
+      "revision": "2ff04c16226daea7",
+      "primitives": 23
+    },
+    {
+      "id": 25,
+      "name": "第四社区",
+      "file": "block-25.glb",
+      "bytes": 607664,
+      "revision": "dd3ff0d96206969e",
+      "primitives": 131
+    },
+    {
+      "id": 26,
+      "name": "南门与入口中轴",
+      "file": "block-26.glb",
+      "bytes": 28724,
+      "revision": "d717817f5f391061",
+      "primitives": 10
+    },
+    {
+      "id": 27,
+      "name": "行政楼",
+      "file": "block-27.glb",
+      "bytes": 99392,
+      "revision": "4f4aa017bfe6cb85",
+      "primitives": 9
+    },
+    {
+      "id": 28,
+      "name": "会议服务中心",
+      "file": "block-28.glb",
+      "bytes": 83476,
+      "revision": "36a59405dbc0e9c4",
+      "primitives": 8
+    },
+    {
+      "id": 29,
+      "name": "创新创业与工程实训区",
+      "file": "block-29.glb",
+      "bytes": 131324,
+      "revision": "acacbb7ee7894d56",
+      "primitives": 21
+    },
+    {
+      "id": 30,
+      "name": "科研楼X4",
+      "file": "block-30.glb",
+      "bytes": 101928,
+      "revision": "e16d670f61b3f35b",
+      "primitives": 13
+    },
+    {
+      "id": 31,
+      "name": "海棠园与太极广场",
+      "file": "block-31.glb",
+      "bytes": 32932,
+      "revision": "9f4adaf9a0f2f710",
+      "primitives": 12
+    },
+    {
+      "id": 32,
+      "name": "建艺学院与留学生公寓",
+      "file": "block-32.glb",
+      "bytes": 179992,
+      "revision": "fffc945c09edb799",
+      "primitives": 31
+    },
+    {
+      "id": 33,
+      "name": "全校道路",
+      "file": "block-33.glb",
+      "bytes": 1332304,
+      "revision": "60685da068d17cce",
+      "primitives": 59
+    },
+    {
+      "id": 34,
+      "name": "地形与公共景观",
+      "file": "block-34.glb",
+      "bytes": 1546312,
+      "revision": "d728e5cdf670421e",
+      "primitives": 258
+    }
+  ]
+}

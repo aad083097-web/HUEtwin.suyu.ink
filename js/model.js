@@ -5,7 +5,7 @@ import { DRACOLoader } from 'three/addons/loaders/DRACOLoader.js';
 import { patchMaterial } from './materialFx.js';
 import { BUILDINGS } from './data/buildings.js';
 
-export const MODEL_URL = './models/hebeu-campus.glb';
+export const MODEL_URL = './models/campus-blocks/manifest.json';
 const TARGET_SIZE = 1000;                     // 归一化后模型最大边长
 // 模型自带的 10km 浅色展示地面，会撑大包围盒，也和深色场景冲突，加载后移除，由 environment.js 提供地面
 const HIDDEN_NODES = ['仅渲染用地面'];
@@ -15,11 +15,19 @@ const NOT_PICKABLE_CATEGORY = new Set(['道路广场', '绿化景观', '正射�
 
 // 水面 mesh（精工湖、湿地湖、荷花池）
 const WATER = /湖水$|湿地水$/;
+const LAWN_MATERIALS = new Set([
+  '精工湖自然岸坡', '湖心岛自然土岸', 'J01景观 · 混合草地', 'J01景观 · 庭院草坪',
+  '内环 · 绿化带草面', '内环 · 绿化带草面.001',
+]);
+export const LIBRARY_MEADOW = 'library_flower_meadow__图书馆西南花草地';
+const CIVIC_NIGHT_GLASS = /^(?:图书馆__图书馆蓝灰幕墙|(?:会议服务中心|综合服务中心).*__蓝灰玻璃|创新创业中心.*__(?:蓝灰玻璃|航拍玻璃|航拍窗扇))/;
 
 /** 按 mesh / 材质名决定材质效果类型（见 materialFx.js）*/
 function materialKind(mesh, m) {
+  if (CIVIC_NIGHT_GLASS.test(mesh.userData.name || mesh.name)) return 'civicGlass';
   if (WATER.test(mesh.name) || WATER.test(m.name)) return 'water';
-  if (m.name === '裸地 · 土色') return 'grass';
+  if (LAWN_MATERIALS.has(m.name)) return 'lawn';
+  if (m.name === '裸地 · 土色') return (mesh.userData.name || mesh.name) === LIBRARY_MEADOW ? 'meadow' : 'lawn';
   if (/· veg$/.test(m.name)) return /grass|campus/.test(m.name) ? 'grass' : 'veg';   // 植被材质在压缩阶段已单独拆出
   if (/橙砖/.test(m.name)) return 'facade';
   return 'base';
@@ -28,20 +36,101 @@ function materialKind(mesh, m) {
 /** 根节点原始名形如 "01_library | 图书馆"，取左侧作为 id */
 const rootId = (obj) => (obj.userData.name || obj.name).split(' | ')[0].trim();
 
-export async function loadCampus(onProgress) {
-  const draco = new DRACOLoader().setDecoderPath('./libs/draco/'); // 解码器放本地，避免外网 CDN 不可达
-  const loader = new GLTFLoader().setDRACOLoader(draco);
-  const gltf = await loader.loadAsync(MODEL_URL, (e) => {
-    if (e.lengthComputable) onProgress?.(e.loaded / e.total);
-  });
-  draco.dispose();
+// 模型里的砖墙带 KHR_materials_unlit，加载后是 MeshBasicMaterial：不管光从哪来、白天黑夜都是固定亮度，看起来像贴图而不是墙。
+// 换成真正受光的标准材质：砖纹贴图当底色，同一张图当凹凸（bump），斜射的阳光下砖缝有明暗，背阴面和夜里自然变暗。
+const unlitSwaps = new Map();
+function litFromUnlit(m) {
+  if (!m.isMeshBasicMaterial || !m.map) return m;
+  if (!unlitSwaps.has(m)) {
+    const swapped = new THREE.MeshStandardMaterial({
+      name: m.name, color: 0xffffff, map: m.map, bumpMap: m.map, bumpScale: 1.2,
+      roughness: 0.92, metalness: 0, side: m.side, transparent: m.transparent, opacity: m.opacity, alphaTest: m.alphaTest,
+    });
+    swapped.userData.fromUnlit = true;
+    unlitSwaps.set(m, swapped);
+  }
+  return unlitSwaps.get(m);
+}
 
-  const model = gltf.scene;
-  const stats = fixModel(model);
+function assembleCampus(fragments) {
+  const model = new THREE.Group();
+  model.name = '校园分块总览';
+  for (const { scene } of fragments) model.add(...[...scene.children]);
+  model.updateMatrixWorld(true);
+
+  const containers = new Map();
+  const duplicates = [];
+  const materials = new Map();
+  function shared(material) {
+    const id = material.userData.campusMaterialKey;
+    if (id == null) return material;
+    const key = `${id}:${material.type}:${material.vertexColors}:${material.flatShading}:${material.side}`;
+    if (!materials.has(key)) materials.set(key, material);
+    return materials.get(key);
+  }
+  model.traverse(node => {
+    if (node.isMesh) {
+      node.material = Array.isArray(node.material) ? node.material.map(shared) : shared(node.material);
+    } else {
+      const key = node.userData.campusAssemblyName;
+      if (!key) return;
+      if (containers.has(key)) duplicates.push([containers.get(key), node]);
+      else containers.set(key, node);
+    }
+  });
+  for (const [first, duplicate] of duplicates) {
+    for (const child of [...duplicate.children]) first.attach(child);
+    duplicate.removeFromParent();
+  }
+  return model;
+}
+
+export async function loadCampus(onProgress) {
+  const manifestUrl = new URL(MODEL_URL, location.href);
+  const response = await fetch(manifestUrl, { cache: 'no-cache' });
+  if (!response.ok) throw new Error(`分块清单 HTTP ${response.status}`);
+  const { version, blocks } = await response.json();
+  if (version !== 1 || !Array.isArray(blocks) || blocks.length !== 34 ||
+      blocks.some((b, i) => b.id !== i + 1 || b.file !== `block-${String(b.id).padStart(2, '0')}.glb` ||
+        !Number.isSafeInteger(b.bytes) || b.bytes <= 0 || !/^[a-f0-9]{16}$/.test(b.revision))) {
+    throw new Error('校园分块清单无效');
+  }
+
+  const total = blocks.reduce((sum, block) => sum + block.bytes, 0);
+  const loaded = new Array(blocks.length).fill(0);
+  const report = () => onProgress?.(loaded.reduce((sum, bytes) => sum + bytes, 0) / total);
+  const draco = new DRACOLoader().setDecoderPath('./libs/draco/');
+  const loader = new GLTFLoader().setDRACOLoader(draco);
+  const fragments = new Array(blocks.length);
+  let next = 0;
+  async function download() {
+    while (next < blocks.length) {
+      const index = next++;
+      const block = blocks[index];
+      try {
+        const url = new URL(block.file, manifestUrl);
+        url.searchParams.set('v', block.revision);
+        fragments[index] = await loader.loadAsync(url.href, event => {
+          loaded[index] = Math.min(event.loaded, block.bytes);
+          report();
+        });
+      } catch (error) {
+        throw new Error(`第 ${block.id} 块「${block.name}」加载失败`, { cause: error });
+      }
+      loaded[index] = block.bytes;
+      report();
+    }
+  }
+  const results = await Promise.allSettled(Array.from({ length: 6 }, download));
+  draco.dispose();
+  const failure = results.find(result => result.status === 'rejected');
+  if (failure) throw failure.reason;
+
+  const model = assembleCampus(fragments);
+  const stats = { ...fixModel(model), blocks: blocks.length };
   const { box, scale } = normalize(model);
   const pick = buildPickMap(model);
-
-  return { model, animations: gltf.animations, box, scale, pick, stats };
+  return { model, animations: [], box, scale, pick, stats };
 }
 
 /** 修复：隐藏展示地面、清理空节点、补法线、开启阴影、修正缩放异常，并打上材质效果补丁 */
@@ -70,6 +159,17 @@ function fixModel(model) {
     if (WATER.test(o.name) || WATER.test(o.material.name)) o.material = o.material.clone();
     // 底座同理：单独一份材质，好给它设置深度偏移
     if (/^site_base/.test(o.name)) o.material = o.material.clone();
+    // 这四栋楼的玻璃与其他建筑共用调色板，独立材质可把夜间亮窗限在这些幕墙。
+    if (CIVIC_NIGHT_GLASS.test(o.userData.name || o.name) || (o.userData.name || o.name) === LIBRARY_MEADOW) {
+      const isolate = material => {
+        const copy = material.clone();
+        // Three 克隆 userData，但不克隆 onBeforeCompile。
+        delete copy.userData.fxPatched;
+        return copy;
+      };
+      o.material = Array.isArray(o.material) ? o.material.map(isolate) : isolate(o.material);
+    }
+    o.material = Array.isArray(o.material) ? o.material.map(litFromUnlit) : litFromUnlit(o.material);
 
     const mats = Array.isArray(o.material) ? o.material : [o.material];
     for (const m of mats) {
@@ -77,7 +177,7 @@ function fixModel(model) {
       if (m.metalness === 1 && !m.metalnessMap) m.metalness = 0;
       if (m.map) m.map.anisotropy = 4;
       // 几层几乎重合的地面（底座 1.80 / 校园草地 1.84 / 草坪 1.85 / 铺装 1.85）：越靠下的层往后推得越多，避免远看闪烁
-      if (m.name === '裸地 · 土色') m.color.setRGB(0.3992933, 0.6940805, 0.1904629);
+      if (m.name === '裸地 · 土色' || LAWN_MATERIALS.has(m.name)) m.color.setRGB(0.15, 0.27, 0.06);   // 草坪反照率：原值 (0.40, 0.69, 0.19) 比真实草地亮 3 倍，晴天会被晒成一片淡绿
       const offset = /^site_base/.test(o.name) ? 4 : /^landscape__/.test(o.userData.name || o.name) ? 2 : /· campus · veg$/.test(m.name) ? 2 : /· grass · veg$/.test(m.name) ? 1 : 0;
       if (offset) Object.assign(m, { polygonOffset: true, polygonOffsetFactor: offset, polygonOffsetUnits: offset * 2 });
       patchMaterial(m, materialKind(o, m));

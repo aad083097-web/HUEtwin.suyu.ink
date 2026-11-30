@@ -2,10 +2,11 @@
 <html lang="zh-CN">
 <head>
   <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1" />
-  <title>河北工程大学 · 校园数字孪生</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <title>校园回声 · 河北工程大学</title>
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 16 16%22%3E%3Ccircle cx=%228%22 cy=%228%22 r=%226%22 fill=%22%234fc3ff%22/%3E%3C/svg%3E" />
   <link rel="stylesheet" href="./css/style.css" />
+  <link rel="stylesheet" href="./css/echo.css" />
   <!-- 本地 three.js 与解码器 -->
   <script type="importmap">
     {
@@ -22,38 +23,58 @@
   <header class="topbar">
     <div class="brand">
       <span class="dot"></span>
-      <h1>河北工程大学 · 校园数字孪生</h1>
+      <h1><span class="desktop-title">河北工程大学 · 校园数字孪生</span><span class="mobile-title">河北工程大学</span></h1>
     </div>
     <div class="status" id="status">
       <span id="st-time">10:30</span>
       <span id="st-season">夏</span>
       <span id="st-weather">晴</span>
       <span id="st-fps">-- fps</span>
-      <a class="campus-link" href="/campus/">Unity 校园开放漫游</a>
     </div>
   </header>
 
-  <!-- 左侧控制面板 -->
-  <aside class="panel control" id="control">
-    <section>
+  <nav class="mobile-dock" aria-label="校园浏览工具">
+    <button type="button" id="mobile-environment" aria-controls="control" aria-expanded="false">环境</button>
+    <button type="button" id="mobile-view" aria-controls="control" aria-expanded="false">视角</button>
+    <button type="button" id="mobile-walk" class="mobile-primary" disabled>第一人称</button>
+  </nav>
+  <button class="mobile-scrim" id="mobile-scrim" type="button" aria-label="收起面板" tabindex="-1"></button>
+
+  <!-- 桌面侧栏 / 手机底部面板共用表单与状态 -->
+  <aside class="panel control" id="control" aria-label="场景控制">
+    <header class="mobile-sheet-header">
+      <h2 id="mobile-sheet-title">环境</h2>
+      <button type="button" id="mobile-sheet-close">收起</button>
+    </header>
+    <section data-control-group="environment">
       <h2>天气</h2>
       <div class="btn-group" id="weather-btns"></div>
     </section>
-    <section>
+    <section data-control-group="environment">
       <h2>时间 <span class="clock" id="time-label">10:30</span></h2>
       <input type="range" id="time-range" min="0" max="24" step="0.05" value="10.5" aria-label="一天中的时间">
       <div class="btn-group" id="time-btns"></div>
     </section>
-    <section>
+    <section data-control-group="environment">
       <h2>季节</h2>
       <div class="btn-group" id="season-btns"></div>
       <p class="hint" id="season-hint"></p>
     </section>
-    <section>
+    <section data-control-group="view">
+      <h2><label for="quality-mode">画质</label></h2>
+      <select id="quality-mode">
+        <option value="auto">自动</option>
+        <option value="low">流畅</option>
+        <option value="balanced">均衡</option>
+        <option value="high">高画质</option>
+      </select>
+    </section>
+    <section id="view-section" data-control-group="view">
       <h2>视角</h2>
       <div class="btn-group col" id="view-btns"><button id="walk-enter" disabled>第一人称漫游</button></div>
+      <p class="hint desktop-walk-hint">进入后：WASD 移动 · F 飞行 · E 环境 · M 地图</p>
     </section>
-    <section>
+    <section class="animation-section">
       <h2>模型动画</h2>
       <div class="btn-group" id="anim-btns"></div>
     </section>
@@ -74,20 +95,37 @@
 
   <div class="tip">左键旋转 · 右键平移 · 滚轮缩放 · 单击建筑查看信息</div>
 
+  <!-- 漫游界面（第一人称 / 飞行共用） -->
   <div id="walk-hud" hidden>
-    <span class="walk-crosshair" aria-hidden="true">+</span>
-    <div class="walk-tools">
-      <span id="walk-hint">方向键移动 · 滑动画面转向</span>
-      <button id="walk-exit">退出漫游</button>
+    <div class="compass" id="walk-heading" aria-label="朝向">北 · N</div>
+    <div class="walk-toolbar">
+      <button id="walk-env" type="button" aria-controls="control" aria-expanded="false">环境 <kbd>E</kbd></button>
+      <button id="walk-fly" type="button" aria-pressed="false">飞行 <kbd>F</kbd></button>
+      <button id="walk-map" type="button">校园地图 <kbd>M</kbd></button>
+      <button id="walk-gate" type="button">回南门 <kbd>R</kbd></button>
+      <button id="walk-exit" type="button">退出漫游</button>
     </div>
+    <div id="flight-status" hidden></div>
+    <span class="walk-crosshair" aria-hidden="true">+</span>
+    <div id="walk-notice" role="status" hidden></div>
+    <div id="walk-hint" class="walk-hint"></div>
     <div class="walk-touch" aria-label="漫游方向">
       <button data-move="KeyW" aria-label="前进">↑</button>
       <button data-move="KeyA" aria-label="向左">←</button>
       <button data-move="KeyS" aria-label="后退">↓</button>
       <button data-move="KeyD" aria-label="向右">→</button>
-      <button data-move="Space" aria-label="跳跃">跳</button>
+      <button data-move="Space" aria-label="跳跃或上升">跳</button>
+      <button data-move="KeyC" aria-label="下降" class="walk-down">降</button>
     </div>
   </div>
+
+  <!-- 校园地图：北朝上，点地标看介绍，走近记录探索进度 -->
+  <dialog id="campus-map">
+    <header><div><h2>校园地图</h2><p id="map-count"></p></div><button id="map-close" type="button">关闭 <kbd>Esc</kbd></button></header>
+    <div class="map-frame" id="map-frame"><img src="./assets/campus-map.webp" alt="北朝上的校园俯视地图"><span id="map-location" title="当前位置"></span></div>
+    <p id="map-description">点击地图上的地标查看介绍。走近地标后会记录探索进度。</p>
+  </dialog>
+
   <div class="loading" id="loading">
     <div class="loading-box">
       <p>正在加载校园模型…</p>

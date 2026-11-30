@@ -1,120 +1,39 @@
-// 场景配套环境：物理天空（含云、星空、月亮）、高原草原地形与远处雪山、日月光、雾、随天色变化的环境反射
+// 场景配套环境：自写天空（渐变 + 两层云 + 星空月亮 + 彩虹/闪电）、同心圆雪山地形、日月光（阴影框跟随视角）、
+// 雾（朝日一侧染色）、随天色变化的环境反射。
 // 坐标约定：+x = 东，-z = 北，+z = 南（见 daytime.js）
 import * as THREE from 'three';
-import { Sky } from 'three/addons/objects/Sky.js';
 import { fx, vegFx, patchMaterial } from './materialFx.js';
+import { createSky } from './sky.js';
+import { createTerrain, grassDetail } from './terrain.js';
+import { skyPalette } from './skyPalette.js';
+import { applyPureGround } from './pureNatureSurfaces.js';
 
 const { smoothstep, clamp } = THREE.MathUtils;
-
-// ---------- 天空 shader 补丁：在 three 自带的 Preetham 天空上加夜空、阴天和地平线雾带 ----------
-const SKY_UNIFORMS = /* glsl */ `
-uniform float uOvercast, uFog, uNight, uGain;
-uniform vec3 uFogColor, uMoonDir;
-float starHash(vec3 p) { p = fract(p * 0.3183099 + 0.1); p *= 17.0; return fract(p.x * p.y * p.z * (p.x + p.y + p.z)); }
-`;
-
-// 插在云层合成之前：星星和月亮会被云挡住
-const SKY_NIGHT = /* glsl */ `
-if (uNight > 0.001) {
-  float up = max(direction.y, 0.0);
-  texColor += uNight * mix(vec3(0.010, 0.016, 0.034), vec3(0.002, 0.004, 0.012), sqrt(up));
-  // 星星：把方向切成小格子，少数格子里放一颗点，亮度随机
-  vec3 sp = direction * 260.0;
-  vec3 cell = floor(sp);
-  float h = starHash(cell);
-  if (h > 0.985) {
-    vec3 c = cell + 0.5 + (vec3(starHash(cell + 7.1), starHash(cell + 3.3), starHash(cell + 1.7)) - 0.5) * 0.6;
-    float d = length(sp - c);
-    float twinkle = 0.7 + 0.3 * sin(time * (1.5 + h * 3.0) + h * 40.0);
-    texColor += uNight * smoothstep(0.0, 0.06, up) * vec3(0.85, 0.9, 1.0) * (1.0 - smoothstep(0.0, 0.32, d)) * (h - 0.985) * 90.0 * twinkle;
-  }
-  // 月亮：一个柔边圆盘 + 淡淡的光晕
-  float mc = dot(direction, uMoonDir);
-  float moonUp = smoothstep(-0.02, 0.06, uMoonDir.y);
-  texColor += uNight * moonUp * (vec3(1.0, 0.97, 0.9) * smoothstep(0.99985, 0.99992, mc) * 3.0
-                                + vec3(0.25, 0.32, 0.5) * pow(max(mc, 0.0), 300.0) * 0.12);
-}
-`;
-
-// 插在最终输出之前：整体增益、阴天把天空压成灰白、地平线和雾色融合（与地面雾化后的远山接得上）
-const SKY_FINAL = /* glsl */ `
-texColor *= uGain;
-texColor = mix(texColor, uFogColor, uOvercast * 0.8);
-float band = 1.0 - smoothstep(-0.02, 0.12 + uFog * 0.5, direction.y);
-texColor = mix(texColor, uFogColor, clamp(band * 0.9 + uFog * 0.6, 0.0, 1.0));
-`;
-
-function patchSky(sky) {
-  const m = sky.material;
-  Object.assign(m.uniforms, {
-    uOvercast: { value: 0 }, uFog: { value: 0 }, uNight: { value: 0 }, uGain: { value: 1 },
-    uFogColor: { value: new THREE.Color() }, uMoonDir: { value: new THREE.Vector3(0, -1, 0) },
-  });
-  const A = 'vec3 texColor = ( Lin + L0 ) * 0.04 + vec3( 0.0, 0.0003, 0.00075 );';
-  const B = 'gl_FragColor = vec4( texColor, 1.0 );';
-  let fs = m.fragmentShader;
-  if (!fs.includes(A) || !fs.includes(B)) throw new Error('Sky.js 结构变了，天空补丁需要更新');
-  fs = fs.replace('void main() {', SKY_UNIFORMS + '\nvoid main() {').replace(A, A + SKY_NIGHT).replace(B, SKY_FINAL + B);
-  m.fragmentShader = fs;
-  m.needsUpdate = true;
-  return m;
-}
-
-// ---------- 地形用的确定性噪声（JS 版，只在启动时算一次）----------
-function hash2(x, z) {
-  const s = Math.sin(x * 127.1 + z * 311.7) * 43758.5453;
-  return s - Math.floor(s);
-}
-function noise2(x, z) {
-  const ix = Math.floor(x), iz = Math.floor(z), fx_ = x - ix, fz = z - iz;
-  const ux = fx_ * fx_ * (3 - 2 * fx_), uz = fz * fz * (3 - 2 * fz);
-  const a = hash2(ix, iz), b = hash2(ix + 1, iz), c = hash2(ix, iz + 1), d = hash2(ix + 1, iz + 1);
-  return a + (b - a) * ux + (c - a) * uz + (a - b - c + d) * ux * uz;
-}
-function fbm(x, z, oct = 5) {
-  let v = 0, a = 0.5, n = 0;
-  for (let i = 0; i < oct; i++) { v += a * noise2(x, z); n += a; x = x * 2.03 + 17.1; z = z * 2.03 - 9.4; a *= 0.5; }
-  return v / n;
-}
-// 脊状噪声：山脊尖、山谷圆，像真的山脉
-function ridge(x, z, oct = 6) {
-  let v = 0, a = 0.5, n = 0, w = 1;
-  for (let i = 0; i < oct; i++) {
-    let r = 1 - Math.abs(noise2(x, z) * 2 - 1);
-    r *= r * w; w = clamp(r * 1.6, 0, 1);
-    v += a * r; n += a; x = x * 2.1 + 5.3; z = z * 2.1 - 3.7; a *= 0.5;
-  }
-  return v / n;
-}
+const DAY_GROUND_BOUNCE = new THREE.Color('#a39b8e');
 
 export class Environment {
-  constructor(renderer, scene, box, { shadowMapSize = 4096, mobile = false } = {}) {
+  constructor(renderer, scene, box, { shadowMapSize = 4096, ground = box.min.y, natureMaps } = {}) {
     this.scene = scene;
     this.renderer = renderer;
     this.box = box;
     this.radius = box.getSize(new THREE.Vector3()).length() / 2;
     this.time = 0;
-    this.mobile = mobile;
+    this.ground = ground;       // 校园地面的世界高度
 
     scene.fog = new THREE.FogExp2('#b4c8dc', 0.00012);
 
     this.#createSky();
-    this.#createTerrain();
+    this.#createTerrain(natureMaps);
     this.#createLights(shadowMapSize);
   }
 
   #createSky() {
-    const sky = new Sky();
-    patchSky(sky);
-    const u = sky.material.uniforms;
-    u.mieDirectionalG.value = 0.8;
-    u.cloudElevation.value = 0.55;
-    u.cloudSpeed.value = 0.00003;
+    const sky = createSky();
     sky.scale.setScalar(18000);          // 相机 far 是 30000，盒子角点约 15600，不会被裁掉
-    sky.renderOrder = -1;
+    sky.renderOrder = 100;              // 先画不透明几何，天空只为剩余像素着色
     sky.frustumCulled = false;
     this.sky = sky;
-    this.skyU = u;
+    this.skyU = sky.material.uniforms;
     this.scene.add(sky);
 
     // 环境反射直接用当前天空生成：晴天偏蓝、黄昏偏橙、夜里几乎没有，比固定的室内环境图真实
@@ -128,72 +47,15 @@ export class Environment {
     this.envDirty = true;
     this.envWait = 0;
     this.envKey = null;
+    this.flashBase = 0; this.flashT = 3; this.flashLevel = 0;   // 雷雨闪电
   }
 
-  #createTerrain() {
-    const SEG = this.mobile ? 360 : 560;
-    const HALF = 14000;
-    // 网格不均匀：校园附近每格约 3 米，越往外越稀，远山每格一百米左右
-    const warp = (t) => Math.sign(t) * (900 * Math.abs(t) + (HALF - 900) * Math.abs(t) ** 3);
-    const geo = new THREE.PlaneGeometry(2, 2, SEG, SEG).rotateX(-Math.PI / 2);
-    const pos = geo.attributes.position, uv = geo.attributes.uv;
-    const b = this.box;
-    const cx = (b.min.x + b.max.x) / 2, cz = (b.min.z + b.max.z) / 2;
-    const hx = (b.max.x - b.min.x) / 2, hz = (b.max.z - b.min.z) / 2;
-
-    const heights = new Float32Array(pos.count);
-    const dists = new Float32Array(pos.count);
-    for (let i = 0; i < pos.count; i++) {
-      const x = warp(pos.getX(i)), z = warp(pos.getZ(i));
-      // 到校园矩形的有符号距离（里面为负）
-      const qx = Math.abs(x - cx) - hx, qz = Math.abs(z - cz) - hz;
-      const d = qx > 0 || qz > 0 ? Math.hypot(Math.max(qx, 0), Math.max(qz, 0)) : Math.max(qx, qz);
-      let h;
-      if (d < 0) {
-        h = THREE.MathUtils.lerp(-0.65, -0.07, smoothstep(d, -10, 0));    // 藏在校园底座下面
-      } else {
-        h = -0.07;
-        h += smoothstep(d, 20, 700) * 38 * (fbm(x / 420, z / 420) - 0.35);          // 近处缓坡
-        h += smoothstep(d, 500, 4500) * 260 * fbm(x / 1600 + 3, z / 1600 - 7, 4);  // 中景丘陵
-        const r = Math.hypot(x, z);
-        const ring = smoothstep(r, 8000, 12000);       // 雪山在 8~12 公里外环绕，远看高约 15°
-        if (ring > 0) {
-          const ang = Math.atan2(z, x);
-          const tall = 0.65 + 0.7 * fbm(Math.cos(ang) * 2.2 + 11, Math.sin(ang) * 2.2 + 5, 3); // 不同方向山势高低不一
-          h += ring * tall * (600 + 2800 * ridge(x / 3200, z / 3200, 4));
-        }
-      }
-      pos.setXYZ(i, x, h, z);
-      // 细节贴图只用在近处；远处固定取同一点，避免陡坡上贴图被拉成竖条
-      const k = 1 - smoothstep(d, 900, 1400);
-      uv.setXY(i, (x / 22) * k, (z / 22) * k);
-      heights[i] = h; dists[i] = d;
-    }
-    geo.computeVertexNormals();
-
-    // 顶点色：草地（近处嫩、远处偏干）→ 陡坡岩石 → 高处积雪（雪山常年有雪，不随季节变）
-    const nrm = geo.attributes.normal;
-    const col = new Float32Array(pos.count * 3);
-    const G1 = new THREE.Color('#5f8f35'), G2 = new THREE.Color('#86a846'), G3 = new THREE.Color('#4f7d34');
-    const DRY = new THREE.Color('#9c9a55'), ROCK = new THREE.Color('#6f6a60'), ROCK2 = new THREE.Color('#8b8478');
-    const SNOW = new THREE.Color('#eef3f8');
-    const c = new THREE.Color();
-    for (let i = 0; i < pos.count; i++) {
-      const x = pos.getX(i), z = pos.getZ(i), h = heights[i], d = dists[i], ny = nrm.getY(i);
-      c.copy(G1).lerp(G2, fbm(x / 90, z / 90, 3)).lerp(G3, smoothstep(fbm(x / 500 + 9, z / 500, 3), 0.45, 0.7));
-      c.lerp(DRY, clamp(smoothstep(d, 1200, 5000) * 0.55 + (fbm(x / 800, z / 800, 3) - 0.5) * 0.4, 0, 0.7));
-      const rock = Math.max(smoothstep(1 - ny, 0.25, 0.45), smoothstep(h, 700, 1300) * 0.9);
-      c.lerp(ROCK.clone().lerp(ROCK2, noise2(x / 60, z / 60)), rock);
-      const line = 1500 + 500 * (fbm(x / 900, z / 900, 3) - 0.5);
-      const snow = smoothstep(h, line, line + 260) * smoothstep(ny, 0.3, 0.6) + smoothstep(h, 2500, 2900);
-      c.lerp(SNOW, clamp(snow, 0, 1));
-      col.set([c.r, c.g, c.b], i * 3);
-    }
-    geo.setAttribute('color', new THREE.BufferAttribute(col, 3));
-
-    const mat = new THREE.MeshStandardMaterial({ vertexColors: true, map: grassDetail(), roughness: 0.95, metalness: 0 });
+  #createTerrain(natureMaps) {
+    const geo = createTerrain(this.box, { mobile: true });  // 仅用于校园外的低起伏远景
+    const mat = new THREE.MeshStandardMaterial({ vertexColors: true, map: natureMaps ? null : grassDetail(), roughness: 0.95, metalness: 0 });
     mat.name = 'terrain';
-    patchMaterial(mat, 'grass');      // 草跟着季节变色、冬天积雪
+    patchMaterial(mat, 'grass');
+    if (natureMaps) applyPureGround(mat, natureMaps, true, true);      // 草跟着季节变色、冬天积雪
     const ground = new THREE.Mesh(geo, mat);
     ground.name = 'terrain';
     ground.receiveShadow = true;
@@ -208,16 +70,83 @@ export class Environment {
 
     const sun = new THREE.DirectionalLight('#ffffff', 3);   // 白天是太阳，夜里换成月光
     sun.castShadow = true;
-    const r = this.radius * 1.02;
-    Object.assign(sun.shadow.camera, { left: -r, right: r, top: r, bottom: -r, near: 1, far: r * 4 });
     sun.shadow.mapSize.set(mapSize, mapSize);
-    sun.shadow.bias = -0.0004;
-    sun.shadow.normalBias = 0.6;
-    sun.shadow.autoUpdate = false;            // 阴影只在光的方向变化时重算
+    sun.shadow.autoUpdate = false;            // 阴影只在光的方向或视野范围变化时重算
     sun.target.position.set(0, 0, 0);
     this.scene.add(sun, sun.target);
     this.sun = sun;
     this.lightDir = new THREE.Vector3();
+    this.shadowMapSize = mapSize;
+    this.reflectionSize = 32;
+    // 阴影贴图只盖住“眼前这一块”（漫游时约 230 米见方），而不是整个校园：同样一张图，近处的阴影清晰十倍
+    this.shadowFit = { x: 0, z: 0, r: 0, dirty: true };
+  }
+
+  /** 按相机所在位置重新框定阴影范围。漫游/飞行盖住身边一圈，轨道浏览盖住观察点附近 */
+  #fitShadow(camera, view) {
+    const sh = this.shadowFit, p = camera.position;
+    let cx, cz, r;
+    if (view.walking) {
+      const h = Math.max(0, p.y - this.ground - 2);
+      r = view.flying ? clamp(h * 2.2 + 90, 130, 420) : 120;
+      // 往视线前方偏一点：背后的阴影没人看
+      const f = view.flying ? 0.25 : 0.35;
+      camera.getWorldDirection(this.#dir);
+      const len = Math.hypot(this.#dir.x, this.#dir.z) || 1;
+      cx = p.x + (this.#dir.x / len) * r * f;
+      cz = p.z + (this.#dir.z / len) * r * f;
+    } else {
+      const t = view.target, d = camera.position.distanceTo(t);
+      r = clamp(d * 0.7, 140, this.radius);
+      cx = t.x; cz = t.z;
+    }
+    const moved = Math.hypot(cx - sh.x, cz - sh.z) > sh.r * 0.22;
+    const resized = r > sh.r * 1.08 || r < sh.r * 0.7;
+    if (!sh.dirty && !moved && !resized) return;
+    sh.dirty = false;
+    // 范围变了才取新的 r（避免来回抖），位置对齐到贴图像素，平移时阴影边缘不会闪
+    if (resized || sh.r === 0) sh.r = r;
+    const texel = (sh.r * 2) / this.shadowMapSize;
+    const snap = (v) => Math.round(v / (texel * 4)) * texel * 4;
+    sh.x = snap(cx); sh.z = snap(cz);
+
+    const R = sh.r;
+    const dist = R * 1.2 + 260;                  // 光源离中心的距离，要在最高的楼和山坡之外
+    const cam = this.sun.shadow.camera;
+    Object.assign(cam, { left: -R, right: R, top: R, bottom: -R, near: 1, far: dist + R * 1.2 + 80 });
+    cam.updateProjectionMatrix();
+    this.sun.target.position.set(sh.x, this.ground, sh.z);
+    this.sun.position.set(sh.x, this.ground, sh.z).addScaledVector(this.lightDir, dist);
+    this.sun.target.updateMatrixWorld();
+    this.sun.shadow.bias = -0.00025;
+    this.sun.shadow.normalBias = texel * 2.5;
+    this.sun.shadow.radius = 1.6;
+    this.sun.shadow.needsUpdate = true;
+  }
+
+  setQuality(level) {
+    const size = [0, 1024, 2048][level];
+    this.skyU.uDetail.value = level;
+    if (this.sun.castShadow !== Boolean(size) || (size && this.shadowMapSize !== size)) {
+      this.sun.castShadow = Boolean(size);
+      if (size) {
+        this.sun.shadow.map?.dispose();
+        this.sun.shadow.map = null;
+        this.sun.shadow.mapSize.set(size, size);
+        this.shadowMapSize = size;
+      }
+      this.shadowFit.dirty = true;
+    }
+    const reflectionSize = level === 2 ? 64 : 32;
+    if (this.reflectionSize !== reflectionSize) {
+      this.scene.environment = null;
+      this.envRT?.dispose();
+      this.envRT = null;
+      this.reflectionSize = reflectionSize;
+    }
+    this.envInterval = [2.4, 1.7, 1.0][level];
+    fx.uDetail.value = level;
+    this.envDirty = true;
   }
 
   /** 把一组已插值好的参数应用到场景（天气/季节/时间变化时调用）*/
@@ -225,59 +154,87 @@ export class Environment {
     // 光的方向变化超过约 0.3° 才重算阴影，时间播放时不会每帧都重画一遍阴影
     if (p.lightDir.angleTo(this.lightDir) > 0.005 || this.lightDir.lengthSq() === 0) {
       this.lightDir.copy(p.lightDir);
-      this.sun.position.copy(p.lightDir).multiplyScalar(this.radius * 2);
-      this.sun.shadow.needsUpdate = true;
+      this.shadowFit.dirty = true;
     }
     this.sun.color.copy(p.lightColor);
     this.sun.intensity = p.lightIntensity;
     this.sun.shadow.intensity = p.shadow;
-    this.hemi.intensity = p.hemi;
+    // 白天保留背光立面的散射光与地面反射，夜间继续沿用原有月光补光。
+    this.hemi.intensity = p.hemi * (1 + p.day * 1.10);
     this.hemi.color.copy(p.hemiColor);
-    this.hemi.groundColor.set('#4a5a32').lerp(p.fogColor, 0.35).multiplyScalar(THREE.MathUtils.lerp(0.25, 1, p.day));
+    this.hemi.groundColor.set('#4a5a32').lerp(DAY_GROUND_BOUNCE, p.day).lerp(p.fogColor, 0.35).multiplyScalar(THREE.MathUtils.lerp(0.25, 1, p.day));
     this.scene.environmentIntensity = p.env;
     this.renderer.toneMappingExposure = p.exposure;
 
     this.scene.fog.color.copy(p.fogColor);
     this.scene.fog.density = p.fogDensity;
+    fx.uFogSunDir.value.copy(p.sunDir);
+    fx.uFogSunColor.value.copy(p.sunTint.color).multiplyScalar(Math.min(p.sunTint.scale, 1.3));
+    fx.uFogSunK.value = p.fogSunK;
 
+    // ---------- 天空配色：由太阳高度 + 天气（阴/火烧云/大晴天）算出一整套协调的颜色 ----------
+    const sky = skyPalette(p.sunElevation, { overcast: p.overcast, burn: p.burn, deep: p.deep });
     const u = this.skyU;
-    u.sunPosition.value.copy(p.sunDir);
+    u.uSunDir.value.copy(p.sunDir);
     u.uMoonDir.value.copy(p.sunDir).negate();          // 近似满月：在太阳正对面
-    u.turbidity.value = p.turbidity;
-    u.rayleigh.value = p.rayleigh;
-    u.mieCoefficient.value = p.mie;
-    u.cloudCoverage.value = p.cloud;
-    u.cloudDensity.value = p.cloudDensity;
-    u.uOvercast.value = p.overcast * p.day;           // 夜里不再往雾色上拉，保住星空
+    u.uSunColor.value.copy(sky.tint.color).multiplyScalar(sky.tint.scale);
+    u.uZenith.value.copy(sky.zenith);
+    u.uMid.value.copy(sky.mid);
+    u.uHorizon.value.copy(sky.horizon);
+    u.uGlow.value.copy(sky.glow);
+    u.uGlowK.value = sky.k;
+    u.uCloudLit.value.copy(sky.cloudLit);
+    u.uCloudLitHigh.value.copy(sky.cloudLitHigh);
+    u.uCloudShade.value.copy(sky.cloudShade);
+    u.uCover.value = p.cloud;
+    u.uHigh.value = p.cloudHigh;
+    u.uDensity.value = p.cloudDensity;
+    u.uOvercast.value = p.overcast;
+    u.uBurn.value = sky.burn;
+    u.uRainbow.value = p.rainbow;
+    this.flashBase = p.flash;                          // 实际闪烁强度在 tick() 里按时间算，这里只存“这个天气下有多少闪电”
     u.uFogColor.value.copy(p.fogColor);
     u.uFog.value = clamp((p.fogDensity - 0.0003) / 0.0012, 0, 1);
     u.uNight.value = smoothstep(-p.sunElevation, -2, 10) * (1 - p.overcast * 0.85);
-    u.uGain.value = 0.55;
+    u.uGain.value = 1;
+    this.skyTint = sky.tint;
 
     fx.uSnow.value = p.snowCover;
+    fx.uWinterCover.value = p.winterCover;
     fx.uWet.value = p.wet;
     fx.uDesat.value = p.desat;
     fx.uEmissive.value = p.emissive;
     fx.uTint.value.copy(p.tint);
     fx.uLightTint.value.copy(p.lightTint);
+    fx.uDay.value = p.day;
+    fx.uBuildingSunDir.value.copy(p.sunDir);
     fx.uNight.value = p.night;
     fx.uIce.value = p.ice;
+    fx.uGround.value = this.ground;
     vegFx.uVegColor.value.copy(p.vegColor);
     vegFx.uVegMix.value = p.vegMix;
     vegFx.uGrassColor.value.copy(p.grassColor);
     vegFx.uGrassMix.value = p.grassMix;
 
     // 天色变化到一定程度才重新生成环境反射
-    const key = [p.sunDir.x, p.sunDir.y, p.sunDir.z, p.turbidity / 10, p.cloud, p.overcast, p.day];
+    const key = [p.sunDir.x, p.sunDir.y, p.sunDir.z, p.cloud, p.overcast, p.day, p.burn];
     if (!this.envKey || key.some((v, i) => Math.abs(v - this.envKey[i]) > 0.01)) {
       this.envKey = key;
       this.envDirty = true;
     }
   }
 
-  /** 天空跟着相机走，永远在最远处 */
-  follow(camera) {
+  #dir = new THREE.Vector3();
+
+  /** 天空跟着相机走，永远在最远处；阴影范围跟着视野走。view：{ walking, flying, target } */
+  follow(camera, view) {
     this.sky.position.copy(camera.position);
+    if (this.sun.castShadow) {
+      if (view) this.#fitShadow(camera, view);
+    } else {
+      // 流畅档关闭阴影贴图，日月方向仍须随时间更新。
+      this.sun.position.copy(this.sun.target.position).addScaledVector(this.lightDir, 100);
+    }
   }
 
   /** 每帧渲染前调用；返回 true 表示环境反射还没更新完，需要再画一帧 */
@@ -287,39 +244,46 @@ export class Environment {
     this.envWait -= dt;
     if (this.envDirty && this.envWait <= 0) {
       this.envDirty = false;
-      this.envWait = 0.25;                       // 最多每秒 4 次
+      this.envWait = this.envInterval;
       const u = this.skyU;
-      const disc = u.showSunDisc.value;
+      const disc = u.showSunDisc.value, detail = u.uDetail.value;
       u.showSunDisc.value = 0;                   // 太阳圆盘亮度极高，放进反射会出现亮斑
-      const rt = this.pmrem.fromScene(this.envScene, 0, 0.1, 100, { size: 128 });
+      u.uDetail.value = -1;                    // 低频天空亮度已足够用于反射
+      const rt = this.pmrem.fromScene(this.envScene, 0, 0.1, 100, { size: this.reflectionSize });
+      u.uDetail.value = detail;
       u.showSunDisc.value = disc;
-      this.envRT?.dispose();
+      if (this.envRT !== rt) this.envRT?.dispose();
       this.envRT = rt;
       this.scene.environment = rt.texture;
     }
+    this.#tickFlash(dt);
     return this.envDirty;
   }
-}
 
-// 草地细节贴图：接近白色的细碎明暗，乘在顶点色上，近看不是一片死色
-function grassDetail() {
-  const S = 256;
-  const c = document.createElement('canvas');
-  c.width = c.height = S;
-  const g = c.getContext('2d');
-  g.fillStyle = '#e4e4e4';
-  g.fillRect(0, 0, S, S);
-  let seed = 11;
-  const rand = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
-  for (let i = 0; i < 9000; i++) {
-    const v = 180 + Math.floor(rand() * 75);
-    g.fillStyle = `rgb(${v},${v},${v})`;
-    const x = rand() * S, y = rand() * S;
-    g.fillRect(x, y, 1 + rand() * 1.5, 2 + rand() * 4);   // 竖向小短线，像草叶
+  /** 雷雨闪电：随机间隔亮一下，一次闪电有两三个快速的小闪 */
+  #tickFlash(dt) {
+    if (this.flashBase <= 0.001) {
+      if (this.flashLevel > 0) { this.flashLevel = 0; this.skyU.uFlash.value = 0; }
+      return;
+    }
+    this.flashT -= dt;
+    if (this.flashT <= 0 && this.flashLevel <= 0) {
+      if (Math.random() < this.flashBase * 0.3) {
+        this.flashLevel = 1; this.flashBurst = 2 + Math.floor(Math.random() * 2);
+      }
+      this.flashT = 2.5 + Math.random() * 7;
+    }
+    if (this.flashLevel > 0) {
+      this.flashLevel -= dt * 5;
+      if (this.flashLevel <= 0) {
+        this.flashBurst--;
+        this.flashLevel = this.flashBurst > 0 ? 1 : 0;
+        if (this.flashBurst <= 0) this.flashT = Math.max(this.flashT, 0.15);
+      }
+    }
+    this.skyU.uFlash.value = Math.max(0, this.flashLevel) * this.flashBase;
   }
-  const tex = new THREE.CanvasTexture(c);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
-  tex.anisotropy = 8;
-  return tex;
+
+  /** 是否需要持续渐染（闪电在闷烧/等待时都要，哪怕场景其它都静止）*/
+  get flashing() { return this.flashBase > 0.001; }
 }

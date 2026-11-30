@@ -1,0 +1,396 @@
+import * as THREE from 'three';
+import { PLACES, PLACE, KINDS, CHALLENGE } from './world.mjs';
+import { createWorld } from './scene.js';
+import { createActors } from './actors.js';
+import { createMinimap } from './minimap.js';
+import { createMenus } from './menus.js';
+import { createLife, lakeBank } from './life.js';
+
+const labels={explore:'自由探索',survival:'轻生存',create:'创造'};
+const dist=(a,b)=>Math.hypot(a.x-b.x,a.z-b.z);
+const timed=(seconds)=>[Math.floor(seconds/60),Math.floor(seconds%60)].map(n=>String(n).padStart(2,'0')).join(':');
+const installed=(new URL(location.href)).searchParams;
+const seed={id:'intro',place:'lake',kind:'clue',x:-37,z:-35,angle:0,title:'试游路标',text:'找见倒映在水里的那一小片天空。下一站去有红砖步桥的教学楼。',author:'校园回声 · 试玩',type:'board'};
+const byId=id=>document.getElementById(id);
+let visitorPromise;
+export async function api(path,options={}) {
+  const {method='GET',data}=options;
+  const response=await fetch(new URL('echo-api/'+path,location.href), {method,cache:'no-store',
+    ...(method==='GET'?{}:{headers:{'content-type':'application/json'},body:JSON.stringify(data||{})})});
+  if(!response.ok) {
+    const failure=await response.json().catch(()=>null);
+    throw Error(failure?.error||'校园服务暂时不可用');
+  }
+  return response.json();
+}
+export function startEcho(twin, ui, previewPose = null) {
+  const {walk,camera,renderer,scene,weather,time,season,applyClimate,requestRender}=twin;
+  document.body.classList.add('echo-play');
+  document.title='校园回声 · 河北工程大学';
+  document.body.insertAdjacentHTML('beforeend', `
+  <header class="echo-top">
+    <div class="echo-mark"><span aria-hidden="true">↟</span><div><strong>校园回声</strong><small id="echo-place">南门</small></div></div>
+    <div class="echo-mode" id="echo-current-mode">自由探索</div>
+    <div class="echo-top-actions"><button id="echo-view" type="button" aria-label="切换第一和第三人称">视角</button><button id="echo-map" type="button">地图</button><button id="echo-env" type="button">环境</button><a href="?echo=1&amp;view=library-preview" aria-label="回到图书馆预览">回图书馆</a></div>
+  </header>
+  <aside id="echo-mission" class="echo-mission" aria-label="当前任务" hidden>
+    <button type="button" class="echo-quest-menu" id="echo-quest-menu" aria-label="当前任务详情">↗</button>
+    <h2 id="echo-mission-title"></h2><p id="echo-objective"></p>
+    <div class="echo-progress"><span id="echo-track"></span><output id="echo-resources"></output></div>
+  </aside>
+  <div class="echo-aim" aria-hidden="true"></div>
+  <div class="echo-prompt">
+    <button type="button" id="echo-interact" hidden></button>
+    <output id="echo-speed" hidden></output>
+    <button type="button" id="echo-bell" aria-label="响车铃" hidden>车铃</button>
+  </div>
+  <nav class="echo-dock" aria-label="游戏菜单">
+    <button type="button" data-tab="explore">探索</button><button type="button" data-tab="survival">挑战</button>
+    <button type="button" data-tab="create">创造</button><button type="button" data-tab="journal">日记</button>
+    <button type="button" data-tab="partner">搭档</button>
+  </nav>
+  <p class="echo-toast" id="echo-toast" role="status" hidden></p>
+  <dialog class="echo-dialog" id="echo-dialog">
+    <header><h2 id="echo-dialog-title"></h2><button type="button" id="echo-close">关闭</button></header>
+    <div class="echo-content" id="echo-content"></div>
+  </dialog>`);
+  const state={mode:'explore',visitor:null,boards:[seed],routes:[],journal:[],quest:null,route:null,ai:false,
+    bike:null,closest:PLACE.gate,resources:{wood:0,parts:0},collected:new Set(),visited:new Set(),
+    best:0,photos:[],routeDraft:null,conversation:[],life:{}};
+  try {
+    const saved=JSON.parse(localStorage.getItem('campus-echo-play')||'{}');
+    state.collected=new Set(saved.collected||[]);state.visited=new Set(saved.visited||[]);
+    state.best=saved.best||0;state.resources={...state.resources,...saved.resources};
+    state.photos=saved.photos||[];state.routeDraft=saved.routeDraft||null;state.life=saved.life||{};
+  } catch { /* Sandbox storage may be unavailable. */ }
+  const persist=()=>{
+    try {localStorage.setItem('campus-echo-play',JSON.stringify({collected:[...state.collected],visited:[...state.visited],
+      resources:state.resources,best:state.best,photos:state.photos,routeDraft:state.routeDraft,life:state.life}));} catch { /* Current session can continue. */ }
+  };
+  const life=createLife(state.life,persist);
+  const world=createWorld(twin);
+  const actors=createActors(twin,world,{onTalk:npc=>menus.npc(npc),onPet:()=>menus.pet()});
+  const minimap=createMinimap(()=>menus.open('explore'));
+  let destination=null;
+  world.updateBoards(state.boards);
+  const dialog=byId('echo-dialog');
+  const interact=byId('echo-interact');
+  let action=null,lastTick=0,noticeTimer=0,lastRefresh=0,unmounted=null;
+  const say=(note)=>{
+    const el=byId('echo-toast');el.textContent=note;el.hidden=false;
+    clearTimeout(noticeTimer);noticeTimer=setTimeout(()=>{el.hidden=true;},3300);
+  };
+  const reportError=error=>say(error?.message||'操作暂未完成');
+  const sync=async()=>{
+    visitorPromise ||= api('bootstrap').finally(()=>{visitorPromise=null;});
+    Object.assign(state,await visitorPromise);
+    state.boards=[seed,...state.boards];
+    world.updateBoards(state.boards);
+    return state;
+  };
+  const updateClimate=(changes)=>{
+    if(changes.weather) {weather.set(changes.weather);weather.blend.jump();}
+    if(changes.season) {season.set(changes.season);season.blend.jump();}
+    if(Number.isFinite(changes.hours)) {time.playing=false;time.set(changes.hours);time.update(0);}
+    ui.status();ui.clock();applyClimate();requestRender();
+  };
+  const mount=(place)=>{
+    life.record('bike');
+    unmounted=null;state.bike=place.id;walk.riding=true;walk.bikeSpeed=0;walk.lift=walk.velocity=0;
+    world.rider(true,place.id);
+    document.body.classList.add('echo-riding');
+    byId('echo-speed').hidden=byId('echo-bell').hidden=false;
+    say(walk.coarse?'按住前进踏板，左右转向，后退键刹车。':'W 踏车 · S 刹车 · A / D 转向 · B 车铃');
+  };
+  const dismount=(returnBike=false)=>{
+    if(!state.bike) {if(returnBike&&unmounted){unmounted=null;world.rider(false);}return;}
+    if(!returnBike) {
+      const p=walk.pose();
+      unmounted={phase:state.bike,x:p.x+1.35*Math.cos(THREE.MathUtils.degToRad(p.bearing)),z:p.z+1.35*Math.sin(THREE.MathUtils.degToRad(p.bearing)),bearing:p.bearing};
+    } else unmounted=null;
+    state.bike=null;walk.riding=false;walk.bikeSpeed=0;world.rider(false,null,unmounted);
+    document.body.classList.remove('echo-riding');
+    byId('echo-speed').hidden=byId('echo-bell').hidden=true;
+    if(returnBike) say('自行车已归还');
+  };
+  const go=(place,{continuing=false}={})=>{
+    if(!continuing) {dismount(true);destination=null;}
+    walk.keys.clear();walk.flying=false;
+    walk.landAt({x:place.x,z:place.z,bearing:place.bearing||0,pitch:place.pitch||0});
+    dialog.close();requestRender();
+  };
+  const selectMode=mode=>{
+    state.mode=mode;
+    byId('echo-current-mode').textContent=labels[mode];
+    document.querySelectorAll('.echo-dock [data-tab]').forEach(button=>{
+      const active=button.dataset.tab===mode;
+      button.setAttribute('aria-pressed',String(active));
+    });
+  };
+  const setQuest=(q)=>{
+    state.quest=q;
+    walk.flightDisabled=Boolean(q||state.route);
+    document.body.classList.toggle('echo-timed',Boolean(q||state.route));
+    missionDisplay();
+  };
+  const missionDisplay=()=>{
+    const panel=byId('echo-mission');
+    const game=state.quest||state.route;
+    panel.hidden=!game;
+    if(!game) {world.target(null);return;}
+    const goal=target();
+    byId('echo-mission-title').textContent=state.quest?.name||state.route.title;
+    byId('echo-objective').textContent=goal?.objective||'已到达终点';
+    byId('echo-track').textContent=state.quest?.race?(game.index+1)+' / 3':state.quest?(game.index+1)+' / 4':(game.index+1)+' / 3';
+    world.target(!state.route||state.route.hint?goal:null);
+  };
+  function startMission(kind) {
+    if(state.quest?.before) stopMission();
+    state.route=null;
+    const isRace=kind==='race';
+    const before={weather:weather.key,season:season.key,hours:time.hours};
+    const useSnow=kind==='snow';
+    const name=isRace?'校园计时骑行':useSnow?'雪夜送件':'雨夜送件';
+    const initial=isRace?330:420;
+    setQuest({name,index:0,seconds:initial,total:initial,battery:100,energy:100,before,useSnow,race:isRace,choice:null,lit:true,checkpoint:false});
+    selectMode('survival');go(PLACE.gate);
+    if(!isRace) updateClimate({weather:useSnow?'snowy':'rainy',season:useSnow?'winter':'autumn',hours:18.45});
+    say('到南门自行车架，借一辆车出发。');
+  }
+  function stopMission(message) {
+    const before=state.quest?.before;
+    state.route=null;setQuest(null);selectMode('explore');
+    if(before) updateClimate(before);
+    if(message) say(message);
+  }
+  function startRoute(item) {
+    if(state.quest) stopMission();
+    state.route={...item,index:0,hint:false};
+    setQuest(null);selectMode('explore');
+    go(PLACE[item.stops[0]]);
+    say('读线索找下一站。到达后按 Q 或点「找到了」。');
+  }
+  function target() {
+    const q=state.quest;
+    if(q) {
+      if(q.index===0) return {...PLACE.gate,x:PLACE.gate.bike[0],z:PLACE.gate.bike[1],objective:'在南门借车'};
+      if(q.race) {
+        const list=[PLACE.library,PLACE.lake,PLACE.j01];
+        return {...list[q.index-1],objective:'骑到'+list[q.index-1].name+'打卡'};
+      }
+      if(q.index===1) return {...PLACE.lake,x:seed.x,z:seed.z,objective:'到精工湖读路标，选择下一段路线'};
+      if(q.index===2&&!q.checkpoint) return q.choice==='shortcut'
+        ? {x:-110,z:99,objective:'经过樱花大道岔口'}
+        : {x:7,z:113,objective:'沿有路灯的南北路领补给'};
+      return {...PLACE[CHALLENGE[q.index]],objective:q.index===2?'到 J01 取件':'到图书馆交付包裹'};
+    }
+    if(state.route) {
+      const g=state.route;
+      return {...PLACE[g.stops[g.index]],objective:g.clues[g.index]};
+    }
+    return null;
+  }
+  function advance(arrived) {
+    const q=state.quest;
+    if(!q && state.route) {
+      const g=state.route;
+      if(++g.index>=g.stops.length) {
+        stopMission();
+        menus.completed('寻宝完成',g.ending||'你找完了三站。',arrived,g.unpublished===true);
+        return;
+      }
+      g.hint=false;missionDisplay();say('找到了。看看下一站线索。');return;
+    }
+    if(!q) return;
+    if(!q.race&&q.index===1) {menus.fork();return;}
+    if(!q.race&&q.index===2&&!q.checkpoint) {
+      q.checkpoint=true;
+      if(q.choice==='lit') {q.energy=100;q.battery=Math.min(100,q.battery+35);say('在亮灯的路口补充了体力和手电电量。');}
+      else say('已通过近路检查点，前往 J01。');
+      missionDisplay();return;
+    }
+    if(++q.index>3) {
+      const used=Math.round(q.total-q.seconds);
+      if(q.race&&(!state.best||used<state.best)) state.best=used;
+      state.resources.wood+=1;state.resources.parts+=1;
+      persist();stopMission();menus.completed(q.race?'骑行完成':'送件成功',`用时 ${timed(used)}。获得木料和零件各一份。`,arrived);
+      return;
+    }
+    if(q.index===3&&!q.race) say('已取件，下一站去图书馆交付。');
+    missionDisplay();
+  }
+  function ringBell() {
+    if(!state.bike) return;
+    try {
+      const Audio=window.AudioContext||window.webkitAudioContext;
+      const ctx=ringBell.context ||= new Audio();
+      ctx.resume();
+      for(const [freq,after] of [[1330,0],[1703,.07]]) {
+        const source=ctx.createOscillator(),gain=ctx.createGain(),start=ctx.currentTime+after;
+        source.frequency.value=freq;gain.gain.setValueAtTime(.13,start);
+        gain.gain.exponentialRampToValueAtTime(.0001,start+.38);
+        source.connect(gain).connect(ctx.destination);source.start(start);source.stop(start+.4);
+      }
+    } catch { say('叮铃'); }
+  }
+  const menus=createMenus({
+    state,dialog,world,api,sync,say,reportError,go,selectMode,startMission,startRoute,stopMission,updateClimate,persist,twin,minimap,life,
+    overview:actors.overview,
+    changeOverview() {
+      actors.setOverview(!actors.overview());
+      byId('echo-view').setAttribute('aria-pressed','true');
+      dialog.close();
+      say(actors.overview()?'俯视漫游 · 方向键沿地图移动':'已回到第三人称');
+    },
+    fishingRange:()=>dist(walk.pose(),lakeBank),
+    playPet:actors.playWithPet,
+    navigate(place) {
+      destination=place||null;
+      if(place) {dialog.close();say('已规划前往 '+place.name);}
+      else say('已结束自由导航');
+    },
+    destination:()=>destination,
+    fork(choice) {state.quest.choice=choice;state.quest.index=2;dialog.close();missionDisplay();},
+    routeHint() {if(state.route){state.route.hint=true;dialog.close();missionDisplay();}},
+    lamp() {
+      if(!state.quest||state.quest.race) return;
+      state.quest.lit=!state.quest.lit;
+      flashlight.visible=state.quest.lit;
+      requestRender();
+    }
+  });
+  const flashlight=new THREE.SpotLight(0xffe7ba,29,36,.49,.78,1.25);
+  const nightFill=new THREE.HemisphereLight(0xbed0f3,0x655646,.56);
+  nightFill.visible=false;scene.add(nightFill);
+  flashlight.position.set(0,-.12,-.10);
+  flashlight.target.position.set(0,-.18,-5);
+  flashlight.visible=false;
+  camera.add(flashlight,flashlight.target);
+  dialog.addEventListener('close',()=>{
+    walk.inputPaused=false;walk.actorPreview=false;world.preview(null);walk.canvas.focus();requestRender();
+  });
+  const activate=()=>{if(action) action();};
+  interact.addEventListener('click',activate);
+  byId('echo-view').setAttribute('aria-pressed',String(actors.third()));
+  byId('echo-view').addEventListener('click',()=>{
+    const third=actors.viewToggle();
+    byId('echo-view').setAttribute('aria-pressed',String(third));
+    say(third?'已切换到第三人称':'已切换到第一人称');
+  });
+  byId('echo-env').addEventListener('click',()=>byId('walk-env').click());
+  byId('echo-map').addEventListener('click',()=>menus.open('explore'));
+  byId('echo-bell').addEventListener('click',ringBell);
+  byId('echo-quest-menu').addEventListener('click',()=>menus.open(state.quest?'survival':'explore'));
+  document.querySelectorAll('.echo-dock [data-tab]').forEach(b=>b.addEventListener('click',()=>menus.open(b.dataset.tab)));
+  document.addEventListener('keydown',e=>{
+    if(!walk.active||e.repeat||dialog.open||e.ctrlKey||e.metaKey||e.altKey) return;
+    if(e.code==='KeyQ') {e.preventDefault();activate();}
+    if(e.code==='KeyB') ringBell();
+    if(e.code==='KeyM') {e.preventDefault();menus.open('explore');}
+    if(e.code==='KeyL') menus.toggleLamp();
+    if(e.code==='KeyX'&&!state.quest) dismount();
+  });
+  walk.start({lock:false});walk.flightDisabled=true;
+  dialog.addEventListener('close',()=>{
+    walk.flightDisabled=Boolean(state.quest||state.route);
+    walk.actorFishing=false;world.fishingCast(false);
+  });
+  selectMode('explore');
+  if (previewPose) {
+    go(PLACE.library);
+    walk.flightDisabled=false;
+    walk.setPose(previewPose);
+  } else go(PLACE.gate);
+  const shared=installed.get('board')||installed.get('trail');
+  sync().then(async()=>{
+    if(!shared||!/^[a-f0-9]{20}$/.test(shared)) return;
+    const data=await api('item/'+shared);
+    if(data.item.type==='route') menus.route(data.item);
+    else if(data.item.type==='board') {
+      go({...PLACE[data.item.place],x:data.item.x,z:data.item.z+4});
+      menus.board(data.item);
+    }
+  }).catch(reportError);
+  const sharedPlace=PLACES.find(place=>place.id===installed.get('place'));
+  if(!shared && sharedPlace) {
+    go(sharedPlace);
+    menus.placeDetails(sharedPlace);
+  } else if(!shared && !previewPose) menus.open('welcome');
+
+  function tick(now,dt) {
+    actors.tick(now,dt);
+    const q=state.quest;
+    if(q&&!dialog.open) {
+      q.seconds=Math.max(0,q.seconds-dt);
+      if(!q.race) {
+        const speed=walk.bikeSpeed||0;
+        q.energy=Math.max(0,q.energy-(speed>.4?.28:.038)*dt);
+        q.battery=Math.max(0,q.battery-(q.lit?.24:.035)*dt);
+        if(q.battery<=0) q.lit=false;
+      }
+      if(q.seconds<=0||q.energy<=0) {
+        stopMission();
+        menus.completed('挑战结束','可以重新出发，或者回校园自由探索。',null);
+      }
+    }
+    const night=Boolean(q&&!q.race);
+    if(nightFill.visible!==night) {nightFill.visible=night;requestRender();}
+    const light=night&&q.lit;
+    if(flashlight.visible!==light) {flashlight.visible=light;requestRender();}
+    if(now<lastTick) return;
+    lastTick=now+100;
+    if(now-lastRefresh>24000) {lastRefresh=now;sync().catch(()=>{});}
+    const current=walk.pose();
+    const nearest=PLACES.reduce((a,b)=>dist(current,a)<dist(current,b)?a:b);
+    state.closest=nearest;
+    if(dist(current,nearest)<35&&!state.visited.has(nearest.id)) {
+      state.visited.add(nearest.id);persist();
+    }
+    byId('echo-place').textContent=nearest.name;
+    world.detail(current);
+    if(q) byId('echo-resources').textContent=q.race?timed(q.seconds):`${timed(q.seconds)} · 电量 ${Math.ceil(q.battery)}% · 体力 ${Math.ceil(q.energy)}%`;
+    else byId('echo-resources').textContent='';
+    if(state.bike) byId('echo-speed').textContent=Math.round((walk.bikeSpeed||0)*3.6)+' km/h';
+    const goal=target();
+    if(destination&&!goal&&dist(current,destination)<11) {
+      say('已到达 '+destination.name);destination=null;
+    }
+    minimap.update(current,goal&&(!state.route||state.route.hint)?goal:goal?null:destination,Boolean(state.bike),now);
+    if(goal) {
+      const hop=minimap.turn(current)||goal;
+      const range=minimap.routeDistance()??Math.round(dist(current,goal));
+      const heading=(Math.atan2(hop.x-current.x,current.z-hop.z)*180/Math.PI-current.bearing+360)%360;
+      const arrow=['↑','↗','→','↘','↓','↙','←','↖'][Math.round(heading/45)%8];
+      byId('echo-objective').textContent=goal.objective+(!state.route||state.route.hint?` · ${arrow} ${range} m`:'');
+    }
+    let label='', next=null;
+    const station=PLACES.find(p=>p.bike&&Math.hypot(p.bike[0]-current.x,p.bike[1]-current.z)<8);
+    const parked=unmounted&&dist(current,unmounted)<6;
+    const npc=actors.nearest(current);
+    const nearby=state.boards.filter(b=>dist(current,b)<9).sort((a,b)=>dist(current,a)-dist(current,b))[0];
+    if(!current.flying) {
+      if(q?.index===0&&station?.id==='gate') {
+        label='借车出发';next=()=>{mount(station);advance(station);};
+      } else if(goal&&dist(current,goal)<(q?.race?20:13)&&(!q?.race||state.bike)) {
+        label=q?.race?'打卡':state.route?'找到了':q.index===1?'看留言和路况':q.index===3?'交付包裹':q.checkpoint?'拾取包裹':'通过检查点';
+        next=()=>advance(goal);
+      } else if(station) {
+        label=state.bike?'归还自行车':'借自行车';
+        next=()=>state.bike?dismount(true):mount(station);
+      } else if(npc&&!state.bike) {
+        label='和 '+npc.name+' 对话';next=()=>menus.npc(npc);
+      } else if(nearby&&!q) {
+        label='查看 '+nearby.title;next=()=>menus.board(nearby);
+      } else if(!goal&&!state.bike&&dist(current,lakeBank)<19) {
+        label='在精工湖垂钓';next=()=>menus.fish();
+      } else if(parked&&!state.bike) {
+        label='骑上自行车';next=()=>{const previous=unmounted.phase;unmounted=null;mount(PLACE[previous]);};
+      } else if(state.bike&&!q) {
+        label='下车';next=()=>dismount();
+      }
+    }
+    action=next;interact.hidden=!next||dialog.open;
+    if(label) interact.textContent=label+(walk.coarse?'':'  Q');
+  }
+  return {tick,state,viewCamera:actors.viewCamera,actors,minimap};
+}
