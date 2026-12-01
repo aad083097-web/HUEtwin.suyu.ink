@@ -213,12 +213,32 @@ async function start() {
   // 铺装只要高过草坪面（4 毫米以上）就算压住了草，铺装压在草坪下面（广场草坪的常见做法）则照常长草。
   const blockedAt = (x, z, ground) => (hardscapeAt(x, z) ?? -Infinity) >= ground + .004;
   Object.assign(plantQuery, { hardscape: hardscapeAt, blocked: blockedAt, water: waterAt });
+  // 行道树是长在铺装上的：车行道、人行道、步道本身就是地面，不能算“地被铺装盖住”。
+  // 旧逻辑用 blockedAt 判树，凡是站在 25 厘米高人行道上的树全被剔掉，悬铃木（沿路树种）几乎整排消失。
+  const PAVEMENT = /^(?:校园道路[ ·]|校园车行路网|校园支路|roads__|.*_(?:earth|concrete)_path__|.*boardwalk__)|步道|土径|人行道|铺装|地砖|硬化|盲道|栈道|停车|球场|塑胶跑道|水泥地/;
+  const pavementAt = createSurfaceHeight(model, mesh => {
+    if (!mesh.visible || mesh.isInstancedMesh) return false;
+    const name = mesh.userData.name || mesh.name;
+    const materials = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+    const isVegetation = materials.some(mat => mat.defines?.IS_LAWN !== undefined || mat.defines?.PN_MIXED_GROUND !== undefined);
+    return !isVegetation && PAVEMENT.test(name) && !/屋盖|屋面/.test(name);
+  }, .35);
+  // 树的落点：站在人行道上就抬到铺装面（最多抬 60 厘米），否则贴着草地
+  const treeGroundAt = (x, z) => {
+    const ground = plantHeight(x, z);
+    if (ground === undefined) return undefined;
+    const paved = pavementAt(x, z);
+    return paved === undefined ? ground : Math.max(ground, Math.min(paved, ground + .6));
+  };
+  Object.assign(plantQuery, { pavement: pavementAt, treeGround: treeGroundAt });
   function treeOnLand([x,z]) {
     const radius=.48;
     for (const [dx,dz] of [[0,0],[radius,0],[-radius,0],[0,radius],[0,-radius]]) {
       const tx=x+dx,tz=z+dz,ground=plantHeight(tx,tz);
-      if (ground===undefined||waterAt(tx,tz)!==undefined||blockedAt(tx,tz,ground)||
-          (surfaceAt(tx,tz)??ground)-ground>.06) return false;
+      if (ground===undefined||waterAt(tx,tz)!==undefined) return false;
+      // 高过地面 6 厘米的构筑物上不长树；但贴地铺装（人行道、车行道）本身就是地面，行道树照常种
+      const raised=(surfaceAt(tx,tz)??ground)-ground;
+      if (raised>.06&&(pavementAt(tx,tz)===undefined||raised>.6)) return false;
     }
     return true;
   }
@@ -245,9 +265,9 @@ async function start() {
       }
       addPlants(purePlants);
       treeRows = purePlants.campusTrees.trees;
-      addPlants(createTrees(purePlants.campusTrees, plantHeight));
+      addPlants(createTrees(purePlants.campusTrees, treeGroundAt));
       console.info('[Pure Nature]', purePlants.stats, '水域', natureSurfaces.waterCount);
-    } else addPlants(createTrees(data, plantHeight));
+    } else addPlants(createTrees(data, treeGroundAt));
     if (echoMode) forestAudibility = createForestAudibility(purePlants?.woodlandTrees ?? treeRows, data.species.indexOf('bush'));
   } catch (error) {
     console.error('校园树木加载失败', error);

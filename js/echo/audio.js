@@ -111,9 +111,13 @@ export function createGameAudio() {
       for (let i=0;i<grit.length;i++) grit[i]=Math.random()*2-1;
       timer = setInterval(phrase, 6100);
     }
-    if (context.state === 'suspended' && !document.hidden) {
+    // iOS 里首次创建（以及息屏、来电后）的 AudioContext 是 suspended / interrupted，
+    // 只有在用户手势里 resume 才会真的出声，所以两个状态都要拉起来。
+    if (context.state === 'running') {
+      if (chord === 0 && !document.hidden) phrase();
+    } else if (!document.hidden) {
       context.resume().then(() => { if (chord === 0) phrase(); }).catch(() => {});
-    } else if (chord === 0) phrase();
+    }
   }
 
   function cue(kind = 'click') {
@@ -181,6 +185,18 @@ export function createGameAudio() {
     motor.hum.gain.setTargetAtTime(near*speedRatio*.075,now,.16);
     motor.roadFilter.frequency.setTargetAtTime(360+speedRatio*910,now,.18);
     motor.roll.gain.setTargetAtTime(near*speedRatio*.19,now,.18);
+  }
+
+  // 手机上游玩时，摇杆和拖视角都会 pointerdown.preventDefault()，合成 click 被吃掉（Safari 尤其），
+  // 只靠 click 解锁音频，就等于整局静音。这里把任何一次按下/触屏/按键都当成手势：
+  // 在真实手势里创建并 resume 音频上下文，之后的桌面端 click 解锁照旧。
+  const prime = event => {
+    if (event.type === 'keydown' && event.repeat) return;
+    if (context?.state === 'running' && !document.hidden) return;
+    unlock();
+  };
+  for (const type of ['pointerdown', 'touchstart', 'pointerup', 'touchend', 'keydown', 'click']) {
+    window.addEventListener(type, prime, { capture: true, passive: true });
   }
 
   document.addEventListener('visibilitychange', () => {
