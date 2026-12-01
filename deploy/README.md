@@ -16,7 +16,9 @@ js/main.js            启动流程、WebGL 兜底、弱网降级、埋点
 js/model.js           分块按体积排序下载 + 字节进度
 js/analytics.js       新增
 js/echo/game.js       顶栏出口、增量同步、轮询降到 60s
-js/echo/menus.js      换设备、分享卡片、AI 标识、隐私入口
+js/echo/menus.js      换设备、分享卡片、AI 标识、隐私入口、剧情页
+js/echo/story.js      新增：剧情引擎（主线 / 支线 / 随机事件 / 属性）
+js/echo/story-data.js 新增：5 章 23 主线、8 支线、12 事件、3 结局
 assets/og-cover.jpg   新增：社交分享封面 1200×630
 ```
 
