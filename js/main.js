@@ -32,9 +32,7 @@ import { applyPureSurfaces, PURE_WATER } from './pureNatureSurfaces.js';
 import { createPerformance, QUALITY_NAMES, resizeRenderer } from './performance.js';
 import { track, trackVisit } from './analytics.js';
 
-const touchMode = /Android|iPhone|iPad|iPod/i.test(navigator.userAgent) ||
-  (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1) ||
-  matchMedia('(any-pointer: coarse) and (any-hover: none)').matches;
+const touchMode = document.documentElement.classList.contains('touch-campus-page');
 const isMobile = touchMode || Math.min(innerWidth, innerHeight) < 600;
 const portrait=matchMedia('(orientation: portrait)');
 const orientationBlocked=()=>touchMode&&portrait.matches;

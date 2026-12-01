@@ -7,6 +7,8 @@ const paths = {
   chat: '<path d="M4 5h16v11h-9l-5 4v-4H4zM8 9h8m-8 3h5"/>',
   avatar: '<circle cx="12" cy="8" r="3.2"/><path d="M5 20v-1.5a7 5 0 0 1 14 0V20"/>',
   menu: '<path d="M4 6h16M4 12h16M4 18h16"/>',
+  jump: '<path d="M12 16V4m-5 5 5-5 5 5M5 20h14"/>',
+  settings: '<path d="M4 7h16M4 17h16"/><circle cx="9" cy="7" r="2" fill="currentColor"/><circle cx="15" cy="17" r="2" fill="currentColor"/>',
   eye: '<path d="M2 12s4-6 10-6 10 6 10 6-4 6-10 6-10-6-10-6z"/><circle cx="12" cy="12" r="2.5"/>',
   close: '<path d="m6 6 12 12M18 6 6 18"/>',
   target: '<path d="m12 2 10 10-10 10L2 12z"/><circle cx="12" cy="12" r="2"/>',
@@ -29,7 +31,7 @@ export const pages = [
   ['partner', 'AI 搭档', 'chat', '6'],
 ];
 
-export function mountInterface() {
+export function mountInterface(touchMode) {
   document.body.insertAdjacentHTML('beforeend', `
     <header class="echo-top" aria-label="世界状态">
       <div class="echo-mark"><span class="campus-sigil" aria-hidden="true"></span>
@@ -43,15 +45,18 @@ export function mountInterface() {
           <div><small id="echo-date"></small><small id="echo-clock-mode" hidden>夜骑演练</small><strong><span id="echo-clock">--:--</span><span id="echo-season"></span></strong></div>
         </button>
         <button id="echo-profile" class="echo-icon-button echo-profile" type="button" title="我的头像 · 小狗设置" aria-label="我的头像">${icon('avatar')}</button>
-        <button id="echo-pause" class="echo-icon-button" type="button" title="设置（Esc）" aria-label="设置">${icon('menu')}<span>设置</span></button>
+        <button id="echo-pause" class="echo-icon-button" type="button" title="设置（Esc）" aria-label="设置">${icon(touchMode?'settings':'menu')}<span>设置</span></button>
+        ${touchMode?`<button id="echo-mobile-menu" class="echo-icon-button" type="button" aria-label="快捷菜单" aria-expanded="false" aria-controls="echo-shortcuts">${icon('menu')}</button>`:''}
       </div>
     </header>
+    ${touchMode?'<div id="echo-mobile-left">':''}
     <aside id="echo-mission" class="echo-mission" aria-label="当前任务" hidden>
       <div class="echo-tracker-head">${icon('target')}<span id="echo-current-mode">主线追踪</span></div>
       <h2 id="echo-mission-title"></h2><p id="echo-objective"></p>
       <button type="button" id="echo-task-action" hidden><kbd>J</kbd><span>任务详情</span></button>
       <div class="echo-progress"><span id="echo-track"></span><output id="echo-resources"></output></div>
     </aside>
+    ${touchMode?'</div>':''}
     <span class="echo-aim" aria-hidden="true"></span>
     <div class="echo-prompt">
       <button type="button" id="echo-interact" hidden><kbd>F</kbd><span></span></button>
@@ -59,18 +64,18 @@ export function mountInterface() {
     <div class="echo-touch-controls" aria-label="触屏操作">
       <div class="echo-touch-stick" id="echo-touch-stick" aria-label="移动摇杆"><i aria-hidden="true"></i></div>
       <div class="echo-touch-actions">
-        <button type="button" id="echo-touch-view" aria-label="切换视角">${icon('camera')}</button>
-        <button type="button" id="echo-touch-boost">跑步</button>
-        <button type="button" id="echo-touch-jump">跳跃</button>
+        <button type="button" id="echo-touch-view" aria-label="切换视角">${icon('eye')}</button>
+        <button type="button" id="echo-touch-boost" hidden>加速</button>
+        <button type="button" id="echo-touch-jump" aria-label="跳跃">${icon('jump')}<span hidden></span></button>
       </div>
     </div>
     <div class="echo-drive" aria-label="骑行工具"><output id="echo-speed" hidden></output>
       <button type="button" id="echo-bell" aria-label="响车铃" hidden><kbd>B</kbd> 车铃</button>
     </div>
-    <nav class="echo-dock" aria-label="游戏快捷入口">
-      <button type="button" data-tab="explore">${icon('map')}地图 <kbd>M</kbd></button>
-      <button type="button" data-tab="story">${icon('log')}任务 <kbd>J</kbd></button>
-      <button type="button" id="echo-photo-shortcut">${icon('camera')}拍照 <kbd>P</kbd></button>
+    <nav class="echo-dock" id="echo-shortcuts" aria-label="游戏快捷入口">
+      <button type="button" data-tab="explore" aria-label="地图" title="地图">${icon('map')}<span>地图</span><kbd>M</kbd></button>
+      <button type="button" data-tab="story" aria-label="任务" title="任务">${icon('log')}<span>任务</span><kbd>J</kbd></button>
+      <button type="button" id="echo-photo-shortcut" aria-label="拍照" title="拍照">${icon('camera')}<span>拍照</span><kbd>P</kbd></button>
     </nav>
     <section class="echo-camera-hud" id="echo-camera-hud" aria-label="自由视角" hidden>
       <p role="status"></p>
@@ -135,4 +140,28 @@ export function mountInterface() {
       </nav>
       <div class="echo-content" id="echo-content"></div>
     </dialog>`);
+  if (touchMode) {
+    const toggle=document.getElementById('echo-mobile-menu');
+    const shortcuts=document.getElementById('echo-shortcuts');
+    const view=document.getElementById('echo-touch-view');
+    view.title='切换视角';
+    shortcuts.append(view,document.getElementById('echo-profile'),document.getElementById('echo-pause'));
+    toggle.after(shortcuts);
+    shortcuts.hidden=true;
+    function setMenu(open) {
+      shortcuts.hidden=!open;
+      toggle.setAttribute('aria-expanded',String(open));
+    }
+    toggle.addEventListener('click',()=>setMenu(shortcuts.hidden));
+    document.addEventListener('click',event=>{
+      if (!shortcuts.hidden&&!toggle.contains(event.target)) setMenu(false);
+    });
+    document.addEventListener('keydown',event=>{
+      if (event.key!=='Escape'||shortcuts.hidden) return;
+      event.stopImmediatePropagation();
+      setMenu(false);
+      toggle.focus();
+    },true);
+  }
+
 }

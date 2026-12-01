@@ -22,6 +22,22 @@
   <link rel="stylesheet" href="./css/style.css" />
   <link rel="stylesheet" href="./css/echo.css" />
   <script>
+    const mobileControls = /Android|iPhone|iPad|iPod/i.test(navigator.userAgent) ||
+      (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1) ||
+      matchMedia('(any-pointer: coarse) and (any-hover: none)').matches;
+    if (mobileControls) {
+      document.documentElement.classList.add('touch-campus-page');
+      const viewport = document.querySelector('meta[name="viewport"]');
+      viewport.content += ', maximum-scale=1, user-scalable=no';
+      // WebKit can dispatch native scaling gestures even with a fixed viewport.
+      const stopZoom = event => event.preventDefault();
+      for (const type of ['gesturestart', 'gesturechange']) {
+        document.addEventListener(type, stopZoom, { capture: true, passive: false });
+      }
+      document.addEventListener('touchmove', event => {
+        if (event.touches.length > 1 && event.cancelable) stopZoom(event);
+      }, { capture: true, passive: false });
+    }
     const params = new URLSearchParams(location.search);
     if (params.has('debug')) document.documentElement.classList.add('debug');
     try {

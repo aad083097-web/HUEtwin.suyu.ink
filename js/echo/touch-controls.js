@@ -4,6 +4,8 @@ export function bindTouchControls(walk,filming,cycleView) {
   const knob=stick.querySelector('i');
   const boost=document.getElementById('echo-touch-boost');
   const jump=document.getElementById('echo-touch-jump');
+  const jumpIcon=jump.querySelector('svg');
+  const jumpLabel=jump.querySelector('span');
   const view=document.getElementById('echo-touch-view');
   const axes=walk.touchAxes;
   let gesture, previousMode;
@@ -80,12 +82,21 @@ export function bindTouchControls(walk,filming,cycleView) {
       const mode=filming.photoActive?'photo':flying?'free':'play';
       if (mode!==previousMode) reset();
       previousMode=mode;
-      const nextBoost=flying?'下降':walk.riding?'加速':'跑步';
+      const flightOrRide=Boolean(flying||walk.riding);
+      const nextBoost=flying?'下降':'加速';
       const nextJump=flying?'上升':walk.riding?'刹车':'跳跃';
       if (boost.textContent!==nextBoost) boost.textContent=nextBoost;
-      if (jump.textContent!==nextJump) jump.textContent=nextJump;
-      const blocked=walk.passenger||filming.photoActive;
-      if (boost.disabled!==blocked) boost.disabled=jump.disabled=blocked;
+      if (jump.getAttribute('aria-label')!==nextJump) {
+        jump.setAttribute('aria-label',nextJump);
+        jumpLabel.textContent=nextJump;
+      }
+      if (boost.hidden===flightOrRide) {
+        boost.hidden=!flightOrRide;
+        jumpIcon.toggleAttribute('hidden',flightOrRide);
+        jumpLabel.hidden=!flightOrRide;
+      }
+      const blocked=Boolean(walk.passenger||filming.photoActive);
+      if (boost.disabled!==blocked) jump.disabled=boost.disabled=blocked;
       if (view.hidden!==flying) view.hidden=flying;
     },
   };

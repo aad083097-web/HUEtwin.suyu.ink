@@ -184,7 +184,7 @@ label:has(select[aria-busy="true"])::after {
   -webkit-user-select:none;
   user-select:none;
 }
-.touch-campus,.touch-campus :is(dialog,.echo-content,.echo-map-viewport,.gallery-info) {touch-action:manipulation}
+:where(.touch-campus-page,.touch-campus-page *) {touch-action:pan-x pan-y}
 .touch-campus :is(input,textarea,[contenteditable],[contenteditable] *) {
   -webkit-touch-callout:default;
   -webkit-user-select:text;

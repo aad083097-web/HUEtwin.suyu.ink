@@ -11,7 +11,7 @@ const originalBounds=[-900,-700,1800,1400];
 function pathData(points) {
   return points?.length?'M'+points.map(p=>p.join(',')).join(' '):'';
 }
-export function createMinimap(onOpen) {
+export function createMinimap(onOpen, host) {
   const section=document.createElement('aside');
   section.className='echo-minimap';
   section.setAttribute('aria-label','校园小地图');
@@ -32,7 +32,8 @@ export function createMinimap(onOpen) {
   footer.append(meter,openHint);
   button.append(footer);
   section.append(button,rotate);
-  document.body.append(section);
+  if (host) host.prepend(section);
+  else document.body.append(section);
 
   let layers=null,bounds=originalBounds,pose=null,goal=null,route=null;
   let pattern='',series=0,sent=0,since=0,origin,pending=false;

@@ -55,7 +55,7 @@ export function startEcho(twin, { beginStory: startOnEntry = true } = {}) {
   const {walk,camera,scene,weather,time,clock,audio,updateWorld,requestRender}=twin;
   document.body.classList.add('echo-play');
   document.title='校园回声 · 河北工程大学';
-  mountInterface();
+  mountInterface(twin.touchMode);
   const state={visitor:null,boards:[seed],routes:[],journal:[],quest:null,route:null,ai:false,
     bike:null,closest:PLACE.gate,resources:{wood:0,parts:0},collected:new Set(),visited:new Set(),
     best:0,challengeRecords:{},photos:[],routeDraft:null,conversation:[],life:{},fieldwork:{},utility:false};
@@ -83,7 +83,7 @@ export function startEcho(twin, { beginStory: startOnEntry = true } = {}) {
     },
     onPet() {if(!paused()&&!inMission()&&!state.bike&&!state.utility) menus.pet();},
   });
-  const minimap=createMinimap(()=>menus.open('explore'));
+  const minimap=createMinimap(()=>menus.open('explore'),byId('echo-mobile-left'));
   const atlasPlaces=mapPlaces(twin);
   let destination=null;
   function mapLanding(place) {
