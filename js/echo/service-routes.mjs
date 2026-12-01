@@ -27,7 +27,7 @@ export function planShuttleRoutes(grid) {
 }
 const STOP_SECONDS = 7;
 export const HUBS = {
-  dispatch:{ place:'gate', label:'接驳站台', x:0, z:419, bearing:180, marker:'shuttle' },
+  dispatch:{ place:'gate', label:'接驳站牌', x:0, z:419, bearing:180 },
   archive:{ place:'library', label:'声音档案桌', x:-12, z:279, bearing:180, marker:'archive' },
   lake:{ place:'lake', label:'湖畔观察点', x:-36, z:-48, bearing:180, marker:'record' },
   stadium:{ place:'stadium', label:'操场声音点', x:-474, z:463, bearing:275, marker:'record' },
