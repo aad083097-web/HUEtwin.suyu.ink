@@ -1,18 +1,68 @@
 const SCORE = [[130.81,196,261.63,329.63],[110,164.81,220,261.63],[87.31,130.81,174.61,220],[98,146.83,196,246.94]];
-const VOICES = { click:[610], interact:[480,710], reward:[523.25,659.25,783.99], bell:[1330,1703] };
+const VOICES = { click:[610], interact:[480,710], reward:[523.25,659.25,783.99] };
 
 export function createGameAudio() {
-  let context, master, score, timer, ambience, filter, air;
+  let context, master, score, timer, ambience, filter, air, bikeNoise, nextTick=0, motor;
   let muted = false, chord = 0, lastWeather;
   try { muted = localStorage.getItem('campus-echo-muted') === '1'; } catch { /* current session */ }
 
-  function note(parent, frequency, start, duration, gain, type = 'sine') {
+  let wildlife;
+
+  function chirp(parent, at, duration, points, volume, partial) {
+    const tone=context.createOscillator(), envelope=context.createGain();
+    tone.frequency.setValueAtTime(points[0],at);
+    tone.frequency.exponentialRampToValueAtTime(points[1],at+duration*.31);
+    tone.frequency.exponentialRampToValueAtTime(points[2],at+duration);
+    if (partial) {
+      const weight=new Float32Array([0,1,partial]);
+      tone.setPeriodicWave(context.createPeriodicWave(new Float32Array(weight.length),weight));
+    }
+    envelope.gain.setValueAtTime(.0001,at);
+    envelope.gain.exponentialRampToValueAtTime(volume,at+duration*.17);
+    envelope.gain.exponentialRampToValueAtTime(.0001,at+duration);
+    tone.connect(envelope).connect(parent);
+    tone.start(at);tone.stop(at+duration+.006);
+    tone.onended=()=>{tone.disconnect();envelope.disconnect();};
+  }
+
+  function setNature(birds, crickets) {
+    if (!wildlife || muted || document.hidden || context.state!=='running') return;
+    const now=context.currentTime;
+    [birds,crickets].forEach((level,index)=>{
+      const layer=wildlife[index];
+      if (Math.abs(level-layer.level)>.002 || (!level && layer.level)) {
+        layer.gain.gain.setTargetAtTime(level,now,level>layer.level?.24:.16);
+        layer.level=level;
+      }
+      if (level<=.006) { layer.next=0; return; }
+      if (!layer.next) { layer.next=now+1.8+Math.random()*4.2; return; }
+      if (now<layer.next) return;
+      const count=Math.random()<.52?1:2;
+      if (index===0) {
+        const pitch=1550+Math.random()*1050;
+        for(let i=0;i<count;i++) {
+          const f=pitch*(i? .82+Math.random()*.26 : 1);
+          chirp(layer.gain,now+.02+i*.28,.130+Math.random()*.058,[f,f*1.35,f*.89],.062,.11);
+        }
+        layer.next=now+12+Math.random()*19;
+      } else {
+        const pitch=3940+Math.random()*760;
+        for(let i=0;i<count;i++) for(let pulse=0;pulse<3;pulse++) {
+          const f=pitch+Math.random()*160;
+          chirp(layer.gain,now+.02+i*.41+pulse*.043,.026,[f*.965,f,f*.98],.020,.045);
+        }
+        layer.next=now+9+Math.random()*17;
+      }
+    });
+  }
+
+  function note(parent, frequency, start, duration, gain, type = 'sine', attack = Math.min(.65, duration * .23)) {
     const oscillator = context.createOscillator();
     const envelope = context.createGain();
     oscillator.type = type;
     oscillator.frequency.value = frequency;
     envelope.gain.setValueAtTime(.0001, start);
-    envelope.gain.exponentialRampToValueAtTime(gain, start + Math.min(.65, duration * .23));
+    envelope.gain.exponentialRampToValueAtTime(gain, start + attack);
     envelope.gain.exponentialRampToValueAtTime(.0001, start + duration);
     oscillator.connect(envelope).connect(parent);
     oscillator.start(start);
@@ -36,6 +86,12 @@ export function createGameAudio() {
       master = context.createGain();
       master.gain.value = muted ? 0 : .58;
       master.connect(context.destination);
+      wildlife=Array.from({length:2},()=>{
+        const gain=context.createGain();
+        gain.gain.value=0;
+        gain.connect(master);
+        return {gain,level:0,next:0};
+      });
       score = context.createGain();score.gain.value = .30;score.connect(master);
       const length = 4 * context.sampleRate;
       const buffer = context.createBuffer(1, length, context.sampleRate);
@@ -50,6 +106,9 @@ export function createGameAudio() {
       air = context.createGain();air.gain.value = .10;
       ambience.connect(filter).connect(air).connect(master);
       ambience.start();
+      bikeNoise=context.createBuffer(1,Math.ceil(context.sampleRate*.095),context.sampleRate);
+      const grit=bikeNoise.getChannelData(0);
+      for (let i=0;i<grit.length;i++) grit[i]=Math.random()*2-1;
       timer = setInterval(phrase, 6100);
     }
     if (context.state === 'suspended' && !document.hidden) {
@@ -60,8 +119,68 @@ export function createGameAudio() {
   function cue(kind = 'click') {
     unlock();
     if (!context || muted) return;
-    const duration = kind === 'click' ? .08 : kind === 'bell' ? .37 : .22;
+    if (kind==='bell') {
+      const time=context.currentTime;
+      for (const [frequency,decay,volume] of [[1720,.56,.105],[2360,.37,.035],[3510,.24,.04],[4935,.15,.020]]) {
+        note(master,frequency,time,decay,volume,'sine',.003);
+        note(master,frequency*.997,time+.086,decay*.86,volume*.75,'sine',.003);
+      }
+      return;
+    }
+    const duration = kind === 'click' ? .08 : .22;
     VOICES[kind].forEach((freq, i) => note(master, freq, context.currentTime + i * .066, duration, kind === 'click' ? .055 : .10));
+  }
+
+  function bicycle(speed,pedaling,boosting=false) {
+    if (!context||muted||context.state!=='running'||document.hidden) return;
+    const time=context.currentTime;
+    if (speed<.22&&!pedaling) {nextTick=time;return;}
+    if (nextTick>time) return;
+    const strength=Math.min(1,speed/9);
+    const source=context.createBufferSource();
+    source.buffer=bikeNoise;
+    const band=context.createBiquadFilter(), gain=context.createGain();
+    band.type='bandpass';
+    band.frequency.value=pedaling?(boosting?2240+strength*550:1360+strength*360):3100;
+    source.playbackRate.value=boosting?1.32:1;
+    band.Q.value=pedaling?.85:1.65;
+    const length=pedaling?.052:.021;
+    gain.gain.setValueAtTime(.0001,time);
+    gain.gain.linearRampToValueAtTime(pedaling?(boosting?.19:.14):.035+strength*.05,time+.003);
+    gain.gain.exponentialRampToValueAtTime(.0001,time+length);
+    source.connect(band).connect(gain).connect(master);
+    source.start(time);
+    source.stop(time+length);
+    source.onended=()=>{source.disconnect();band.disconnect();gain.disconnect();};
+    nextTick=time+(pedaling?(boosting?.110-strength*.055:.15-strength*.064):.115-strength*.08);
+  }
+
+  function shuttle(speed,proximity) {
+    if (!context) return;
+    const motion=Math.min(1,speed/8);
+    if (!motor && motion*proximity>.012) {
+      const tone=context.createOscillator(), hum=context.createGain();
+      const road=context.createBufferSource(), roadFilter=context.createBiquadFilter(), roll=context.createGain();
+      tone.type='triangle';
+      road.buffer=ambience.buffer;
+      road.loop=true;
+      roadFilter.type='lowpass';
+      hum.gain.value=roll.gain.value=0;
+      tone.connect(hum).connect(master);
+      road.connect(roadFilter).connect(roll).connect(master);
+      tone.start();road.start();
+      motor={tone,hum,roadFilter,roll,last:[]};
+    }
+    if (!motor) return;
+    const data=[Math.round(motion*20)/20,Math.round(proximity*18)/18];
+    if (data.every((value,i)=>value===motor.last[i])) return;
+    motor.last=data;
+    const [speedRatio,near]=data;
+    const now=context.currentTime;
+    motor.tone.frequency.setTargetAtTime(60+speedRatio*77,now,.14);
+    motor.hum.gain.setTargetAtTime(near*speedRatio*.075,now,.16);
+    motor.roadFilter.frequency.setTargetAtTime(360+speedRatio*910,now,.18);
+    motor.roll.gain.setTargetAtTime(near*speedRatio*.19,now,.18);
   }
 
   document.addEventListener('visibilitychange', () => {
@@ -73,6 +192,9 @@ export function createGameAudio() {
   });
   return {
     cue,
+    bicycle,
+    shuttle,
+    setNature,
     unlock,
     setWeather(weather) {
       if (!context || weather === lastWeather) return;

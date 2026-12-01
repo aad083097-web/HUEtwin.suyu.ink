@@ -12,3 +12,6 @@ node_modules/
 .idea/
 
 /state/
+
+# Licensed meadow assets are supplied with the game release.
+/assets/meadow/

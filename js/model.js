@@ -8,7 +8,11 @@ import { BUILDINGS } from './data/buildings.js';
 export const MODEL_URL = './models/campus-blocks/manifest.json';
 const TARGET_SIZE = 1000;                     // 归一化后模型最大边长
 // 模型自带的 10km 浅色展示地面，会撑大包围盒，也和深色场景冲突，加载后移除，由 environment.js 提供地面
-const HIDDEN_NODES = ['仅渲染用地面'];
+const HIDDEN_NODES = new Set([
+  'library_flower_meadow__草坪深色',
+  'library_square__图书馆广场石砖细缝',
+]);
+export const LIBRARY_PLAZA_LAWN = /^library_square__.*(?:低草坪|绿篱底)$/;
 // 这些根节点不参与点击拾取（大面积地表 / 绿化，拾取它们没有意义且拖慢射线检测）
 const NOT_PICKABLE = /^(site_base|landscape|trees_|garden_hedges|garden_shrubs)/;
 const NOT_PICKABLE_CATEGORY = new Set(['道路广场', '绿化景观', '正射修订']);
@@ -20,6 +24,7 @@ const LAWN_MATERIALS = new Set([
   '内环 · 绿化带草面', '内环 · 绿化带草面.001',
 ]);
 export const LIBRARY_MEADOW = 'library_flower_meadow__图书馆西南花草地';
+const meadowMesh = mesh => (mesh.userData.name || mesh.name) === LIBRARY_MEADOW;
 const CIVIC_NIGHT_GLASS = /^(?:图书馆__图书馆蓝灰幕墙|(?:会议服务中心|综合服务中心).*__蓝灰玻璃|创新创业中心.*__(?:蓝灰玻璃|航拍玻璃|航拍窗扇))/;
 
 /** 按 mesh / 材质名决定材质效果类型（见 materialFx.js）*/
@@ -27,7 +32,7 @@ function materialKind(mesh, m) {
   if (CIVIC_NIGHT_GLASS.test(mesh.userData.name || mesh.name)) return 'civicGlass';
   if (WATER.test(mesh.name) || WATER.test(m.name)) return 'water';
   if (LAWN_MATERIALS.has(m.name)) return 'lawn';
-  if (m.name === '裸地 · 土色') return (mesh.userData.name || mesh.name) === LIBRARY_MEADOW ? 'meadow' : 'lawn';
+  if (m.name === '裸地 · 土色') return meadowMesh(mesh) ? 'meadow' : 'lawn';
   if (/· veg$/.test(m.name)) return /grass|campus/.test(m.name) ? 'grass' : 'veg';   // 植被材质在压缩阶段已单独拆出
   if (/橙砖/.test(m.name)) return 'facade';
   return 'base';
@@ -143,7 +148,10 @@ function fixModel(model) {
   const stats = { meshes: 0, removedEmpty: 0, fixedNormals: 0, fixedScale: 0 };
 
   const hidden = [];
-  model.traverse((o) => { if (HIDDEN_NODES.some((n) => (o.userData.name || o.name).includes(n))) hidden.push(o); });
+  model.traverse(o => {
+    const name = o.userData.name || o.name;
+    if (name.includes('仅渲染用地面') || HIDDEN_NODES.has(name)) hidden.push(o);
+  });
   hidden.forEach((o) => o.removeFromParent());
 
   model.traverse((o) => {
@@ -156,6 +164,11 @@ function fixModel(model) {
     if (!o.isMesh) return;
     stats.meshes++;
     const g = o.geometry;
+    if (LIBRARY_PLAZA_LAWN.test(o.userData.name || o.name)) {
+      // The grass inserts sit inside the paving footprint. Raise their finished surface
+      // above the adjacent stone's tessellation so it cannot win the depth test.
+      o.position.y += .035;
+    }
     if (!g.attributes.normal) { g.computeVertexNormals(); stats.fixedNormals++; }
     o.castShadow = true;
     o.receiveShadow = true;
@@ -165,7 +178,7 @@ function fixModel(model) {
     // 底座同理：单独一份材质，好给它设置深度偏移
     if (/^site_base/.test(o.name)) o.material = o.material.clone();
     // 这四栋楼的玻璃与其他建筑共用调色板，独立材质可把夜间亮窗限在这些幕墙。
-    if (CIVIC_NIGHT_GLASS.test(o.userData.name || o.name) || (o.userData.name || o.name) === LIBRARY_MEADOW) {
+    if (CIVIC_NIGHT_GLASS.test(o.userData.name || o.name) || meadowMesh(o)) {
       const isolate = material => {
         const copy = material.clone();
         // Three 克隆 userData，但不克隆 onBeforeCompile。

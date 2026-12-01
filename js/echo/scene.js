@@ -1,12 +1,21 @@
 import * as T from 'three';
 import { PLACES } from './world.mjs';
+import { mergeGeometries, mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
+import { decodeGrid } from './route-worker.js';
+import {
+  BICYCLE_WHEEL_RADIUS, BICYCLE_STEP_HEIGHT, BIKE_WHEELBASE, FRONT_AXLE_Z, REAR_AXLE_Z, BIKE_SEAT_Z, BIKE_SEAT_Y, BIKE_SEAT_HEIGHT,
+  CRANK_Y, CRANK_Z, PEDAL_RADIUS, PEDAL_SIDE, PEDAL_THICKNESS,
+  STEER_PIVOT_Z, GRIP_SIDE, GRIP_Y, GRIP_Z,
+} from '../ride-tuning.mjs';
 import { lakeBank } from './life.js';
+import { addContactShadow, addContactShadows, SHADOW_LIFT } from './contact-shadow.js';
 
 const wood = new T.MeshStandardMaterial({color:0x845034,roughness:.86});
 const paper = new T.MeshStandardMaterial({color:0xe9dbad,roughness:.78});
 const ink = new T.MeshStandardMaterial({color:0x182e29,roughness:.66});
 const steel = new T.MeshStandardMaterial({color:0xb9ceca,metalness:.48,roughness:.45});
 const paint = new T.MeshStandardMaterial({color:0x4fa898,metalness:.25,roughness:.55});
+const yellow = new T.MeshStandardMaterial({color:0xffcc28,metalness:.20,roughness:.62});
 const rubber = new T.MeshStandardMaterial({color:0x24312e,roughness:.95});
 const signal = new T.MeshStandardMaterial({color:0xeebc67,emissive:0xa2722d,emissiveIntensity:.46});
 const muted = new T.MeshStandardMaterial({color:0x9ba97c,transparent:true,opacity:.62,depthWrite:false});
@@ -22,24 +31,203 @@ function bar(parent,material,a,b,radius=.034) {
   mesh.position.copy(start).lerp(end,.5);mesh.quaternion.setFromUnitVectors(up,axis.normalize());
   parent.add(mesh);
 }
-function bikeModel() {
+const saddleShape = new T.Shape();
+saddleShape.moveTo(0, .057);
+saddleShape.bezierCurveTo(.024,.057,.025,.036,.034,.021);
+saddleShape.bezierCurveTo(.052,-.018,.098,-.046,.098,-.093);
+saddleShape.bezierCurveTo(.098,-.126,.039,-.128,0,-.128);
+saddleShape.bezierCurveTo(-.039,-.128,-.098,-.126,-.098,-.093);
+saddleShape.bezierCurveTo(-.098,-.046,-.052,-.018,-.034,.021);
+saddleShape.bezierCurveTo(-.025,.036,-.024,.057,0,.057);
+const saddleSolid = new T.ExtrudeGeometry(saddleShape, {
+  depth: BIKE_SEAT_HEIGHT - .012, bevelEnabled: true, bevelThickness: .006,
+  bevelSize: .006, bevelSegments: 1, curveSegments: 4,
+});
+saddleSolid.rotateX(-Math.PI / 2);
+saddleSolid.translate(0, -(BIKE_SEAT_HEIGHT - .012) / 2, 0);
+const saddleGeometry = mergeVertices(saddleSolid);
+saddleSolid.dispose();
+
+function bikeModel(frame=paint) {
   const g=new T.Group();
-  for(const z of [-.58,.58]) {
+  g.rotation.order='YXZ';
+  const steering=new T.Group();
+  steering.position.z=STEER_PIVOT_Z;
+  g.add(steering);
+  g.userData.steering=steering;
+  const wheels=[];
+  g.userData.wheels=wheels;
+  for (const [axle,parent] of [[FRONT_AXLE_Z,steering],[REAR_AXLE_Z,g]]) {
+    const wheel=new T.Group();
+    wheel.position.set(0,BICYCLE_WHEEL_RADIUS,axle-parent.position.z);
+    parent.add(wheel);
+    wheels.push(wheel);
     const tyre=new T.Mesh(new T.TorusGeometry(.29,.031,7,24),rubber);
-    tyre.rotation.y=Math.PI/2;tyre.position.set(0,.32,z);g.add(tyre);
-    for(let j=0;j<8;j++) {
+    tyre.rotation.y=Math.PI/2;
+    wheel.add(tyre);
+    for (let j=0;j<8;j++) {
       const a=j*Math.PI/4;
-      bar(g,steel,[0,.32,z],[0,.32+.274*Math.cos(a),z+.274*Math.sin(a)],.008);
+      bar(wheel,steel,[0,0,0],[0,.274*Math.cos(a),.274*Math.sin(a)],.008);
     }
   }
-  const a=[0,.33,.58],b=[0,.40,.06],c=[0,.83,.25],d=[0,.78,-.43],e=[0,.32,-.58];
-  for(const [start,end] of [[a,b],[a,c],[b,c],[b,d],[c,d],[d,e]]) bar(g,paint,start,end,.035);
-  bar(g,steel,[0,.78,-.43],[0,1.04,-.47]);
-  bar(g,steel,[-.28,1.06,-.51],[.28,1.06,-.51]);
-  box(g,rubber,0,.91,.23,.19,.045,.29);
-  box(g,signal,0,.84,-.53,.14,.1,.10);
+  const rear=[0,.33,REAR_AXLE_Z],crankCenter=[0,CRANK_Y,CRANK_Z];
+  const seatTube=[0,BIKE_SEAT_Y-.11,BIKE_SEAT_Z],headTube=[0,.79,STEER_PIVOT_Z];
+  for (const [start,end] of [[rear,crankCenter],[rear,seatTube],[crankCenter,seatTube],[crankCenter,headTube],[seatTube,headTube]]) {
+    bar(g,frame,start,end,.035);
+  }
+  for (const side of [-1,1]) bar(steering,steel,[side*.043,.82,0],[side*.043,.32,FRONT_AXLE_Z-STEER_PIVOT_Z],.024);
+  bar(steering,steel,[0,.79,0],[0,GRIP_Y,GRIP_Z-STEER_PIVOT_Z]);
+  bar(steering,steel,[-GRIP_SIDE,GRIP_Y,GRIP_Z-STEER_PIVOT_Z],[GRIP_SIDE,GRIP_Y,GRIP_Z-STEER_PIVOT_Z]);
+  for (const side of [-1,1]) {
+    bar(steering,rubber,[side*(GRIP_SIDE-.055),GRIP_Y,GRIP_Z-STEER_PIVOT_Z],
+      [side*(GRIP_SIDE+.026),GRIP_Y,GRIP_Z-STEER_PIVOT_Z],.025);
+  }
+  bar(g,steel,seatTube,[0,BIKE_SEAT_Y,BIKE_SEAT_Z],.021);
+  const saddle = new T.Mesh(saddleGeometry, rubber);
+  saddle.name = '自行车座垫';
+  saddle.position.set(0, BIKE_SEAT_Y, BIKE_SEAT_Z);
+  g.add(saddle);
+  box(g,signal,0,.84,-.53,.14,.10,.10);
+
+  const crank=new T.Group();
+  crank.position.set(0,CRANK_Y,CRANK_Z);
+  g.add(crank);
+  g.userData.crank=crank;
+  g.userData.pedals=[];
+  for (const side of [-1,1]) {
+    const y=side*PEDAL_RADIUS;
+    bar(crank,steel,[side*.135,0,0],[side*.135,y,0],.018);
+    const pedal=new T.Group();
+    pedal.position.set(side*PEDAL_SIDE,y,0);
+    box(pedal,rubber,0,0,0,.135,PEDAL_THICKNESS,.17);
+    crank.add(pedal);
+    g.userData.pedals.push(pedal);
+  }
   return g;
 }
+const TIRE_SAMPLES=[-.24,-.12,0,.12,.24];
+const wheelAxis=new T.Vector3();
+const upAxis=new T.Vector3(0,1,0);
+const wheelSpot=new T.Vector3();
+const wheelQ=new T.Quaternion();
+
+function wheelSurface(walk,x,z,yaw,floor) {
+  const {scale:s,model,baseY,physics}=walk;
+  const top=baseY+(floor+BICYCLE_STEP_HEIGHT+.10)*s;
+  let h=-Infinity;
+  const a=Math.sin(yaw),b=Math.cos(yaw);
+  for (const along of TIRE_SAMPLES) {
+    const wx=model.position.x+(x+a*along)*s;
+    const wz=model.position.z+(z+b*along)*s;
+    const circle=Math.sqrt(BICYCLE_WHEEL_RADIUS**2-along**2);
+    const floorY=physics.support(wx,wz,top,(BICYCLE_STEP_HEIGHT+1.08)*s);
+    if (floorY!==undefined) h=Math.max(h,(floorY-baseY)/s+circle-BICYCLE_WHEEL_RADIUS);
+  }
+  for (const side of [-.029,.029]) {
+    const edge=physics.support(model.position.x+(x+b*side)*s,model.position.z+(z-a*side)*s,
+      top,(BICYCLE_STEP_HEIGHT+1.08)*s);
+    if (edge!==undefined) h=Math.max(h,(edge-baseY)/s-.02);
+  }
+  return Number.isFinite(h)?h:undefined;
+}
+
+function wheelProfile(walk,x,z,yaw,steer,floor) {
+  const a=Math.sin(yaw),b=Math.cos(yaw);
+  const frontZ=STEER_PIVOT_Z+Math.cos(steer)*(FRONT_AXLE_Z-STEER_PIVOT_Z);
+  const frontX=Math.sin(steer)*(FRONT_AXLE_Z-STEER_PIVOT_Z);
+  const front=wheelSurface(walk,x+b*frontX+a*frontZ,z-a*frontX+b*frontZ,yaw+steer,floor)??floor;
+  const rear=wheelSurface(walk,x+a*REAR_AXLE_Z,z+b*REAR_AXLE_Z,yaw,floor)??floor;
+  const pitch=T.MathUtils.clamp(Math.atan2(front-rear,BIKE_WHEELBASE),-.58,.58);
+  const center=(front*REAR_AXLE_Z-rear*FRONT_AXLE_Z)/BIKE_WHEELBASE;
+  return {pitch,center};
+}
+
+function keepTiresAboveRoad(walk,bike,group,floor) {
+  bike.updateWorldMatrix(true,true);
+  let correction=0;
+  for (const wheel of bike.userData.wheels) {
+    wheel.getWorldPosition(wheelSpot);
+    wheel.getWorldQuaternion(wheelQ);
+    const x=(wheelSpot.x-group.position.x)/walk.scale;
+    const z=(wheelSpot.z-group.position.z)/walk.scale;
+    // Spin does not change the axle across the wheel.
+    wheelAxis.set(1,0,0).applyQuaternion(wheelQ);
+    const yaw=Math.atan2(-wheelAxis.z,wheelAxis.x);
+    const road=wheelSurface(walk,x,z,yaw,floor);
+    if (road===undefined) continue;
+    const hubHeight=(wheelSpot.y-group.position.y)/walk.scale;
+    const clearance=BICYCLE_WHEEL_RADIUS*Math.sqrt(Math.max(0,1-wheelAxis.dot(upAxis)**2));
+    correction=Math.max(correction,road+clearance+.006-hubHeight);
+  }
+  bike.position.y+=correction;
+}
+
+async function addRoadsideBikes(group,walk,canPlace,requestRender) {
+  const response=await fetch(new URL('../../assets/echo-navigation.json',import.meta.url));
+  if (!response.ok) return;
+  const {cells,width,height,x,z,step}=decodeGrid(await response.json());
+  const candidates=[];
+  const sample=(col,row)=>cells[row*width+col];
+  for (let row=3;row<height-3;row++) {
+    for (let col=3;col<width-3;col++) {
+      if (sample(col,row)!==3) continue;
+      const edge=[[1,0],[-1,0],[0,1],[0,-1]].find(([dx,dz])=>
+        sample(col+dx,row+dz)===1 ||
+        (sample(col+dx,row+dz)===2 && sample(col+2*dx,row+2*dz)===1));
+      if (!edge) continue;
+      candidates.push({x:x+col*step,z:z+row*step,yaw:edge[0]?0:Math.PI/2});
+    }
+  }
+  // Seed the shuffle so bikes remain in the same places after a refresh.
+  let seed=0x718a4683;
+  for (let i=candidates.length-1;i>0;i--) {
+    seed=(Math.imul(seed,1664525)+1013904223)>>>0;
+    const j=seed%(i+1);
+    [candidates[i],candidates[j]]=[candidates[j],candidates[i]];
+  }
+  const stations=PLACES.flatMap(place=>[place.spot,place.bike].filter(Boolean));
+  const points=[];
+  for (const p of candidates) {
+    if (stations.some(([a,b])=>Math.hypot(a-p.x,b-p.z)<8) ||
+        points.some(q=>Math.hypot(q.x-p.x,q.z-p.z)<16) || !canPlace(p.x,p.z)) continue;
+    const floor=walk.surfaceAt(group.position.x+p.x*walk.scale,group.position.z+p.z*walk.scale);
+    if (floor===undefined) continue;
+    const level=(floor-group.position.y)/walk.scale;
+    const fit=wheelProfile(walk,p.x,p.z,p.yaw,0,level);
+    points.push({...p,y:fit.center+.018,pitch:fit.pitch});
+    if (points.length===100) break;
+  }
+  const template=bikeModel(yellow);
+  template.updateMatrixWorld(true);
+  const batches=new Map();
+  template.traverse(mesh=>{
+    if (!mesh.isMesh) return;
+    const geometry=mesh.geometry.clone().applyMatrix4(mesh.matrixWorld);
+    if (!batches.has(mesh.material)) batches.set(mesh.material,[]);
+    batches.get(mesh.material).push(geometry);
+    if (mesh.geometry !== saddleGeometry) mesh.geometry.dispose();
+  });
+  const rack=new T.Group();
+  rack.name='路边黄色自行车';
+  rack.userData.count=points.length;
+  const transform=new T.Object3D();
+  for (const [material,parts] of batches) {
+    const mesh=new T.InstancedMesh(mergeGeometries(parts),material,points.length);
+    parts.forEach(part=>part.dispose());
+    points.forEach((point,index)=>{
+      transform.position.set(point.x,point.y,point.z);
+      transform.rotation.set(point.pitch,point.yaw,0,'YXZ');
+      transform.updateMatrix();
+      mesh.setMatrixAt(index,transform.matrix);
+    });
+    mesh.instanceMatrix.needsUpdate=true;
+    rack.add(mesh);
+  }
+  addContactShadows(rack,points,.85,2.15);
+  group.add(rack);
+  requestRender();
+}
+
 function smallObject(kind, ghost=false) {
   const g=new T.Group();
   if(kind==='lantern') {
@@ -61,16 +249,19 @@ function smallObject(kind, ghost=false) {
   }
   return g;
 }
+export const WORLD_HUD_LAYER=2;
+
 export function nameTag(value) {
   const surface=document.createElement('canvas');surface.width=512;surface.height=92;
   const ctx=surface.getContext('2d');
-  ctx.fillStyle='#161c2b';ctx.beginPath();ctx.roundRect(4,5,504,82,12);ctx.fill();
-  ctx.strokeStyle='#96764d';ctx.lineWidth=3;ctx.stroke();
-  ctx.font='bold 37px system-ui, sans-serif';ctx.textAlign='center';ctx.textBaseline='middle';ctx.fillStyle='#f8efd9';
+  ctx.fillStyle='#fffdf8';ctx.beginPath();ctx.roundRect(4,5,504,82,26);ctx.fill();
+  ctx.strokeStyle='#ba7d89';ctx.lineWidth=5;ctx.stroke();
+  ctx.font='bold 37px system-ui, sans-serif';ctx.textAlign='center';ctx.textBaseline='middle';ctx.fillStyle='#28374c';
   ctx.fillText(value.slice(0,16),256,47,460);
   const texture=new T.CanvasTexture(surface);
   texture.colorSpace=T.SRGBColorSpace;
-  const s=new T.Sprite(new T.SpriteMaterial({map:texture}));
+  const s=new T.Sprite(new T.SpriteMaterial({map:texture,toneMapped:false}));
+  s.layers.set(WORLD_HUD_LAYER);
   s.scale.set(3.85,.69,1);s.position.y=2.04;
   return s;
 }
@@ -80,6 +271,7 @@ export function createWorld({scene, camera, walk, requestRender}) {
   group.position.copy(walk.model.position);group.scale.copy(walk.model.scale);
   scene.add(group);
   scene.add(camera);
+  camera.layers.enable(WORLD_HUD_LAYER);
   const rack=new Map();
   const all=new Map();
   const warp=(g,x,z,yaw=0)=>{
@@ -88,17 +280,30 @@ export function createWorld({scene, camera, walk, requestRender}) {
     g.position.set(x,floor===undefined?.24:(floor-group.position.y)/walk.scale,z);
     g.rotation.y=T.MathUtils.degToRad(yaw);
   };
-  for(const place of PLACES.filter(p=>p.bike)) {
-    const g=bikeModel();const label=nameTag('借还自行车');label.position.y=1.55;g.add(label);
-    const [x,z]=place.bike;warp(g,x,z,20);group.add(g);rack.set(place.id,g);
+  function parkBike(bike,x,z,yaw=0) {
+    warp(bike,x,z,yaw);
+    const floor=bike.position.y;
+    const fit=wheelProfile(walk,x,z,bike.rotation.y,0,floor);
+    bike.position.y=fit.center;
+    bike.rotation.x=fit.pitch;
+    keepTiresAboveRoad(walk,bike,group,floor);
   }
-  const parked=bikeModel();parked.visible=false;group.add(parked);
-  const movingBike=bikeModel();movingBike.visible=false;group.add(movingBike);
+  for(const place of PLACES.filter(p=>p.bike)) {
+    const g=bikeModel();addContactShadow(g,.85,2.15);const label=nameTag('借还自行车');label.position.y=1.55;g.add(label);
+    const [x,z]=place.bike;group.add(g);parkBike(g,x,z,20);rack.set(place.id,g);
+  }
+  const parked=bikeModel();addContactShadow(parked,.85,2.15);parked.visible=false;group.add(parked);
+  const movingBike=bikeModel();movingBike.name='玩家自行车';movingBike.visible=false;group.add(movingBike);
+  const ridingShadow=addContactShadow(group,.88,2.17);
+  ridingShadow.visible=false;
+  let pedalPhase=0, wheelPhase=0, frontWheelPhase=0, rideFloor, ridePitch=0, supportLean=0, contactKey='';
+  addRoadsideBikes(group,walk,canPlace,requestRender).catch(error=>console.warn('路边自行车未能加载',error));
   const waypoint=new T.Group();
   const ring=new T.Mesh(new T.TorusGeometry(.82,.075,8,28),signal);
   ring.rotation.x=-Math.PI/2;ring.position.y=.23;waypoint.add(ring);
   const pole=new T.Mesh(new T.CylinderGeometry(.06,.06,2.35,8),signal);
   pole.position.y=1.15;waypoint.add(pole);
+  waypoint.traverse(node=>node.layers.set(WORLD_HUD_LAYER));
   waypoint.visible=false;group.add(waypoint);
   const float=new T.Group();
   float.name='精工湖浮标';
@@ -167,16 +372,47 @@ export function createWorld({scene, camera, walk, requestRender}) {
     requestRender();
   }
   function rider(active,station,parking) {
+    if (movingBike.visible!==active) {rideFloor=undefined;ridePitch=0;supportLean=0;contactKey='';}
     movingBike.visible=active;
+    ridingShadow.visible=active;
     for(const [id,g] of rack) g.visible=(station||parking?.phase)!==id;
     parked.visible=Boolean(parking);
-    if(parking) warp(parked,parking.x,parking.z,-parking.bearing);
+    if(parking) parkBike(parked,parking.x,parking.z,-parking.bearing);
     requestRender();
   }
-  function updateRide(p) {
+  function updateRide(p,dt) {
     if(!movingBike.visible) return;
-    movingBike.position.set(p.x,walk.rideFloor,p.z);
-    movingBike.rotation.y=-T.MathUtils.degToRad(p.bearing);
+    const floor=walk.rideFloor, yaw=T.MathUtils.degToRad(-walk.bicycleBearing);
+    const steer=walk.bikeSteer||0;
+    const stand=walk.grounded && ((walk.bikeSpeed||0)<.24||walk.bikeReversing);
+    supportLean=T.MathUtils.damp(supportLean,stand?-.24:0,10,dt);
+    const lean=(walk.bikeLean||0)+supportLean;
+    const nextKey=[p.x,p.z,floor,yaw,steer,lean].map(value=>Math.round(value*1000)).join(':');
+    if (nextKey!==contactKey) {
+      const supported=walk.grounded||walk.lift<.45;
+      const fit=supported?wheelProfile(walk,p.x,p.z,yaw,steer,floor):{center:floor,pitch:0};
+      // Both the bicycle frame and rider use this pitch; the clearance pass catches the lip of steps.
+      movingBike.position.set(p.x,fit.center,p.z);
+      movingBike.rotation.set(fit.pitch,yaw,lean,'YXZ');
+      movingBike.userData.steering.rotation.y=steer;
+      if (supported) keepTiresAboveRoad(walk,movingBike,group,floor);
+      ridingShadow.position.set(p.x,(supported ? fit.center : floor)+SHADOW_LIFT,p.z);
+      ridingShadow.rotation.set(fit.pitch,yaw,0,'YXZ');
+      rideFloor=movingBike.position.y;
+      ridePitch=fit.pitch;
+      contactKey=nextKey;
+    }
+    const speed=walk.bikeSpeed||0;
+    const roll=Math.sign(walk.driveSpeed||0)*speed*dt/BICYCLE_WHEEL_RADIUS;
+    wheelPhase=(wheelPhase-roll)%(2*Math.PI);
+    frontWheelPhase=(frontWheelPhase-roll/Math.cos(walk.bikeSteer||0))%(2*Math.PI);
+    if (speed>.12&&walk.axes().f>0&&!walk.keys.has('Space')&&!walk.bikeReversing) pedalPhase=(pedalPhase-Math.min(11,speed*1.18)*dt)%(2*Math.PI);
+    const [frontWheel,rearWheel]=movingBike.userData.wheels;
+    frontWheel.rotation.x=frontWheelPhase;
+    rearWheel.rotation.x=wheelPhase;
+    movingBike.userData.crank.rotation.x=pedalPhase;
+    for (const pedal of movingBike.userData.pedals) pedal.rotation.x=-pedalPhase;
+    if (dt>0) requestRender();
   }
   function target(p) {
     waypoint.visible=!!p;
@@ -195,5 +431,5 @@ export function createWorld({scene, camera, walk, requestRender}) {
     const floor=walk.surfaceAt(worldX,worldZ);
     return floor!==undefined && !walk.waterAt(worldX,worldZ,floor) && walk.physics.clearAt(worldX,floor,worldZ);
   }
-  return {updateBoards, preview, rider, updateRide, target, detail, canPlace, fishingCast, fishingPoint};
+  return {updateBoards, preview, rider, updateRide, pedalAngle:()=>movingBike.visible?pedalPhase:undefined, bikeFloor:()=>rideFloor, bikePitch:()=>ridePitch, bikeLean:()=>movingBike.rotation.z, target, detail, canPlace, fishingCast, fishingPoint};
 }

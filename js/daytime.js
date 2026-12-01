@@ -21,7 +21,7 @@ export function sunPosition(hours, declDeg, out = new THREE.Vector3()) {
 export class DayTime {
   constructor(hours = 10.5) { this.hours = hours; }
 
-  set(hours) { this.hours = ((hours % 24) + 24) % 24; }
+  set(hours) { this.hours = hours >= 0 && hours < 24 ? hours : ((hours % 24) + 24) % 24; }
 
   get label() {
     const minute = Math.floor(this.hours * 60 + 1e-6) % 1440;

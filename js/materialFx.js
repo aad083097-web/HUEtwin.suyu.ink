@@ -4,6 +4,8 @@ import * as THREE from 'three';
 
 export const fx = {
   uSnow: { value: 0 },          // 积雪覆盖程度 0~1（只盖朝上的面）
+  uDormancy: { value: 0 },
+  uBloom: { value: 0 },
   uWinterCover: { value: 0 },   // 冬季的连续积雪层，独立于降雪天气
   uWet: { value: 0 },           // 湿润程度 0~1（压暗 + 变光滑 = 反光）
   uDesat: { value: 0 },         // 去饱和 0~1（雾天）
@@ -31,7 +33,7 @@ export const vegFx = {
 };
 
 const COMMON_GLSL = /* glsl */ `
-uniform float uSnow, uWinterCover;
+uniform float uSnow, uWinterCover, uDormancy, uBloom;
 uniform float uWet;
 uniform float uDesat;
 uniform float uEmissive;
@@ -84,6 +86,52 @@ const APPLY_GLSL = /* glsl */ `
     float lawnGrain = fxNoise(vWorldPosFx.xz * 6.8);
     diffuseColor.rgb *= mix(1.0, mix(0.73, 1.30, lawnGrain), 1.0 - smoothstep(25.0, 135.0, lawnDistance));
   }
+#endif
+#if (defined(IS_GRASS) || defined(IS_LAWN)) && !defined(PN_GROUND)
+  #ifdef IS_LAWN
+    float dryArea = 1.0;
+  #else
+    float dryArea = smoothstep(.007,.050,diffuseColor.g - max(diffuseColor.r,diffuseColor.b));
+  #endif
+  vec3 dryTurf = vec3(.39,.255,.093) * (.70 + lum * 1.6);
+  diffuseColor.rgb = mix(diffuseColor.rgb, dryTurf, uDormancy * dryArea);
+#endif
+
+#ifdef IS_PLAZA
+  // Preserve the larger stone pattern after fine joints fall below a pixel.
+  vec2 pavingXZ = vWorldPosFx.xz;
+  vec2 slab = pavingXZ / vec2(1.40, 1.02);
+  vec2 footprint = fwidth(slab);
+  vec2 seam = abs(fract(slab + .5) - .5);
+  vec2 edge = smoothstep(vec2(.026) - footprint*.54, vec2(.026) + footprint*.54, seam);
+  float detail = 1.0 - smoothstep(.19,.85,length(footprint));
+  float slabs = mix(.82,1.13,fxHash(floor(slab))) * (.74 + .26 * edge.x * edge.y);
+  vec2 courses = pavingXZ / vec2(5.60, 4.08);
+  vec2 coursePixel = clamp(fwidth(courses),vec2(.001),vec2(.4));
+  vec2 courseEdge = smoothstep(vec2(.050)-coursePixel*.65,vec2(.050)+coursePixel*.65,
+    abs(fract(courses+.5)-.5));
+  float courseBlend = 1.0 - smoothstep(.12,.68,length(coursePixel));
+  float largeSlabs = mix(.75,1.22,fxHash(floor(courses))) * (.85 + .15*courseEdge.x*courseEdge.y);
+  float bands = mix(.80,1.18,fxNoise(pavingXZ * .16)) * mix(1.0,largeSlabs,courseBlend*.81);
+  float aggregate = 1.0 + (fxNoise(pavingXZ * 19.0) - .5) * .24 * (1.0 - smoothstep(.023,.17,length(fwidth(pavingXZ))));
+  diffuseColor.rgb *= mix(1.0, bands * mix(1.0, slabs, detail) * aggregate, smoothstep(.22,.74,upness));
+#endif
+
+#if defined(IS_ASPHALT) || defined(IS_PAVING)
+  vec2 roadXZ = vWorldPosFx.xz;
+  float pavement = mix(.89, 1.12, fxNoise(roadXZ * .24));
+  float aggregateFade = 1.0 - smoothstep(.04, .32, length(fwidth(roadXZ)));
+  pavement *= 1.0 + (fxNoise(roadXZ * 17.0) - .5) * .30 * aggregateFade;
+  #ifdef IS_PAVING
+    vec2 tile = roadXZ / vec2(.84, .65);
+    tile.x += mod(floor(tile.y), 2.0) * .5;
+    vec2 edge = abs(fract(tile + .5) - .5);
+    vec2 pixel = clamp(fwidth(tile), vec2(.002), vec2(.4));
+    vec2 interior = smoothstep(vec2(.022) - pixel, vec2(.022) + pixel, edge);
+    float tileFade = 1.0 - smoothstep(.14, .6, length(pixel));
+    pavement *= mix(1.0, mix(.88, 1.12, fxHash(floor(tile))) * (.76 + .24 * interior.x * interior.y), tileFade);
+  #endif
+  diffuseColor.rgb *= mix(1.0, pavement, smoothstep(.25, .8, upness));
 #endif
   diffuseColor.rgb *= uTint;
   diffuseColor.rgb = mix(diffuseColor.rgb, vec3(lum), uDesat);
@@ -201,7 +249,8 @@ const APPLY_GLSL = /* glsl */ `
 }
 `;
 
-const DEFINES = { treeImpostor: ['IS_VEG', 'IS_FOLIAGE', 'IS_TREE_IMPOSTOR'], meadow: ['IS_VEG', 'IS_GRASS', 'IS_LAWN', 'IS_MEADOW'], lawn: ['IS_VEG', 'IS_GRASS', 'IS_LAWN'], civicGlass: ['IS_CIVIC_GLASS'], foliage: ['IS_VEG', 'IS_FOLIAGE'], bark: ['IS_BARK'], veg: ['IS_VEG'], grass: ['IS_VEG', 'IS_GRASS'], water: ['IS_WATER'], facade: ['IS_FACADE'] };
+const DEFINES = {
+  plaza: ['IS_PLAZA'], asphalt: ['IS_ASPHALT'], paving: ['IS_PAVING'], treeImpostor: ['IS_VEG', 'IS_FOLIAGE', 'IS_TREE_IMPOSTOR'], meadow: ['IS_VEG', 'IS_GRASS', 'IS_LAWN', 'IS_MEADOW'], lawn: ['IS_VEG', 'IS_GRASS', 'IS_LAWN'], civicGlass: ['IS_CIVIC_GLASS'], foliage: ['IS_VEG', 'IS_FOLIAGE'], bark: ['IS_BARK'], veg: ['IS_VEG'], grass: ['IS_VEG', 'IS_GRASS'], water: ['IS_WATER'], facade: ['IS_FACADE'] };
 
 /** 给一个材质挂上效果补丁。kind：base 普通 / bark 树皮 / veg 树冠 / grass 草地 / water 水面 / facade 有窗户的外墙 */
 export function patchMaterial(material, kind = 'base') {

@@ -35,16 +35,24 @@ export class UI {
     });
   }
 
-  worldTime(calendar, label, weather) {
-    const day = $('echo-day');
-    if (!day) return;
-    const dayLabel = calendar.drill ? '夜骑演练' : `第 ${calendar.day} 天`;
-    const snapshot = `${dayLabel}|${label}|${weather}`;
+  worldTime(label, season, drill) {
+    const clock = $('echo-clock');
+    if (!clock) return;
+    const snapshot = `${label}|${season}|${drill}`;
     if (snapshot === this.lastClock) return;
     this.lastClock = snapshot;
-    day.textContent = dayLabel;
-    $('echo-clock').textContent = label;
-    $('echo-weather').textContent = weather;
+    clock.textContent = label;
+    $('echo-season').textContent = season + '季';
+    $('echo-clock-mode').hidden = !drill;
+  }
+
+  seasonNotice(season) {
+    const notice = $('echo-season-note');
+    if (!notice) return;
+    notice.textContent = `校园迎来了${season}季`;
+    notice.hidden = false;
+    clearTimeout(this.seasonTimer);
+    this.seasonTimer = setTimeout(() => { notice.hidden = true; }, 5500);
   }
   fps(value) { $('st-fps').textContent = value == null ? '空闲' : `${value} fps`; }
 

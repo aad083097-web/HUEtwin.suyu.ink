@@ -1,10 +1,15 @@
 // 校园角色移动、骑行、飞行与鼠标视角。
 import * as THREE from 'three';
+import { BIKE_WHEELBASE, REAR_AXLE_Z } from './ride-tuning.mjs';
 
 const KEYS = new Set(['KeyW', 'KeyA', 'KeyS', 'KeyD', 'KeyC', 'ArrowUp', 'ArrowLeft', 'ArrowDown', 'ArrowRight', 'ShiftLeft', 'ShiftRight', 'Space']);
 
 const WALK_SPEED = 4.7, RUN_SPEED = 9.2;
-const BIKE_SPEED = 9.5;                // 米/秒
+const BIKE_SPEED = 9.5;
+const BIKE_COAST_DECEL = BIKE_SPEED ** 2 / (2 * 25);
+const BIKE_BRAKE_DECEL = 8.5;
+const BIKE_REVERSE_SPEED = 1.45;
+const towards=(value,target,maxDelta)=>value+THREE.MathUtils.clamp(target-value,-maxDelta,maxDelta);
 const FLY_SPEED = 16, FLY_BOOST = 35;                   // 米/秒
 const FLY_CEILING = 160;                                // 飞行高度上限（米，相对校园地面）
 const EYE_HEIGHT = 1.68;
@@ -27,40 +32,58 @@ export class Walk extends THREE.EventDispatcher {
   bind() {
     document.addEventListener('pointerlockchange', () => {
       const locked = document.pointerLockElement === this.canvas;
-      if (locked && !this.active) { document.exitPointerLock(); return; }
+      this.lockPending = false;
+      if (this.cameraMode) return;
+      if (locked && (!this.active || this.inputPaused || document.querySelector('dialog[open]'))) { document.exitPointerLock(); return; }
       if (locked === this.locked) return;
       this.locked = locked;
       if (!locked) this.keys.clear();                   // 释放鼠标时松开所有按键，避免卡住
       this.dispatchEvent({ type: 'lock', locked });
     });
-    this.pointerFallback = () => { if (this.active && !this.locked) this.dispatchEvent({ type: 'lockfailed' }); };
+    this.pointerFallback = () => {
+      if (!this.lockPending) return;
+      this.lockPending = false;
+      if (this.active && !this.locked) this.dispatchEvent({ type: 'lockfailed' });
+    };
     document.addEventListener('pointerlockerror', this.pointerFallback);
 
     document.addEventListener('keydown', e => {
-      if (!this.active || this.inputPaused || this.cameraMode || this.passenger || e.ctrlKey || e.metaKey || e.altKey) return;
+      if (!this.active || this.inputPaused || this.cameraMode || e.ctrlKey || e.metaKey || e.altKey) return;
       if (document.querySelector('dialog[open]')) return;   // 地图打开时不响应移动键
+      if (this.passenger && !['KeyA','KeyD','ArrowLeft','ArrowRight'].includes(e.code)) return;
       if (e.code === 'KeyF') {
-        e.preventDefault();
-        if (!e.repeat) this.toggleFlight();
+        if (!this.flightDisabled && !this.riding) {
+          e.preventDefault();
+          if (!e.repeat) this.toggleFlight();
+        }
         return;
       }
       if (!KEYS.has(e.code)) return;
       if (e.target.closest?.('input, textarea, select, [contenteditable]')) return;
       e.preventDefault();
-      if (e.code === 'Space' && !e.repeat && !this.flying) this.jump();
+      if (e.code === 'Space' && !e.repeat && !this.flying && !this.riding) this.jump();
       this.keys.add(e.code);
     });
     document.addEventListener('keyup', e => this.keys.delete(e.code));
     window.addEventListener('blur', () => { this.keys.clear(); this.drag = null; });
     document.addEventListener('mousemove', e => {
-      if (this.active && !this.inputPaused && this.locked) this.look(e.movementX, e.movementY);
+      if (this.active && !this.cameraMode && !this.inputPaused && this.locked) this.look(e.movementX, e.movementY);
     });
-    // 画面没有锁定鼠标时：点击会尝试重新锁定；同时允许按住拖动转向（锁不上、触屏时靠它）
+    this.canvas.addEventListener('contextmenu', e => {
+      if (this.active && !this.cameraMode) e.preventDefault();
+    });
+    // 右键在场景中切换锁定，左键拖动可在未锁定时转向。
     this.canvas.addEventListener('pointerdown', e => {
-      if (!this.active || this.inputPaused || this.cameraMode || this.passenger || this.locked || this.drag || (this.mapMovement && !this.riding && !this.flying)) return;
+      if (!this.active || this.inputPaused || this.cameraMode || document.querySelector('dialog[open]')) return;
+      if (e.button === 2 && e.pointerType === 'mouse') {
+        e.preventDefault();
+        if (document.pointerLockElement === this.canvas) this.releaseLock();
+        else this.requestLock();
+        return;
+      }
+      if (e.button !== 0 || this.locked || this.drag || (this.mapMovement && !this.riding && !this.flying)) return;
       this.drag = { id: e.pointerId, x: e.clientX, y: e.clientY };
       this.canvas.setPointerCapture(e.pointerId);
-      if (!this.coarse && e.pointerType === 'mouse') this.requestLock();
     });
     this.canvas.addEventListener('pointermove', e => {
       if (this.drag?.id !== e.pointerId) return;
@@ -74,6 +97,8 @@ export class Walk extends THREE.EventDispatcher {
   }
 
   requestLock() {
+    if (this.lockPending) return;
+    this.lockPending = true;
     try {
       if (!this.canvas.requestPointerLock) { this.pointerFallback(); return; }
       this.canvas.requestPointerLock()?.catch?.(this.pointerFallback);
@@ -123,10 +148,8 @@ export class Walk extends THREE.EventDispatcher {
       [3, 3], [-3, 3], [3, -3], [-3, -3], [5, 0], [0, 5], [-5, 0], [0, -5]];
     for (const [dx, dz] of offsets) {
       const tx = x + dx * s, tz = z + dz * s;
-      const terrain = this.heightAt(tx, tz);
-      if (terrain === undefined) continue;
-      const support = this.physics.support(tx, tz, terrain + 2.6 * s, 3.4 * s);
-      if (support === undefined || this.waterAt(tx, tz, support) || !this.physics.clearAt(tx, support, tz)) continue;
+      const support = this.walkableGround(tx, tz);
+      if (support === undefined) continue;
       this.setFlight(false);
       this.grounded = true;
       this.floor = support;
@@ -137,6 +160,20 @@ export class Walk extends THREE.EventDispatcher {
       return true;
     }
     return allowGate && this.placeOnGround(this.spawn.x, this.spawn.z, false);
+  }
+
+  walkableGround(x, z) {
+    const terrain = this.heightAt(x, z);
+    if (terrain === undefined) return;
+    const s = this.scale;
+    const ground = this.physics.support(x, z, terrain + 2.6 * s, 3.4 * s);
+    if (ground === undefined || this.waterAt(x, z, ground) || !this.physics.clearAt(x, ground, z)) return;
+    return ground;
+  }
+
+  canLandAt({ x, z }) {
+    const m = this.model, s = this.scale;
+    return this.walkableGround(m.position.x + x * s, m.position.z + z * s) !== undefined;
   }
 
   /** 回到南门内侧，朝北，落在地面上 */
@@ -269,7 +306,8 @@ export class Walk extends THREE.EventDispatcher {
         if (support !== undefined && water >= support - .08 * s) dx = dz = 0;
       }
     }
-    const result = this.physics.move(p, eyeHeight, dx, dy, dz, flight ? 'flight' : this.riding ? 'ride' : 'walk');
+    const mode=flight?'flight':this.vehicleSpeed?'cart':this.riding?'ride':'walk';
+    const result=this.physics.move(p,eyeHeight,dx,dy,dz,mode,this.grounded);
     p.x += result.x;
     p.y += result.y;
     p.z += result.z;
@@ -331,24 +369,70 @@ export class Walk extends THREE.EventDispatcher {
     return changed;
   }
 
+  get bicycleBearing() {
+    const yaw=this.bikeYaw??this.rotation.y;
+    return ((-yaw*180/Math.PI)%360+360)%360;
+  }
+
   updateBike(dt) {
     if (dt <= 0) return false;
-    const { f, r, sprint } = this.axes();
-    const wanted = f > 0 ? (this.vehicleSpeed ?? BIKE_SPEED) * (sprint && !this.vehicleSpeed && !this.bikeBoostDisabled ? 1.25 : 1) : 0;
-    this.driveSpeed = THREE.MathUtils.damp(this.driveSpeed || 0, wanted, f < 0 ? 13 : f ? 2.2 : 1.9, dt);
-    if (this.driveSpeed < .10 && !f) this.driveSpeed = 0;
-    const steer = r * (.70 + Math.min(this.bikeSpeed || 0, 10) * .07) * dt;
-    this.rotation.y -= steer;
-    if (steer) this.camera.rotation.copy(this.rotation);
-    if (!this.driveSpeed && !this.bikeSpeed && this.grounded && this.eyeHeight === BIKE_EYE) return Boolean(steer);
-    const p = this.camera.position, x = p.x, z = p.z;
+    const { f:pedalInput,r,sprint,pressed }=this.axes();
+    const f=!this.vehicleSpeed&&pressed('KeyS','ArrowDown')?-1:pedalInput;
+    const prior=this.driveSpeed||0;
+    const braking=this.keys.has('Space');
+    let next;
+    if (this.vehicleSpeed) {
+      next=THREE.MathUtils.damp(prior,f>0?this.vehicleSpeed:0,f<0?13:f?2.2:1.9,dt);
+      if (next<.10&&!f) next=0;
+    } else if (braking) {
+      next=towards(prior,0,BIKE_BRAKE_DECEL*dt);
+    } else if (f>0) {
+      const boost=sprint&&!this.bikeBoostDisabled;
+      const limit=BIKE_SPEED*(boost?1.25:1);
+      next=towards(prior,limit,(prior<0?3.8:boost?4.6:3.1)*dt);
+    } else if (f<0) {
+      next=prior>0?towards(prior,0,BIKE_BRAKE_DECEL*dt):towards(prior,-BIKE_REVERSE_SPEED,2.1*dt);
+    } else {
+      next=towards(prior,0,(prior<0?2.2:BIKE_COAST_DECEL)*dt);
+    }
+    this.driveSpeed=next;
+    this.bikeReversing=!this.vehicleSpeed&&!braking&&(next<-.025 || f<0&&next===0);
+    this.bikeBoosting=!this.vehicleSpeed&&!braking&&f>0&&sprint&&!this.bikeBoostDisabled&&next>.25;
+    const priorYaw=this.bikeYaw??this.rotation.y;
+    const movement=(prior+next)*.5;
+    let yawDelta, dx, dz;
+    if (this.vehicleSpeed) {
+      yawDelta=-r*(.70+Math.min(this.bikeSpeed||0,10)*.07)*dt;
+      const yaw=priorYaw+yawDelta;
+      dx=-Math.sin(yaw)*movement*dt;
+      dz=-Math.cos(yaw)*movement*dt;
+    } else {
+      const maxSteer=THREE.MathUtils.lerp(.53,.19,THREE.MathUtils.smoothstep(Math.abs(movement),1.8,10.5));
+      const previousSteer=this.bikeSteer||0;
+      this.bikeSteer=THREE.MathUtils.damp(previousSteer,-r*maxSteer,12,dt);
+      const averageSteer=(previousSteer+this.bikeSteer)*.5;
+      yawDelta=movement*Math.tan(averageSteer)/BIKE_WHEELBASE*dt;
+      const middle=priorYaw+yawDelta*.5, yaw=priorYaw+yawDelta;
+      // Integrate the rear contact patch, then recover the frame center.
+      dx=-Math.sin(middle)*movement*dt+REAR_AXLE_Z*(Math.sin(priorYaw)-Math.sin(yaw));
+      dz=-Math.cos(middle)*movement*dt+REAR_AXLE_Z*(Math.cos(priorYaw)-Math.cos(yaw));
+      const lean=THREE.MathUtils.clamp(movement*movement*Math.tan(averageSteer)/(BIKE_WHEELBASE*9.81),-.23,.23);
+      this.bikeLean=THREE.MathUtils.damp(this.bikeLean||0,lean,8,dt);
+    }
+    this.bikeYaw=priorYaw+yawDelta;
+    if (!movement&&!this.bikeSpeed&&this.grounded&&this.eyeHeight===BIKE_EYE) return Boolean(r);
+    const p=this.camera.position,x=p.x,z=p.z;
     this.adjustEyeHeight(BIKE_EYE);
-    const moved = this.gravityStep(dt, -Math.sin(this.rotation.y) * this.driveSpeed,
-      -Math.cos(this.rotation.y) * this.driveSpeed, BIKE_EYE);
-    const speed = Math.min(this.driveSpeed, Math.hypot(p.x - x, p.z - z) / (this.scale * dt));
-    this.bikeSpeed = THREE.MathUtils.damp(this.bikeSpeed || 0, speed, 15, dt);
-    if (this.bikeSpeed < .08) this.bikeSpeed = 0;
-    return moved || Boolean(steer);
+    const moved=this.gravityStep(dt,dx/dt,dz/dt,BIKE_EYE);
+    const speed=Math.min(Math.abs(movement),Math.hypot(p.x-x,p.z-z)/(this.scale*dt));
+    if (!this.vehicleSpeed&&Math.abs(movement)>.6&&speed<.10) {
+      this.bikeBlockedFor=(this.bikeBlockedFor||0)+dt;
+      if (this.bikeBlockedFor>.12) this.driveSpeed=0;
+      this.bikeYaw=priorYaw;
+    } else this.bikeBlockedFor=0;
+    this.bikeSpeed=THREE.MathUtils.damp(this.bikeSpeed||0,speed,15,dt);
+    if (this.bikeSpeed<.08) this.bikeSpeed=0;
+    return moved || Boolean(r);
   }
 
   adjustEyeHeight(next) {

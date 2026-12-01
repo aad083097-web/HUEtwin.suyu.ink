@@ -1,77 +1,77 @@
-export const CLOCK_KEY = 'campus-echo-calendar-v1';
-export const SECONDS_PER_GAME_MINUTE = 2;
+// Shared launch epoch in Beijing time. Deploys and process restarts do not reset it.
+export const WORLD_EPOCH = Date.UTC(2026, 10, 30, 16);
+export const SECONDS_PER_GAME_MINUTE = .5;
+const WORLD_SEED = 0x48454245;
+const DRILL_SECONDS_PER_MINUTE = 2;
+export const DAYS_PER_SEASON = 10;
 const MINUTES_PER_DAY = 1440;
-const INITIAL_MINUTE = 8 * 60 + 40;
 const FIRST_NIGHT = 21 * 60 + 30;
 const SEASONS = ['autumn', 'winter', 'spring', 'summer'];
-const WARM_WEATHER = ['sunny', 'sunny', 'clear', 'clear', 'clouds', 'cloudy', 'rainy', 'rainy', 'foggy'];
-const WINTER_WEATHER = ['sunny', 'clear', 'clouds', 'cloudy', 'snowy', 'snowy', 'foggy'];
+const WARM_WEATHER = ['sunny', 'sunny', 'sunny', 'sunny', 'sunny', 'clear', 'clear', 'clouds', 'cloudy', 'rainy'];
+const WINTER_WEATHER = ['sunny', 'sunny', 'sunny', 'sunny', 'clear', 'clouds', 'cloudy', 'snowy', 'snowy', 'rainy'];
 const CLEAR_SKIES = new Set(['sunny', 'clear']);
 
 export function dailyForecast(seed, day) {
-  const season = SEASONS[Math.floor((day - 1) / 12) % SEASONS.length];
+  const season = SEASONS[Math.floor((day - 1) / DAYS_PER_SEASON) % SEASONS.length];
   let n = (seed ^ Math.imul(day, 0x9e3779b1)) >>> 0;
   n = Math.imul(n ^ (n >>> 16), 0x21f0aaad);
   n = Math.imul(n ^ (n >>> 15), 0x735a2d97);
   n = (n ^ (n >>> 15)) >>> 0;
   const pool = season === 'winter' ? WINTER_WEATHER : WARM_WEATHER;
-  return { season, weather: pool[n % pool.length] };
+  const forecastWeather = pool[n % pool.length];
+  // A rain forecast is a brief passing shower, lasting one to two in-game hours.
+  const rainStart = 7 * 60 + ((n >>> 8) % (12 * 60));
+  const rainDuration = 60 + ((n >>> 20) % 61);
+  return { season, weather: forecastWeather === 'rainy' ? 'sunny' : forecastWeather,
+    hasShower: forecastWeather === 'rainy', rainStart, rainDuration };
 }
 
-export function createCampusClock({ storage, seed = Math.floor(Math.random() * 0x100000000) } = {}) {
-  function read() {
-    try { return JSON.parse(storage?.getItem(CLOCK_KEY) || 'null'); } catch { return null; }
-  }
-  const saved = read();
-  if (Number.isInteger(saved?.seed) && saved.seed >= 0 && saved.seed <= 0xffffffff) seed = saved.seed;
-  let minute = Number.isFinite(saved?.minute) && saved.minute >= 0 && saved.minute < 1e10 ? saved.minute : INITIAL_MINUTE;
-  let drill = null;
-  let elapsedSinceSave = 0;
-  let savedMinute = saved?.minute;
+export function createCampusClock({ now = Date.now } = {}) {
+  let correction = 0, lastServerTime = 0, privateOffset = 0, drill = null;
   let forecastDay = 0, forecast;
-  function save() {
-    if (savedMinute === minute) return;
-    try {
-      const newest = read();
-      if (Number.isFinite(newest?.minute) && newest.minute < 1e10 && newest.minute > minute) return;
-      storage?.setItem(CLOCK_KEY, JSON.stringify({ seed, minute }));
-      savedMinute = minute;
-    } catch { /* foreground clock still runs when storage is unavailable */ }
-  }
+  const worldMinute = () => Math.max(0, now() + correction - WORLD_EPOCH) / (1000 * SECONDS_PER_GAME_MINUTE);
   function sample() {
+    const minute = worldMinute() + privateOffset;
     const day = Math.floor(minute / MINUTES_PER_DAY) + 1;
     if (forecastDay !== day) {
       forecastDay = day;
-      forecast = dailyForecast(seed, day);
+      forecast = dailyForecast(WORLD_SEED, day);
     }
-    const worldHours = (minute % MINUTES_PER_DAY) / 60;
-    return { day, ...forecast, hours: worldHours, ...drill };
-  }
-  function tick(realSeconds) {
-    if (!(realSeconds > 0)) return;
-    minute += realSeconds / SECONDS_PER_GAME_MINUTE;
-    if (drill) drill.hours = (drill.hours + realSeconds / SECONDS_PER_GAME_MINUTE / 60) % 24;
-    elapsedSinceSave += realSeconds;
-    if (elapsedSinceSave >= 15) { elapsedSinceSave = 0; save(); }
+    const minuteOfDay = minute % MINUTES_PER_DAY;
+    const weather = forecast.hasShower && minuteOfDay >= forecast.rainStart &&
+      minuteOfDay < forecast.rainStart + forecast.rainDuration ? 'rainy' : forecast.weather;
+    return { day, season: forecast.season, weather, hours: minuteOfDay / 60, ...drill };
   }
   function waitForStars() {
     if (drill) return false;
+    const world = worldMinute();
+    const minute = world + privateOffset;
     const currentDay = Math.floor(minute / MINUTES_PER_DAY) + 1;
     for (let d = currentDay; d < currentDay + 32; d++) {
-      const start = (d - 1) * MINUTES_PER_DAY;
-      const night = start + FIRST_NIGHT;
-      if (night <= minute) continue;
-      if (CLEAR_SKIES.has(dailyForecast(seed, d).weather)) {
-        minute = night;
-        save();
+      const night = (d - 1) * MINUTES_PER_DAY + FIRST_NIGHT;
+      const forecast = dailyForecast(WORLD_SEED, d);
+      if (night > minute && CLEAR_SKIES.has(forecast.weather) && !forecast.hasShower) {
+        privateOffset = night - world;
         return true;
       }
     }
     return false;
   }
-  save();
   return {
-    sample, tick, save, waitForStars,
+    sample, waitForStars,
+    synchronize(serverTime, roundTrip = 0) {
+      if (Number.isSafeInteger(serverTime) && serverTime >= WORLD_EPOCH &&
+          serverTime > lastServerTime && Number.isFinite(roundTrip) && roundTrip >= 0 && roundTrip <= 3500) {
+        lastServerTime = serverTime;
+        correction = serverTime + roundTrip * .5 - now();
+      }
+    },
+    resumeWorld() { privateOffset = 0; },
+    tick(realSeconds) {
+      if (drill && realSeconds > 0) {
+        drill.hours = (drill.hours + realSeconds / DRILL_SECONDS_PER_MINUTE / 60) % 24;
+      }
+    },
     startDrill(kind) {
       if (kind !== 'rain' && kind !== 'snow') return;
       drill = { drill: kind, hours: 18.75, season: kind === 'snow' ? 'winter' : 'autumn', weather: kind === 'snow' ? 'snowy' : 'rainy' };

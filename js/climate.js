@@ -16,20 +16,27 @@ const DUSK_TINT = new THREE.Color('#ffc59a');
 export function composeClimate(s, w, hours) {
   const sun = sunPosition(hours, s.declination);
   const el = sun.elevation;
-  const day = smoothstep(el, -7, 6);                    // 0 = 夜，1 = 白天，民用晨昏蒙影内平滑过渡
+  const day = smoothstep(el, -11, 10);                    // 0 = 夜，1 = 白天，民用晨昏蒙影内平滑过渡
   const low = 1 - smoothstep(el, 2, 28);                // 太阳越低越偏橙
   const clear = 1 - w.overcast;
   const warm = low * day * clear;
 
-  // 主光：白天是太阳；太阳落到 -3° 以下换成月亮（月亮放在太阳的对面，近似满月），两者在都很暗时交接，看不出跳变
-  const moonUp = el < -3;
-  const lightDir = moonUp
-    ? new THREE.Vector3(-sun.dir.x, Math.max(0.35, -sun.dir.y), -sun.dir.z).normalize()
-    : sun.dir.clone().setY(Math.max(sun.dir.y, 0.02)).normalize();
-  const tint = sunTint(el);                              // 大气散射后的阳光颜色（天空、雾、直射光共用）
-  const sunColor = tint.color.clone().lerp(WHITE, 1 - w.sunMul).lerp(COOL, w.coolTint * 0.5);
-  const sunIntensity = s.sunIntensity * tint.scale * w.sunMul * smoothstep(el, -2, 10) * lerp(0.75, 1, smoothstep(el, 5, 40));
-  const moonIntensity = 0.55 * smoothstep(-el, 3, 12) * (1 - w.overcast * 0.75);
+  // 日光和月光先后淡出淡入，在直射光最弱时换向，避免黄昏或黎明阴影翻转。
+  const plane = Math.hypot(sun.dir.x, sun.dir.z);
+  const solarAltitude = Math.atan2(Math.max(sun.dir.y,.035), plane);
+  const lunarAltitude = Math.atan2(Math.max(.20,-sun.dir.y), plane);
+  const solarDirection = smoothstep(el, -9, -3);
+  const arc = lerp(Math.PI - lunarAltitude, solarAltitude, solarDirection);
+  const horizontal = Math.cos(arc) / Math.max(plane, 1e-6);
+  const lightDir = new THREE.Vector3(sun.dir.x * horizontal, Math.sin(arc), sun.dir.z * horizontal).normalize();
+  const tint = sunTint(el);
+  const sunColor = tint.color.clone().lerp(WHITE, 1 - w.sunMul).lerp(COOL, w.coolTint * .5);
+  const sunIntensity = s.sunIntensity * tint.scale * w.sunMul * smoothstep(el, -3, 10) *
+    lerp(.75, 1, smoothstep(el, 5, 40));
+  const moonIntensity = .55 * (1 - smoothstep(el, -17, -9)) * (1 - w.overcast * .75);
+  const lightColor = MOON.clone().lerp(sunColor, solarDirection);
+  const dayShadow = w.shadow * lerp(.68, 1, smoothstep(el, 10, 60));
+  const shadow = lerp(.45 * (1 - w.overcast), dayShadow, solarDirection);
 
   const fogColor = w.fogColor.clone().lerp(DUSK_FOG, warm * 0.55).lerp(NIGHT_FOG, (1 - day) * 0.92);
   const lightTint = WHITE.clone().lerp(DUSK_TINT, warm * 0.6).lerp(NIGHT_TINT, 1 - day);
@@ -38,10 +45,10 @@ export function composeClimate(s, w, hours) {
     sunDir: sun.dir.clone(),
     sunElevation: el,
     lightDir,
-    lightColor: moonUp ? MOON.clone() : sunColor,
-    lightIntensity: moonUp ? moonIntensity : sunIntensity,
+    lightColor,
+    lightIntensity: moonIntensity + sunIntensity,
     // 太阳越低阴影越淡（天空散射光占比更大）
-    shadow: moonUp ? 0.45 * (1 - w.overcast) : w.shadow * lerp(0.7, 1, smoothstep(el, 10, 60)),
+    shadow,
     day,
     hemi: 0.4 * w.hemiMul * lerp(0.12, 1, day),
     hemiColor: new THREE.Color('#cfe1ff').lerp(DUSK_TINT, warm * 0.5).lerp(new THREE.Color('#33466e'), 1 - day),
@@ -50,11 +57,13 @@ export function composeClimate(s, w, hours) {
     fogColor,
     fogDensity: w.fogDensity,
     fogSunK: w.fogSunK * day,                            // 雾的朝日染色只在白天有意义
-    cloud: w.cloud, cloudHigh: w.cloudHigh, cloudDensity: w.cloudDensity, overcast: w.overcast,
-    burn: w.burn, deep: w.deep, rainbow: w.rainbow, flash: w.flash,
+    cloud: w.cloud, cloudHigh: w.cloudHigh, cloudDensity: w.cloudDensity, towerClouds: w.towerClouds, overcast: w.overcast,
+    burn: w.burn, deep: w.deep, flash: w.flash,
     wet: w.wet,
     snowCover: Math.max(s.groundSnow, w.snowCover),
     winterCover: s.groundSnow,
+    dormancy: s.dormancy,
+    bloom: s.bloom,
     ice: s.ice,
     desat: w.desat,
     emissive: w.emissive * lerp(0.1, 1, day),

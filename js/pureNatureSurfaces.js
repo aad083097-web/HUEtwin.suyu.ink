@@ -37,10 +37,13 @@ const GROUND_SURFACE = /* glsl */ `
   float patchiness = smoothstep(.55, .91, variation) * .085;
   vec3 foliageGround = turf * vec3(1.68, 1.67, 2.3) * mix(.91, 1.11, variation);
   foliageGround = mix(foliageGround, dirt * .88, patchiness);
+  float strawLight = dot(turf, vec3(.21,.72,.07));
+  vec3 straw = vec3(.47,.31,.113) * mix(.67,1.24,clamp(strawLight * 4.2 + variation * .35,0.0,1.0));
+  foliageGround = mix(foliageGround, straw, uDormancy);
   #ifdef PN_MIXED_GROUND
     foliageGround *= clamp(dot(baseGround, vec3(.21,.72,.07)) * 2.3 + .39, .50, 1.11);
   #endif
-  diffuseColor.rgb = mix(baseGround, foliageGround, pnBlend * .89);
+  diffuseColor.rgb = mix(baseGround, foliageGround, pnBlend * mix(.89,1.0,uDormancy));
   #ifdef PN_OUTSKIRTS
     float rockSlope = smoothstep(.11, .53, 1.0 - worldNormal.y) * (1.0 - pnBlend);
     float rockPattern = texture2D(pnRock, groundXZ * .010 + vWorldPosFx.y * .008).r;

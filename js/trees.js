@@ -1,3 +1,4 @@
+import { CAMPUS_DETAIL_RANGE, treeDetailBand } from './render-range.mjs';
 // 网页端树木：用 ez-tree 生成树形，再把每棵树按原模型位置复制摆放（InstancedMesh），远树自动降级
 import * as THREE from 'three';
 import { Tree, TreePreset, Billboard } from '../libs/ez-tree/ez-tree.es.js';
@@ -90,7 +91,7 @@ export function createTrees(data, heightAt) {
     const color = new THREE.Color(sp.green);
     const material = new THREE.MeshStandardMaterial({
       color, map: atlas ?? foliageMaps[Number(Boolean(sp.lobed))], alphaTest: atlas ? .18 : .23,
-      side: THREE.DoubleSide, roughness: .88,
+      side: THREE.DoubleSide, roughness: .88, alphaHash: true,
       emissive: color.clone().multiplyScalar(0.14),
     });
     patchMaterial(material, atlas ? 'treeImpostor' : 'foliage');
@@ -133,24 +134,24 @@ export function createTrees(data, heightAt) {
       const nb = new THREE.InstancedMesh(g.branches, bark, list.length);
       const nl = new THREE.InstancedMesh(g.canopy ?? g.leaves, leaf, list.length);
       for (const m of [nb, nl]) {
-        m.frustumCulled = false; m.receiveShadow = true; m.castShadow = cast; m.count = 0;
+        m.frustumCulled = true; m.receiveShadow = true; m.castShadow = cast; m.count = 0;
         m.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
         group.add(m);
       }
       return { branch: nb, leaves: nl };
     };
     const sprite = treeImpostor(k.low, foliageMaps[Number(Boolean(k.sp.lobed))]);
-    const entry = { list, sp: k.sp, near: mk(k.detail, true), middle: mk(k.low, false), far: mk(sprite, false, sprite) };
+    const entry = { list, sp: k.sp, near: mk(k.detail, true), middle: mk(k.low, true), far: mk(sprite, false, sprite) };
     entries.push(entry);
   }
 
   const inverse = new THREE.Matrix4(), p = new THREE.Vector3(), shade = new THREE.Color();
   const last = new THREE.Vector3(Infinity, 0, 0);
-  let nearRadius = 55, middleRadius = 115;
+  let nearRadius = 24 * CAMPUS_DETAIL_RANGE, middleRadius = 72 * CAMPUS_DETAIL_RANGE;
 
   function setQuality(level) {
-    nearRadius = [17, 24, 33][level];
-    middleRadius = [52, 72, 96][level];
+    nearRadius = [17, 24, 33][level] * CAMPUS_DETAIL_RANGE;
+    middleRadius = [52, 72, 96][level] * CAMPUS_DETAIL_RANGE;
     last.x = Infinity;
   }
 
@@ -164,8 +165,8 @@ export function createTrees(data, heightAt) {
         const d2 = t.pos.distanceToSquared(p);
         // Stagger the changes across neighboring trees while retaining every far silhouette.
         const distanceScale = .91 + (t.color - .86) * .82;
-        const lod = d2 < (nearRadius * distanceScale) ** 2 ? near :
-          d2 < (middleRadius * distanceScale) ** 2 ? middle : far;
+        t.level=treeDetailBand(d2,nearRadius*distanceScale,middleRadius*distanceScale,t.level);
+        const lod=t.level===0?near:t.level===1?middle:far;
         const i = lod.branch.count++;
         lod.branch.setMatrixAt(i, t.mat);
         lod.leaves.setMatrixAt(i, t.mat);
@@ -176,6 +177,8 @@ export function createTrees(data, heightAt) {
         if (branch.count) {
           branch.instanceMatrix.needsUpdate = leaves.instanceMatrix.needsUpdate = true;
           leaves.instanceColor.needsUpdate = true;
+          branch.computeBoundingSphere();
+          leaves.computeBoundingSphere();
         }
       }
     }
@@ -189,20 +192,31 @@ export function createTrees(data, heightAt) {
     last.x = Infinity;
   }
 
-  let season;
-  function setSeason(key) {
-    if (key === season) return false;
-    const shadowChanged = key === 'winter' || season === 'winter';
+  let season, previousCoverage, wasMoving;
+  const springTint = new THREE.Color('#94a950');
+  const targetColor = new THREE.Color();
+  function setSeason(key, winter, moving, dt) {
+    const coverage = Math.max(0, 1 - winter);
+    if (key === season && coverage === previousCoverage && !moving && !wasMoving) return false;
+    const initially = season === undefined;
     season = key;
+    wasMoving = moving;
+    const shadowChanged = coverage !== previousCoverage;
+    const colorWeight = initially || !moving ? 1 : 1 - Math.exp(-dt * 3);
+    previousCoverage = coverage;
     for (const { sp, near, middle, far } of entries) {
+      targetColor.set(key === 'autumn' ? sp.autumn : sp.green);
+      if (key === 'spring') {
+        if (sp.spring) targetColor.set(sp.spring);
+        else targetColor.lerp(springTint, .22);
+      }
       for (const { leaves } of [near, middle, far]) {
-        leaves.visible = key !== 'winter';
-        leaves.material.color.set(key === 'autumn' ? sp.autumn : sp.green);
-        if (key === 'spring') {
-          if (sp.spring) leaves.material.color.set(sp.spring);
-          else leaves.material.color.lerp(new THREE.Color('#94a950'), 0.22);
-        }
-        leaves.material.emissive.copy(leaves.material.color).multiplyScalar(0.14);
+        const leaf = leaves.material;
+        leaves.visible = coverage > .009;
+        leaf.opacity = coverage;
+        leaf.alphaTest = (leaf.defines.IS_TREE_IMPOSTOR !== undefined ? .18 : .23) * Math.max(.01, coverage);
+        leaf.color.lerp(targetColor, colorWeight);
+        leaf.emissive.copy(leaf.color).multiplyScalar(.14);
       }
     }
     return shadowChanged;

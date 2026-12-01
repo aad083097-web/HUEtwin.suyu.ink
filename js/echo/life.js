@@ -10,6 +10,12 @@ export const lakeBank={id:'lake',name:'精工湖南岸钓点',x:-36,z:-52};
 
 export function createLife(data,persist) {
   data.bond=Number.isFinite(data.bond)?data.bond:0;
+  data.petName=typeof data.petName==='string'&&data.petName.trim()?data.petName.trim().slice(0,12):'麦芽';
+  data.petMode=['follow','stay','home','hidden'].includes(data.petMode)?data.petMode:'follow';
+  if (!Number.isFinite(data.petSpot?.x)||!Number.isFinite(data.petSpot?.z)) {
+    data.petSpot=null;
+    if (data.petMode==='stay') data.petMode='follow';
+  }
   data.fish=data.fish&&typeof data.fish==='object'?data.fish:{};
   function today() {
     const key=day();
@@ -26,6 +32,15 @@ export function createLife(data,persist) {
     record('pet');
     return true;
   }
+  function namePet(name) {
+    data.petName=name.trim().slice(0,12);
+    persist();
+  }
+  function setPetMode(mode, spot=null) {
+    data.petMode=mode;
+    data.petSpot=mode==='stay'?spot:null;
+    persist();
+  }
   function catchFish(hours) {
     const first=Object.keys(data.fish).length===0;
     const r=Math.random();
@@ -35,7 +50,7 @@ export function createLife(data,persist) {
     record('fish');
     return fish;
   }
-  return {data,today,record,pet,catchFish,fishTypes};
+  return {data,today,record,pet,namePet,setPetMode,catchFish,fishTypes};
 }
 
 // The reel timing animation is driven only while the fishing dialog is in use.

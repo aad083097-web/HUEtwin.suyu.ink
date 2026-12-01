@@ -1,7 +1,7 @@
 // 天空穹顶：自己写的着色器，替换 three 自带的 Sky.js（Preetham 模型）。
 // 目标是“好看且可控”：天空颜色由 skyPalette.js 按太阳高度给出（天顶 / 半空 / 天边 / 太阳光晕），
 // 云分两层——低层积云（有自阴影和边缘亮边）、高层条状云（日落后仍被照亮 = 火烧云）；阴天时低层云铺满成层云。
-// 另外有彩虹、闪电、星空和月亮。输出前和场景一起过色调映射，所以雾色 = 天边色时，远山能和天空无缝接上。
+// 另外有闪电、星空和月亮。输出前和场景一起过色调映射，所以雾色 = 天边色时，远山能和天空无缝接上。
 import * as THREE from 'three';
 
 const VERT = /* glsl */ `
@@ -18,7 +18,7 @@ varying vec3 vWorldPosition;
 uniform vec3 uSunDir, uMoonDir, uSunColor;
 uniform vec3 uZenith, uMid, uHorizon, uGlow, uFogColor;
 uniform vec3 uCloudLit, uCloudLitHigh, uCloudShade;
-uniform float uGlowK, uCover, uHigh, uDensity, uOvercast, uNight, uGain, uFlash, uRainbow, uFog, uBurn;
+uniform float uGlowK, uCover, uHigh, uDensity, uTowers, uOvercast, uNight, uGain, uFlash, uFog, uBurn;
 uniform float showSunDisc, time, uDetail;
 uniform sampler2D uNoise;
 
@@ -44,8 +44,75 @@ float fbmL(vec2 p, float px, int oct, float ridged) {
   return v / sum;
 }
 
+float cloudNoise(vec3 p) {
+  float level = floor(p.y);
+  float t = fract(p.y);
+  return mix(vnoise(p.xz + level * vec2(19.1, 38.7)),
+    vnoise(p.xz + (level + 1.0) * vec2(19.1, 38.7)), t*t*(3.0-2.0*t));
+}
+
+float cloudLobe(vec3 p, vec3 center, vec3 size) {
+  vec3 local = (p - center) / size;
+  return 1.0 - dot(local,local);
+}
+
+float towerDensity(vec3 p, float kind) {
+  float base = cloudLobe(p,vec3(-.02,.19,.05),vec3(.28,.101,.76));
+  float left = cloudLobe(p,vec3(-.17,.24,.03),vec3(.142,.133,.67));
+  float middle = cloudLobe(p,vec3(-.049,.30,-.08),vec3(.156,.186,.76));
+  float crown = cloudLobe(p,vec3(.033+kind*.044,.327+kind*.083,.16),vec3(.116,.139+kind*.034,.68));
+  float right = cloudLobe(p,vec3(.155+kind*.023,.225+kind*.052,.06),vec3(.139,.115+kind*.031,.72));
+  float outer = cloudLobe(p,vec3(.224,.182,-.05),vec3(.095,.072,.48));
+  float shape = max(max(base,left),max(max(middle,crown),max(right,outer)));
+  if (shape < -.26) return 0.0;
+  float billows = cloudNoise(p * vec3(15.0,18.0,2.6) + vec3(kind*29.0,7.0,14.0));
+  float detail = cloudNoise(p * vec3(39.0,45.0,6.4) + vec3(16.0,3.0,26.0));
+  float edge = shape + (billows - .5)*.36 + (detail - .5)*.14;
+  return smoothstep(-.05,.25,edge);
+}
+
+vec4 towerClouds(vec3 dir, vec2 wind, float sunward, float fade) {
+  // Sculpt separate stacks of lobes around the horizon, sampling into each cloud front to back.
+  float azimuth = atan(dir.z,dir.x) + wind.x*.13;
+  float sectors = azimuth * (9.0/6.2831853);
+  float sector = floor(sectors + .5);
+  float kind = fract(sin(mod(sector,9.0)*39.13 + 7.32)*1273.88);
+  float x = (sectors-sector)*.6981317;
+  float stretch = fract(sin(mod(sector,9.0)*71.77+21.4)*831.54);
+  float height = atan(dir.y,length(dir.xz));
+  height = (height + (stretch-.5)*.15 - wind.y*.025) * mix(1.08,1.59,stretch);
+  float flip = kind < .5 ? -1.0 : 1.0;
+  x *= mix(1.00,1.63,kind) * flip;
+  if (abs(x) > .344 || height < .066 || height > .64) return vec4(0.0);
+
+  int steps = uDetail < 1.5 ? 10 : 12;
+  float stepDepth = 1.78/float(steps);
+  float offset = (vnoise(vec2(x,height)*131.0)-.5)*.54;
+  vec2 tangent = normalize(vec2(-dir.z,dir.x));
+  float across = dot(uSunDir.xz,tangent)*flip;
+  vec3 sunStep = vec3(across*.043,.047+.045*max(0.0,uSunDir.y),-sunward*.22);
+  vec3 color = vec3(0.0);
+  float opacity = 0.0;
+  for (int i = 0; i < 12; i++) {
+    if (i >= steps || opacity > .986) break;
+    float depth = -.87 + (float(i)+.5+offset)*stepDepth;
+    vec3 p = vec3(x*(1.0+depth*.088),height*(1.0+depth*.042),depth);
+    float density = towerDensity(p,kind);
+    if (density < .007) continue;
+    float occlusion = towerDensity(p + sunStep,kind);
+    float top = smoothstep(.10,.48,height);
+    float light = clamp(.20 + top*.60 + (density-occlusion)*.76 - opacity*.16,0.0,1.0);
+    vec3 reflected = mix(uCloudShade * .88, uCloudLit * 1.09, light);
+    float rim = (1.0 - density) * pow(max(sunward,0.0),7.0);
+    reflected += uCloudLit * rim * .38;
+    float alpha = (1.0 - exp(-density * stepDepth * 5.4)) * (1.0 - opacity);
+    color += reflected * alpha;
+    opacity += alpha;
+  }
+  return vec4(color,opacity)*fade;
+}
+
 float starHash(vec3 p) { p = fract(p * 0.3183099 + 0.1); p *= 17.0; return fract(p.x * p.y * p.z * (p.x + p.y + p.z)); }
-vec3 hsv2rgb(vec3 c) { vec3 p = abs(fract(c.xxx + vec3(0.0, 2.0 / 3.0, 1.0 / 3.0)) * 6.0 - 3.0); return c.z * mix(vec3(1.0), clamp(p - 1.0, 0.0, 1.0), c.y); }
 
 void main() {
   vec3 dir = normalize(vWorldPosition - cameraPosition);
@@ -141,21 +208,17 @@ void main() {
       }
       cc = mix(cc, uCloudShade * 0.55, smoothstep(0.6, 1.0, uDensity) * uOvercast * 0.35);
       float a = clamp(d * uDensity, 0.0, 1.0) * fadeH;
-      col = mix(col, cc, a);
-      cloudAmount = max(cloudAmount, a);
+      float towers = uDetail < 0.0 ? 0.0 : uTowers;
+      vec3 sheet = mix(col,cc,a);
+      if (towers > .001) {
+        vec4 volume = towerClouds(dir,wind,cs,smoothstep(.018,.12,y));
+        col = mix(sheet,col*(1.0-volume.a)+volume.rgb,towers);
+        cloudAmount = max(cloudAmount,mix(a,volume.a,towers));
+      } else {
+        col = sheet;
+        cloudAmount = max(cloudAmount,a);
+      }
     }
-  }
-
-  // ---------- 彩虹：太阳对面 42° 的一圈，外红内紫，外面还有一条很淡的副虹 ----------
-  if (uRainbow > 0.01 && y > -0.02) {
-    float ang = degrees(acos(clamp(dot(dir, -uSunDir), -1.0, 1.0)));
-    float s = (ang - 39.6) / 2.6;
-    float band1 = smoothstep(0.0, 0.14, s) * (1.0 - smoothstep(0.86, 1.0, s));
-    vec3 rb = hsv2rgb(vec3((1.0 - clamp(s, 0.0, 1.0)) * 0.78, 0.75, 1.0));
-    float s2 = (ang - 50.5) / 3.4;
-    float band2 = smoothstep(0.0, 0.2, s2) * (1.0 - smoothstep(0.8, 1.0, s2));
-    vec3 rb2 = hsv2rgb(vec3(clamp(s2, 0.0, 1.0) * 0.78, 0.55, 1.0));
-    col += (rb * band1 * 0.42 + rb2 * band2 * 0.12) * uRainbow * smoothstep(-0.02, 0.06, y) * (1.0 - cloudAmount * 0.6);
   }
 
   // 闪电：整片天空被照亮一下，云里更亮
@@ -164,7 +227,7 @@ void main() {
   // ---------- 地平线雾：天边和远处雾色融合；地平线以下全是雾色 ----------
   float haze = 1.0 - smoothstep(0.0, 0.10 + uFog * 0.5, y);
   col = mix(col, uFogColor, clamp(haze * 0.85 + uFog * 0.55, 0.0, 1.0));
-  col = mix(col, uFogColor, smoothstep(0.0, -0.06, y));
+  col = mix(col, uFogColor, 1.0 - smoothstep(-0.06, 0.0, y));
 
   gl_FragColor = vec4(col * uGain, 1.0);
   #include <tonemapping_fragment>
@@ -189,8 +252,8 @@ export function createSky() {
     uSunDir: v3(), uMoonDir: { value: new THREE.Vector3(0, -1, 0) }, uSunColor: col(),
     uZenith: col(), uMid: col(), uHorizon: col(), uGlow: col(), uFogColor: col(),
     uCloudLit: col(), uCloudLitHigh: col(), uCloudShade: col(),
-    uGlowK: { value: 0.3 }, uCover: { value: 0.3 }, uHigh: { value: 0.2 }, uDensity: { value: 1 }, uOvercast: { value: 0 },
-    uNight: { value: 0 }, uGain: { value: 1 }, uFlash: { value: 0 }, uRainbow: { value: 0 }, uFog: { value: 0 }, uBurn: { value: 0 },
+    uGlowK: { value: 0.3 }, uCover: { value: 0.3 }, uHigh: { value: 0.2 }, uDensity: { value: 1 }, uTowers: { value: 0 }, uOvercast: { value: 0 },
+    uNight: { value: 0 }, uGain: { value: 1 }, uFlash: { value: 0 }, uFog: { value: 0 }, uBurn: { value: 0 },
     showSunDisc: { value: 1 }, time: { value: 0 },
   };
   const material = new THREE.ShaderMaterial({ uniforms, vertexShader: VERT, fragmentShader: FRAG, side: THREE.BackSide, depthWrite: false });

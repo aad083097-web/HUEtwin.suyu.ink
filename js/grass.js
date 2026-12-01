@@ -1,3 +1,4 @@
+import { CAMPUS_DETAIL_RANGE } from './render-range.mjs';
 // 网页端草坪：在模型草坪表面按世界网格补草，远处由草坪材质承接。
 import * as THREE from 'three';
 import { patchMaterial } from './materialFx.js';
@@ -27,8 +28,9 @@ function tuftGeometry() {
 export function createGrass(heightAt, surfaceAt, meadowAt, waterAt) {
   const group = new THREE.Group();
   group.name = 'lawn-blades';
-  const STEP = .65, NEAR = 34, FAR = 92, COARSE = 3;
+  const STEP=.65, NEAR=34, FAR=92*CAMPUS_DETAIL_RANGE, COARSE=5;
   const capacity = 2 * (Math.ceil(2 * NEAR / STEP) + 2) ** 2
+    + (Math.ceil(NEAR*CAMPUS_DETAIL_RANGE / STEP) + 2) ** 2
     + (Math.ceil(2 * FAR / (STEP * COARSE)) + 2) ** 2;
   const mat = new THREE.MeshStandardMaterial({ color: '#6c983b', roughness: .97, side: THREE.DoubleSide });
   patchMaterial(mat, 'grass');
@@ -46,14 +48,14 @@ export function createGrass(heightAt, surfaceAt, meadowAt, waterAt) {
 
   function setQuality(level) {
     nearRadius = [21, 27, NEAR][level];
-    farRadius = [42, 64, FAR][level];
+    farRadius = [42,64,92][level]*CAMPUS_DETAIL_RANGE;
     lastX = Infinity;
   }
 
   function update(camPos) {
     p.copy(camPos).applyMatrix4(inverse);
     // 俯瞰时细草叶不足一个像素，草坪底纹继续显示。
-    if (p.y > (heightAt(p.x, p.z) ?? 2) + 43) {
+    if (p.y > (heightAt(p.x, p.z) ?? 2) + 43*CAMPUS_DETAIL_RANGE) {
       mesh.count = 0;
       lastX = Infinity;
       return;
@@ -93,8 +95,9 @@ export function createGrass(heightAt, surfaceAt, meadowAt, waterAt) {
       }
     }
 
-    fill(nearRadius, 1, 0);
-    fill(farRadius, COARSE, nearRadius);
+    fill(nearRadius,1,0);
+    fill(nearRadius*CAMPUS_DETAIL_RANGE,2,nearRadius);
+    fill(farRadius,COARSE,nearRadius*CAMPUS_DETAIL_RANGE);
     mesh.count = count;
     mesh.instanceMatrix.needsUpdate = true;
   }

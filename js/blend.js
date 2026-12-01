@@ -3,8 +3,9 @@ import * as THREE from 'three';
 
 export class Blender {
   /** preset：初始参数对象（数值 / 颜色字符串 / 布尔），speed：越大越快，约 1.6 ≈ 2 秒走完 */
-  constructor(preset, speed = 1.6) {
+  constructor(preset, speed = 1.6, rates = {}) {
     this.speed = speed;
+    this.rates = rates;
     this.current = {};
     this.target = {};
     this.range = {};      // 每个参数见过的最大量级，用来判断“已经足够接近”
@@ -38,14 +39,15 @@ export class Blender {
     let maxDiff = 0;
     for (const k in this.target) {
       const t = this.target[k];
+      const weight = this.rates[k] ? 1 - Math.exp(-dt * this.rates[k] * 2) : a;
       if (t.isColor) {
         const c = this.current[k];
         maxDiff = Math.max(maxDiff, Math.abs(c.r - t.r) + Math.abs(c.g - t.g) + Math.abs(c.b - t.b));
-        c.lerp(t, a);
+        c.lerp(t, weight);
       } else {
         const d = t - this.current[k];
         maxDiff = Math.max(maxDiff, Math.abs(d) / this.range[k]);
-        this.current[k] += d * a;
+        this.current[k] += d * weight;
       }
     }
     if (maxDiff < 1e-3) {

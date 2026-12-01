@@ -5,6 +5,7 @@ const paths = {
   build: '<path d="m12 3 9 5v8l-9 5-9-5V8zM3 8l9 5 9-5m-9 5v8"/>',
   journal: '<path d="M5 4h13a2 2 0 0 1 2 2v14H6a2 2 0 0 1-2-2V6a2 2 0 0 1 1-2Zm2 12h13M8 8h7m-7 4h4"/>',
   chat: '<path d="M4 5h16v11h-9l-5 4v-4H4zM8 9h8m-8 3h5"/>',
+  avatar: '<circle cx="12" cy="8" r="3.2"/><path d="M5 20v-1.5a7 5 0 0 1 14 0V20"/>',
   menu: '<path d="M4 6h16M4 12h16M4 18h16"/>',
   eye: '<path d="M2 12s4-6 10-6 10 6 10 6-4 6-10 6-10-6-10-6z"/><circle cx="12" cy="12" r="2.5"/>',
   close: '<path d="m6 6 12 12M18 6 6 18"/>',
@@ -25,7 +26,7 @@ export const pages = [
   ['survival', '挑战', 'flag', '3'],
   ['create', '工坊', 'build', '4'],
   ['journal', '手记', 'journal', '5'],
-  ['partner', '同行', 'chat', '6'],
+  ['partner', 'AI 搭档', 'chat', '6'],
 ];
 
 export function mountInterface() {
@@ -39,9 +40,10 @@ export function mountInterface() {
       </div>
       <div class="echo-top-actions">
         <div class="echo-calendar">${icon('clock')}
-          <div><small id="echo-day">第 1 天</small><strong><span id="echo-clock">08:40</span><span id="echo-weather"></span></strong></div>
+          <div><small id="echo-clock-mode" hidden>夜骑演练</small><strong><span id="echo-clock">--:--</span><span id="echo-season"></span></strong></div>
         </div>
-        <button id="echo-pause" class="echo-icon-button" type="button" title="暂停菜单（Esc）" aria-label="暂停菜单">${icon('menu')}</button>
+        <button id="echo-profile" class="echo-icon-button echo-profile" type="button" title="我的头像 · 小狗设置" aria-label="我的头像">${icon('avatar')}</button>
+        <button id="echo-pause" class="echo-icon-button" type="button" title="设置（Esc）" aria-label="设置">${icon('menu')}<span>设置</span></button>
       </div>
     </header>
     <aside id="echo-mission" class="echo-mission" aria-label="当前任务" hidden>
@@ -52,8 +54,7 @@ export function mountInterface() {
     </aside>
     <span class="echo-aim" aria-hidden="true"></span>
     <div class="echo-prompt">
-      <button type="button" id="echo-interact" hidden><kbd>E</kbd><span></span></button>
-      <button type="button" id="echo-next-action" title="切换附近目标" hidden><kbd>R</kbd><span></span></button>
+      <button type="button" id="echo-interact" hidden><kbd>F</kbd><span></span></button>
     </div>
     <div class="echo-drive" aria-label="骑行工具"><output id="echo-speed" hidden></output>
       <button type="button" id="echo-bell" aria-label="响车铃" hidden><kbd>B</kbd> 车铃</button>
@@ -61,13 +62,43 @@ export function mountInterface() {
     <nav class="echo-dock" aria-label="游戏快捷入口">
       <button type="button" data-tab="explore">${icon('map')}地图 <kbd>M</kbd></button>
       <button type="button" data-tab="story">${icon('log')}任务 <kbd>J</kbd></button>
-      <button type="button" id="echo-view">${icon('camera')}运镜 <kbd>V</kbd></button>
+      <button type="button" id="echo-photo-shortcut">${icon('camera')}拍照 <kbd>P</kbd></button>
     </nav>
-    <section class="echo-camera-hud" id="echo-camera-hud" aria-label="自由运镜" hidden>
-      <div><strong>自由运镜</strong><span>左键环绕 · 右键平移 · 滚轮推拉 · WASD 移动 · Q/E 升降 · Shift 加速</span></div>
-      <button type="button">返回角色 <kbd>V</kbd></button>
+    <section class="echo-camera-hud" id="echo-camera-hud" aria-label="自由视角" hidden>
+      <p role="status"></p>
+      <div class="echo-row" data-shots hidden>
+        <button type="button" data-shot="orbit">环绕</button>
+        <button type="button" data-shot="push">推进</button>
+        <button type="button" data-shot="zoom">变焦</button>
+        <button type="button" data-shot="slide">平移</button>
+      </div>
     </section>
-    <p class="echo-control-tip" id="echo-control-tip">WASD 移动 · 点击场景控制视角</p>
+    <div id="echo-film-reticle" aria-hidden="true" hidden></div>
+    <aside class="echo-film-tools" id="echo-film-tools" aria-label="自由视角快捷菜单" hidden>
+      <strong>自由视角</strong>
+      <p>W / S 沿准心飞行 · A / D 平移</p>
+      <p>空格 / Shift 升降 · 滚轮变焦</p>
+      <p>右键锁定 / 释放 · 1–4 运镜 · V 退出</p>
+      <div class="echo-row">
+        <button type="button" data-film="target">选目标 <kbd>T</kbd></button>
+        <button type="button" data-film="manual">自由运镜 <kbd>G</kbd></button>
+        <button type="button" data-film="photo">拍照 <kbd>P</kbd></button>
+        <button type="button" data-film="hide">隐藏界面 <kbd>H</kbd></button>
+      </div>
+    </aside>
+    <section class="echo-phone" id="echo-phone" aria-label="校园相机" hidden>
+      <div class="echo-phone-view" aria-label="照片取景范围">
+        <div class="echo-phone-head"><span>校园相机</span><button type="button" data-phone="close" aria-label="关闭相机">×</button></div>
+        <i aria-hidden="true"></i>
+        <div class="echo-phone-bottom">
+          <button type="button" class="echo-shutter" data-phone="shutter" aria-label="按下快门"></button>
+          <span>Enter 拍照</span>
+          <output role="status">照片自动存入校园相册</output>
+        </div>
+      </div>
+    </section>
+    <p class="echo-control-tip" id="echo-control-tip">WASD 移动 · F 互动 · 右键锁定视角</p>
+    <p class="echo-season-note" id="echo-season-note" role="status" hidden></p>
     <p class="echo-toast" id="echo-toast" role="status" hidden></p>
     <dialog class="echo-dialog" id="echo-dialog" aria-labelledby="echo-dialog-title">
       <header><div><p class="echo-dialog-label">校园回声</p><h2 id="echo-dialog-title"></h2></div>

@@ -37,7 +37,7 @@ if(providerFile&&(!aiBase||!aiKey||aiProvider!=='aliyun')) throw Error('Cloud pr
 
 const prefix = process.env.ECHO_PREFIX || '/model-v2/';
 const site = process.env.ECHO_WEB && resolve(process.env.ECHO_WEB);
-const types = {'.js':'text/javascript','.mjs':'text/javascript','.css':'text/css','.html':'text/html','.json':'application/json','.wasm':'application/wasm','.glb':'model/gltf-binary','.svg':'image/svg+xml','.webp':'image/webp','.png':'image/png','.jpg':'image/jpeg'};
+const types = {'.js':'text/javascript','.mjs':'text/javascript','.css':'text/css','.html':'text/html','.json':'application/json','.wasm':'application/wasm','.glb':'model/gltf-binary','.fbx':'application/octet-stream','.svg':'image/svg+xml','.webp':'image/webp','.png':'image/png','.jpg':'image/jpeg'};
 const live = new Map();
 let busy = 0;
 const waiters = [];
@@ -286,6 +286,7 @@ async function api(req,res,path,url) {
   if(method==='GET' && path==='health') return {ok:true,ai:!!aiBase,model:aiBase?aiModel:null,provider:aiBase?aiProvider:null};
   const remote=clientIp(req);
   rate('ip:'+remote,600,60000);
+  if(method==='GET' && path==='clock') return {serverTime:Date.now()};
   const who=session(req,res);
   if(method==='GET' && path==='bootstrap') {
     // 带 since 就只发这之后的新内容，客户端合并，不再每 24 秒拉一遍全站
@@ -379,7 +380,7 @@ async function api(req,res,path,url) {
       ? {x:here.x,z:here.z,bearing:here.bearing%360,pitch:Math.max(-60,Math.min(60,here.pitch))}:null;
     return {item:store(who.id,'journal',{place:input.place,title:text(input.title,34),text:text(input.text,900),unlock,pose,
       season:['spring','summer','autumn','winter'].includes(input.season)?input.season:'autumn',
-      weather:['sunny','clear','clouds','sunset','blue','cloudy','rainy','rainbow','snowy','foggy'].includes(input.weather)?input.weather:'clear',
+      weather:['sunny','clear','clouds','sunset','blue','cloudy','rainy','snowy','foggy'].includes(input.weather)?input.weather:'clear',
       hours:Number.isFinite(hours)?Math.max(0,Math.min(24,hours)):10.5})};
   }
   if(path==='ai') {rate('ai:'+who.id,8,60000);rate('ai-ip:'+remote,16,60000);return ai(input,who.id);}

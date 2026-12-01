@@ -573,9 +573,9 @@ export const EVENTS = [
     ],
   },
   {
-    id: 'fog', title: '湖面起雾', weight: 2, cooldown: 360,
-    cond: { place: ['lake'], weather: ['foggy'], minChapter: 1 },
-    lines: [L('sys', '雾从水面漫上来，湖心亭只剩一个轮廓。')],
+    id: 'fog', title: '湖面晨光', weight: 2, cooldown: 360,
+    cond: { place: ['lake'], weather: ['sunny', 'clear'], minChapter: 1 },
+    lines: [L('sys', '阳光落在湖面上，湖心亭的倒影随着水波轻轻晃动。')],
     effect: { mood: 4, echo: 1 },
   },
   {

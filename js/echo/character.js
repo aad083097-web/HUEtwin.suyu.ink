@@ -224,15 +224,16 @@ export function makeCharacter(colors,style=1,{backpack=true}={}) {
   }
   for(const part of [hips,torso,...arms,...elbows,...legs,...knees,...feet]) bake(part);
 
-  function animate(phase,speed,dt,{jump=0,turn=0}={}) {
+  function animate(phase,speed,dt,{jump=0,turn=0,punch}={}) {
     const stride=Math.min(.77,speed*.21);
     const run=T.MathUtils.smoothstep(speed,3.6,7);
     const pose=(object,axis,value)=>{object.rotation[axis]=T.MathUtils.damp(object.rotation[axis],value,15,dt);};
+    const jab=punch===undefined?0:T.MathUtils.smoothstep(punch,.15,.42)*(1-T.MathUtils.smoothstep(punch,.48,1));
     const support=Math.abs(Math.cos(phase));
     hips.position.y=.865-Math.max(0,stride)*support*.031;
     pose(hips,'z',Math.sin(phase)*stride*.038);
     pose(torso,'x',run*-.17-stride*.048+jump*.12);
-    pose(torso,'y',Math.sin(phase)*stride*-.11);
+    pose(torso,'y',Math.sin(phase)*stride*-.11+jab*.16);
     pose(head,'x',run*.11);
     pose(head,'y',turn*.20);
     for(let i=0;i<2;i++) {
@@ -240,7 +241,7 @@ export function makeCharacter(colors,style=1,{backpack=true}={}) {
       pose(legs[i],'x',step*stride-jump*.15);
       pose(knees[i],'x',-lift*stride*(.72+run*.72)-jump*.32);
       pose(feet[i],'x',-.68*knees[i].rotation.x-legs[i].rotation.x*.44);
-      pose(arms[i],'x',-step*stride*(.70+run*.29)-jump*.44);
+      pose(arms[i],'x',-step*stride*(.70+run*.29)-jump*.44-(i===1?1.43*jab:0));
       pose(elbows[i],'x',.15+lift*stride*.31+run*.63);
     }
   }

@@ -35,14 +35,14 @@ const TINT = [
   { el: -14, color: c('#1d2347'), s: 0.05 },
 ];
 
-function sample(table, el, key) {
+function sample(table, el) {
   if (el >= table[0].el) return table[0];
   const last = table[table.length - 1];
   if (el <= last.el) return last;
   let i = 0;
   while (el < table[i + 1].el) i++;
   const a = table[i], b = table[i + 1];
-  return { a, b, t: smoothstep(el, a.el, b.el) };
+  return { a, b, t: 1 - smoothstep(el, b.el, a.el) };
 }
 
 function lerpSky(el) {

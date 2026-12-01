@@ -2,16 +2,25 @@ import * as T from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { clone } from 'three/addons/utils/SkeletonUtils.js';
 import { makeCharacter } from './character.js';
+import {
+  BIKE_SEAT_Z, BIKE_SEAT_TOP, CRANK_Y, CRANK_Z, PEDAL_RADIUS, PEDAL_SIDE, PEDAL_THICKNESS,
+  STEER_PIVOT_Z, GRIP_SIDE, GRIP_Y, GRIP_Z,
+} from '../ride-tuning.mjs';
 
 const url=new URL('../../assets/characters/campus-people.glb',import.meta.url);
 let library;
 const load=()=>library??=new GLTFLoader().loadAsync(url.href);
 
-export function makePackCharacter(model, {colors,style,backpack}, requestRender) {
+export function makePackCharacter(model, {colors,style,backpack,bike=false}, requestRender) {
   const root=new T.Group();
   const visual=new T.Group();
   root.add(visual);
-  let mixer,clips,action,current,mesh,soles,fallback,legs,measured=false,restOffset=0;
+  let mixer,clips,current,mesh,soles,fallback,legs,arms,spine,neck,head,measured=false,restOffset=0,reverseBlend=0;
+  let rideBase,shoeRest,riding=false,lastBikePose=[],pace=0,standBlend=0,boostBlend=0;
+  let idleTime=0,idleWeight=0,idleOverlay=false,idleBones;
+  let rideIdle=0, rideIdleBlend=0, reversePhase=0, reverseWalk=0;
+  const punchTarget=new T.Vector3();
+  const playing=new Map();
   const contact=new T.Vector3(), scale=new T.Vector3();
   load().then(({scene,animations})=>{
     const figure=clone(scene);
@@ -32,13 +41,23 @@ export function makePackCharacter(model, {colors,style,backpack}, requestRender)
     }
     legs=['L','R'].map(side=>['Hip','Knee','Ankle'].map(name=>
       figure.getObjectByName(name+'_'+side)));
+    arms=['L','R'].map(side=>['Shoulder','Elbow','Wrist'].map(name=>
+      figure.getObjectByName(name+'_'+side)));
+    spine=figure.getObjectByName('Spine1_M');
+    neck=figure.getObjectByName('Neck_M');
+    head=figure.getObjectByName('Head_M');
+    idleBones=[spine,neck,head,...arms[1]].filter(Boolean).map(bone=>({bone,rotation:bone.quaternion.clone()}));
     mesh.frustumCulled=false;
     visual.add(figure);
     mixer=new T.AnimationMixer(figure);
     clips=Object.fromEntries(animations.map(clip=>[clip.name,clip]));
     animate(0,0,0);
+    rideBase=mesh.skeleton.bones.map(bone=>({
+      bone, position:bone.position.clone(), rotation:bone.quaternion.clone(), scale:bone.scale.clone(),
+    }));
     // 使用待机首帧找出鞋底，避免替换网格后 NPC 悬在地面上方。
     updateSkin();
+    shoeRest=measureShoes();
     const floor=lowestSole();
     const size=root.getWorldScale(scale).y;
     if(Number.isFinite(floor)&&size) {
@@ -59,6 +78,59 @@ export function makePackCharacter(model, {colors,style,backpack}, requestRender)
     // SkinnedMesh 在 updateMatrixWorld 中刷新 bindMatrixInverse；只调用 updateWorldMatrix 不够。
     visual.updateWorldMatrix(true,false);
     visual.updateMatrixWorld(true);
+  }
+
+  function measureShoes() {
+    const body=root.getWorldQuaternion(new T.Quaternion()).invert();
+    const measurements=legs.map(chain=>{
+      const ankle=chain[2];
+      if (!ankle) return null;
+      const ankleLocal=root.worldToLocal(ankle.getWorldPosition(new T.Vector3()));
+      return {ankle,ankleLocal,side:Math.sign(ankleLocal.x),
+        rotation:ankle.getWorldQuaternion(new T.Quaternion()).premultiply(body),
+        bottom:new T.Vector3(),toe:new T.Vector3(), soleProfile:new Map(), count:0,low:Infinity};
+    });
+    for (const i of soles) {
+      mesh.getVertexPosition(i,contact).applyMatrix4(mesh.matrixWorld);
+      root.worldToLocal(contact);
+      const shoe=measurements.find(v=>v&&v.side===Math.sign(contact.x));
+      if (!shoe) continue;
+      if (!shoe.count || contact.z < shoe.toe.z) shoe.toe.copy(contact);
+      shoe.bottom.add(contact);shoe.low=Math.min(shoe.low,contact.y);shoe.count++;
+    }
+    if (bike) measureSoleProfiles(measurements);
+    return measurements.map(shoe=>{
+      if (!shoe) return null;
+      const bottom=shoe.count?shoe.bottom.divideScalar(shoe.count):shoe.ankleLocal.clone().add(new T.Vector3(0,-.08,-.035));
+      if (Number.isFinite(shoe.low)) bottom.y=shoe.low;
+      return {ankle:shoe.ankle,side:shoe.side,rotation:shoe.rotation,
+        soleProfile:[...shoe.soleProfile.values()],toe:shoe.ankleLocal.clone().sub(shoe.count?shoe.toe:bottom),offset:shoe.ankleLocal.sub(bottom)};
+    });
+  }
+
+  function measureSoleProfiles(measurements) {
+    const {skinIndex,skinWeight}=mesh.geometry.attributes;
+    const shoeBones=measurements.map(shoe=>{
+      const indices=new Set();
+      shoe?.ankle.traverse(bone=>indices.add(mesh.skeleton.bones.indexOf(bone)));
+      return indices;
+    });
+    const indices=new T.Vector4(), weights=new T.Vector4();
+    for (let i=0;i<skinIndex.count;i++) {
+      indices.fromBufferAttribute(skinIndex,i);
+      weights.fromBufferAttribute(skinWeight,i);
+      for (let side=0;side<shoeBones.length;side++) {
+        let weight=0;
+        for (let j=0;j<4;j++) if (shoeBones[side].has(indices.getComponent(j))) weight+=weights.getComponent(j);
+        if (weight<.7) continue;
+        const shoe=measurements[side];
+        root.worldToLocal(mesh.getVertexPosition(i,contact).applyMatrix4(mesh.matrixWorld));
+        contact.sub(shoe.ankleLocal);
+        const key=Math.round(contact.z*65);
+        const prior=shoe.soleProfile.get(key);
+        if (!prior||contact.y<prior.y) shoe.soleProfile.set(key,{index:i,y:contact.y,z:contact.z});
+      }
+    }
   }
 
   function lowestSole() {
@@ -82,7 +154,7 @@ export function makePackCharacter(model, {colors,style,backpack}, requestRender)
     bone.quaternion.premultiply(delta);
     bone.updateWorldMatrix(false,true);
   }
-  function seatedPose() {
+  function seatedPose(steering) {
     root.updateWorldMatrix(true,true);
     root.getWorldQuaternion(facing);
     for(const [hip,knee,ankle] of legs) {
@@ -90,24 +162,277 @@ export function makePackCharacter(model, {colors,style,backpack}, requestRender)
       aimBone(hip,knee,-.20,-1);
       aimBone(knee,ankle,-1,.12);
     }
-  }
-  function animate(phase,speed,dt,pose={}) {
-    if(!mixer) {fallback?.animate(phase,speed,dt,pose);return false;}
-    const name=pose.airborne?'jump':speed>6.5?'run':speed>.35?'walk':'idle';
-    if(current!==name) {
-      action?.fadeOut(.14);
-      const next=mixer.clipAction(clips[name]);
-      next.reset().setEffectiveWeight(1).setEffectiveTimeScale(1);
-      if(name==='jump') {
-        next.setLoop(T.LoopOnce,1);next.clampWhenFinished=true;
-      }
-      next.play();
-      if(action) next.fadeIn(.14);
-      action=next;current=name;
+    if (steering) {
+      for (let i=0;i<arms.length;i++) reach(arms[i],steering[i],direction.set(i===0?-.48:.48,-1,0));
     }
-    if(name==='walk'||name==='run') action.setEffectiveTimeScale(T.MathUtils.clamp(speed/(name==='run'?6:3.3),.55,1.65));
+  }
+  const start=new T.Vector3(), middle=new T.Vector3(), end=new T.Vector3();
+  const axis=new T.Vector3(), pole=new T.Vector3(), local=new T.Vector3();
+  const target=new T.Vector3(), elbow=new T.Vector3(), directionX=new T.Vector3(1,0,0), directionY=new T.Vector3(0,1,0);
+  function pointBone(bone, tip, goal) {
+    bone.getWorldPosition(joint);
+    tip.getWorldPosition(limb);
+    limb.sub(joint).normalize();
+    direction.copy(goal).sub(joint).normalize();
+    delta.setFromUnitVectors(limb,direction);
+    bone.parent.getWorldQuaternion(parentFacing);
+    delta.premultiply(parentFacing.clone().invert()).multiply(parentFacing);
+    bone.quaternion.premultiply(delta);
+    bone.updateWorldMatrix(false,true);
+  }
+  function reach([base,hinge,tip], goal, bend) {
+    if (!base||!hinge||!tip) return;
+    base.getWorldPosition(start);
+    hinge.getWorldPosition(middle);
+    tip.getWorldPosition(end);
+    const upper=start.distanceTo(middle), lower=middle.distanceTo(end);
+    axis.copy(goal).sub(start);
+    const length=axis.length();
+    if (length<1e-6 || upper<1e-6 || lower<1e-6) return;
+    axis.divideScalar(length);
+    const distance=T.MathUtils.clamp(length,Math.abs(upper-lower)+upper*.001,(upper+lower)*.999);
+    pole.copy(bend).applyQuaternion(facing);
+    pole.addScaledVector(axis,-pole.dot(axis)).normalize();
+    const along=(upper*upper+distance*distance-lower*lower)/(2*distance);
+    const arc=Math.sqrt(Math.max(0,upper*upper-along*along));
+    elbow.copy(start).addScaledVector(axis,along).addScaledVector(pole,arc);
+    target.copy(start).addScaledVector(axis,distance);
+    pointBone(base,hinge,elbow);
+    pointBone(hinge,tip,target);
+  }
+  function rotateFromRider(bone,axis,angle) {
+    if (!bone||!angle) return;
+    bone.parent.getWorldQuaternion(parentFacing).invert();
+    direction.copy(axis).applyQuaternion(facing).applyQuaternion(parentFacing);
+    delta.setFromAxisAngle(direction,angle);
+    bone.quaternion.premultiply(delta);
+    bone.updateWorldMatrix(false,true);
+  }
+  function restoreRideBase() {
+    for (const {bone,position,rotation,scale} of rideBase) {
+      bone.position.copy(position);
+      bone.quaternion.copy(rotation);
+      bone.scale.copy(scale);
+    }
+  }
+  const floorPoint=new T.Vector3(), steeringAxis=new T.Vector3(0,1,0), rollAxis=new T.Vector3(0,0,1);
+  const shoePitch=new T.Quaternion(), shoeLevel=new T.Quaternion(), groundOffset=new T.Vector3();
+  const yawOnly=new T.Quaternion(), inverseFacing=new T.Quaternion(), groundFacing=new T.Quaternion();
+  const rotateFoot=new T.Vector3(), riderEuler=new T.Euler(0,0,0,'YXZ');
+  function orientShoe(shoe) {
+    shoe.ankle.parent.getWorldQuaternion(parentFacing).invert();
+    shoe.ankle.quaternion.copy(parentFacing).multiply(shoeLevel).multiply(shoe.rotation);
+    shoe.ankle.updateWorldMatrix(false,true);
+  }
+  function pedalPose(pose) {
+    const angle=pose.bike;
+    visual.position.set(0,restOffset,0);
+    root.updateWorldMatrix(true,true);
+    root.getWorldQuaternion(facing);
+    if (legs[0][0]&&legs[1][0]) {
+      legs[0][0].getWorldPosition(start);legs[1][0].getWorldPosition(end);
+      local.copy(start).lerp(end,.5);
+      root.worldToLocal(local);
+      // Both hip joints stay above the saddle in the bicycle's coordinate system.
+      visual.position.y+=BIKE_SEAT_TOP+.103-local.y;
+      visual.position.x=-local.x;
+      visual.position.z=BIKE_SEAT_Z-.05-local.z;
+      root.updateWorldMatrix(true,true);
+    }
+    riderEuler.setFromQuaternion(facing);
+    yawOnly.setFromAxisAngle(directionY,riderEuler.y);
+    inverseFacing.copy(facing).invert();
+    rotateFromRider(spine,directionX,-.43-.26*boostBlend+.17*reverseBlend+.10*standBlend);
+    rotateFromRider(spine,rollAxis,pose.bikeLean*.24);
+    rotateFromRider(head,directionX,.12*boostBlend);
+    rotateFromRider(spine,directionY,-.22*reverseBlend);
+    rotateFromRider(neck,directionY,-.74*reverseBlend);
+    rotateFromRider(head,directionY,-.92*reverseBlend);
+    const look=Math.sin(rideIdle*1.19)*rideIdleBlend;
+    rotateFromRider(neck,directionY,look*.09);
+    rotateFromRider(head,directionY,look*.17);
+    rotateFromRider(head,directionX,Math.sin(rideIdle*.84)*rideIdleBlend*.055);
+    for (let i=0;i<2;i++) {
+      const shoe=shoeRest[i];
+      const side=shoe?.side||(i===0?-1:1);
+      if (shoe) {
+        const y=side*PEDAL_RADIUS*Math.cos(angle), z=side*PEDAL_RADIUS*Math.sin(angle);
+        local.set(side*PEDAL_SIDE,CRANK_Y+y+PEDAL_THICKNESS/2+.004,CRANK_Z+z);
+        shoeLevel.copy(facing);
+        const footDown=side>0?standBlend:0;
+        const cycle=reversePhase%1;
+        const swing=Math.max(0,(cycle-.64)/.36);
+        const push=cycle<.64 ? 1-2*T.MathUtils.smoothstep(cycle,0,.64) : 2*T.MathUtils.smoothstep(swing,0,1)-1;
+        const toeAngle=-.58+.20*reverseWalk*Math.sin(swing*Math.PI);
+        groundOffset.copy(shoe.offset);
+        let contactHeight;
+        if (footDown>.001) {
+          floorPoint.set(.23,0,BIKE_SEAT_Z-.04+push*.21*reverseWalk);
+          root.localToWorld(floorPoint);
+          const size=root.getWorldScale(scale).y;
+          const ground=pose.physics?.support(floorPoint.x,floorPoint.z,floorPoint.y+.50*size,1.1*size);
+          if (ground!==undefined) {
+            // The exported rounded toe's skin sits above its collision contact.
+            contactHeight=ground+(-.031+Math.sin(swing*Math.PI)*.095*reverseWalk)*size;
+            floorPoint.y=contactHeight;
+          }
+          root.worldToLocal(floorPoint);
+          local.lerp(floorPoint,footDown);
+          shoePitch.setFromAxisAngle(directionX,toeAngle);
+          // Plant the toe against the world floor; the rider and bicycle may be leaning.
+          rotateFoot.copy(shoe.toe).applyQuaternion(shoePitch);
+          if (shoe.soleProfile.length) {
+            const cos=Math.cos(toeAngle),sin=Math.sin(toeAngle);
+            let lowest=Infinity;
+            for (const {y,z} of shoe.soleProfile) lowest=Math.min(lowest,y*cos-z*sin);
+            rotateFoot.y=-lowest;
+          }
+          rotateFoot.applyQuaternion(yawOnly).applyQuaternion(inverseFacing);
+          groundOffset.lerp(rotateFoot,footDown);
+          shoeLevel.slerp(groundFacing.copy(yawOnly).multiply(shoePitch),footDown);
+        }
+        local.add(groundOffset);
+        const foot=root.localToWorld(local);
+        reach(legs[i],foot,direction.set(side*.12,0,-1));
+        orientShoe(shoe);
+        if (contactHeight!==undefined && shoe.soleProfile.length) {
+          // A few weighted vertices let the actual shoe surface, including its rounded toe, touch the floor.
+          updateSkin();
+          let low=Infinity;
+          for (const {index} of shoe.soleProfile) {
+            mesh.getVertexPosition(index,contact).applyMatrix4(mesh.matrixWorld);
+            low=Math.min(low,contact.y);
+          }
+          foot.y+=(contactHeight-low)*footDown;
+          reach(legs[i],foot,direction.set(side*.12,0,-1));
+          orientShoe(shoe);
+        }
+      }
+      local.set(side*GRIP_SIDE,GRIP_Y+.018,GRIP_Z-STEER_PIVOT_Z);
+      local.applyAxisAngle(steeringAxis,pose.bikeSteer);
+      local.z+=STEER_PIVOT_Z;
+      reach(arms[i],root.localToWorld(local),direction.set(side*.60,-1,0));
+    }
+  }
+  function restoreIdle() {
+    if (!idleOverlay) return;
+    for (const {bone,rotation} of idleBones) bone.quaternion.copy(rotation);
+    idleOverlay=false;
+  }
+
+  function idleMotion(active,dt) {
+    idleWeight=T.MathUtils.damp(idleWeight,active?1:0,5,dt);
+    if (idleWeight<.002) {idleTime=0;return;}
+    idleTime+=active?dt:0;
+    const moment=idleTime%25;
+    const pulse=(start,end)=>moment>start&&moment<end?Math.sin(Math.PI*(moment-start)/(end-start))**2:0;
+    const sway=Math.sin(idleTime*1.55)*idleWeight;
+    for (const {bone,rotation} of idleBones) rotation.copy(bone.quaternion);
+    idleOverlay=true;
+    root.updateWorldMatrix(true,true);
+    root.getWorldQuaternion(facing);
+    rotateFromRider(spine,rollAxis,sway*.024);
+    rotateFromRider(spine,directionX,sway*.009);
+    const look=(pulse(4.2,8.2)-pulse(10.3,14.7))*idleWeight;
+    rotateFromRider(neck,directionY,look*.085);
+    rotateFromRider(head,directionY,look*.16);
+    rotateFromRider(spine,directionX,pulse(17,21)*idleWeight*.025);
+  }
+
+  function punchMotion(t) {
+    const arm=arms[1];
+    if (!arm[2]) return;
+    if (!idleOverlay) {
+      for (const {bone,rotation} of idleBones) rotation.copy(bone.quaternion);
+      idleOverlay=true;
+    }
+    const extend=T.MathUtils.smoothstep(t,.15,.42)*(1-T.MathUtils.smoothstep(t,.48,1));
+    const wind=T.MathUtils.smoothstep(t,0,.12)*(1-T.MathUtils.smoothstep(t,.12,.31));
+    root.updateWorldMatrix(true,true);
+    root.getWorldQuaternion(facing);
+    rotateFromRider(spine,directionY,.22*extend-.09*wind);
+    rotateFromRider(spine,directionX,-.10*extend);
+    arm[2].getWorldPosition(punchTarget);
+    root.worldToLocal(punchTarget);
+    punchTarget.lerp(local.set(.20,1.29,-.67),extend);
+    punchTarget.add(local.set(.02,.16,.09).multiplyScalar(wind));
+    root.localToWorld(punchTarget);
+    reach(arm,punchTarget,direction.set(.55,-1,.20));
+  }
+
+  function animate(phase,speed,dt,pose={}) {
+    if (!mixer) {fallback?.animate(phase,speed,dt,pose);return false;}
+    restoreIdle();
+    if (rideBase&&Number.isFinite(pose.bike)) {
+      if (!riding) {
+        mixer.stopAllAction();
+        playing.clear();
+        current=null;
+        riding=true;
+        lastBikePose=[];
+        idleTime=idleWeight=0;
+      }
+      reverseBlend=T.MathUtils.damp(reverseBlend,pose.reverse?1:0,9,dt);
+      standBlend=T.MathUtils.damp(standBlend,pose.bikeGrounded?1:0,10,dt);
+      boostBlend=T.MathUtils.damp(boostBlend,pose.boost?1:0,9,dt);
+      const backing=pose.reverse&&pose.bikeSpeed>.08;
+      reverseWalk=T.MathUtils.damp(reverseWalk,backing?1:0,8,dt);
+      if (backing) reversePhase=(reversePhase+pose.bikeSpeed*dt/.61)%1;
+      else if (reverseWalk<.002) reversePhase=0;
+      const bikeIdle=pose.bikeGrounded&&!backing&&pose.bikeSpeed<.18;
+      rideIdleBlend=T.MathUtils.damp(rideIdleBlend,bikeIdle?1:0,5,dt);
+      if (bikeIdle) rideIdle+=dt;
+      else if (rideIdleBlend<.002) rideIdle=0;
+      const currentBikePose=[pose.bike,reverseBlend,standBlend,boostBlend,pose.bikeSteer,pose.bikeLean,pose.bikePitch,
+        reverseWalk,reversePhase,rideIdleBlend,rideIdle];
+      if (currentBikePose.every((value,i)=>Math.abs(value-lastBikePose[i])<.001)) return false;
+      restoreRideBase();
+      pedalPose(pose);
+      lastBikePose=currentBikePose;
+      return true;
+    }
+    if (riding) {
+      restoreRideBase();
+      riding=false;
+      reverseBlend=standBlend=boostBlend=rideIdle=rideIdleBlend=reversePhase=reverseWalk=0;
+      pace=0;
+    }
+    visual.position.z=0;
+    pace=T.MathUtils.damp(pace,speed,14,dt);
+    const previouslyMoving=current==='walk'||current==='run';
+    const moving=pace>(previouslyMoving?.22:.43);
+    const running=pace>(current==='run'?5.9:6.7);
+    const name=pose.airborne?'jump':moving?(running?'run':'walk'):'idle';
+    if (!playing.has(name)) {
+      const action=mixer.clipAction(clips[name]);
+      action.reset();
+      if (name==='jump') {
+        action.setLoop(T.LoopOnce,1);
+        action.clampWhenFinished=true;
+      }
+      action.play();
+      playing.set(name,{action,weight:playing.size===0?1:0});
+    }
+    current=name;
+    const alpha=1-Math.exp(-dt*21);
+    let total=0;
+    for (const [key,entry] of playing) {
+      entry.weight=T.MathUtils.lerp(entry.weight,Number(key===name),alpha);
+      if (key!==name&&entry.weight<.002) {
+        entry.action.stop();
+        playing.delete(key);
+      } else total+=entry.weight;
+    }
+    for (const [key,entry] of playing) {
+      entry.action.setEffectiveWeight(entry.weight/total);
+      if (key==='walk'||key==='run') entry.action.setEffectiveTimeScale(T.MathUtils.clamp(pace/(key==='run'?6:3.3),.55,1.65));
+    }
     mixer.update(dt);
-    if(pose.seated) seatedPose();
+    if (pose.seated) seatedPose(pose.steering);
+    else {
+      idleMotion(Boolean(pose.idle)&&name==='idle'&&pose.punch===undefined,dt);
+      if (pose.punch!==undefined) punchMotion(pose.punch);
+    }
     return true;
   }
 

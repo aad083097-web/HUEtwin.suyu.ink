@@ -1,4 +1,5 @@
-// 场景配套环境：自写天空（渐变 + 两层云 + 星空月亮 + 彩虹/闪电）、同心圆雪山地形、日月光（阴影框跟随视角）、
+import { CAMPUS_DETAIL_RANGE } from './render-range.mjs';
+// 场景配套环境：自写天空（渐变 + 两层云 + 星空月亮 + 闪电）、同心圆雪山地形、日月光（阴影框跟随视角）、
 // 雾（朝日一侧染色）、随天色变化的环境反射。
 // 坐标约定：+x = 东，-z = 北，+z = 南（见 daytime.js）
 import * as THREE from 'three';
@@ -46,6 +47,24 @@ export class Environment {
     envSky.frustumCulled = false;
     this.envScene.add(envSky);
     this.envRT = null;
+    this.envFrom = null;
+    this.envBlendTarget = null;
+    this.envBlendTime = 0;
+    this.envBlendUniforms = { fromAtlas: { value: null }, toAtlas: { value: null }, blendWeight: { value: 0 } };
+    this.envBlendScene = new THREE.Scene();
+    const quad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), new THREE.ShaderMaterial({
+      uniforms: this.envBlendUniforms, depthTest: false, depthWrite: false, toneMapped: false,
+      vertexShader: 'varying vec2 vUv; void main() { vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }',
+      fragmentShader: `
+        uniform sampler2D fromAtlas, toAtlas;
+        uniform float blendWeight;
+        varying vec2 vUv;
+        void main() { gl_FragColor = mix(texture2D(fromAtlas, vUv), texture2D(toAtlas, vUv), blendWeight); }
+      `,
+    }));
+    quad.frustumCulled = false;
+    this.envBlendScene.add(quad);
+    this.envBlendCamera = new THREE.Camera();
     this.envDirty = true;
     this.envWait = 0;
     this.envKey = null;
@@ -80,7 +99,7 @@ export class Environment {
     this.lightDir = new THREE.Vector3();
     this.shadowMapSize = mapSize;
     this.reflectionSize = 32;
-    // 阴影贴图只盖住“眼前这一块”（漫游时约 230 米见方），而不是整个校园：同样一张图，近处的阴影清晰十倍
+    // 阴影贴图只盖住“眼前这一块”（漫游时约 480 米见方），而不是整个校园：同样一张图，近处的阴影清晰十倍
     this.shadowFit = { x: 0, z: 0, r: 0, dirty: true };
   }
 
@@ -88,18 +107,14 @@ export class Environment {
   #fitShadow(camera, view) {
     const sh = this.shadowFit, p = camera.position;
     let cx, cz, r;
-    if (view.walking) {
+    if (view.walking || view.flying) {
       const h = Math.max(0, p.y - this.ground - 2);
-      r = view.flying ? clamp(h * 2.2 + 90, 130, 420) : 120;
-      // 往视线前方偏一点：背后的阴影没人看
-      const f = view.flying ? 0.25 : 0.35;
-      camera.getWorldDirection(this.#dir);
-      const len = Math.hypot(this.#dir.x, this.#dir.z) || 1;
-      cx = p.x + (this.#dir.x / len) * r * f;
-      cz = p.z + (this.#dir.z / len) * r * f;
+      r = (view.flying ? clamp(h * 2.2 + 90, 130, 420) : 120) * CAMPUS_DETAIL_RANGE;
+      // Keep one surrounding footprint when the user pans in place.
+      cx=p.x;cz=p.z;
     } else {
       const t = view.target, d = camera.position.distanceTo(t);
-      r = clamp(d * 0.7, 140, this.radius);
+      r = Math.min(this.radius * 1.5,clamp(d * 0.7,140,this.radius) * CAMPUS_DETAIL_RANGE);
       cx = t.x; cz = t.z;
     }
     const moved = Math.hypot(cx - sh.x, cz - sh.z) > sh.r * 0.22;
@@ -121,13 +136,13 @@ export class Environment {
     this.sun.position.set(sh.x, this.ground, sh.z).addScaledVector(this.lightDir, dist);
     this.sun.target.updateMatrixWorld();
     this.sun.shadow.bias = -0.00025;
-    this.sun.shadow.normalBias = texel * 2.5;
+    this.sun.shadow.normalBias = Math.min(.44,texel * 2.2);
     this.sun.shadow.radius = 1.6;
     this.sun.shadow.needsUpdate = true;
   }
 
   setQuality(level) {
-    const size = [0, 1024, 2048][level];
+    const size = [0, 1536, 3072][level];
     this.skyU.uDetail.value = level;
     if (this.sun.castShadow !== Boolean(size) || (size && this.shadowMapSize !== size)) {
       this.sun.castShadow = Boolean(size);
@@ -143,7 +158,10 @@ export class Environment {
     if (this.reflectionSize !== reflectionSize) {
       this.scene.environment = null;
       this.envRT?.dispose();
-      this.envRT = null;
+      this.envFrom?.dispose();
+      this.envBlendTarget?.dispose();
+      this.envRT = this.envFrom = this.envBlendTarget = null;
+      this.envWait = 0;
       this.reflectionSize = reflectionSize;
     }
     this.envInterval = [2.4, 1.7, 1.0][level];
@@ -196,9 +214,9 @@ export class Environment {
     u.uCover.value = p.cloud;
     u.uHigh.value = p.cloudHigh;
     u.uDensity.value = p.cloudDensity;
+    u.uTowers.value = p.towerClouds;
     u.uOvercast.value = p.overcast;
     u.uBurn.value = sky.burn;
-    u.uRainbow.value = p.rainbow;
     this.flashBase = p.flash;                          // 实际闪烁强度在 tick() 里按时间算，这里只存“这个天气下有多少闪电”
     u.uFogColor.value.copy(p.fogColor);
     u.uFog.value = clamp((p.fogDensity - 0.0003) / 0.0012, 0, 1);
@@ -208,6 +226,8 @@ export class Environment {
 
     fx.uSnow.value = p.snowCover;
     fx.uWinterCover.value = p.winterCover;
+    fx.uDormancy.value = p.dormancy;
+    fx.uBloom.value = p.bloom;
     fx.uWet.value = p.wet;
     fx.uDesat.value = p.desat;
     fx.uEmissive.value = p.emissive;
@@ -224,14 +244,12 @@ export class Environment {
     vegFx.uGrassMix.value = p.grassMix;
 
     // 天色变化到一定程度才重新生成环境反射
-    const key = [p.sunDir.x, p.sunDir.y, p.sunDir.z, p.cloud, p.overcast, p.day, p.burn];
+    const key = [p.sunDir.x, p.sunDir.y, p.sunDir.z, p.cloud, p.cloudHigh, p.cloudDensity, p.overcast, p.day, p.burn];
     if (!this.envKey || key.some((v, i) => Math.abs(v - this.envKey[i]) > 0.01)) {
       this.envKey = key;
       this.envDirty = true;
     }
   }
-
-  #dir = new THREE.Vector3();
 
   /** 天空跟着相机走，永远在最远处；阴影范围跟着视野走。view：{ walking, flying, target } */
   follow(camera, view) {
@@ -259,12 +277,45 @@ export class Environment {
       const rt = this.pmrem.fromScene(this.envScene, 0, 0.1, 100, { size: this.reflectionSize });
       u.uDetail.value = detail;
       u.showSunDisc.value = disc;
-      if (this.envRT !== rt) this.envRT?.dispose();
+      this.envFrom = this.envRT;
       this.envRT = rt;
-      this.scene.environment = rt.texture;
+      this.envBlendTime = 0;
+      if (!this.envFrom) this.scene.environment = rt.texture;
     }
+    if (this.envFrom) this.#blendReflections(dt);
     this.#tickFlash(dt);
-    return this.envDirty;
+    return this.envDirty || Boolean(this.envFrom);
+  }
+
+  #blendReflections(dt) {
+    const current = this.envRT.texture;
+    const previous = this.envFrom.texture;
+    if (!this.envBlendTarget) {
+      this.envBlendTarget = new THREE.WebGLRenderTarget(this.envRT.width, this.envRT.height, {
+        type: current.type, format: current.format, colorSpace: current.colorSpace,
+        minFilter: current.minFilter, magFilter: current.magFilter, depthBuffer: false, generateMipmaps: false,
+      });
+      this.envBlendTarget.texture.mapping = THREE.CubeUVReflectionMapping;
+      this.envBlendTarget.texture.name = 'Campus sky reflections';
+    }
+    const blend = smoothstep(this.envBlendTime, 0, this.envInterval * .8);
+    this.envBlendTime += dt;
+    if (blend >= 1) {
+      this.scene.environment = current;
+      this.envFrom.dispose();
+      this.envFrom = null;
+      this.envBlendUniforms.fromAtlas.value = this.envBlendUniforms.toAtlas.value = null;
+      return;
+    }
+    const uniforms = this.envBlendUniforms;
+    uniforms.fromAtlas.value = previous;
+    uniforms.toAtlas.value = current;
+    uniforms.blendWeight.value = blend;
+    const target = this.renderer.getRenderTarget();
+    this.renderer.setRenderTarget(this.envBlendTarget);
+    this.renderer.render(this.envBlendScene, this.envBlendCamera);
+    this.renderer.setRenderTarget(target);
+    this.scene.environment = this.envBlendTarget.texture;
   }
 
   /** 雷雨闪电：随机间隔亮一下，一次闪电有两三个快速的小闪 */

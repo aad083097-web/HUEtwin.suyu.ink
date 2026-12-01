@@ -1,4 +1,4 @@
-import { PLACE } from './world.mjs';
+import { decodeGrid } from './route-worker.js';
 
 const ns='http://www.w3.org/2000/svg';
 const toSvg=(name,attrs={})=>{
@@ -24,7 +24,14 @@ export function createMinimap(onOpen) {
   const meter=document.createElement('output');
   meter.className='echo-map-meter';
   meter.setAttribute('aria-live','off');
-  section.append(button,rotate,meter);
+  const footer=document.createElement('span');
+  footer.className='echo-map-footer';
+  const openHint=document.createElement('span');
+  openHint.textContent='↗';
+  openHint.setAttribute('aria-hidden','true');
+  footer.append(meter,openHint);
+  button.append(footer);
+  section.append(button,rotate);
   document.body.append(section);
 
   let layers=null,bounds=originalBounds,pose=null,goal=null,route=null;
@@ -32,7 +39,7 @@ export function createMinimap(onOpen) {
   let heading=false;
   try {heading=localStorage.getItem('campus-echo-map-rotation')==='follow';} catch { /* fixed north is the default */ }
   const views=[];
-  let worker, status='loading';
+  let worker, grid, status='loading';
   function attach(host,overview=false) {
     const map=toSvg('svg',{viewBox:bounds.join(' '),'aria-hidden':'true',class:overview?'echo-vector-full':'echo-vector-map',preserveAspectRatio:overview?'xMidYMid meet':'xMidYMid slice'});
     const plane=toSvg('g');
@@ -43,9 +50,10 @@ export function createMinimap(onOpen) {
     target.append(toSvg('path',{class:'echo-map-goal',d:'M0,-5 5,0 0,5 -5,0Z','vector-effect':'non-scaling-stroke'}));
     const pointer=toSvg('g',{visibility:'hidden'});
     pointer.append(toSvg('circle',{class:'echo-map-radar',r:7}),toSvg('path',{class:'echo-map-player',d:'M0,-6 4.3,4 0,2 -4.3,4Z','vector-effect':'non-scaling-stroke'}));
-    plane.append(land,lineBack,line,target,pointer);map.append(plane);
+    const mark=toSvg('circle',{class:'echo-map-selection',r:12,visibility:'hidden','vector-effect':'non-scaling-stroke'});
+    plane.append(land,lineBack,line,target,pointer,mark);map.append(plane);
     host.prepend(map);
-    const view={map,plane,land,lineBack,line,target,pointer,overview};
+    const view={map,plane,land,lineBack,line,target,pointer,mark,overview};
     if(layers) paint(view);
     views.push(view);
     draw(view);
@@ -60,7 +68,7 @@ export function createMinimap(onOpen) {
       v.map.setAttribute('viewBox',bounds.join(' '));
       v.plane.removeAttribute('transform');
     } else {
-      const range=180,ratio=1.48;
+      const range=260,ratio=1.35;
       v.map.setAttribute('viewBox',[world.x-range/2,world.z-range/ratio/2,range,range/ratio].join(' '));
       if(heading) v.plane.setAttribute('transform',`rotate(${-world.bearing} ${world.x} ${world.z})`);
       else v.plane.removeAttribute('transform');
@@ -91,13 +99,14 @@ export function createMinimap(onOpen) {
     render();
   });
   Promise.all([
-    fetch(new URL('../../assets/echo-campus-vector.svg',import.meta.url)).then(r=>{if(!r.ok)throw Error();return r.text();}),
+    fetch(new URL('../../assets/echo-campus-vector.svg?v=light-atlas-2',import.meta.url)).then(r=>{if(!r.ok)throw Error();return r.text();}),
     fetch(new URL('../../assets/echo-navigation.json',import.meta.url)).then(r=>{if(!r.ok)throw Error();return r.json();}),
   ]).then(([markup,data])=>{
     const doc=new DOMParser().parseFromString(markup,'image/svg+xml');
     layers=[...doc.documentElement.children].filter(n=>n.localName==='path'||n.localName==='rect');
     if(!layers.length||!data.grid) throw Error('Missing map layers');
     bounds=data.bounds;
+    grid=decodeGrid(data);
     for(const view of views) paint(view);
     worker=new Worker(new URL('./route-worker.js',import.meta.url),{type:'module'});
     worker.postMessage({type:'grid',config:data});
@@ -145,17 +154,78 @@ export function createMinimap(onOpen) {
     }
     return goal;
   }
-  function placePins(host,handler,disabled) {
-    const upper=attach(host,true);
-    for(const place of Object.values(PLACE)) {
-      const pin=document.createElement('button');
-      pin.type='button';pin.textContent=place.name;pin.disabled=disabled;
-      pin.style.left=(100*(place.x-bounds[0])/bounds[2])+'%';
-      pin.style.top=(100*(place.z-bounds[1])/bounds[3])+'%';
-      pin.addEventListener('click',()=>handler(place));
-      host.append(pin);
+  function walkableNear(point, radius) {
+    if (!grid) return [];
+    const {x,z,step,width,height,cells}=grid;
+    const col=Math.round((point.x-x)/step), row=Math.round((point.z-z)/step);
+    const reach=Math.ceil(radius/step);
+    const candidates=[];
+    for (let j=Math.max(0,row-reach);j<=Math.min(height-1,row+reach);j++) {
+      for (let i=Math.max(0,col-reach);i<=Math.min(width-1,col+reach);i++) {
+        if (!cells[j*width+i]) continue;
+        const spot={x:x+i*step,z:z+j*step};
+        const d=distance(spot,point);
+        if (d<=radius) candidates.push({spot,d});
+      }
     }
-    return upper;
+    return candidates.sort((a,b)=>a.d-b.d).map(({spot})=>spot);
   }
-  return {update,turn,placePins,routeDistance:()=>route?.distance};
+
+  function placePins(host, places, select, initial) {
+    const upper=attach(host,true);
+    const {mark}=views.at(-1);
+    let selectedPin=null;
+    function choose(place,pin=null) {
+      selectedPin?.removeAttribute('aria-pressed');
+      selectedPin=pin;
+      pin?.setAttribute('aria-pressed','true');
+      mark.setAttribute('cx',place.x);
+      mark.setAttribute('cy',place.z);
+      mark.setAttribute('visibility','visible');
+      select(place);
+    }
+    const pins=places.map(place=>{
+      const pin=document.createElement('button');
+      pin.type='button';
+      pin.className='echo-building-pin'+(place.landmark?' is-landmark':'');
+      pin.title=place.name;
+      pin.setAttribute('aria-label',place.name);
+      const label=document.createElement('span');
+      label.textContent=place.name;
+      label.setAttribute('aria-hidden','true');
+      pin.append(label);
+      pin.style.left=(100*(place.x-originalBounds[0])/originalBounds[2])+'%';
+      pin.style.top=(100*(place.z-originalBounds[1])/originalBounds[3])+'%';
+      pin.addEventListener('click',()=>choose(place,pin));
+      pin.addEventListener('contextmenu',event=>{
+        event.preventDefault();
+        event.stopPropagation();
+        choose(place,pin);
+      });
+      host.append(pin);
+      return {place,pin,label};
+    });
+    // Every point remains selectable. Only hide text where two labels overlap.
+    const captions=new ResizeObserver(()=>{
+      if (!host.isConnected) {captions.disconnect();return;}
+      const occupied=[];
+      for (const {pin,label} of pins) {
+        const box=label.getBoundingClientRect();
+        const overlap=occupied.some(r=>r.left<box.right+5&&r.right>box.left-5&&r.top<box.bottom+3&&r.bottom>box.top-3);
+        pin.classList.toggle('label-crowded',overlap);
+        if (!overlap) occupied.push(box);
+      }
+    });
+    captions.observe(host);
+    if (initial) choose(initial,pins.find(item=>item.place===initial)?.pin);
+    function dropMark(event) {
+      const matrix=upper.getScreenCTM();
+      if (!matrix) return;
+      const point=new DOMPoint(event.clientX,event.clientY).matrixTransform(matrix.inverse());
+      choose({x:Math.round(point.x),z:Math.round(point.y),name:'自定义标点'});
+    }
+    upper.addEventListener('contextmenu',event=>{event.preventDefault();dropMark(event);});
+    upper.addEventListener('click',dropMark);
+  }
+  return {update,turn,placePins,walkableNear,routeDistance:()=>route?.distance};
 }

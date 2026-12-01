@@ -1,7 +1,9 @@
 // 入口：创建渲染器/相机 → 加载模型 → 搭环境 → 接天气/季节/交互/UI → 按需渲染循环
 import * as THREE from 'three';
 import './fog.js';                      // 必须最先执行：替换 three 内置的雾着色器（朝日染色），所有材质编译前生效
-import { loadCampus, nodePath, LIBRARY_MEADOW } from './model.js';
+import { loadCampus, nodePath, LIBRARY_MEADOW, LIBRARY_PLAZA_LAWN } from './model.js';
+import { applyRoadSurfaces } from './road-surfaces.js';
+import { createEnvironmentControls } from './environment-controls.mjs';
 import { createCampusBatches } from './campusBatches.js';
 import { Environment } from './environment.js';
 import { WeatherSystem } from './weather.js';
@@ -9,12 +11,15 @@ import { SeasonSystem } from './season.js';
 import { composeClimate } from './climate.js';
 import { DayTime } from './daytime.js';
 import { Particles } from './particles.js';
+import { createSeasonInsects } from './season-insects.js';
+import { createLibraryPlanting, loadMeadowPlants } from './library-meadow.js';
 import { Interaction } from './interaction.js';
 import { Walk } from './walk.js';
 import { createCampusPhysics } from './campusPhysics.js';
 import { UI } from './ui.js';
 import { createCampusClock } from './campus-clock.mjs';
 import { createGameAudio } from './echo/audio.js';
+import { createForestAudibility, nearbyGrass, wildlifeLevels } from './forest-audio.js';
 import { createTrees } from './trees.js';
 import { createGrass } from './grass.js';
 import { createPlantGround } from './plantGround.js';
@@ -58,7 +63,7 @@ function showFatal(title, detail, temporary = false) {
         <h2></h2><p></p>
         <p class="fatal-actions">
           <button type="button" onclick="location.reload()">重新加载</button>
-          <a href="./assets/campus-map.webp">看校园平面图</a>
+          <a href="./assets/echo-campus-vector.svg">看校园平面图</a>
         </p>
       </div>
     </div>`);
@@ -109,7 +114,18 @@ const requestRender = (frames = 2) => { dirtyFrames = Math.max(dirtyFrames, fram
 let resizePending = false;
 const requestResize = () => { resizePending = true; requestRender(); };
 
+async function synchronizeClock(clock) {
+  const started = performance.now();
+  try {
+    const response = await fetch(new URL('echo-api/clock', location.href),
+      { cache: 'no-store', signal: AbortSignal.timeout(3500) });
+    if (response.ok) clock.synchronize((await response.json()).serverTime, performance.now() - started);
+  } catch { /* use the fixed epoch with the device clock until the server is reachable */ }
+}
+
 async function start() {
+  const clock = createCampusClock();
+  const initialTime = !mobileOnly ? synchronizeClock(clock) : null;
   const skipNature = lowEnd || q.get('nature') === 'original';
   const slowTimer = setTimeout(() => {
     document.getElementById('loading')?.classList.add('is-slow');
@@ -135,23 +151,40 @@ async function start() {
   const { model, animations, box, pick, stats } = campus;
   console.info('[model] 修复统计', stats);
   if (libraryPreview) applyLibraryPreview(model);
+  applyRoadSurfaces(model);
   scene.add(model);
 
   const nature = await natureLoading;
   const natureSurfaces = nature ? applyPureSurfaces(model, nature.maps) : null;
   const plantHeight = createPlantGround(model);
   const plants = [];
+  const meadowAt = createSurfaceHeight(model, mesh => (mesh.userData.name || mesh.name) === LIBRARY_MEADOW);
+  const libraryLawnAt = createSurfaceHeight(model, mesh => LIBRARY_PLAZA_LAWN.test(mesh.userData.name || mesh.name));
+  const meadowBounds = new THREE.Box3(), lawnBounds = new THREE.Box3(), patchBounds = new THREE.Box3();
+  const modelInverse = model.matrixWorld.clone().invert();
+  model.traverse(mesh => {
+    if (!mesh.isMesh) return;
+    const name = mesh.userData.name || mesh.name;
+    const bounds = name === LIBRARY_MEADOW ? meadowBounds : LIBRARY_PLAZA_LAWN.test(name) ? lawnBounds : null;
+    if (bounds) bounds.union(patchBounds.setFromObject(mesh).applyMatrix4(modelInverse));
+  });
+  const meadowPlants = nature ? loadMeadowPlants().catch(error => {
+    console.warn('[图书馆花草素材]', error);
+    return null;
+  }) : null;
+  const plazaLawn = createSurfaceHeight(model,mesh =>
+    /(?:square__|plaza|广场).*(?:草坪|草地|种植池|绿篱底)/i.test(mesh.userData.name || mesh.name));
   const surfaceAt = createSurfaceHeight(model, (m) =>
     !m.isInstancedMesh && !/^(terrain|site_base)/.test(m.name) &&
     !/屋面|屋盖|围墙|外墙/.test(m.userData.name || m.name) && !PURE_WATER.test(m.userData.name || m.name));
   // 调试用：直接查某点的草坪高度 / 最高非地形面 / 铺装高度，排查“这块地为什么不长草”
-  const plantQuery = { height: plantHeight, surface: surfaceAt };
+  const plantQuery = { height: plantHeight, surface: surfaceAt, plazaLawn, meadow: meadowAt };
   const addPlants = layer => {
     layer.attach(model);
     scene.add(layer.group);
     plants.push(layer);
   };
-  let purePlants = null, treeRows = [];
+  let purePlants = null, treeRows = [], forestAudibility, meadowLayer;
   try {
     const response = await fetch(new URL('./data/trees.json', import.meta.url));
     if (!response.ok) throw new Error(`HTTP ${response.status}`);
@@ -171,19 +204,30 @@ async function start() {
       // 铺装只要高过草坪面（4 毫米以上）就算压住了草，铺装压在草坪下面（广场草坪的常见做法）则照常长草。
       const blockedAt = (x, z, ground) => (hardscapeAt(x, z) ?? -Infinity) >= ground + .004;
       Object.assign(plantQuery, { hardscape: hardscapeAt, blocked: blockedAt, water: waterAt });
-      purePlants = createPureNaturePlants(nature, data, plantHeight, surfaceAt, waterAt, blockedAt);
+      const localPlants = await meadowPlants;
+      purePlants = createPureNaturePlants(nature, data, plantHeight, surfaceAt, waterAt, blockedAt, plazaLawn, localPlants ? meadowAt : () => undefined, localPlants);
+      if (localPlants) {
+        const plantingGround = (surface, x, z) => {
+          const y = surface(x,z);
+          if (y === undefined || blockedAt(x,z,y) || waterAt(x,z) !== undefined) return;
+          return y;
+        };
+        meadowLayer=createLibraryPlanting(localPlants,meadowBounds,lawnBounds,plantingGround.bind(null,meadowAt),
+          plantingGround.bind(null,libraryLawnAt),purePlants.wind);
+        addPlants(meadowLayer);
+      }
       addPlants(purePlants);
       treeRows = purePlants.campusTrees.trees;
       addPlants(createTrees(purePlants.campusTrees, plantHeight));
       console.info('[Pure Nature]', purePlants.stats, '水域', natureSurfaces.waterCount);
     } else addPlants(createTrees(data, plantHeight));
+    if (echoMode) forestAudibility = createForestAudibility(purePlants?.woodlandTrees ?? treeRows, data.species.indexOf('bush'));
   } catch (error) {
     console.error('校园树木加载失败', error);
   }
   if (!purePlants) {
-    const meadowAt = createSurfaceHeight(model, mesh => (mesh.userData.name || mesh.name) === LIBRARY_MEADOW);
     const lakeWaterAt = createSurfaceHeight(model, mesh => (mesh.userData.name || mesh.name) === 'lake__校园湖水');
-    addPlants(createGrass(plantHeight, surfaceAt, meadowAt, lakeWaterAt));
+    addPlants(createGrass((x,z)=>plazaLawn(x,z)===undefined?plantHeight(x,z):undefined, surfaceAt, meadowAt, lakeWaterAt));
   }
 
   // 夜景：路灯、亮窗、路面光池。路灯和草坪共用模型表面高度查询。
@@ -207,6 +251,18 @@ async function start() {
   const weather = new WeatherSystem();
   const season = new SeasonSystem();
   const particles = new Particles(scene);
+  const insects = createSeasonInsects(scene, model, (x,z)=>{
+    const y=plantHeight(x,z);
+    if (y===undefined || plazaLawn(x,z)!==undefined || natureSurfaces?.waterAt(x,z)!==undefined ||
+        plantQuery.blocked?.(x,z,y) || (surfaceAt(x,z)??y)-y>.004) return;
+    return y;
+  }, renderer);
+
+  const isGrass = (x,z) => {
+    const y=plantHeight(x,z);
+    return y!==undefined && natureSurfaces?.waterAt(x,z)===undefined &&
+      !plantQuery.blocked?.(x,z,y) && (surfaceAt(x,z)??y)-y<.035;
+  };
 
   // 动画片段：默认不自动播放
   const mixer = new THREE.AnimationMixer(model);
@@ -235,21 +291,32 @@ async function start() {
   interaction.controls.target.set(...overview.target);
   interaction.controls.update();
 
-  let storage;
-  try { storage = window.localStorage; } catch { /* maintain the clock in memory */ }
-  const clock = echoMode ? createCampusClock({ storage }) : null;
-  const updateWorld = (force = false) => {
-    if (!clock) return false;
-    const current = clock.sample();
+  if (echoMode) await initialTime;
+
+  const environmentControls = echoMode ? createEnvironmentControls() : null;
+  let lastCampusSeason, snowBase = 1;
+  const updateWorld = (force = false, dt = 0) => {
+    if (!echoMode) return false;
+    const calendar = clock.sample();
+    const current = environmentControls?.update(calendar, dt) ?? calendar;
+    const targetSnowBase = !calendar.drill && environmentControls?.weather ? 0 : 1;
+    const nextSnowBase = force || Math.abs(snowBase - targetSnowBase) < .001
+      ? targetSnowBase : THREE.MathUtils.damp(snowBase, targetSnowBase, 1.05, dt);
+    const snowMoving = nextSnowBase !== snowBase;
+    snowBase = nextSnowBase;
     const changed = season.key !== current.season || weather.key !== current.weather;
     season.set(current.season);
     weather.set(current.weather);
-    const hours = Math.floor(current.hours * 240 + 1e-6) / 240;
+    const hours = current.hours;
     const advanced = time.hours !== hours;
     if (advanced || force) time.set(hours);
     if (force) { weather.blend.jump(); season.blend.jump(); }
-    ui.worldTime(current, time.label, weather.label);
-    return changed || advanced || force;
+    ui.worldTime(time.label, season.label, Boolean(current.drill));
+    if (!calendar.drill) {
+      if (lastCampusSeason && lastCampusSeason !== current.season && !force) ui.seasonNotice(season.label);
+      lastCampusSeason = current.season;
+    }
+    return changed || advanced || force || snowMoving;
   };
   updateWorld(true);
   if (!echoMode && !mobileOnly && isDebug) {
@@ -295,13 +362,20 @@ async function start() {
   });
 
   // 首帧应用初始参数
-  const applyClimate = () => {
-    const p = composeClimate(season.values, weather.values, time.hours);
+  let currentClimate;
+  const applyClimate = (dt = 0) => {
+    const seasonal = snowBase === 1 ? season.values : {
+      ...season.values, groundSnow: season.values.groundSnow * snowBase,
+      snowFall: season.values.snowFall * snowBase,
+    };
+    const p = composeClimate(seasonal, weather.values, time.hours);
+    currentClimate = p;
     env.apply(p, echoMode);
     particles.setIntensity(p);
+    insects.setClimate(season.values,p);
     night?.setWeight(p.night);
     for (const layer of plants) {
-      if (layer.setSeason?.(season.key)) env.sun.shadow.needsUpdate = true;
+      if (layer.setSeason?.(season.key, season.values.dormancy, season.blend.moving, dt, season.values.bloom)) env.sun.shadow.needsUpdate = true;
     }
   };
   applyClimate();
@@ -324,9 +398,9 @@ async function start() {
   const startView = views.find(v => v.key === viewKey);
   if (!echoMode && startView) interaction.goPreset(startView);
   if (!echoMode && q.get('pick')) interaction.select(q.get('pick'), pick.byId.get(q.get('pick'))?.root);
-  const twin = { scene, camera, renderer, weather, season, time, clock, audio:gameAudio, interaction, env, particles, plants,
+  const twin = { scene, camera, renderer, weather, season, time, clock:echoMode ? clock : null, audio:gameAudio, interaction, env, particles, plants, insects,
     night, walk, plant: plantQuery, nature: purePlants ? { plants: purePlants, surfaces: natureSurfaces } : null,
-    applyClimate, updateWorld, requestRender, performance: performanceSettings };
+    environmentControls, applyClimate, updateWorld, requestRender, performance: performanceSettings };
   if (isDebug) window.twin = twin;
 
   let game = null;
@@ -336,8 +410,9 @@ async function start() {
       game = startEcho(twin);
       twin.echo = game;
       updateWorld();
-      window.addEventListener('pagehide', clock.save);
-      document.addEventListener('visibilitychange', () => { if (document.hidden) clock.save(); });
+      document.addEventListener('visibilitychange', () => {
+        if (!document.hidden) synchronizeClock(clock);
+      });
     } catch (error) {
       console.error('[校园回声]', error);
       showFatal('校园剧情加载失败', '刷新后再试，或从开场进入校园模型。');
@@ -349,7 +424,7 @@ async function start() {
   // ---------- 主循环 ----------
   const timer = new THREE.Timer();
   timer.connect(document);       // 页面隐藏时暂停计时，切回来不会一帧跳很远
-  let frames = 0, callbacks = 0, fpsTime = 0;
+  let frames = 0, callbacks = 0, fpsTime = 0, nextNatureSample = 0;
   renderer.setAnimationLoop(() => {
     timer.update();
     if (contextNotice) return;
@@ -357,17 +432,29 @@ async function start() {
     const dt = Math.min(elapsed, 0.1);
 
     if (game && !game.paused()) clock.tick(Math.min(elapsed, 0.5));
-    const climateMoving = (game && updateWorld()) | weather.update(dt) | season.update(dt);
-    if (climateMoving) applyClimate();
+    const climateMoving = (game && updateWorld(false, dt)) | weather.update(dt) | season.update(dt);
+    if (climateMoving) applyClimate(dt);
     const cameraMoving = walk?.active ? walk.update(dt) : interaction.update(dt);
-    game?.tick(performance.now(), dt);
+    const now = performance.now();
+    game?.tick(now, dt);
+    if (gameAudio?.state === 'running' && !gameAudio.muted && walk && now >= nextNatureSample) {
+      nextNatureSample = now + 120;
+      const {x,z,height} = walk.pose();
+      const ground = plantHeight(x,z) ?? 0;
+      const {sunElevation,rain} = currentClimate;
+      const nearGround = walk.active && !walk.flying ? 1-THREE.MathUtils.smoothstep(height-ground,2.4,5.2) : 0;
+      const forest = nearGround && sunElevation>0 ? (forestAudibility?.(x,z) ?? 0)*nearGround : 0;
+      const grass = nearGround && sunElevation < -1 && season.values.crickets>.002
+        ? nearbyGrass(x,z,isGrass)*nearGround : 0;
+      gameAudio.setNature(...wildlifeLevels(sunElevation,season.values.crickets,rain,forest,grass));
+    }
     if (playing) mixer.update(dt);
 
-    const animating = climateMoving || cameraMoving || playing || particles.active || env.flashing;
+    const animating = climateMoving || cameraMoving || playing || particles.active || insects.active || env.flashing;
     if (animating) requestRender(1);
     if (!document.hidden && natureSurfaces?.update(performance.now() / 1000, camera.position, currentQuality)) requestRender(1);
 
-    if(!document.hidden&&purePlants?.tickWind(performance.now()/1000,weather.values.rain)) requestRender(1);
+    if(!document.hidden&&purePlants?.tickWind(now/1000,weather.values.rain,meadowLayer?.near((game?.viewCamera()??camera).position))) requestRender(1);
 
     if (dirtyFrames > 0) {
       dirtyFrames--;
@@ -390,6 +477,7 @@ async function start() {
       for (const layer of plants) layer.update?.(liveCamera.position, performance.now());
       night?.update(liveCamera.position, performance.now());
       // 漫游时轨道观察点停在进入前的位置，粒子体积要改以相机为中心
+      if (insects.active) insects.update(liveCamera, performance.now());
       if (particles.active) particles.update(dt, liveCamera, interaction.controls.target, Boolean(walk?.active));
       renderer.render(scene, liveCamera);
       frames++;
