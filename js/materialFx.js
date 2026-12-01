@@ -45,6 +45,62 @@ uniform float uVegMix, uGrassMix;
 #endif
 // 便宜的 hash 噪声，用于积雪边缘的斑驳感
 float fxHash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+#ifdef IS_LIBRARY_GLASS
+// The library model is authored in campus coordinates with +Z facing the south plaza.
+float libraryBand(float height, float bottom, float top) {
+  float edge = clamp(fwidth(height), .08, .32);
+  return smoothstep(bottom - edge, bottom + edge, height)
+       * (1.0 - smoothstep(top - edge, top + edge, height));
+}
+
+vec3 libraryWindows(vec3 p, vec3 face) {
+  if (abs(face.y) > .5) return vec3(0.0);
+  float wing = 1.0 - step(-2.1, p.x) * step(p.x, 25.0);
+  vec3 tone = vec3(.53, .73, .96);
+  float light = 0.0;
+
+  if (abs(face.z) > abs(face.x)) {
+    if (p.z > 243.0) {
+      // South: three reading-room strips and a warmer, stacked central entrance.
+      float readingRooms = libraryBand(p.y, 13.2, 17.0)
+                         + libraryBand(p.y, 19.7, 23.7)
+                         + libraryBand(p.y, 26.1, 30.2);
+      float lowRooms = max(libraryBand(p.x, -58.0, -39.0), libraryBand(p.x, 53.0, 77.0));
+      float lowWindows = libraryBand(p.y, 3.0, 11.4) * mix(.26, .78, lowRooms);
+      float topSlits = libraryBand(p.y, 33.8, 36.2) * .38;
+      float floorPosition = fract((p.y - 7.0) / 5.45);
+      float floorLights = smoothstep(.16, .27, floorPosition) * (1.0 - smoothstep(.66, .81, floorPosition));
+      float atrium = libraryBand(p.y, 7.0, 39.8) * mix(.36, 1.14, floorLights);
+      light = mix(atrium, readingRooms + lowWindows + topSlits, wing);
+      tone = mix(mix(vec3(.60, .70, .83), vec3(.90, .86, .74), floorLights), tone, wing);
+    } else if (p.z < 140.0) {
+      // North: separate reading rooms beside the atrium, with tall slits at both ends.
+      float outer = max(1.0 - step(-43.0, p.x), step(66.0, p.x));
+      float sideReadingRoom = max(libraryBand(p.x, -43.0, -25.0), libraryBand(p.x, 47.0, 66.0));
+      float wingRooms = sideReadingRoom * (libraryBand(p.y, 14.4, 17.8) + libraryBand(p.y, 20.5, 24.1));
+      float upperSlits = outer * (libraryBand(p.y, 10.9, 14.5)
+                       + libraryBand(p.y, 16.5, 20.2) + libraryBand(p.y, 22.1, 26.3)) * .86;
+      float lobby = (1.0 - wing) * (libraryBand(p.y, 1.8, 6.5) + libraryBand(p.y, 8.0, 12.1)
+                  + libraryBand(p.y, 15.0, 17.1) + libraryBand(p.y, 20.3, 23.8)
+                  + libraryBand(p.y, 26.1, 28.0) * .72);
+      float lowerWings = wing * (1.0 - libraryBand(p.x, -34.0, 51.0)) * libraryBand(p.y, 4.8, 9.2);
+      light = wingRooms + upperSlits + lobby + lowerWings;
+    } else if (p.z < 142.5) {
+      light = (1.0 - wing) * (libraryBand(p.y, .65, 3.45) + libraryBand(p.y, 4.05, 7.45));
+    }
+  } else if (p.x < -69.0 || p.x > 92.0) {
+    // East and west: the first two levels stay dark; only upper reading floors emit.
+    light = .65 * (libraryBand(p.y, 13.2, 17.0) + libraryBand(p.y, 19.7, 23.7)
+         + libraryBand(p.y, 26.1, 30.2) + libraryBand(p.y, 34.0, 39.5));
+  }
+
+  float along = abs(face.z) > abs(face.x) ? p.x : p.z;
+  vec2 pane = vec2(along / 1.95, p.y / 1.35);
+  float detail = 1.0 - smoothstep(.29, .9, max(fwidth(pane.x), fwidth(pane.y)));
+  float paneLevel = mix(.39, 1.12, fxHash(floor(pane) + sign(face.x + face.z) * 8.3));
+  return tone * light * mix(.76, paneLevel, detail);
+}
+#endif
 float fxNoise(vec2 p) {
   vec2 i = floor(p), f = fract(p); vec2 u = f * f * (3.0 - 2.0 * f);
   return mix(mix(fxHash(i), fxHash(i + vec2(1, 0)), u.x), mix(fxHash(i + vec2(0, 1)), fxHash(i + vec2(1, 1)), u.x), u.y);
@@ -215,6 +271,13 @@ const APPLY_GLSL = /* glsl */ `
   }
 #endif
 
+#ifdef IS_LIBRARY_GLASS
+  vec3 libraryFace = inverseTransformDirection(normal, viewMatrix);
+  totalEmissiveRadiance += libraryWindows(vLibraryPosition, libraryFace) * uNight;
+  float libraryDistance = smoothstep(65.0, 320.0, distance(vWorldPosFx, cameraPosition));
+  totalEmissiveRadiance += vec3(.07,.12,.16) * uDay * libraryDistance * step(abs(libraryFace.y), .5);
+#endif
+
 #ifdef IS_CIVIC_GLASS
   vec3 paneNormal = inverseTransformDirection(normal, viewMatrix);
   if (abs(paneNormal.y) < .50) {
@@ -262,7 +325,7 @@ const NIGHT_SURFACE_GLSL = /* glsl */ `
 `;
 
 const DEFINES = {
-  plaza: ['IS_PLAZA'], asphalt: ['IS_ASPHALT'], paving: ['IS_PAVING'], treeImpostor: ['IS_VEG', 'IS_FOLIAGE', 'IS_TREE_IMPOSTOR'], meadow: ['IS_VEG', 'IS_GRASS', 'IS_LAWN'], lawn: ['IS_VEG', 'IS_GRASS', 'IS_LAWN'], civicGlass: ['IS_CIVIC_GLASS'], foliage: ['IS_VEG', 'IS_FOLIAGE'], bark: ['IS_BARK'], veg: ['IS_VEG'], grass: ['IS_VEG', 'IS_GRASS'], water: ['IS_WATER'], facade: ['IS_FACADE'] };
+  plaza: ['IS_PLAZA'], asphalt: ['IS_ASPHALT'], paving: ['IS_PAVING'], treeImpostor: ['IS_VEG', 'IS_FOLIAGE', 'IS_TREE_IMPOSTOR'], meadow: ['IS_VEG', 'IS_GRASS', 'IS_LAWN'], lawn: ['IS_VEG', 'IS_GRASS', 'IS_LAWN'], civicGlass: ['IS_CIVIC_GLASS'], libraryGlass: ['IS_LIBRARY_GLASS'], foliage: ['IS_VEG', 'IS_FOLIAGE'], bark: ['IS_BARK'], veg: ['IS_VEG'], grass: ['IS_VEG', 'IS_GRASS'], water: ['IS_WATER'], facade: ['IS_FACADE'] };
 
 /** 给一个材质挂上效果补丁。kind：base 普通 / bark 树皮 / veg 树冠 / grass 草地 / water 水面 / facade 有窗户的外墙 */
 export function patchMaterial(material, kind = 'base') {
@@ -274,6 +337,8 @@ export function patchMaterial(material, kind = 'base') {
 
   material.onBeforeCompile = (shader) => {
     Object.assign(shader.uniforms, fx, isVeg ? vegFx : {});
+    const libraryVarying = kind === 'libraryGlass' ? '\nvarying vec3 vLibraryPosition;' : '';
+    const libraryVertex = kind === 'libraryGlass' ? 'vLibraryPosition = position;' : '';
     const treeVarying = kind === 'treeImpostor' ? '\nvarying float vTreeFace;\nvarying vec3 vTreeView;' : '';
     const treeVertex = kind === 'treeImpostor' ? `
       vTreeFace = aTreeFace;
@@ -283,7 +348,7 @@ export function patchMaterial(material, kind = 'base') {
       vTreeView = vec3(dot(eye, normalize(treeMatrix[0].xyz)), eye.y, dot(eye, normalize(treeMatrix[2].xyz)));
     ` : '';
     shader.vertexShader = shader.vertexShader
-      .replace('#include <common>', '#include <common>\nvarying vec3 vWorldPosFx;' + treeVarying + (treeVertex ? '\nattribute float aTreeFace;' : ''))
+      .replace('#include <common>', '#include <common>\nvarying vec3 vWorldPosFx;' + libraryVarying + treeVarying + (treeVertex ? '\nattribute float aTreeFace;' : ''))
       .replace('#include <worldpos_vertex>',
         `#include <worldpos_vertex>
         #ifdef USE_INSTANCING
@@ -291,9 +356,10 @@ export function patchMaterial(material, kind = 'base') {
         #else
           vWorldPosFx = (modelMatrix * vec4(transformed, 1.0)).xyz;
         #endif
+        ${libraryVertex}
         ${treeVertex}`);
     shader.fragmentShader = shader.fragmentShader
-      .replace('#include <common>', '#include <common>\nvarying vec3 vWorldPosFx;' + treeVarying + '\n' + COMMON_GLSL)
+      .replace('#include <common>', '#include <common>\nvarying vec3 vWorldPosFx;' + libraryVarying + treeVarying + '\n' + COMMON_GLSL)
       .replace('#include <alphatest_fragment>', `#include <alphatest_fragment>
         #ifdef IS_TREE_IMPOSTOR
           vec3 facing = abs(normalize(vTreeView));

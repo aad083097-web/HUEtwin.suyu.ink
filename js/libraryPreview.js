@@ -130,7 +130,7 @@ export function applyLibraryPreview(model) {
       if (surface === BRICK) material.bumpScale = .022;
       if (surface === ROOF) material.map = null;
       if (surface === GLASS) material.envMapIntensity = 1.6;
-      patchMaterial(material, surface === GLASS ? 'civicGlass' : 'base');
+      patchMaterial(material, surface === GLASS ? 'libraryGlass' : 'base');
       if (surface) {
         const compile = material.onBeforeCompile;
         material.onBeforeCompile = (shader, renderer) => {

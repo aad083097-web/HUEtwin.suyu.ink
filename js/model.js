@@ -26,11 +26,13 @@ const LAWN_MATERIALS = new Set([
 export const LIBRARY_MEADOW = 'library_flower_meadow__图书馆西南花草地';
 const LIBRARY_GLAZING = '图书馆__图书馆蓝灰幕墙';
 const LIBRARY_MULLIONS = '图书馆__图书馆窗框';
-const CIVIC_NIGHT_GLASS = /^(?:图书馆__图书馆蓝灰幕墙|(?:会议服务中心|综合服务中心).*__蓝灰玻璃|创新创业中心.*__(?:蓝灰玻璃|航拍玻璃|航拍窗扇))/;
+const CIVIC_NIGHT_GLASS = /^(?:(?:会议服务中心|综合服务中心).*__蓝灰玻璃|创新创业中心.*__(?:蓝灰玻璃|航拍玻璃|航拍窗扇))/;
 
 /** 按 mesh / 材质名决定材质效果类型（见 materialFx.js）*/
 function materialKind(mesh, m) {
-  if (CIVIC_NIGHT_GLASS.test(mesh.userData.name || mesh.name)) return 'civicGlass';
+  const name = mesh.userData.name || mesh.name;
+  if (name === LIBRARY_GLAZING) return 'libraryGlass';
+  if (CIVIC_NIGHT_GLASS.test(name)) return 'civicGlass';
   if (WATER.test(mesh.name) || WATER.test(m.name)) return 'water';
   if (LAWN_MATERIALS.has(m.name)) return 'lawn';
   if (m.name === '裸地 · 土色') return 'lawn';
@@ -197,7 +199,7 @@ function fixModel(model) {
     if (/^site_base/.test(o.name)) o.material = o.material.clone();
     // 这四栋楼的玻璃与其他建筑共用调色板，独立材质可把夜间亮窗限在这些幕墙。
     const name = o.userData.name || o.name;
-    if (CIVIC_NIGHT_GLASS.test(name) || name === LIBRARY_MULLIONS) {
+    if (CIVIC_NIGHT_GLASS.test(name) || name === LIBRARY_GLAZING || name === LIBRARY_MULLIONS) {
       const isolate = material => {
         const copy = material.clone();
         // Three 克隆 userData，但不克隆 onBeforeCompile。
