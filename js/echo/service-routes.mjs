@@ -188,8 +188,10 @@ export function createLoopTransit(route='main',{offset=0,direction=1}={}) {
   const first=sampleAt(track,progress);
   const position={x:first[0],z:first[1],bearing:heading(first,sampleAt(track,progress+dir*6))};
 
+  const mileOf=stop=>route==='alt'?(stop.altMile??stop.mile):stop.mile;
   function gapTo(stop,from) {
-    return dir>0 ? ((stop.mile-from)%total+total)%total : ((from-stop.mile)%total+total)%total;
+    const mile=mileOf(stop);
+    return dir>0 ? ((mile-from)%total+total)%total : ((from-mile)%total+total)%total;
   }
   function nextStopAhead(from) {
     let best,bestGap=Infinity;
@@ -220,13 +222,13 @@ export function createLoopTransit(route='main',{offset=0,direction=1}={}) {
       for(let i=0;i<SHUTTLE_STOPS.length;i++) {
         const gap=gapTo(SHUTTLE_STOPS[i],before);
         if(gap<=moved+1e-6) {
-          progress=SHUTTLE_STOPS[i].mile;speed=0;dwell=STOP_SECONDS;lastStop=i;armed=false;break;
+          progress=mileOf(SHUTTLE_STOPS[i]);speed=0;dwell=STOP_SECONDS;lastStop=i;armed=false;break;
         }
       }
     } else {
       let nearest=Infinity;
       for(const stop of SHUTTLE_STOPS) {
-        const raw=Math.abs(progress-stop.mile);
+        const raw=Math.abs(progress-mileOf(stop));
         nearest=Math.min(nearest,Math.min(raw,total-raw));
       }
       if(nearest>12) armed=true;
