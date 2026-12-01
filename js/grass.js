@@ -60,24 +60,30 @@ function addPlantSway(material, clock) {
       .replace('#include <common>','#include <common>\nuniform float uLawnWind;')
       .replace('#include <begin_vertex>',`#include <begin_vertex>
         vec2 plantOrigin = instanceMatrix[3].xz;
-        float breeze = sin(uLawnWind * 1.8 + dot(plantOrigin, vec2(.38,.22)));
-        transformed.xz += vec2(breeze, breeze * .52) * transformed.y * transformed.y * .54;
+        float breeze = .65 * sin(uLawnWind * 2.1 - dot(plantOrigin, vec2(.16,.087)))
+                     + .35 * sin(uLawnWind * 4.2 - dot(plantOrigin, vec2(.29,-.22)));
+        vec3 windDirection = vec3(.88,0.,.48);
+        vec2 localWind = vec2(dot(windDirection, normalize(instanceMatrix[0].xyz)),
+                              dot(windDirection, normalize(instanceMatrix[2].xyz)));
+        float tip = max(0., transformed.y);
+        transformed.xz += localWind * tip * smoothstep(0.,.25,tip) * (.12 + breeze*.56);
       `);
   };
   const key=material.customProgramCacheKey();
   material.customProgramCacheKey=()=>key+'-lawn-wind';
 }
 
-export function createGrass(heightAt, surfaceAt, meadowAt, waterAt, { mobile = false } = {}) {
+export function createGrass(heightAt, surfaceAt, meadowAt, waterAt, { mobile = false, blockedAt } = {}) {
   const group = new THREE.Group();
   group.name = 'lawn-blades';
-  const STEP=.65, NEAR=34, FAR=92*CAMPUS_DETAIL_RANGE, COARSE=5;
+  const STEP=mobile?.51:.65, NEAR=34, FAR=92*CAMPUS_DETAIL_RANGE, COARSE=5;
   const capacity = 2 * (Math.ceil(2 * NEAR / STEP) + 2) ** 2
     + (Math.ceil(NEAR*CAMPUS_DETAIL_RANGE / STEP) + 2) ** 2
     + (Math.ceil(2 * FAR / (STEP * COARSE)) + 2) ** 2;
   const mat = new THREE.MeshStandardMaterial({ color: '#6c983b', roughness: .97, side: THREE.DoubleSide });
   patchMaterial(mat, 'grass');
   const wind={value:0};
+  const reduceMotion=matchMedia('(prefers-reduced-motion: reduce)');
   if (mobile) addPlantSway(mat,wind);
   const mesh = new THREE.InstancedMesh(tuftGeometry(), mat, capacity);
   mesh.frustumCulled = false;
@@ -85,7 +91,7 @@ export function createGrass(heightAt, surfaceAt, meadowAt, waterAt, { mobile = f
   mesh.count = 0;
   mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
   group.add(mesh);
-  let flowers;
+  let flowers, detail=[];
   const flowering={value:0};
   const flowerColors=['#fff8e9','#f1b6ce','#d4cbff','#ffe7a6'].map(color=>new THREE.Color(color));
   if (mobile) {
@@ -117,40 +123,67 @@ export function createGrass(heightAt, surfaceAt, meadowAt, waterAt, { mobile = f
   const p = new THREE.Vector3(), inverse = new THREE.Matrix4();
   const matrix = new THREE.Matrix4();
   let lastX = Infinity, lastZ = Infinity;
-  let nearRadius = NEAR, farRadius = FAR;
+  let nearRadius = NEAR, farRadius = FAR, nearDetail = 0, lastWind = -Infinity;
+  function setDetail(variants) {
+    detail=variants.map(({name,parts})=>{
+      // Each variant gets its own instance buffer. Bound the near-field cost on mobile.
+      const meshes=parts.map(({geometry,material})=>{
+        addPlantSway(material,wind);
+        const batch=new THREE.InstancedMesh(geometry,material,8700);
+        batch.name='手机风动草 · '+name;
+        batch.count=0;batch.frustumCulled=false;
+        batch.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+        group.add(batch);
+        return batch;
+      });
+      return {meshes,count:0};
+    });
+    lastX=Infinity;
+  }
 
   function setQuality(level) {
     nearRadius = [21, 27, NEAR][level];
     farRadius = [42,64,92][level]*CAMPUS_DETAIL_RANGE;
+    nearDetail=[29,36,43][level];
     lastX = Infinity;
   }
 
   function update(camPos, now = 0) {
-    wind.value=now/1000;
+    wind.value=reduceMotion.matches?0:now/1000;
     p.copy(camPos).applyMatrix4(inverse);
     // 俯瞰时细草叶不足一个像素，草坪底纹继续显示。
     if (p.y > (heightAt(p.x, p.z) ?? 2) + 43*CAMPUS_DETAIL_RANGE) {
       mesh.count = 0;
       if (flowers) flowers.count=0;
+      for (const {meshes} of detail) for (const batch of meshes) batch.count=0;
       lastX = Infinity;
       return;
     }
     if ((p.x - lastX) ** 2 + (p.z - lastZ) ** 2 < 6 ** 2) return;
     lastX = p.x; lastZ = p.z;
     let count = 0, flowerCount = 0;
+    for (const variant of detail) variant.count=0;
 
-    function place(x, z, hash, near) {
+    function place(x, z, hash, nearby, detailed=false) {
       const y = heightAt(x, z);
-      if (y === undefined || (surfaceAt(x, z) ?? y) - y > .10) return;
-      const water = waterAt?.(x, z);
-      if (water !== undefined && y < water - .02) return;
+      if (y === undefined || (surfaceAt(x, z) ?? y) - y > .10 ||
+          blockedAt?.(x,z,y) || waterAt?.(x,z)!==undefined) return;
       const angle = ((hash >>> 16) & 255) / 255 * Math.PI * 2;
       const height = .65 + .35 * ((hash >>> 24) & 255) / 255;
       matrix.makeRotationY(angle);
       matrix.elements[5] = height * (mobile ? 1.62 : 1);
       matrix.setPosition(x, y - .006, z);
-      mesh.setMatrixAt(count++, matrix);
-      if (flowers && flowerCount < flowers.instanceMatrix.count && near && (hash >>> 6 & 255) < (meadowAt?.(x,z)===undefined ? 33 : 157)) {
+      if (detailed && detail.length) {
+        const variation=detail[(hash>>>11)%detail.length];
+        if (variation.count<variation.meshes[0].instanceMatrix.count) {
+          const spread=.84+.32*((hash>>>7)&255)/255;
+          for (const index of [0,2,8,10]) matrix.elements[index]*=spread;
+          matrix.elements[5]=height*(1.01+.26*Math.sin(x*.16+z*.12)**2);
+          for (const batch of variation.meshes) batch.setMatrixAt(variation.count,matrix);
+          variation.count++;
+        }
+      } else mesh.setMatrixAt(count++, matrix);
+      if (flowers && flowerCount < flowers.instanceMatrix.count && nearby && (hash >>> 6 & 255) < (meadowAt?.(x,z)===undefined ? 33 : 157)) {
         matrix.elements[5]=height+.38;
         flowers.setMatrixAt(flowerCount,matrix);
         flowers.setColorAt(flowerCount++,flowerColors[hash >>> 12 & 3]);
@@ -166,10 +199,11 @@ export function createGrass(heightAt, surfaceAt, meadowAt, waterAt, { mobile = f
           const z = (j * stride + (((hash >>> 8) & 255) / 255 - .5) * .8) * STEP;
           const distance = (p.x - x) ** 2 + (p.z - z) ** 2;
           if (distance >= radius ** 2 || distance < innerRadius ** 2) continue;
-          place(x, z, hash, stride <= 2);
+          const detailed=stride<=2&&distance<=nearDetail**2;
+          place(x, z, hash, stride <= 2, detailed);
           if (stride === 1 && x > -156 && x < -103 && z > 210 && z < 413) {
             const px = x + .32, pz = z + .27;
-            if (meadowAt?.(px, pz) !== undefined) place(px, pz, ~hash, true);
+            if (meadowAt?.(px, pz) !== undefined) place(px, pz, ~hash, true, detailed);
           }
         }
       }
@@ -178,6 +212,10 @@ export function createGrass(heightAt, surfaceAt, meadowAt, waterAt, { mobile = f
     fill(nearRadius,1,0);
     fill(nearRadius*CAMPUS_DETAIL_RANGE,2,nearRadius);
     fill(farRadius,COARSE,nearRadius*CAMPUS_DETAIL_RANGE);
+    for (const variant of detail) for (const batch of variant.meshes) {
+      batch.count=variant.count;
+      batch.instanceMatrix.needsUpdate=true;
+    }
     mesh.count = count;
     mesh.instanceMatrix.needsUpdate = true;
     if (flowers) {
@@ -204,7 +242,13 @@ export function createGrass(heightAt, surfaceAt, meadowAt, waterAt, { mobile = f
     return true;
   }
 
-  return { group, update, attach, setQuality, setSeason, get count() { return mesh.count; } };
+  function tickWind(now) {
+    if (reduceMotion.matches||!detail.some(variant=>variant.meshes[0].count)||now-lastWind<1000/20) return false;
+    lastWind=now;
+    return true;
+  }
+
+  return { group, update, attach, setQuality, setSeason, setDetail, tickWind, get count() { return mesh.count+detail.reduce((sum,variant)=>sum+variant.count,0); } };
 }
 
 function mulberry(a) {

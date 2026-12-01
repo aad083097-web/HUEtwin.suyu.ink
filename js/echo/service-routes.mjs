@@ -1,3 +1,4 @@
+import { STORY_SITES } from './world.mjs';
 import { campusPath } from './route-worker.js';
 
 export const STOPS = [
@@ -25,12 +26,12 @@ export function planShuttleRoutes(grid) {
 }
 const STOP_SECONDS = 7;
 export const HUBS = {
-  dispatch:{ place:'gate', label:'接驳站台', x:-16, z:520, marker:'shuttle' },
-  archive:{ place:'library', label:'声音档案桌', x:21, z:263, marker:'archive' },
-  lake:{ place:'lake', label:'湖畔观察点', x:-36, z:-44, marker:'record' },
-  stadium:{ place:'stadium', label:'操场声音点', x:-488, z:462, marker:'record' },
-  workshop:{ place:'j01', label:'器材工坊', x:-187, z:125, marker:'cart' },
-  delivery:{ place:'library', label:'器材收货点', x:12, z:289, marker:'cargo' },
+  dispatch:{ place:'gate', label:'接驳站台', x:-15, z:518, bearing:180, marker:'shuttle' },
+  archive:{ place:'library', label:'声音档案桌', x:-12, z:279, bearing:180, marker:'archive' },
+  lake:{ place:'lake', label:'湖畔观察点', x:-36, z:-48, bearing:180, marker:'record' },
+  stadium:{ place:'stadium', label:'操场声音点', x:-474, z:463, bearing:275, marker:'record' },
+  workshop:{ place:'j01', label:'器材工坊', x:-185, z:136, bearing:180, marker:'cart' },
+  delivery:{ place:'library', label:'器材收货点', ...STORY_SITES.libraryDelivery, bearing:180, marker:'cargo' },
 };
 
 const distance=(a,b)=>Math.hypot(b[0]-a[0],b[1]-a[1]);

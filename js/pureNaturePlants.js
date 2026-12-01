@@ -1,6 +1,6 @@
 import { CAMPUS_DETAIL_RANGE, treeDetailBand } from './render-range.mjs';
 import * as THREE from 'three';
-import { TREES, GRASSES, DETAILS } from './pureNatureAssets.js';
+import { TREES, GRASSES, GRASS_COLORS, DETAILS } from './pureNatureAssets.js';
 import { patchMaterial } from './materialFx.js';
 
 const TAU = Math.PI * 2;
@@ -17,7 +17,7 @@ const GREENS = {
   Fir1: '#467543', Fir3: '#41653c', Spruce1: '#466b40', Spruce3: '#3d6649',
 };
 const DECOR_COLORS = {
-  Grass1: '#6d8947', Grass2: '#718f48', Grass3: '#77944a', GrassMountain1: '#698645',
+  ...GRASS_COLORS,
   GroundShrub: '#688545', Fern1: '#71974e', Fern2: '#648944', Lupin1: '#e8e1ed', Reeds: '#c0cb9c',
 };
 

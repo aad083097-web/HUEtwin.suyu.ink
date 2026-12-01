@@ -7,6 +7,9 @@ import { liftTreeCanopy, TREE_CROWN_LIFT } from './tree-clearance.js';
 const ROOT = new URL('../assets/pure-nature/', import.meta.url);
 export const TREES = ['Pine3', 'Fir1', 'Fir3', 'Spruce1', 'Spruce3', 'Bush1', 'Bush2', 'Bush3'];
 export const GRASSES = ['Grass1', 'Grass2', 'Grass3', 'GrassMountain1'];
+export const GRASS_COLORS = {
+  Grass1:'#6d8947', Grass2:'#718f48', Grass3:'#77944a', GrassMountain1:'#698645',
+};
 export const DETAILS = ['Fern1', 'Fern2', 'Daisy', 'Lupin1', 'Reeds', 'Boulder1', 'Stone2'];
 const AERIAL_TREES = TREES.filter(name => !name.startsWith('Bush'));
 
@@ -49,7 +52,7 @@ function createFarGeometry(bounds, crownBase, lift) {
   return merged;
 }
 
-function readModel(name, root, maps) {
+function readModel(name, root, maps, mobileGrass = false) {
   const levels = new Map();
   root.updateMatrixWorld(true);
   root.traverse(node => {
@@ -71,7 +74,7 @@ function readModel(name, root, maps) {
       side: opaque ? THREE.FrontSide : THREE.DoubleSide,
       alphaTest: opaque ? 0 : asset === 'PineLeaves' ? .14 : .28, roughness: opaque ? .9 : .83,
     });
-    patchMaterial(material, bark ? 'bark' : opaque ? 'base' : 'foliage');
+    patchMaterial(material, mobileGrass ? 'grass' : bark ? 'bark' : opaque ? 'base' : 'foliage');
     if (!levels.has(lod)) levels.set(lod, []);
     levels.get(lod).push({ geometry, material, tinted: isTree && !bark });
   });
@@ -140,4 +143,35 @@ export async function loadPureNature() {
     return [name, readModel(name, scene, maps)];
   }));
   return { maps, meshes };
+}
+
+export async function loadMobileGrass() {
+  const loader=new GLTFLoader();
+  const names=GRASSES.slice(0,3);
+  const [map,...scenes]=await Promise.all([
+    new THREE.TextureLoader().loadAsync(new URL('Grass_a.webp',ROOT).href),
+    ...names.map(name=>loader.loadAsync(new URL(name+'.glb',ROOT).href)),
+  ]);
+  map.colorSpace=THREE.SRGBColorSpace;
+  map.wrapS=map.wrapT=THREE.RepeatWrapping;
+  return scenes.map(({scene},index)=>{
+    const model=readModel(names[index],scene,{Grass_a:map},true);
+    const detail=model.middle;
+    for (const {material} of detail) {
+      material.color.set(GRASS_COLORS[names[index]]);
+      const compile=material.onBeforeCompile;
+      material.onBeforeCompile=(shader,renderer)=>{
+        compile(shader,renderer);
+        shader.fragmentShader=shader.fragmentShader.replace('#include <lights_fragment_begin>',`
+          totalEmissiveRadiance += diffuseColor.rgb * mix(.012,.24,uDay);
+          #include <lights_fragment_begin>
+        `);
+      };
+      material.customProgramCacheKey=()=> 'mobile-pure-nature-grass';
+    }
+    for(const part of model.near) if(!detail.includes(part)) {
+      part.geometry.dispose();part.material.dispose();
+    }
+    return {name:names[index],parts:detail};
+  });
 }

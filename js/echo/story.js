@@ -1,6 +1,6 @@
 // 校园回声 · 剧情引擎
 // 只做三件事：推进步骤、算属性和目标、把该演的东西交给界面。
-import { PLACES, PLACE, NPC } from './world.mjs';
+import { PLACES, PLACE, NPC, STORY_SITES } from './world.mjs';
 import { CHAPTERS, QUESTS, MAIN, SIDE, EVENTS, ENDINGS, ACHIEVEMENTS, SPEAKERS, BROADCAST_STEPS } from './story-data.js';
 
 const SAVE_KEY = 'campus-echo-story-v1';
@@ -80,13 +80,17 @@ export function createStory(ctx) {
 
   function spotOf(st, q = quest()) {
     if (!st) return null;
-    if (Number.isFinite(st.x) && Number.isFinite(st.z)) return { x: st.x, z: st.z };
+    if (Number.isFinite(st.x) && Number.isFinite(st.z)) return { x: st.x, z: st.z, bearing: st.bearing };
     const placeSpot = p => {
       if (!p) return null;
       const [x, z] = p.taskSpot || p.spot || [p.x, p.z];
       return { x, z };
     };
-    if (st.npc && NPC[st.npc]) return placeSpot(PLACE[NPC[st.npc].place]);
+    if (st.who==='zhou'&&st.at==='gate') return STORY_SITES.gateGuard;
+    if (st.npc && NPC[st.npc]) {
+      const [x,z,bearing]=NPC[st.npc].anchor;
+      return {x,z,bearing};
+    }
     return placeSpot(PLACE[st.at || q?.place || 'gate']);
   }
 

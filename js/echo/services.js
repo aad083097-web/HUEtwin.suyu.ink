@@ -127,6 +127,7 @@ export function createServices(twin, state, tools) {
   group.name = '校园服务点与交通';
   group.position.copy(walk.model.position);group.scale.copy(walk.model.scale);scene.add(group);
   const cart=workshopCart();
+  cart.name='工坊巡检车';
   addContactShadow(cart,1.93,3.15);
   group.add(cart);
   const record=state.fieldwork;
@@ -141,10 +142,12 @@ export function createServices(twin, state, tools) {
     object.position.set(p.x,(ground(p) - group.position.y) / walk.scale,p.z);
     object.rotation.y = -T.MathUtils.degToRad(p.bearing || 0);
   }
-  place(cart,{...HUBS.workshop,x:HUBS.workshop.x+2,bearing:45});
+  const cartParking={x:HUBS.workshop.x+5,z:HUBS.workshop.z+2,bearing:95};
+  place(cart,cartParking);
   const markers = [];
   for (const hub of Object.values(HUBS)) {
     const node = new T.Group();
+    node.name=hub.label;
     let signHeight = 1.55;
     if (hub.marker === 'shuttle') {
       box(node,hull,0,.09,-.52,3.8,.18,1.63);
@@ -187,7 +190,7 @@ export function createServices(twin, state, tools) {
         box(node,enamel,.67,.36,.37,.35,.06,.025);
       }
     }
-    const badge = nameTag(hub.label);badge.position.y=signHeight;badge.scale.multiplyScalar(.76);node.add(badge);
+    const badge = nameTag(hub.label,{compact:true});badge.position.y=signHeight;badge.scale.multiplyScalar(.67);node.add(badge);
     place(node,hub);group.add(node);markers.push({hub,badge});
   }
 
@@ -214,10 +217,10 @@ export function createServices(twin, state, tools) {
       cart.rotation.y=-T.MathUtils.degToRad(walk.bicycleBearing);
       requestRender();
     }
-    if (!fleet.length) return;
     const point=walk.pose();
+    for(const {hub,badge} of markers) badge.visible=Math.hypot(point.x-hub.x,point.z-hub.z)<24;
+    if (!fleet.length) return;
     let nearestGap=Infinity,nearestSpeed=0;
-    for(const {hub,badge} of markers) badge.visible=Math.hypot(point.x-hub.x,point.z-hub.z)<40;
     for(const bus of fleet) {
       const {track,root}=bus;
       const pos=track.position;
@@ -348,7 +351,7 @@ export function createServices(twin, state, tools) {
     }
     for (const [id,hub] of Object.entries(HUBS)) {
       const interact=(action,label,run)=>offer(action,label,run,hub);
-      if (Math.hypot(p.x-hub.x,p.z-hub.z)>5.8) continue;
+      if (Math.hypot(p.x-hub.x,p.z-hub.z)>(id==='workshop'?7.5:5.8)) continue;
       if (id==='dispatch'&&!state.bike&&!state.utility) offer('dispatch','查看接驳站牌',tools.dispatch,hub);
       if (id==='archive'&&!state.bike&&!state.utility) {
         interact('archive',record.archiveDone?'查看声音档案':record.recording?'交回录音机':'领取录音机',()=>{
@@ -388,7 +391,7 @@ export function createServices(twin, state, tools) {
   }
 
   function parkCart() {
-    place(cart,{...HUBS.workshop,x:HUBS.workshop.x+2,bearing:45});
+    place(cart,cartParking);
     requestRender();
   }
   return {tick,check,info,board,leave,parkCart,get passenger(){return Boolean(passenger);},get transit(){return (passenger||nearest())?.track;}};

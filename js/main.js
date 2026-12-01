@@ -26,7 +26,7 @@ import { createPlantGround } from './plantGround.js';
 import { createNight, createSurfaceHeight } from './night.js';
 import { createCity } from './city.js';
 import { applyLibraryPreview } from './libraryPreview.js';
-import { loadPureNature } from './pureNatureAssets.js';
+import { loadPureNature, loadMobileGrass } from './pureNatureAssets.js';
 import { createPureNaturePlants } from './pureNaturePlants.js';
 import { applyPureSurfaces, PURE_WATER } from './pureNatureSurfaces.js';
 import { createPerformance, QUALITY_NAMES, resizeRenderer } from './performance.js';
@@ -199,26 +199,38 @@ async function start() {
     scene.add(layer.group);
     plants.push(layer);
   };
+  const waterAt = natureSurfaces?.waterAt ?? createSurfaceHeight(model, mesh =>
+    PURE_WATER.test(mesh.userData.name || mesh.name) ||
+    (Array.isArray(mesh.material) ? mesh.material : [mesh.material]).some(material => PURE_WATER.test(material.name)));
+  const hardscapeAt = createSurfaceHeight(model, mesh => {
+    const name = mesh.userData.name || mesh.name;
+    if (/^(校园道路[ ·]|校园车行路网|校园支路|roads__|.*_(?:earth|concrete)_path__|.*boardwalk__)|步道|土径|人行道|屋盖|屋面|台阶|桥面/.test(name)) return true;
+    const materials = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+    const isVegetation = materials.some(mat => mat.defines?.IS_LAWN !== undefined || mat.defines?.PN_MIXED_GROUND !== undefined);
+    return !isVegetation && /铺装|地砖|硬化|盲道|栈道|停车|球场|塑胶跑道|水泥地/.test(name);
+  }, .35);
+  // 广场草坪是直接铺在铺装基层上的（草坪面比石材低几厘米），旧判定 ground-.12 会把整块草坪判成“铺装”，
+  // 于是北广场、图书馆广场这些地方看着是草地却一根草都不长。现在只有铺装高过种植面才算被盖住：
+  // 铺装只要高过草坪面（4 毫米以上）就算压住了草，铺装压在草坪下面（广场草坪的常见做法）则照常长草。
+  const blockedAt = (x, z, ground) => (hardscapeAt(x, z) ?? -Infinity) >= ground + .004;
+  Object.assign(plantQuery, { hardscape: hardscapeAt, blocked: blockedAt, water: waterAt });
+  function treeOnLand([x,z]) {
+    const radius=.48;
+    for (const [dx,dz] of [[0,0],[radius,0],[-radius,0],[0,radius],[0,-radius]]) {
+      const tx=x+dx,tz=z+dz,ground=plantHeight(tx,tz);
+      if (ground===undefined||waterAt(tx,tz)!==undefined||blockedAt(tx,tz,ground)||
+          (surfaceAt(tx,tz)??ground)-ground>.06) return false;
+    }
+    return true;
+  }
   let purePlants = null, treeRows = [], forestAudibility, meadowLayer;
   try {
     const response = await fetch(new URL('./data/trees.json', import.meta.url));
     if (!response.ok) throw new Error(`HTTP ${response.status}`);
     const data = await response.json();
+    data.trees = data.trees.filter(treeOnLand);
     treeRows = data.trees;
     if (nature) {
-      const waterAt = natureSurfaces.waterAt;
-      const hardscapeAt = createSurfaceHeight(model, mesh => {
-        const name = mesh.userData.name || mesh.name;
-        if (/^(校园道路[ ·]|校园车行路网|校园支路|roads__|.*_(?:earth|concrete)_path__|.*boardwalk__)|步道|土径|人行道|屋盖|屋面|台阶|桥面/.test(name)) return true;
-        const materials = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
-        const isVegetation = materials.some(mat => mat.defines?.IS_LAWN !== undefined || mat.defines?.PN_MIXED_GROUND !== undefined);
-        return !isVegetation && /铺装|地砖|硬化|盲道|栈道|停车|球场|塑胶跑道|水泥地/.test(name);
-      }, .35);
-      // 广场草坪是直接铺在铺装基层上的（草坪面比石材低几厘米），旧判定 ground-.12 会把整块草坪判成“铺装”，
-      // 于是北广场、图书馆广场这些地方看着是草地却一根草都不长。现在只有铺装高过种植面才算被盖住：
-      // 铺装只要高过草坪面（4 毫米以上）就算压住了草，铺装压在草坪下面（广场草坪的常见做法）则照常长草。
-      const blockedAt = (x, z, ground) => (hardscapeAt(x, z) ?? -Infinity) >= ground + .004;
-      Object.assign(plantQuery, { hardscape: hardscapeAt, blocked: blockedAt, water: waterAt });
       const localPlants = await meadowPlants;
       purePlants = createPureNaturePlants(nature, data, plantHeight, surfaceAt, waterAt, blockedAt, plazaLawn, localPlants ? meadowAt : () => undefined, localPlants);
       if (localPlants) {
@@ -241,9 +253,10 @@ async function start() {
   } catch (error) {
     console.error('校园树木加载失败', error);
   }
+  let fallbackGrass;
   if (!purePlants) {
-    const lakeWaterAt = createSurfaceHeight(model, mesh => (mesh.userData.name || mesh.name) === 'lake__校园湖水');
-    addPlants(createGrass(plantHeight, surfaceAt, meadowAt, lakeWaterAt, { mobile: touchMode }));
+    fallbackGrass=createGrass(plantHeight,surfaceAt,meadowAt,waterAt,{mobile:touchMode,blockedAt});
+    addPlants(fallbackGrass);
   }
 
   // 夜景：路灯、亮窗、路面光池。路灯和草坪共用模型表面高度查询。
@@ -496,6 +509,7 @@ async function start() {
     if (!document.hidden) {
       const activeView=game?.viewCamera()??camera;
       if (purePlants?.tickWind(now/1000,weather.values.rain,meadowLayer?.near(activeView.position))) requestRender(1);
+      if (touchMode&&!game?.paused()&&fallbackGrass?.tickWind(now)) requestRender(1);
       if (flagWind?.(activeView,now,weather.values.rain)) requestRender(1);
     }
 
@@ -527,7 +541,13 @@ async function start() {
         firstFrame=false;
         ui.hideLoading();
         clearTimeout(loadingWatchdog);
-        if (touchMode) setTimeout(clearStartupMarker, 12000);
+        if (touchMode) {
+          setTimeout(clearStartupMarker, 12000);
+          if (fallbackGrass) loadMobileGrass().then(parts=>{
+            fallbackGrass.setDetail(parts);
+            requestRender();
+          }).catch(error=>console.warn('保留简化草坪',error));
+        }
         track('model_ready');
       }
       if (qualityPending) {

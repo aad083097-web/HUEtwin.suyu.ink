@@ -77,24 +77,11 @@ function puppy() {
   return {root,animate};
 }
 const distance=(a,b)=>Math.hypot(a.x-b.x,a.z-b.z);
-const rand=(seed)=>{
-  let z=seed;
-  return ()=>{z=(Math.imul(1664525,z)+1013904223)|0;return (z>>>0)/4294967296;};
-};
-function castSeed(active) {
-  try {
-    const stored=localStorage.getItem('campus-echo-cast');
-    if(stored) return Number(stored);
-    const seed=crypto.getRandomValues(new Uint32Array(1))[0];
-    localStorage.setItem('campus-echo-cast',String(seed));return seed;
-  } catch { return active; }
-}
 export function createActors({scene,camera,walk,requestRender}, world, {onPet,onBike,petData}) {
   const group=new T.Group();
   group.name='校园回声人物';
   group.position.copy(walk.model.position);group.scale.copy(walk.model.scale);
   scene.add(group);
-  const cast=rand(castSeed(Date.now()));
   const player=makePackCharacter('man-casual',{colors:{color:0x4d685b,skin:0xdca683,hair:0x30312d},style:1,backpack:true,bike:true},requestRender);
   player.root.name='玩家';
   const punchSeconds=.53;
@@ -129,7 +116,6 @@ export function createActors({scene,camera,walk,requestRender}, world, {onPet,on
   group.add(player.root,dog.root);
   const playerShadow=addContactShadow(player.root,1.36,1.14);
   addContactShadow(dog.root,1.15,1.22);
-  const roster=NPCS;
   const assigned=[];
   function placeActor(actor,p,bearing) {
     const x=group.position.x+p.x*walk.scale,z=group.position.z+p.z*walk.scale;
@@ -141,33 +127,29 @@ export function createActors({scene,camera,walk,requestRender}, world, {onPet,on
   function standingAt(point) {
     const scale=walk.scale;
     const x=group.position.x+point.x*scale,z=group.position.z+point.z*scale;
-    const terrain=walk.heightAt(x,z);
-    if (terrain===undefined) return;
-    const floor=walk.physics.support(x,z,terrain+7.1*scale,8*scale);
-    if (floor===undefined||floor-terrain>5.6*scale||walk.waterAt(x,z,floor)||
-        !walk.physics.clearAt(x,floor,z)) return;
+    const floor=walk.walkableGround(x,z);
+    if (floor===undefined) return;
+    const overhead=walk.physics.support(x,z,walk.box.max.y+scale);
+    if (overhead!==undefined&&overhead-floor>.65*scale) return;
+    // Leave a clear approach around the actor and keep them off step edges.
+    for (const [dx,dz] of [[1,0],[-1,0],[0,1],[0,-1]]) {
+      const edge=walk.walkableGround(x+dx*scale,z+dz*scale);
+      if (edge===undefined||Math.abs(edge-floor)>.22*scale) return;
+    }
     return {...point,floor};
   }
-  function nearbyStand(point,available=()=>true) {
+  function nearbyStand(point,available) {
     const original=standingAt(point);
     if (original&&available(original)) return original;
-    for (const radius of [.8,1.6,2.8,4.2,6,8,11,15]) for (let i=0;i<12;i++) {
-      const angle=i*Math.PI/6;
+    for (const radius of [1,2,3.5,5.5]) for (let i=0;i<8;i++) {
+      const angle=i*Math.PI/4;
       const spot=standingAt({x:point.x+Math.cos(angle)*radius,z:point.z+Math.sin(angle)*radius});
       if (spot&&available(spot)) return spot;
     }
   }
-  for(const npc of roster) {
-    const place=PLACE[npc.place];
-    const available=attempt=>assigned.every(actor=>distance(actor.pos,attempt)>3.2);
-    let pos=npc.anchor?nearbyStand({x:npc.anchor[0],z:npc.anchor[1]},available):null;
-    for(let i=0;i<32&&!pos;i++) {
-      const angle=(npc.id==='he'?1.22+cast()*.56:cast()*2)*Math.PI;
-      const radius=(npc.id==='he'?4.6:6)+cast()*4;
-      const attempt={x:place.x+radius*Math.cos(angle),z:place.z+radius*Math.sin(angle)};
-      if(available(attempt)) pos=standingAt(attempt);
-    }
-    pos ||= nearbyStand({x:place.spot[0],z:place.spot[1]},available);
+  for(const npc of NPCS) {
+    const [x,z,bearing]=npc.anchor;
+    const pos=nearbyStand({x,z},attempt=>assigned.every(actor=>distance(actor.pos,attempt)>3.2));
     if (!pos) continue;
     const actorsWithBags=['he','lan','wen','xu'];
     const look={he:2,lin:0,zhao:3,wen:1,xu:2,lan:0,song:3,qiao:1}[npc.id];
@@ -177,15 +159,15 @@ export function createActors({scene,camera,walk,requestRender}, world, {onPet,on
     const label=nameTag(npc.name,{compact:true});
     label.position.y=2.28;label.scale.multiplyScalar(.6);actor.root.add(label);
     addContactShadow(actor.root,1.24,1.04);group.add(actor.root);
-    const bearing=cast()*360;
     placeActor(actor.root,pos,bearing);
     assigned.push({npc,actor,label,pos,bearing});
   }
 
   const storyActors=new Map();
   let storyActor=null, storyLocation=null;
+  const storyKey=goal=>`${goal.step.who||goal.step.npc}:${goal.x}:${goal.z}`;
   function setStoryActor(goal,id,name) {
-    const next=goal?`${id}:${goal.x}:${goal.z}`:null;
+    const next=goal?storyKey(goal):null;
     if(next===storyLocation) return;
     if(storyActor) storyActor.actor.root.visible=false;
     for(const source of assigned) source.actor.root.visible=true;
@@ -201,14 +183,18 @@ export function createActors({scene,camera,walk,requestRender}, world, {onPet,on
       storyActors.set(id,{actor,label,npc:{...npc,story:true}});
     }
     storyActor=storyActors.get(id);
-    const available=pos=>assigned.every(entry=>entry.npc.id===id||distance(entry.pos,pos)>1.3);
-    storyActor.pos=nearbyStand({x:goal.x+2,z:goal.z},available)||nearbyStand(goal);
+    const home=assigned.find(entry=>entry.npc.id===id);
+    const anchor=home?.npc.anchor;
+    const atHome=anchor&&Math.hypot(anchor[0]-goal.x,anchor[1]-goal.z)<.01;
+    const available=pos=>assigned.every(entry=>entry.npc.id===id||distance(entry.pos,pos)>3.2);
+    storyActor.pos=atHome?home.pos:nearbyStand(goal,available);
     if (!storyActor.pos) {
       storyActor.actor.root.visible=false;
       storyActor=null;
+      requestRender();
       return;
     }
-    storyActor.bearing=180;
+    storyActor.bearing=goal.bearing??home?.bearing??180;
     placeActor(storyActor.actor.root,storyActor.pos,storyActor.bearing);
     storyActor.actor.root.visible=true;
     for(const source of assigned) if(source.npc.id===id) source.actor.root.visible=false;
@@ -507,5 +493,5 @@ export function createActors({scene,camera,walk,requestRender}, world, {onPet,on
     requestRender();
   };
   return {tick,nearby,setStoryActor,focusSpeaker,viewCamera,cycleView,cast:assigned,pet:dog.root,
-    petSpot:()=>dogPos&&{...dogPos},canPet:()=>petData.petMode!=='hidden'&&petNearby(walk.pose()),updatePetName,playWithPet,storySpot:()=>storyActor?.pos,player:player.root};
+    petSpot:()=>dogPos&&{...dogPos},canPet:()=>petData.petMode!=='hidden'&&petNearby(walk.pose()),updatePetName,playWithPet,storySpot:goal=>goal&&storyLocation===storyKey(goal)?storyActor?.pos:undefined,player:player.root};
 }

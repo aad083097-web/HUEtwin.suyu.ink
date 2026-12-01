@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { PLACES, PLACE, KINDS, CHALLENGE } from './world.mjs';
+import { PLACES, PLACE, KINDS, CHALLENGE, STORY_SITES } from './world.mjs';
 import { createWorld } from './scene.js';
 import { createActors } from './actors.js';
 import { createMinimap } from './minimap.js';
@@ -20,7 +20,7 @@ const dist=(a,b)=>Math.hypot(a.x-b.x,a.z-b.z);
 const timed=(seconds)=>[Math.floor(seconds/60),Math.floor(seconds%60)].map(n=>String(n).padStart(2,'0')).join(':');
 const installed=(new URL(location.href)).searchParams;
 const POSITION_KEY='campus-echo-position-v1';
-const seed={id:'intro',place:'lake',kind:'clue',x:-37,z:-35,angle:0,title:'试游路标',text:'找见倒映在水里的那一小片天空。下一站去有红砖步桥的教学楼。',author:'校园回声 · 试玩',type:'board'};
+const seed={id:'intro',place:'lake',kind:'clue',...STORY_SITES.lakeBoard,angle:180,title:'试游路标',text:'找见倒映在水里的那一小片天空。下一站去有红砖步桥的教学楼。',author:'校园回声 · 试玩',type:'board'};
 const byId=id=>document.getElementById(id);
 const mapCategories=new Set(['图书馆','教学科研','学生宿舍','综合服务','食堂','浴室','校门']);
 const mapFacilities=new Set(['08_gym','sizheng_pavilion','zhixin_pavilion','wetland_service_building']);
@@ -329,7 +329,7 @@ export function startEcho(twin, { beginStory: startOnEntry = true } = {}) {
       byId('echo-track').textContent=hud.steps&&hud.tracking!=='side'?(hud.step+1)+' / '+hud.steps:'';
       byId('echo-resources').textContent=hud.started?'已完成 '+hud.percent+'%':'';
       taskButton.querySelector('span').textContent=hud.started?'查看任务':'开始报到';
-      world.target(tracked);
+      world.target(tracked&&{...tracked,...actors.storySpot(tracked)});
       return;
     }
     const goal=target();
@@ -397,7 +397,7 @@ export function startEcho(twin, { beginStory: startOnEntry = true } = {}) {
       return {...PLACE[g.stops[g.index]],objective:g.clues[g.index]};
     }
     const storyGoal=story.goal();
-    if(storyGoal) return {...storyGoal,objective:story.hud().objective};
+    if(storyGoal) return {...storyGoal,...actors.storySpot(storyGoal),objective:story.hud().objective};
     return null;
   }
   function advance(arrived) {
@@ -783,9 +783,8 @@ export function startEcho(twin, { beginStory: startOnEntry = true } = {}) {
           offer('checkpoint',label,()=>advance(goal),goal,q?.race?20:13);
         }
       } else {
-        const storySpot=actors.storySpot();
-        const storyAction=state.bike||state.utility?null:story.actionAt(current,storySpot);
-        if(storyAction) offer('story',storyAction.label,storyAction.run,storySpot??story.goal(),Math.min(story.goal()?.r??6,9));
+        const storyAction=state.bike||state.utility?null:story.actionAt(current,goal);
+        if(storyAction) offer('story',storyAction.label,storyAction.run,goal,Math.min(goal?.r??6,9));
         if(canWaitForStars(current)) offer('wait','在坡上等到晴夜',waitForStars,story.goal(),9);
         if(station&&!state.bike&&!state.utility) offer('bike','借自行车',()=>mount(station),{x:station.bike[0],z:station.bike[1]},6.5);
         if(!state.bike&&!state.utility) {

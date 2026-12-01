@@ -1,5 +1,5 @@
 import * as T from 'three';
-import { PLACES } from './world.mjs';
+import { PLACES, STORY_SITES } from './world.mjs';
 import { mergeGeometries, mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
 import { decodeGrid } from './route-worker.js';
 import {
@@ -322,8 +322,19 @@ export function createWorld({scene, camera, walk, requestRender}) {
     bike.rotation.x=fit.pitch;
     keepTiresAboveRoad(walk,bike,group,floor);
   }
+  for (const [site,kind,bearing] of [
+    ['gateStorage','chest',180], ['j01Supplies','chest',180],
+    ['lakeBench','bench',0], ['stadiumEquipment','chest',90]
+  ]) {
+    const {x,z}=STORY_SITES[site];
+    if (!walk.canLandAt({x,z})) continue;
+    const prop=smallObject(kind);
+    prop.name=site;
+    warp(prop,x,z,bearing);
+    group.add(prop);
+  }
   for(const place of PLACES.filter(p=>p.bike)) {
-    const g=bikeModel();addContactShadow(g,.85,2.15);const label=nameTag('借还自行车');label.position.y=1.55;g.add(label);
+    const g=bikeModel();g.name=place.name+'借车点';addContactShadow(g,.85,2.15);const label=nameTag('借还自行车',{compact:true});label.position.y=1.55;label.scale.multiplyScalar(.70);g.add(label);
     const [x,z]=place.bike;group.add(g);parkBike(g,x,z,20);rack.set(place.id,g);
   }
   const parked=bikeModel();addContactShadow(parked,.85,2.15);parked.visible=false;group.add(parked);
@@ -504,6 +515,11 @@ export function createWorld({scene, camera, walk, requestRender}) {
     requestRender();
   }
   function detail(p) {
+    for (const bike of rack.values()) {
+      const label=bike.children.find(child=>child.isSprite);
+      const show=Math.hypot(p.x-bike.position.x,p.z-bike.position.z)<19;
+      if(label.visible!==show) { label.visible=show;requestRender(); }
+    }
     for(const {mesh,item} of all.values()) {
       const distance=Math.hypot(p.x-item.x,p.z-item.z);
       const label=mesh.children.find(child=>child.isSprite);
