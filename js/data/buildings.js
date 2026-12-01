@@ -327,9 +327,9 @@ export const BUILDINGS = {
     "intro": "土木与农环学院道路（道路广场）。此处为占位介绍文案，可在 js/data/buildings.js 中按实际情况修改，例如建成年份、建筑面积、使用单位等。"
   },
   "civil_lake_grass_ridge": {
-    "name": "学院湖畔连体草坡",
-    "category": "景观水系",
-    "intro": "学院湖畔连体草坡（景观水系）。此处为占位介绍文案，可在 js/data/buildings.js 中按实际情况修改，例如建成年份、建筑面积、使用单位等。"
+    "name": "精工湖东岸草坡",
+    "category": "绿化景观",
+    "intro": "连接精工湖东岸与学院一侧绿地的草坡。"
   },
   "courtyard_gardens": {
     "name": "courtyard_gardens",
@@ -467,9 +467,9 @@ export const BUILDINGS = {
     "intro": "lake（景观水系）。此处为占位介绍文案，可在 js/data/buildings.js 中按实际情况修改，例如建成年份、建筑面积、使用单位等。"
   },
   "lake_crescent_island": {
-    "name": "lake_crescent_island",
-    "category": "景观水系",
-    "intro": "lake_crescent_island（景观水系）。此处为占位介绍文案，可在 js/data/buildings.js 中按实际情况修改，例如建成年份、建筑面积、使用单位等。"
+    "name": "精工湖湖心岛",
+    "category": "绿化景观",
+    "intro": "精工湖中的月牙形绿岛。"
   },
   "lake_east_concrete_path": {
     "name": "lake_east_concrete_path",
@@ -533,8 +533,8 @@ export const BUILDINGS = {
   },
   "lovers_hill": {
     "name": "情人坡",
-    "category": "景观水系",
-    "intro": "情人坡（景观水系）。此处为占位介绍文案，可在 js/data/buildings.js 中按实际情况修改，例如建成年份、建筑面积、使用单位等。"
+    "category": "绿化景观",
+    "intro": "校园北侧的草坡，沿步道可以走到坡顶。"
   },
   "north_basketball": {
     "name": "north_basketball",

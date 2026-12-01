@@ -13,6 +13,12 @@
     h1 { font-size: 1.25rem; margin: 0; }
     a { color: #294e7d; font-weight: 600; padding: .55em .85em; border: 1px solid #bcc9d6; border-radius: .6rem; background: #fffdf8; }
     p { margin: 0 0 12px; color: #53647c; }
+    .legend { display: flex; flex-wrap: wrap; gap: 8px 16px; padding: 0; margin: 0 0 8px; list-style: none; font-size: .82rem; color: #53647c; }
+    .legend li { display: flex; align-items: center; gap: 5px; }
+    .legend li::before { content: ""; width: 11px; height: 11px; border: 1px solid var(--edge); border-radius: 3px; background: var(--swatch); }
+    .legend .building { --swatch: #e6aaa2; --edge: #a8656e; }
+    .legend .terrain { --swatch: #b0d2a9; --edge: #8dbb98; }
+    .legend .water { --swatch: #9ed5ea; --edge: #609fba; }
     img { display: block; width: 100%; height: auto; border: 1px solid #bcc9d6; border-radius: .75rem; }
   </style>
 </head>
@@ -23,7 +29,12 @@
       <a href="./?echo=1&amp;retry=1">进入 3D 校园</a>
     </header>
     <p id="status" role="status" hidden></p>
-    <img src="./assets/echo-campus-vector.svg" width="1800" height="1400" alt="河北工程大学校园平面图" />
+    <ul class="legend" aria-label="地图图例">
+      <li class="building">建筑</li>
+      <li class="terrain">绿地与草坡</li>
+      <li class="water">水域</li>
+    </ul>
+    <img src="./assets/echo-campus-vector.svg?v=terrain-1" width="1800" height="1400" alt="河北工程大学校园平面图" />
   </main>
   <script>
     const messages = {

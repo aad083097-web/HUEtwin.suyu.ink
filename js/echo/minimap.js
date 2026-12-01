@@ -72,7 +72,7 @@ export function createMinimap(onOpen, host) {
   }
   attach(button);
   Promise.all([
-    fetch(new URL('../../assets/echo-campus-vector.svg?v=light-atlas-2',import.meta.url)).then(r=>{if(!r.ok)throw Error();return r.text();}),
+    fetch(new URL('../../assets/echo-campus-vector.svg?v=terrain-1',import.meta.url)).then(r=>{if(!r.ok)throw Error();return r.text();}),
     fetch(new URL('../../assets/echo-navigation.json',import.meta.url)).then(r=>{if(!r.ok)throw Error();return r.json();}),
   ]).then(([markup,data])=>{
     const doc=new DOMParser().parseFromString(markup,'image/svg+xml');
