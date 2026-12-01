@@ -133,13 +133,13 @@
       "id": 17,
       "name": "J01与西侧前场",
       "file": "block-17.glb",
-      "bytes": 11617764,
-      "revision": "7a5589a6913fad4c",
+      "bytes": 5639100,
+      "revision": "d14752af83cee822",
       "primitives": 352,
       "mobile": {
         "file": "block-17-mobile.glb",
-        "bytes": 3092348,
-        "revision": "ac7a622f863e8c6f"
+        "bytes": 2372988,
+        "revision": "2e59e251496e84f3"
       }
     },
     {

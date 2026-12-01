@@ -7,7 +7,7 @@ const paths = {
   chat: '<path d="M4 5h16v11h-9l-5 4v-4H4zM8 9h8m-8 3h5"/>',
   avatar: '<circle cx="12" cy="8" r="3.2"/><path d="M5 20v-1.5a7 5 0 0 1 14 0V20"/>',
   menu: '<path d="M4 6h16M4 12h16M4 18h16"/>',
-  jump: '<path d="M12 16V4m-5 5 5-5 5 5M5 20h14"/>',
+  jump: '<circle cx="15.7" cy="4.7" r="2"/><path d="m12.9 8.1-2.7 4.8 4.2 2.5-2.1 4.1M10.2 12.9l-3.3 2.6-3-1m9-6.4 3.9 2.2 3.1-2.1M12.9 8.1l-4.3.8-2.2 2.7m10.4 8.4h3.8"/>',
   settings: '<path d="M4 7h16M4 17h16"/><circle cx="9" cy="7" r="2" fill="currentColor"/><circle cx="15" cy="17" r="2" fill="currentColor"/>',
   eye: '<path d="M2 12s4-6 10-6 10 6 10 6-4 6-10 6-10-6-10-6z"/><circle cx="12" cy="12" r="2.5"/>',
   close: '<path d="m6 6 12 12M18 6 6 18"/>',
@@ -144,8 +144,12 @@ export function mountInterface(touchMode) {
     const toggle=document.getElementById('echo-mobile-menu');
     const shortcuts=document.getElementById('echo-shortcuts');
     const view=document.getElementById('echo-touch-view');
+    const profile=document.getElementById('echo-profile');
     view.title='切换视角';
-    shortcuts.append(view,document.getElementById('echo-profile'),document.getElementById('echo-pause'));
+    view.insertAdjacentHTML('beforeend','<span>切换视角</span>');
+    profile.insertAdjacentHTML('beforeend','<span>小狗</span>');
+    shortcuts.append(view,profile,document.getElementById('echo-pause'));
+    toggle.parentElement.prepend(document.getElementById('echo-speed'));
     toggle.after(shortcuts);
     shortcuts.hidden=true;
     function setMenu(open) {

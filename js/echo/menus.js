@@ -342,7 +342,8 @@ export function createMenus(game) {
     }
     const north=el('span','↑ 北','echo-atlas-north');
     map.append(north);
-    atlas.append(viewport,legend);
+    atlas.append(viewport);
+    (twin.touchMode?locations:atlas).append(legend);
     layout.append(atlas,locations);p.append(layout);
     game.minimap.placePins(map,game.atlasPlaces,pickDestination,atlasSelection);
     if(!pause()) p.append(row(button('校园手账',campusLife),button(life.data.petName,pet),button('精工湖垂钓',fish),

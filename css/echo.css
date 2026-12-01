@@ -421,21 +421,22 @@
 .touch-campus :is(.echo-calendar,.echo-icon-button) {min-height:42px;padding:5px 8px;gap:6px}
 .touch-campus .echo-icon-button {width:42px;justify-content:center}
 .touch-campus #echo-mobile-menu[aria-expanded="true"] {background:#f7e4e6;color:var(--gold)}
-.touch-campus :is(.echo-dock span,.echo-dock kbd,.echo-prompt kbd,.echo-drive kbd,.echo-tabs kbd,.echo-film-tools kbd) {display:none}
+.touch-campus :is(.echo-dock kbd,.echo-prompt kbd,.echo-drive kbd,.echo-tabs kbd,.echo-film-tools kbd) {display:none}
 .touch-campus .echo-calendar strong {font-size:.83rem;gap:4px}
 .touch-campus .echo-dock {
   position:absolute;inset:calc(100% + 6px) 0 auto auto;
-  display:grid;grid-template-columns:repeat(3,42px);gap:4px;padding:5px;
+  display:grid;grid-template-columns:repeat(3,58px);gap:4px;padding:5px;
   pointer-events:auto;border:1px solid var(--rule);border-radius:11px;background:var(--panel);
   box-shadow:0 4px 18px #202b3d36;
 }
 .touch-campus .echo-dock button {
-  display:grid;place-items:center;width:42px;height:42px;min-width:42px;padding:0;
-  box-shadow:none;border-radius:7px;
+  display:grid;place-content:center;justify-items:center;gap:4px;
+  width:58px;min-height:49px;padding:3px 2px;white-space:nowrap;
+  font-size:.65rem;line-height:1.15;box-shadow:none;border-radius:7px;
 }
 .touch-campus .echo-dock button svg {display:block;width:19px;height:19px}
 .touch-campus #echo-mobile-left {
-  position:fixed;z-index:3;display:grid;gap:8px;justify-items:start;
+  position:fixed;z-index:3;display:flex;align-items:flex-start;gap:7px;
   left:var(--safe-left);top:var(--safe-top);pointer-events:none;
 }
 .touch-campus .echo-minimap {position:relative;inset:auto;width:var(--minimap-size);pointer-events:auto}
@@ -457,7 +458,12 @@
   max-width:39vw;
 }
 .touch-campus #echo-interact {padding-inline:10px}
-.touch-campus .echo-drive {right:var(--safe-right);bottom:calc(var(--safe-bottom) + 71px)}
+.touch-campus .echo-drive {right:var(--safe-right);bottom:calc(var(--safe-bottom) + 53px)}
+.touch-campus .echo-top #echo-speed {
+  display:grid;place-items:center;min-width:66px;min-height:38px;padding:4px 8px;
+  color:var(--paper);background:var(--hud);border:1px solid var(--rule);border-radius:9px;
+  font-size:.9rem;font-weight:750;font-variant-numeric:tabular-nums;white-space:nowrap;
+}
 .touch-campus .echo-control-tip {
   display:block;bottom:calc(var(--safe-bottom) + 2px);font-size:.67rem;
 }
@@ -526,15 +532,27 @@
 .touch-campus .echo-pause-layout {grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:14px}
 .touch-campus .echo-settings-other {gap:12px}
 .touch-campus .echo-controls {gap:7px 9px}
-.touch-campus .echo-map-layout {grid-template-columns:minmax(0,1fr) minmax(145px,30%);gap:8px}
+.touch-campus .echo-dialog[data-view="explore"] {--map-height:calc(var(--dialog-height) - 76px)}
+.touch-campus .echo-dialog[data-view="explore"]>header {
+  position:absolute;z-index:2;top:0;right:0;padding:3px 7px;
+  background:none;border:0;
+}
+.touch-campus .echo-dialog[data-view="explore"]>header h2 {
+  position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap;
+}
+.touch-campus .echo-dialog[data-view="explore"]>.echo-tabs {padding-right:54px}
+.touch-campus .echo-map-layout {
+  grid-template-columns:minmax(0,calc(var(--map-height) * 9 / 7 + 12px)) minmax(135px,1fr);
+  align-items:start;gap:10px;
+}
 .touch-campus .echo-atlas {padding:4px}
 .touch-campus .echo-map-viewport {
-  --map-height:calc(var(--dialog-height) - 142px);
-  --atlas-width:calc(var(--map-height) * 9 / 7);
-  max-height:var(--map-height);
+  --atlas-width:calc(var(--map-height) * 9 / 7 - 6px);
+  height:var(--map-height);max-height:none;padding:2px;
 }
-.touch-campus .echo-map-destination {padding:7px;gap:5px}
-.touch-campus .echo-map-legend {gap:3px 8px;padding-top:4px}
+.touch-campus .echo-location-list {gap:7px}
+.touch-campus .echo-map-destination {padding:8px;gap:5px}
+.touch-campus .echo-map-legend {gap:4px 8px;padding:2px 0}
 .touch-campus .echo-dialog .echo-building-pin {width:22px;height:22px}
 .touch-campus .echo-building-pin::before {inset:6px}
 .touch-campus .echo-dialog:is([data-view="scene"],[data-view="broadcast"],[data-view="choice"],[data-view="npc"],[data-view="placement"],[data-view="fish"],[data-view="quiz"]) {
