@@ -27,7 +27,7 @@ export function planShuttleRoutes(grid) {
 }
 const STOP_SECONDS = 7;
 export const HUBS = {
-  dispatch:{ place:'gate', label:'接驳站台', x:-15, z:518, bearing:180, marker:'shuttle' },
+  dispatch:{ place:'gate', label:'接驳站台', x:0, z:419, bearing:180, marker:'shuttle' },
   archive:{ place:'library', label:'声音档案桌', x:-12, z:279, bearing:180, marker:'archive' },
   lake:{ place:'lake', label:'湖畔观察点', x:-36, z:-48, bearing:180, marker:'record' },
   stadium:{ place:'stadium', label:'操场声音点', x:-474, z:463, bearing:275, marker:'record' },
@@ -259,4 +259,17 @@ export function createLoopFleet(count=10) {
   spawn('main',TRACKS.main.total,mainCount,0);
   spawn('alt',TRACKS.alt.total,altCount,TRACKS.main.total*.18);
   return fleet;
+}
+
+// 站点站牌立在环线路侧，车只在线上的车位停靠，不拐进站台
+export function loopStopPoints() {
+  return SHUTTLE_STOPS.map(stop=>{
+    const track=TRACKS.main,p=sampleAt(track,stop.mile),t=tangentAt(track,stop.mile);
+    const len=Math.hypot(t[0],t[1])||1;
+    return {
+      id:stop.id,name:stop.name,
+      x:p[0]-t[1]/len*4.6,z:p[1]+t[0]/len*4.6,
+      bearing:heading(p,[p[0]+t[0],p[1]+t[1]]),
+    };
+  });
 }

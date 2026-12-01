@@ -4,7 +4,7 @@ import { nameTag } from './scene.js';
 import { makePackCharacter } from './packCharacter.js';
 import { addContactShadow } from './contact-shadow.js';
 import { CAMPUS_DRIVERS } from './world.mjs';
-import { HUBS, createLoopFleet } from './service-routes.mjs';
+import { HUBS, createLoopFleet, loopStopPoints } from './service-routes.mjs';
 
 const hull = new T.MeshStandardMaterial({color:0x487d83,roughness:.52});
 const busPaint = new T.MeshStandardMaterial({color:0xf4f1eb,roughness:.42});
@@ -191,6 +191,20 @@ export function createServices(twin, state, tools) {
     }
     const badge = nameTag(hub.label,{compact:true});badge.position.y=signHeight;badge.scale.multiplyScalar(.67);node.add(badge);
     place(node,hub);group.add(node);markers.push({hub,badge});
+  }
+
+  for (const stop of loopStopPoints()) {
+    if (stop.id === 'gate') continue;                 // 南门沿用 dispatch 那座站台
+    const node = new T.Group();
+    node.name = stop.name;
+    box(node,hull,0,.09,-.52,3.8,.18,1.63);
+    box(node,hull,0,2.2,-.60,4,.15,1.9);
+    for(const x of [-1.72,1.72]) box(node,metal,x,1.12,-1.25,.12,2.3,.12);
+    box(node,timber,0,.55,-1.05,2.64,.16,.45);
+    box(node,bright,0,2.18,.37,2.8,.06,.09);
+    const badge = nameTag(stop.name,{compact:true});
+    badge.position.y=2.58;badge.scale.multiplyScalar(.62);node.add(badge);
+    place(node,stop);group.add(node);markers.push({hub:stop,badge});
   }
 
   try {
