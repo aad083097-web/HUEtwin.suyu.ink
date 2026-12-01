@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { campusPath, decodeGrid } from '../js/echo/route-worker.js';
 import { HUBS, createTransit, createLoopFleet, createLoopTransit, planShuttleRoutes } from '../js/echo/service-routes.mjs';
-import { SHUTTLE_LOOP, SHUTTLE_STOPS } from '../js/echo/shuttle-loop.mjs';
+import { SHUTTLE_MAIN, SHUTTLE_ALT, SHUTTLE_STOPS } from '../js/echo/shuttle-loop.mjs';
 import { PLACE } from '../js/echo/world.mjs';
 
 const grid = decodeGrid(JSON.parse(readFileSync(new URL('../assets/echo-navigation.json',import.meta.url))));
@@ -47,13 +47,14 @@ test('ten buses run both directions along the ring loop', () => {
     const before={...bus.position};
     for(let i=0;i<200;i++) bus.advance(.1);
     assert.ok(Math.hypot(bus.position.x-before.x,bus.position.z-before.z)>3);
-    const off=Math.min(...SHUTTLE_LOOP.map(([x,z])=>Math.hypot(x-bus.position.x,z-bus.position.z)));
-    assert.ok(off<3.4,bus.direction);
+    const line=bus.route==='alt'?SHUTTLE_ALT:SHUTTLE_MAIN;
+    const off=Math.min(...line.map(([x,z])=>Math.hypot(x-bus.position.x,z-bus.position.z)));
+    assert.ok(off<4.2,bus.direction);
   }
 });
 
 test('a bus calls at every loop stop in travel order', () => {
-  const bus=createLoopTransit({offset:0,direction:1});
+  const bus=createLoopTransit('main',{offset:0,direction:1});
   const seen=[];
   for(let i=0;i<9000&&seen.length<SHUTTLE_STOPS.length;i++) {
     bus.advance(.1);

@@ -299,7 +299,7 @@ export function createServices(twin, state, tools) {
   }
   function info() {
     const track=(passenger||nearest())?.track;
-    if (!track) return loadingError?'接驳路线暂不可用':fleet.length?'环线接驳 · 双向 10 辆车循环运行':'正在准备接驳路线';
+    if (!track) return loadingError?'接驳路线暂不可用':fleet.length?'环线接驳 · 10 辆车（6 主线 / 4 绕行）':'正在准备接驳路线';
     return track.stopped
       ? `${track.stop.name} · ${track.remaining} 秒后开往${track.next.name}` : `行驶中 · 下一站 ${track.next.name}`;
   }

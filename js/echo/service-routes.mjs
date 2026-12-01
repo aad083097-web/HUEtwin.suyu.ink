@@ -1,6 +1,6 @@
 import { STORY_SITES } from './world.mjs';
 import { campusPath } from './route-worker.js';
-import { SHUTTLE_LOOP, SHUTTLE_STOPS } from './shuttle-loop.mjs';
+import { SHUTTLE_MAIN, SHUTTLE_ALT, SHUTTLE_STOPS } from './shuttle-loop.mjs';
 
 export const STOPS = [
   { id:'gate', name:'南门站', x:-20, z:520 },
@@ -149,43 +149,44 @@ export function createTransitFleet(routes,grid) {
   return [0,2,4].map(firstLeg=>createTransit(routes,grid,{firstLeg,paths}));
 }
 
-/* ── 环线接驳：沿校园内环路闭合行驶，双向循环 ─────────────────────────── */
-const LOOP_LENGTHS=(()=>{
+/* ── 环线接驳：主线（近路）+ 绕行线，双向循环 ───────────────────────── */
+function prepareLoop(points) {
   const lengths=[0];
-  for(let i=1;i<SHUTTLE_LOOP.length;i++) lengths.push(lengths.at(-1)+distance(SHUTTLE_LOOP[i-1],SHUTTLE_LOOP[i]));
-  lengths.push(lengths.at(-1)+distance(SHUTTLE_LOOP.at(-1),SHUTTLE_LOOP[0]));
-  return lengths;
-})();
-const LOOP_TOTAL=LOOP_LENGTHS.at(-1);
+  for(let i=1;i<points.length;i++) lengths.push(lengths.at(-1)+distance(points[i-1],points[i]));
+  lengths.push(lengths.at(-1)+distance(points.at(-1),points[0]));
+  return {points,lengths,total:lengths.at(-1)};
+}
+const TRACKS={main:prepareLoop(SHUTTLE_MAIN),alt:prepareLoop(SHUTTLE_ALT)};
 const LANE=2.1;
 
-function loopSample(meters) {
-  const total=LOOP_TOTAL;
+function sampleAt(track,meters) {
+  const total=track.total;
   const m=((meters%total)+total)%total;
-  let low=1,high=LOOP_LENGTHS.length-1;
+  let low=1,high=track.lengths.length-1;
   while(low<high){
     const mid=(low+high)>>1;
-    if(LOOP_LENGTHS[mid]<m) low=mid+1; else high=mid;
+    if(track.lengths[mid]<m) low=mid+1; else high=mid;
   }
-  const start=LOOP_LENGTHS[low-1];
-  return blend(SHUTTLE_LOOP[low-1],SHUTTLE_LOOP[low%SHUTTLE_LOOP.length],(m-start)/(LOOP_LENGTHS[low]-start||1));
+  const start=track.lengths[low-1];
+  return blend(track.points[low-1],track.points[low%track.points.length],(m-start)/(track.lengths[low]-start||1));
 }
-function loopTangent(meters) {
-  const a=loopSample(meters-1.5),b=loopSample(meters+1.5);
+function tangentAt(track,meters) {
+  const a=sampleAt(track,meters-1.5),b=sampleAt(track,meters+1.5);
   return [b[0]-a[0],b[1]-a[1]];
 }
-function laneShift(meters,dir) {
-  const t=loopTangent(meters),len=Math.hypot(t[0],t[1])||1;
+function laneShift(track,meters,dir) {
+  const t=tangentAt(track,meters),len=Math.hypot(t[0],t[1])||1;
   return [-t[1]/len*LANE*dir,t[0]/len*LANE*dir];
 }
 
-export function createLoopTransit({offset=0,direction=1}={}) {
+export function createLoopTransit(route='main',{offset=0,direction=1}={}) {
+  const track=TRACKS[route]||TRACKS.main;
   const dir=direction<0?-1:1;
-  const total=LOOP_TOTAL;
+  const total=track.total;
   let progress=((offset%total)+total)%total;
   let speed=0,steering=0,dwell=0,armed=true,lastStop=0;
-  const first=loopSample(progress);
-  const position={x:first[0],z:first[1],bearing:heading(first,loopSample(progress+dir*6))};
+  const first=sampleAt(track,progress);
+  const position={x:first[0],z:first[1],bearing:heading(first,sampleAt(track,progress+dir*6))};
 
   function gapTo(stop,from) {
     return dir>0 ? ((stop.mile-from)%total+total)%total : ((from-stop.mile)%total+total)%total;
@@ -202,7 +203,7 @@ export function createLoopTransit({offset=0,direction=1}={}) {
     if(dwell>0) {steering=0;dwell=Math.max(0,dwell-dt);return;}
     if(blocked) {speed=0;return;}
     const preview=Math.min(7,2+speed*.4);
-    const here=loopSample(progress),ahead=loopSample(progress+dir*preview),far=loopSample(progress+dir*(preview+7));
+    const here=sampleAt(track,progress),ahead=sampleAt(track,progress+dir*preview),far=sampleAt(track,progress+dir*(preview+7));
     const desired=heading(here,ahead);
     const turn=angleDelta(position.bearing,desired);
     steering=Math.max(-.5,Math.min(.5,turn*.025));
@@ -230,11 +231,11 @@ export function createLoopTransit({offset=0,direction=1}={}) {
       }
       if(nearest>12) armed=true;
     }
-    const point=loopSample(progress),shift=laneShift(progress,dir);
+    const point=sampleAt(track,progress),shift=laneShift(track,progress,dir);
     position.x=point[0]+shift[0];position.z=point[1]+shift[1];
   }
   return {
-    position,advance,
+    position,advance,route,
     get speed(){return speed;},
     get steering(){return steering;},
     get stopped(){return dwell>0;},
@@ -246,10 +247,16 @@ export function createLoopTransit({offset=0,direction=1}={}) {
   };
 }
 
+// 10 辆：6 辆走主线（3 正 3 反），4 辆走绕行线（2 正 2 反）
 export function createLoopFleet(count=10) {
-  const forward=Math.ceil(count/2),backward=count-forward;
+  const mainCount=Math.round(count*.6), altCount=count-mainCount;
   const fleet=[];
-  for(let i=0;i<forward;i++) fleet.push(createLoopTransit({offset:LOOP_TOTAL/forward*i,direction:1}));
-  for(let i=0;i<backward;i++) fleet.push(createLoopTransit({offset:LOOP_TOTAL/backward*(i+.5),direction:-1}));
+  const spawn=(route,total,dirs,phase=0)=>{
+    const forward=dirs>>1||1,backward=dirs-forward;
+    for(let i=0;i<forward;i++) fleet.push(createLoopTransit(route,{offset:phase+total/forward*i,direction:1}));
+    for(let i=0;i<backward;i++) fleet.push(createLoopTransit(route,{offset:phase+total/backward*(i+.5),direction:-1}));
+  };
+  spawn('main',TRACKS.main.total,mainCount,0);
+  spawn('alt',TRACKS.alt.total,altCount,TRACKS.main.total*.18);
   return fleet;
 }
