@@ -22,7 +22,22 @@
   <link rel="stylesheet" href="./css/style.css" />
   <link rel="stylesheet" href="./css/echo.css" />
   <script>
-    if (new URLSearchParams(location.search).has('debug')) document.documentElement.classList.add('debug');
+    const params = new URLSearchParams(location.search);
+    if (params.has('debug')) document.documentElement.classList.add('debug');
+    try {
+      const key = 'campus-mobile-start';
+      if (params.get('retry') === '1') {
+        sessionStorage.removeItem(key);
+        params.delete('retry');
+        history.replaceState(history.state, '', '?' + params + location.hash);
+      } else {
+        const started = Number(sessionStorage.getItem(key));
+        if (started > 0 && Date.now() - started < 180000) {
+          document.documentElement.dataset.startupInterrupted = '';
+          location.replace('./map.html?reason=restart');
+        }
+      }
+    } catch { /* storage can be unavailable */ }
   </script>
   <script type="importmap">
     {
@@ -89,6 +104,7 @@
       <div class="bar"><i id="loading-bar"></i></div>
       <span id="loading-text">0%</span>
       <p class="loading-note" id="loading-note">首次需要下载校园场景。</p>
+      <a href="./map.html">打开校园平面图</a>
     </div>
   </div>
 
@@ -96,6 +112,7 @@
     <span class="landscape-device" aria-hidden="true"></span>
     <h2 id="landscape-title">请横屏继续</h2>
     <p>将手机转到横向，校园就会在横屏打开。</p>
+    <a href="./map.html">打开校园平面图</a>
   </dialog>
 
   <p id="scene-busy" class="scene-busy" role="status" hidden></p>
@@ -104,11 +121,18 @@
       <div class="loading-box">
         <p class="loading-title">校园回声</p>
         <p class="loading-sub">这个页面需要 JavaScript 才能显示 3D 校园</p>
-        <p class="loading-note"><a href="./assets/echo-campus-vector.svg">先看看校园平面图</a></p>
+        <p class="loading-note"><a href="./map.html">先看看校园平面图</a></p>
       </div>
     </div>
   </noscript>
 
-  <script type="module" src="./js/main.js"></script>
+  <script type="module">
+    if (!document.documentElement.hasAttribute('data-startup-interrupted')) {
+      import('./js/main.js').catch(error => {
+        console.error('[校园入口]', error);
+        if (!document.querySelector('.fatal')) location.replace('./map.html?reason=interrupted');
+      });
+    }
+  </script>
 </body>
 </html>

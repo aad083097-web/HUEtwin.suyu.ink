@@ -91,16 +91,21 @@ function assembleCampus(fragments) {
   return model;
 }
 
-export async function loadCampus(onProgress) {
+export async function loadCampus(onProgress, { mobile = false } = {}) {
   const manifestUrl = new URL(MODEL_URL, location.href);
   const response = await fetch(manifestUrl, { cache: 'no-cache' });
   if (!response.ok) throw new Error(`分块清单 HTTP ${response.status}`);
-  const { version, blocks } = await response.json();
-  if (version !== 1 || !Array.isArray(blocks) || blocks.length !== 34 ||
-      blocks.some((b, i) => b.id !== i + 1 || b.file !== `block-${String(b.id).padStart(2, '0')}.glb` ||
-        !Number.isSafeInteger(b.bytes) || b.bytes <= 0 || !/^[a-f0-9]{16}$/.test(b.revision))) {
+  const { version, blocks: primary } = await response.json();
+  const validAsset = asset => Number.isSafeInteger(asset.bytes) && asset.bytes > 0 && /^[a-f0-9]{16}$/.test(asset.revision);
+  if (version !== 1 || !Array.isArray(primary) || primary.length !== 34 ||
+      primary.some((b, i) => {
+        const filename = `block-${String(i + 1).padStart(2, '0')}`;
+        return b.id !== i + 1 || b.file !== `${filename}.glb` || !validAsset(b) ||
+          (b.mobile && (b.mobile.file !== `${filename}-mobile.glb` || !validAsset(b.mobile)));
+      })) {
     throw new Error('校园分块清单无效');
   }
+  const blocks = primary.map(block => mobile && block.mobile ? { ...block, ...block.mobile } : block);
 
   const total = blocks.reduce((sum, block) => sum + block.bytes, 0);
   const loaded = new Array(blocks.length).fill(0);
@@ -110,9 +115,16 @@ export async function loadCampus(onProgress) {
     blocks: [loaded.filter(Boolean).length, blocks.length],
   });
   const draco = new DRACOLoader().setDecoderPath('./libs/draco/');
-  const loader = new GLTFLoader().setDRACOLoader(draco);
+  const manager = new THREE.LoadingManager();
+  if (mobile) {
+    draco.setWorkerLimit(1);
+    const brickTexture = new URL('textures/003f542483893aa373e2.jpg', manifestUrl).href;
+    const compactBrick = new URL('textures/003f542483893aa373e2-mobile.jpg', manifestUrl).href;
+    manager.setURLModifier(url => url === brickTexture ? compactBrick : url);
+  }
+  const loader = new GLTFLoader(manager).setDRACOLoader(draco);
   const fragments = new Array(blocks.length);
-  // 先下小的、把校园轮廓拼出来，再下最大的那块（J01 单块 11 MB），进度条不会在最后 5% 卡住很久
+  // 先处理小分块，加载反馈更快。
   const order = blocks.map((block, index) => ({ block, index })).sort((a, b) => a.block.bytes - b.block.bytes);
   let next = 0;
   async function download() {
@@ -132,7 +144,7 @@ export async function loadCampus(onProgress) {
       report();
     }
   }
-  const results = await Promise.allSettled(Array.from({ length: 6 }, download));
+  const results = await Promise.allSettled(Array.from({ length: mobile ? 2 : 6 }, download));
   draco.dispose();
   const failure = results.find(result => result.status === 'rejected');
   if (failure) throw failure.reason;

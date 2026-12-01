@@ -43,15 +43,27 @@ const q = new URLSearchParams(location.search);
 const isDebug = q.get('debug') === '1';
 const connection = navigator.connection || {};
 const saveData = connection.saveData === true || ['slow-2g', '2g', '3g'].includes(connection.effectiveType || '');
-const lowEnd = !isDebug && (saveData || (isMobile && (navigator.deviceMemory || 4) <= 2));
+const lowEnd = touchMode || (!isDebug && (saveData || (isMobile && (navigator.deviceMemory || 4) <= 2)));
 const libraryPreview = q.get('view') === 'library-preview' && q.get('library') !== 'original';
 let echoMode = false;
 let gameAudio;
+const startupKey = 'campus-mobile-start';
+let loadingWatchdog;
+function watchMobileStartup() {
+  if (!touchMode) return;
+  clearTimeout(loadingWatchdog);
+  loadingWatchdog = setTimeout(() => location.replace('./map.html?reason=slow'), 40000);
+}
+function clearStartupMarker() {
+  try { sessionStorage.removeItem(startupKey); } catch { /* storage can be unavailable */ }
+}
 
 // ---------- 打不开 3D 时的兜底：给一张图和一条出路，不要停在 0% ----------
 function showFatal(title, detail, temporary = false) {
   if (document.querySelector('.fatal')) return;
   if (!temporary) {
+    clearTimeout(loadingWatchdog);
+    if (touchMode) clearStartupMarker();
     document.querySelectorAll('dialog[open]').forEach(dialog => dialog.close());
     if (document.pointerLockElement) document.exitPointerLock();
     const loading = document.getElementById('loading');
@@ -65,7 +77,7 @@ function showFatal(title, detail, temporary = false) {
         <h2></h2><p></p>
         <p class="fatal-actions">
           <button type="button" onclick="location.reload()">重新加载</button>
-          <a href="./assets/echo-campus-vector.svg">看校园平面图</a>
+          <a href="./map.html">看校园平面图</a>
         </p>
       </div>
     </div>`);
@@ -79,7 +91,7 @@ function showFatal(title, detail, temporary = false) {
 const canvas = document.getElementById('scene');
 let renderer;
 try {
-  renderer = new THREE.WebGLRenderer({ canvas, antialias: libraryPreview && !isMobile && q.get('quality') === 'high', powerPreference: 'high-performance' });
+  renderer = new THREE.WebGLRenderer({ canvas, antialias: libraryPreview && !isMobile && q.get('quality') === 'high', powerPreference: touchMode ? 'low-power' : 'high-performance' });
 } catch (error) {
   console.error('[webgl] 初始化失败', error);
   showFatal('这台设备暂时打不开 3D 校园', '浏览器没有可用的 WebGL。可以更新浏览器、关掉省电模式后重试，或者先看平面图和照片。');
@@ -128,11 +140,11 @@ async function synchronizeClock(clock) {
 async function start() {
   const clock = createCampusClock();
   const initialTime = echoMode ? synchronizeClock(clock) : null;
-  const skipNature = (lowEnd && (touchMode || !echoMode)) || q.get('nature') === 'original';
+  const skipNature = touchMode || (lowEnd && !echoMode) || q.get('nature') === 'original';
   const slowTimer = setTimeout(() => {
     document.getElementById('loading')?.classList.add('is-slow');
     const note = document.getElementById('loading-note');
-    if (note) note.textContent = '网速一般的话可以先把这一屏放着。加载完一次，下次会快很多。';
+    if (note) note.textContent = '校园正在加载，也可以先打开平面图。';
   }, 7000);
   const natureLoading = skipNature ? null : loadPureNature().catch(error => {
     console.error('Pure Nature 资源加载失败，已切回原版环境', error);
@@ -140,8 +152,10 @@ async function start() {
   });
   let campus;
   try {
-    campus = await loadCampus((p, meta) => ui.progress(p * 0.9,
-      meta ? `校园模型 ${(meta.loaded / 1048576).toFixed(1)} / ${(meta.total / 1048576).toFixed(1)} MB` : '校园模型'));
+    campus = await loadCampus((p, meta) => {
+      watchMobileStartup();
+      ui.progress(p * 0.9, `校园模型 ${(meta.loaded / 1048576).toFixed(1)} / ${(meta.total / 1048576).toFixed(1)} MB`);
+    }, { mobile: touchMode });
   } catch (err) {
     console.error(err);
     clearTimeout(slowTimer);
@@ -332,7 +346,7 @@ async function start() {
     }
   }
 
-  const batches = animations.length ? null : createCampusBatches(model);
+  const batches = touchMode || animations.length ? null : createCampusBatches(model);
   if (batches) {
     model.add(batches.group);
     console.info('[batch]', batches.stats);
@@ -406,7 +420,7 @@ async function start() {
   // 只预编译初始场景，避免白天页面先编译一套夜间灯光材质。
   // 显存不够时 compileAsync 会抛错，这时不该卡在「编译着色器」上，直接让首帧自己慢慢编译。
   try {
-    await renderer.compileAsync(scene, camera);
+    if (!touchMode) await renderer.compileAsync(scene, camera);
   } catch (error) {
     console.warn('[shader] 预编译失败，改为首帧即时编译', error);
   }
@@ -509,6 +523,8 @@ async function start() {
       if(firstFrame) {
         firstFrame=false;
         ui.hideLoading();
+        clearTimeout(loadingWatchdog);
+        if (touchMode) setTimeout(clearStartupMarker, 12000);
         track('model_ready');
       }
       if (qualityPending) {
@@ -573,6 +589,10 @@ function begin(mode, gesture = false) {
   if (started) return;
   if (orientationBlocked()) {pendingMode=mode;syncOrientation();return;}
   started = true;
+  if (touchMode) {
+    try { sessionStorage.setItem(startupKey, String(Date.now())); } catch { /* storage can be unavailable */ }
+    watchMobileStartup();
+  }
   echoMode = mode === 'play';
   if(echoMode) {
     gameAudio = createGameAudio();

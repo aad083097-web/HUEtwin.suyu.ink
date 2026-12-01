@@ -167,3 +167,5 @@ label:has(select[aria-busy="true"])::after {
 .touch-campus .gallery-info {right:max(12px,env(safe-area-inset-right));max-height:calc(100dvh - 125px);overflow-y:auto}
 .touch-campus .gallery-dialog {max-height:calc(100dvh - 24px);overflow-y:auto}
 .landscape-gate:focus {outline:none}
+.loading-box a,.landscape-gate a {display:inline-block;color:#315783;font-weight:600}
+.landscape-gate a {margin-top:12px}
