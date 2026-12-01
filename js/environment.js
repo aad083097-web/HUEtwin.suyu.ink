@@ -14,6 +14,16 @@ const DAY_GROUND_BOUNCE = new THREE.Color('#a39b8e');
 const NIGHT_PLAY_SKY = new THREE.Color('#adbed9');
 const NIGHT_PLAY_GROUND = new THREE.Color('#5c5a57');
 
+// 手机浏览器的顶栏/地址栏用 theme-color 染色。默认是页面的米白，进游戏后就成了一块盖在天上的
+// 米色横条，看着像渲染出错；这里让它跟着当前天空走（屏幕上半部分偏天边的颜色），横条自然融进画面。
+const themeMeta = document.querySelector('meta[name="theme-color"]');
+const themeColor = new THREE.Color();
+function syncThemeColor(sky) {
+  if (!themeMeta) return;
+  const hex = '#' + themeColor.copy(sky.mid).lerp(sky.zenith, .3).getHexString();
+  if (themeMeta.content !== hex) themeMeta.content = hex;
+}
+
 export class Environment {
   constructor(renderer, scene, box, { shadowMapSize = 4096, ground = box.min.y, natureMaps, mobile = false } = {}) {
     this.scene = scene;
@@ -223,6 +233,7 @@ export class Environment {
     u.uNight.value = smoothstep(-p.sunElevation, -2, 10) * (1 - p.overcast * 0.85);
     u.uGain.value = 1;
     this.skyTint = sky.tint;
+    syncThemeColor(sky);
 
     fx.uSnow.value = p.snowCover;
     fx.uWinterCover.value = p.winterCover;

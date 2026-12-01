@@ -7,6 +7,13 @@
   <meta name="description" content="在校园回声里探索河北工程大学，修复一场中断的广播。手机可横屏触控游玩。" />
   <meta name="theme-color" content="#f7f3ea" />
   <meta name="color-scheme" content="light" />
+  <!-- 加到主屏幕后以独立应用启动：iOS 才肯把 Safari 的顶栏/地址栏整条收掉，横屏才是满屏的游戏画面 -->
+  <link rel="manifest" href="./manifest.json" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="校园回声" />
+  <link rel="apple-touch-icon" href="./assets/icons/icon-180.png" />
   <link rel="canonical" href="https://twin.suyu.ink/" />
   <meta property="og:type" content="website" />
   <meta property="og:site_name" content="校园回声" />

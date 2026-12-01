@@ -396,7 +396,7 @@ async function api(req,res,path,url) {
 function staticFile(req,res,pathname) {
   if(!site || !['GET','HEAD'].includes(req.method)) throw fail(404,'页面不存在');
   const relative=decodeURIComponent(pathname === '/' ? '/index.html' : pathname);
-  const allowed = relative === '/index.html' || /^\/[\w-]+\.html$/.test(relative) || /^\/(?:assets|css|js|libs|models)\//.test(relative);
+  const allowed = relative === '/index.html' || relative === '/manifest.json' || /^\/[\w-]+\.html$/.test(relative) || /^\/(?:assets|css|js|libs|models)\//.test(relative);
   if (!allowed || relative.split('/').some(part => part.startsWith('.'))) throw fail(404,'页面不存在');
   const filename=resolve(site, '.'+relative);
   if(!filename.startsWith(site+sep) && filename!==site) throw fail(404,'页面不存在');
