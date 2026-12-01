@@ -148,7 +148,7 @@ export function createStory(ctx) {
     s.started = true;
     const ch = chapterOf(q.chapter);
     if (!s.seenChapters.includes(ch.id)) chapterCard(ch);
-    if (!silent) say(q.summary + (index === 0 ? ' 沿着任务标记走，瞄准附近目标，按 F 互动。' : ''));
+    if (!silent) say(q.summary + (index === 0 ? (ctx.touchMode?' 沿任务标记走，面向附近目标后点按互动提示。':' 沿着任务标记走，瞄准附近目标，按 F 互动。') : ''));
     saveNow();
     enterStep();
   }

@@ -4,14 +4,14 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
   <title>校园回声 · 河北工程大学校园数字孪生</title>
-  <meta name="description" content="在电脑版校园回声里探索河北工程大学，修复一场中断的广播。手机端可触控浏览真实校园模型。" />
+  <meta name="description" content="在校园回声里探索河北工程大学，修复一场中断的广播。手机可横屏触控游玩。" />
   <meta name="theme-color" content="#f7f3ea" />
   <meta name="color-scheme" content="light" />
   <link rel="canonical" href="https://twin.suyu.ink/" />
   <meta property="og:type" content="website" />
   <meta property="og:site_name" content="校园回声" />
   <meta property="og:title" content="校园回声 · 河北工程大学校园数字孪生" />
-  <meta property="og:description" content="在校园里找线索、修广播、夜骑送件。电脑可游玩剧情，手机可浏览 3D 校园模型。" />
+  <meta property="og:description" content="在校园里找线索、修广播、夜骑送件。电脑和手机均可游玩，手机请横屏。" />
   <meta property="og:url" content="https://twin.suyu.ink/" />
   <meta property="og:image" content="https://twin.suyu.ink/model-v2/assets/og-cover.jpg" />
   <meta property="og:image:width" content="1200" />
@@ -50,7 +50,6 @@
         <button type="button" class="title-start" id="landing-play">进入游戏 <span aria-hidden="true">→</span></button>
         <button type="button" id="landing-browse">只看地图 <span aria-hidden="true">↗</span></button>
       </div>
-      <p class="landing-mobile-note" id="mobile-entry-note" hidden>剧情与骑行请在电脑上游玩。</p>
     </div>
     <div class="landing-place">图书馆 · 河北工程大学</div>
   </main>
@@ -60,7 +59,6 @@
       <div class="gallery-title"><span class="campus-sigil" aria-hidden="true"></span><div><p>HEBEI UNIVERSITY OF ENGINEERING</p><h1>校园地图</h1></div></div>
       <a id="gallery-play" href="?echo=1">进入游戏 <span aria-hidden="true">→</span></a>
     </header>
-    <p id="gallery-mobile-note" class="gallery-note" hidden>当前为模型浏览。请用电脑打开本网站游玩剧情与骑行。</p>
     <div class="gallery-tools">
       <p id="gallery-gesture">拖动旋转 · 滚轮缩放 · 点建筑看详情</p>
       <div><button id="gallery-reset" type="button">回到总览</button><button id="gallery-options" type="button">视角与画质</button></div>
@@ -93,6 +91,12 @@
       <p class="loading-note" id="loading-note">首次需要下载校园场景。</p>
     </div>
   </div>
+
+  <dialog class="landscape-gate" id="landscape-gate" aria-labelledby="landscape-title">
+    <span class="landscape-device" aria-hidden="true"></span>
+    <h2 id="landscape-title">请横屏继续</h2>
+    <p>将手机转到横向，校园就会在横屏打开。</p>
+  </dialog>
 
   <p id="scene-busy" class="scene-busy" role="status" hidden></p>
   <noscript>

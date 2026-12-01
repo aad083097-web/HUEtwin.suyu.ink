@@ -70,7 +70,7 @@ export function createFreeCamera(twin,hud,capturePhoto,actors) {
     document.body.classList.add('echo-filming');
     toolbar.hidden=reticle.hidden=false;
     canvas.focus();
-    hint('点建筑或按 T 选目标 · H 隐藏界面 · P 拍照 · V 退出');
+    hint(twin.touchMode?'拖动视角 · 点按建筑选择运镜':'点建筑或按 T 选目标 · H 隐藏界面 · P 拍照 · V 退出');
     requestRender();
   }
   function close() {
@@ -120,13 +120,13 @@ export function createFreeCamera(twin,hud,capturePhoto,actors) {
     const hit=ray.intersectObjects(interaction.pick.meshes,false)[0];
     const item=hit&&interaction.pick.byId.get(hit.object.userData.pickId);
     if (!item) {
-      if (!e) hint('把准心对准建筑，再按 T。',{duration:2600});
+      if (!e) hint(twin.touchMode?'把准心对准建筑，再点按选目标。':'把准心对准建筑，再按 T。',{duration:2600});
       return;
     }
     stopShot();
     if (locked()) walk.releaseLock();
     selected=item;
-    hint(item.name+' · 1 环绕 · 2 推进 · 3 变焦 · 4 平移',{menu:true,duration:8500});
+    hint(item.name+(twin.touchMode?' · 选择运镜':' · 1 环绕 · 2 推进 · 3 变焦 · 4 平移'),{menu:true,duration:8500});
   }
   function setLock() {
     if (locked()) {walk.releaseLock();return;}
@@ -259,12 +259,13 @@ export function createFreeCamera(twin,hud,capturePhoto,actors) {
     press=null;
     clearPrompt();
     walk.releaseLock();
-    photoStatus.textContent=saving?'正在生成 4K 原图…':'WASD / 方向键移动 · 拖动转动视角 · Enter 拍照';
+    walk.touchAxes.f=walk.touchAxes.r=0;
+    photoStatus.textContent=saving?'正在生成 4K 原图…':(twin.touchMode?'拖动取景框转视角 · 按住屏幕方向键移动':'WASD / 方向键移动 · 拖动转动视角 · Enter 拍照');
     phone.hidden=false;
     freeOption.hidden=!camera;
     const source=camera||actors.viewCamera();
     setPhotoMode(camera?'free':source===walk.camera?'first':'third',source,true);
-    setFormat('portrait');
+    setFormat(twin.touchMode?'landscape':'portrait');
     setZoom(1);
     document.body.classList.add('echo-camera-photo');
     viewfinder.focus();
@@ -310,7 +311,7 @@ export function createFreeCamera(twin,hud,capturePhoto,actors) {
     } finally {
       saving=shutterButton.disabled=false;
       photoStatus.removeAttribute('aria-busy');
-      if (!phone.hidden&&photoSession!==session) photoStatus.textContent='WASD / 方向键移动 · 拖动转动视角 · Enter 拍照';
+      if (!phone.hidden&&photoSession!==session) photoStatus.textContent=(twin.touchMode?'拖动取景框转视角 · 按住屏幕方向键移动':'WASD / 方向键移动 · 拖动转动视角 · Enter 拍照');
       requestRender();
     }
   }
@@ -362,6 +363,7 @@ export function createFreeCamera(twin,hud,capturePhoto,actors) {
     manual:()=>{stopShot();clearPrompt();canvas.focus();},
     photo:togglePhone,
     hide:()=>{hidePhone();clearPrompt();document.body.classList.toggle('echo-camera-hidden');canvas.focus();},
+    close,
   };
   toolbar.addEventListener('click',e=>{
     const control=e.target.closest('[data-film]');
@@ -469,10 +471,11 @@ export function createFreeCamera(twin,hud,capturePhoto,actors) {
     requestRender();
   }
   function tick(dt) {
-    if (!camera||!phone.hidden) return;
+    if (!camera||!phone.hidden||twin.orientationBlocked()) return;
     updateProjection();
     const axis=(a,b)=>Number(KEY[a].some(key=>input.has(key)))-Number(KEY[b].some(key=>input.has(key)));
-    const x=axis('right','left'),y=axis('rise','sink'),z=axis('forward','back');
+    const x=axis('right','left')+walk.touchAxes.r,z=axis('forward','back')+walk.touchAxes.f;
+    const y=axis('rise','sink')+Number(walk.keys.has('Space'))-Number(walk.keys.has('ShiftLeft'));
     if (x||y||z) {
       stopShot();
       camera.getWorldDirection(forward);

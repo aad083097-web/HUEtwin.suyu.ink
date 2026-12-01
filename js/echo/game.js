@@ -10,6 +10,7 @@ import { SPEAKERS } from './story-data.js';
 import { mountInterface, pages } from './interface.js';
 import { renderPhoto, writePhoto, readPhoto, removePhoto, downloadPhoto } from './photo.js';
 import { createFreeCamera } from './free-camera.js';
+import { bindTouchControls } from './touch-controls.js';
 import { createServices } from './services.js';
 import { HUBS } from './service-routes.mjs';
 import { BIKE_POWER, CHALLENGES, FORKS, challengeResult, crossFork, runChallenge } from './challenge.mjs';
@@ -137,7 +138,8 @@ export function startEcho(twin, { beginStory: startOnEntry = true } = {}) {
     return null;
   }
   const filming=createFreeCamera(twin,byId('echo-camera-hud'),capturePhoto,actors);
-  const paused=()=>dialog.open||walk.inputPaused||filming.active||filming.photoActive||document.hidden;
+  const paused=()=>dialog.open||walk.inputPaused||filming.active||filming.photoActive||document.hidden||twin.orientationBlocked();
+  const touch=twin.touchMode?bindTouchControls(walk,filming,()=>say(actors.cycleView())):null;
   const clickTone=event=>{
     const button=event.target.closest?.('button, a');
     if(button&&!button.disabled&&button!==interact&&button.id!=='echo-bell') audio.cue();
@@ -219,7 +221,7 @@ export function startEcho(twin, { beginStory: startOnEntry = true } = {}) {
     world.rider(true,place.id);
     document.body.classList.add('echo-riding');
     byId('echo-speed').hidden=byId('echo-bell').hidden=false;
-    say('W / ↑ 踏车 · 空格刹车 · S / ↓ 刹停后倒车 · F 下车 · B 车铃');
+    say(twin.touchMode?'摇杆向前踩踏，向后倒车。按住右侧按钮刹车。':'W / ↑ 踏车 · 空格刹车 · S / ↓ 刹停后倒车 · F 下车 · B 车铃');
     return true;
   };
   const dismount=(returnBike=false)=>{
@@ -255,7 +257,7 @@ export function startEcho(twin, { beginStory: startOnEntry = true } = {}) {
     dialog.close();requestRender();
   };
   // 剧情引擎：主线、支线、随机事件、属性都归它管
-  const story=createStory({state,say,persist,lakeBank,isDialogOpen:()=>dialog.open});
+  const story=createStory({state,say,persist,lakeBank,touchMode:twin.touchMode,isDialogOpen:()=>dialog.open});
 
   const beginStory=()=>{
     if(story.state.started) {dialog.close();story.resume();return;}
@@ -335,7 +337,7 @@ export function startEcho(twin, { beginStory: startOnEntry = true } = {}) {
     state.route={...item,index:0,hint:false};
     setQuest(null);
     go(PLACE[item.stops[0]]);
-    say('读线索找下一站。到达后按 F，或点击「找到线索」。');
+    say(twin.touchMode?'读线索找下一站，到达后点按「找到线索」。':'读线索找下一站。到达后按 F，或点击「找到线索」。');
   }
   const inMission=()=>Boolean(state.quest||state.route);
   function canWaitForStars(here = walk.pose()) {
@@ -420,6 +422,7 @@ export function startEcho(twin, { beginStory: startOnEntry = true } = {}) {
     state,dialog,world,api,sync,resync,say,reportError,go,startMission,startRoute,stopMission,persist,twin,minimap,life,story,
     focusSpeaker:actors.focusSpeaker,
     suspendInteraction() {
+      touch?.reset();
       actions=[];
       interact.hidden=true;
     },
@@ -506,7 +509,7 @@ export function startEcho(twin, { beginStory: startOnEntry = true } = {}) {
   function restoreConversationMouse() {
     if(dialog.open||!dialog.dataset.relock) return;
     delete dialog.dataset.relock;
-    if (filming.active||document.body.classList.contains('echo-camera-photo')) return;
+    if (twin.touchMode||filming.active||document.body.classList.contains('echo-camera-photo')) return;
     walk.inputPaused=false;
     walk.canvas.focus();
     walk.requestLock();
@@ -566,12 +569,12 @@ export function startEcho(twin, { beginStory: startOnEntry = true } = {}) {
   byId('echo-time-control').addEventListener('click',()=>menus.open('time'));
   byId('echo-pause').addEventListener('click',()=>menus.open('pause'));
   byId('echo-profile').addEventListener('click',menus.pet);
-  byId('echo-photo-shortcut').addEventListener('click',filming.togglePhone);
+  byId('echo-photo-shortcut').addEventListener('click',()=>{touch?.reset();filming.togglePhone();});
   document.querySelectorAll('.echo-dock [data-tab]').forEach(button=>{
     button.addEventListener('click',()=>menus.open(button.dataset.tab));
   });
   const hint=byId('echo-control-tip');
-  const controlHint=locked=>locked?'WASD 移动 · F 互动 · 右键释放鼠标':'WASD 移动 · F 互动 · 右键锁定视角';
+  const controlHint=locked=>twin.touchMode?'左侧摇杆移动 · 拖动场景转视角':locked?'WASD 移动 · F 互动 · 右键释放鼠标':'WASD 移动 · F 互动 · 右键锁定视角';
   walk.addEventListener('lock',event=>{
     hint.textContent=controlHint(event.locked);
   });
@@ -581,7 +584,7 @@ export function startEcho(twin, { beginStory: startOnEntry = true } = {}) {
     if(event.defaultPrevented||!walk.active||event.repeat||event.ctrlKey||event.metaKey||event.altKey||
       event.target.closest?.('input, textarea, select, [contenteditable]')) return;
     audio.unlock();
-    if(filming.active||filming.photoActive) return;
+    if(filming.active||filming.photoActive||twin.orientationBlocked()) return;
     if(dialog.open) {
       if(menus.handleDialogueKey(event.code)) {
         event.preventDefault();
@@ -638,6 +641,7 @@ export function startEcho(twin, { beginStory: startOnEntry = true } = {}) {
 
   function tick(now,dt) {
     filming.tick(dt);
+    touch?.update();
     services.tick(dt,(paused()&&dialog.dataset.view!=='dispatch')||filming.active);
     if (state.bike) {
       const ridingPaused=paused()&&!filming.photoActive;
@@ -704,7 +708,7 @@ export function startEcho(twin, { beginStory: startOnEntry = true } = {}) {
     const offer=(id,label,run,target=null,reach=5.8)=>actions.push({id,label,run,target,reach});
     if(services.passenger&&!isPaused) {
       services.check(current,offer);
-      byId('echo-control-tip').textContent=services.info()+' · A / D 左右移动 · 鼠标转视角 · F 下车';
+      byId('echo-control-tip').textContent=services.info()+(twin.touchMode?' · 摇杆左右移动':' · A / D 左右移动 · 鼠标转视角 · F 下车');
     } else if(!current.flying&&!isPaused) {
       byId('echo-control-tip').textContent=controlHint(walk.locked);
       const station=PLACES.find(p=>p.bike&&Math.hypot(p.bike[0]-current.x,p.bike[1]-current.z)<6.5);

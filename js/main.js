@@ -32,10 +32,12 @@ import { applyPureSurfaces, PURE_WATER } from './pureNatureSurfaces.js';
 import { createPerformance, QUALITY_NAMES, resizeRenderer } from './performance.js';
 import { track, trackVisit } from './analytics.js';
 
-const mobileOnly = /Android|iPhone|iPad|iPod/i.test(navigator.userAgent) ||
+const touchMode = /Android|iPhone|iPad|iPod/i.test(navigator.userAgent) ||
   (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1) ||
   matchMedia('(any-pointer: coarse) and (any-hover: none)').matches;
-const isMobile = mobileOnly || Math.min(innerWidth, innerHeight) < 600;
+const isMobile = touchMode || Math.min(innerWidth, innerHeight) < 600;
+const portrait=matchMedia('(orientation: portrait)');
+const orientationBlocked=()=>touchMode&&portrait.matches;
 const ui = new UI();
 const q = new URLSearchParams(location.search);
 const isDebug = q.get('debug') === '1';
@@ -125,8 +127,8 @@ async function synchronizeClock(clock) {
 
 async function start() {
   const clock = createCampusClock();
-  const initialTime = !mobileOnly ? synchronizeClock(clock) : null;
-  const skipNature = (lowEnd && !echoMode) || q.get('nature') === 'original';
+  const initialTime = echoMode ? synchronizeClock(clock) : null;
+  const skipNature = (lowEnd && (touchMode || !echoMode)) || q.get('nature') === 'original';
   const slowTimer = setTimeout(() => {
     document.getElementById('loading')?.classList.add('is-slow');
     const note = document.getElementById('loading-note');
@@ -321,7 +323,7 @@ async function start() {
     return changed || advanced || force || snowMoving;
   };
   updateWorld(true);
-  if (!echoMode && !mobileOnly && isDebug) {
+  if (!echoMode && !touchMode && isDebug) {
     if (q.get('season')) { season.set(q.get('season')); season.blend.jump(); }
     if (q.get('weather')) { weather.set(q.get('weather')); weather.blend.jump(); }
     if (q.has('time')) {
@@ -418,7 +420,7 @@ async function start() {
   if (!echoMode && q.get('pick')) interaction.select(q.get('pick'), pick.byId.get(q.get('pick'))?.root);
   const twin = { scene, camera, renderer, weather, season, time, clock:echoMode ? clock : null, audio:gameAudio, interaction, env, particles, plants, insects,
     night, walk, plant: plantQuery, nature: purePlants ? { plants: purePlants, surfaces: natureSurfaces } : null,
-    environmentControls, applyClimate, updateWorld, requestRender, performance: performanceSettings, changeQuality };
+    environmentControls, applyClimate, updateWorld, requestRender, performance: performanceSettings, changeQuality, touchMode, orientationBlocked };
   if (isDebug) window.twin = twin;
 
   let game = null;
@@ -454,9 +456,9 @@ async function start() {
     if (game && !game.paused()) clock.tick(Math.min(elapsed, 0.5));
     const climateMoving = (game && updateWorld(false, dt)) | weather.update(dt) | season.update(dt);
     if (climateMoving) applyClimate(dt);
-    const cameraMoving = walk?.active ? walk.update(dt) : interaction.update(dt);
+    const cameraMoving = !orientationBlocked() && (walk?.active ? walk.update(dt) : interaction.update(dt));
     const now = performance.now();
-    game?.tick(now, dt);
+    game?.tick(now, orientationBlocked()?0:dt);
     if (gameAudio?.state === 'running' && !gameAudio.muted && walk && now >= nextNatureSample) {
       nextNatureSample = now + 120;
       const {x,z,height} = walk.pose();
@@ -552,11 +554,26 @@ const deepLink = ['board', 'trail', 'place', 'pose', 'pick', 'view', 'echo'].som
 const landing = document.getElementById('landing');
 const play = document.getElementById('landing-play');
 const browse = document.getElementById('landing-browse');
-let started = false;
+let started=false, pendingMode;
+const landscapeGate=document.getElementById('landscape-gate');
+landscapeGate.addEventListener('cancel',event=>event.preventDefault());
+function syncOrientation() {
+  if (orientationBlocked()) {
+    if (!landscapeGate.open) landscapeGate.showModal();
+  } else {
+    if (landscapeGate.open) landscapeGate.close();
+    if (pendingMode) {const mode=pendingMode;pendingMode=null;begin(mode);}
+  }
+}
+if (touchMode) {
+  document.body.classList.add('touch-campus');
+  portrait.addEventListener('change',syncOrientation);
+}
 function begin(mode, gesture = false) {
   if (started) return;
+  if (orientationBlocked()) {pendingMode=mode;syncOrientation();return;}
   started = true;
-  echoMode = !mobileOnly && mode === 'play';
+  echoMode = mode === 'play';
   if(echoMode) {
     gameAudio = createGameAudio();
     if(gesture) gameAudio.unlock();
@@ -570,12 +587,9 @@ function begin(mode, gesture = false) {
     showFatal('校园没能加载起来', '网络中断或浏览器限制。刷新重试，或先看校园平面图。');
   });
 }
-if (mobileOnly) {
-  play.hidden = true;
-  document.getElementById('gallery-play').hidden = true;
-  document.getElementById('mobile-entry-note').hidden = false;
-  document.getElementById('gallery-mobile-note').hidden = false;
-  document.getElementById('gallery-gesture').textContent = '单指旋转 · 双指缩放 · 点按建筑';
+if (touchMode) {
+  document.getElementById('gallery-gesture').textContent='单指旋转 · 双指缩放 · 点按建筑';
+  syncOrientation();
 }
 if (!deepLink) {
   landing.hidden = false;

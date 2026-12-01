@@ -56,6 +56,14 @@ export function mountInterface() {
     <div class="echo-prompt">
       <button type="button" id="echo-interact" hidden><kbd>F</kbd><span></span></button>
     </div>
+    <div class="echo-touch-controls" aria-label="触屏操作">
+      <div class="echo-touch-stick" id="echo-touch-stick" aria-label="移动摇杆"><i aria-hidden="true"></i></div>
+      <div class="echo-touch-actions">
+        <button type="button" id="echo-touch-view" aria-label="切换视角">${icon('camera')}</button>
+        <button type="button" id="echo-touch-boost">跑步</button>
+        <button type="button" id="echo-touch-jump">跳跃</button>
+      </div>
+    </div>
     <div class="echo-drive" aria-label="骑行工具"><output id="echo-speed" hidden></output>
       <button type="button" id="echo-bell" aria-label="响车铃" hidden><kbd>B</kbd> 车铃</button>
     </div>
@@ -76,14 +84,15 @@ export function mountInterface() {
     <div id="echo-film-reticle" aria-hidden="true" hidden></div>
     <aside class="echo-film-tools" id="echo-film-tools" aria-label="自由视角快捷菜单" hidden>
       <strong>自由视角</strong>
-      <p>W / S 沿准心飞行 · A / D 平移</p>
-      <p>空格 / Shift 升降 · 滚轮变焦</p>
-      <p>右键锁定 / 释放 · 1–4 运镜 · V 退出</p>
+      <p class="echo-film-keyboard">W / S 沿准心飞行 · A / D 平移</p>
+      <p class="echo-film-keyboard">空格 / Shift 升降 · 滚轮变焦</p>
+      <p class="echo-film-keyboard">右键锁定 / 释放 · 1–4 运镜 · V 退出</p>
       <div class="echo-row">
         <button type="button" data-film="target">选目标 <kbd>T</kbd></button>
         <button type="button" data-film="manual">自由运镜 <kbd>G</kbd></button>
         <button type="button" data-film="photo">拍照 <kbd>P</kbd></button>
         <button type="button" data-film="hide">隐藏界面 <kbd>H</kbd></button>
+        <button type="button" data-film="close">退出自由视角</button>
       </div>
     </aside>
     <section class="echo-phone" id="echo-phone" aria-label="校园相机" hidden>

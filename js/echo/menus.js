@@ -96,7 +96,7 @@ export function createMenus(game) {
     const hint=caption(buttons.length>1?'F 确认 · J 切换选项':'F 继续');
     hint.classList.add('echo-dialog-key-hint');
     p.querySelector('.echo-dialog-key-hint')?.remove();
-    p.append(hint);
+    if (!twin.touchMode) p.append(hint);
     const available=()=>buttons.filter(node=>node.isConnected&&!node.disabled);
     let current;
     const mark=node=>{
@@ -214,15 +214,22 @@ export function createMenus(game) {
     const layout=el('div',undefined,'echo-pause-layout');
     const controls=el('section');
     const guide=el('dl',undefined,'echo-controls');
-    for(const [key,text] of [
+    const guideItems=twin.touchMode?[
+      ['左侧摇杆','步行移动，骑车时踩踏、倒车与转向'],
+      ['拖动场景','转动视角'],
+      ['跳跃 / 刹车','步行时跳跃，骑车时按住刹车'],
+      ['跑步 / 加速','按住可加速移动'],
+      ['互动提示','点按与人物对话或上下车'],
+    ]:[
       ['WASD / 方向键','走路移动 / 骑行踩踏、倒车与转向'], ['Shift / 空格','步行冲刺 / 跳跃，骑行时空格刹车'], ['F / J','互动、继续对话 / 切换对话选项'],
       ['右键','锁定 / 释放视角'], ['M / J','打开或关闭地图 / 任务'], ['V','切换远距、近距与第一人称视角'],
       ['F / B','单车上下车 / 车铃'], ['L','便携手电'], ['P / Enter','打开或关闭相机 / 按下快门'], ['Esc','暂停 / 释放鼠标或关闭窗口'],
-    ]) {
+    ];
+    for(const [key,text] of guideItems) {
       const dt=el('dt'),dd=el('dd',text);
       dt.append(el('kbd',key));guide.append(dt,dd);
     }
-    controls.append(subhead('按键'),guide);
+    controls.append(subhead(twin.touchMode?'触屏操作':'按键'),guide);
     const session=el('section');
     session.append(subhead('画面与声音'));
     const quality=el('select');
@@ -234,7 +241,8 @@ export function createMenus(game) {
     const sound=button(game.audio.muted?'打开声音':'声音静音',()=>{
       sound.textContent=game.audio.toggle()?'打开声音':'声音静音';
     });
-    session.append(field('画质',quality),row(sound,button('自由视角',game.film)),gallery);
+    session.append(field('画质',quality),row(sound,button('自由视角',game.film),
+      twin.touchMode&&button('便携手电',game.lamp)),gallery);
     if (twin.environmentControls) {
       if (twin.clock.sample().drill) {
         const locked=el('section');
@@ -321,7 +329,7 @@ export function createMenus(game) {
       zoomIn.disabled=zoom===3;
     }
     zoomOut.disabled=true;
-    selected.append(subhead('选择目的地'),caption('点建筑标记，或在图上右键标点。'));
+    selected.append(subhead('选择目的地'),caption(twin.touchMode?'点建筑或地图空白处标点。':'点建筑标记，或在图上右键标点。'));
     locations.append(selected,status,row(zoomOut,scale,zoomIn),
       caption('共 '+game.atlasPlaces.length+' 处标记 · 放大可看密集楼名'));
     const atlas=el('section',undefined,'echo-atlas');
@@ -874,7 +882,7 @@ export function createMenus(game) {
   function photos() {
     const p=show('拍照与相册','photos');
     p.append(row(button('打开校园相机',game.openPhoto)));
-    p.append(caption('按 P 打开相机。按下快门会自动下载 4K 原图，并在本机校园相册保留最近 8 张。「存成卡片」会生成一张带地点和天气的分享图。'));
+    p.append(caption((twin.touchMode?'点按拍照打开相机。':'按 P 打开相机。')+'按下快门会自动下载 4K 原图，并在本机校园相册保留最近 8 张。「存成卡片」会生成一张带地点和天气的分享图。'));
     for(const shot of state.photos) {
       const img=el('img');img.alt=shot.name;img.src=shot.data;
       const bar=el('div',undefined,'echo-list');

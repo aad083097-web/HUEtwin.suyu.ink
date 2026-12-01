@@ -22,6 +22,7 @@ export class Walk extends THREE.EventDispatcher {
     this.baseY = campus.model.position.y;               // 校园地面（模型坐标 y = 0）对应的世界高度
     this.coarse = matchMedia('(pointer: coarse)').matches;
     this.keys = new Set();
+    this.touchAxes={f:0,r:0};
     this.rotation = new THREE.Euler(0, 0, 0, 'YXZ');
     this.flying = false;
     this.grounded = false;
@@ -338,8 +339,8 @@ export class Walk extends THREE.EventDispatcher {
     const pressed = (...codes) => codes.some(code => this.keys.has(code));
     return {
       pressed,
-      f: Number(pressed('KeyW', 'ArrowUp')) - Number(pressed('KeyS', 'ArrowDown')),
-      r: Number(pressed('KeyD', 'ArrowRight')) - Number(pressed('KeyA', 'ArrowLeft')),
+      f: THREE.MathUtils.clamp(Number(pressed('KeyW', 'ArrowUp')) - Number(pressed('KeyS', 'ArrowDown'))+this.touchAxes.f,-1,1),
+      r: THREE.MathUtils.clamp(Number(pressed('KeyD', 'ArrowRight')) - Number(pressed('KeyA', 'ArrowLeft'))+this.touchAxes.r,-1,1),
       sprint: pressed('ShiftLeft', 'ShiftRight'),
     };
   }
