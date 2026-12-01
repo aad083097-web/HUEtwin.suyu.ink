@@ -120,8 +120,8 @@ export function createActors({scene,camera,walk,requestRender}, world, {onPet,on
       dogLabel.material.dispose();
     }
     dogLabel=nameTag(petData.petName,{compact:true});
-    dogLabel.position.y=.95;
-    dogLabel.scale.multiplyScalar(.28);
+    dogLabel.position.y=1.08;
+    dogLabel.scale.multiplyScalar(.52);
     dog.root.add(dogLabel);
     requestRender();
   }
@@ -174,8 +174,8 @@ export function createActors({scene,camera,walk,requestRender}, world, {onPet,on
     const actor=makePackCharacter(npcModels[npc.id]||(['an','lu','ran'].includes(npc.id)?'woman-casual':'man-casual'),{colors:npc,style:look,backpack:actorsWithBags.includes(npc.id)},requestRender);
     actor.root.name=npc.name;
     actor.root.userData.npc=npc.id;
-    const label=nameTag(npc.name);
-    label.position.y=2.15;label.scale.multiplyScalar(.34);actor.root.add(label);
+    const label=nameTag(npc.name,{compact:true});
+    label.position.y=2.28;label.scale.multiplyScalar(.6);actor.root.add(label);
     addContactShadow(actor.root,1.24,1.04);group.add(actor.root);
     const bearing=cast()*360;
     placeActor(actor.root,pos,bearing);
@@ -195,8 +195,8 @@ export function createActors({scene,camera,walk,requestRender}, world, {onPet,on
     if(!storyActors.has(id)) {
       const npc=NPCS.find(item=>item.id===id)||{id,name,color:0x56617b,skin:0xd4a984,hair:0x363134};
       const actor=makePackCharacter(npcModels[id]||'man-casual',{colors:npc},requestRender);
-      const label=nameTag(name);
-      label.position.y=2.15;label.scale.multiplyScalar(.4);
+      const label=nameTag(name,{compact:true});
+      label.position.y=2.29;label.scale.multiplyScalar(.65);
       actor.root.name=name;actor.root.add(label);addContactShadow(actor.root,1.24,1.04);group.add(actor.root);
       storyActors.set(id,{actor,label,npc:{...npc,story:true}});
     }

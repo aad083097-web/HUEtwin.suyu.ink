@@ -279,17 +279,21 @@ export const WORLD_HUD_LAYER=2;
 export function nameTag(value,{compact=false}={}) {
   const surface=document.createElement('canvas');
   const ctx=surface.getContext('2d');
-  const text=value.slice(0,16),font=`bold ${compact?42:37}px system-ui, sans-serif`;
+  const text=value.slice(0,16),font=`bold ${compact?58:37}px system-ui, sans-serif`;
   ctx.font=font;
-  surface.width=compact?Math.max(92,Math.ceil(ctx.measureText(text).width)+42):512;
+  surface.width=compact?Math.max(92,Math.ceil(ctx.measureText(text).width)+32):512;
   surface.height=92;
   const w=surface.width;
-  ctx.fillStyle='#fffdf8';ctx.beginPath();ctx.roundRect(4,5,w-8,82,26);ctx.fill();
+  ctx.fillStyle='#fffdf8';ctx.beginPath();ctx.roundRect(4,5,w-8,82,compact?18:26);ctx.fill();
   ctx.strokeStyle='#ba7d89';ctx.lineWidth=5;ctx.stroke();
   ctx.font=font;ctx.textAlign='center';ctx.textBaseline='middle';ctx.fillStyle='#28374c';
   ctx.fillText(text,w/2,47,w-28);
   const texture=new T.CanvasTexture(surface);
   texture.colorSpace=T.SRGBColorSpace;
+  if (compact) {
+    texture.generateMipmaps=false;
+    texture.minFilter=T.LinearFilter;
+  }
   const s=new T.Sprite(new T.SpriteMaterial({map:texture,toneMapped:false}));
   s.layers.set(WORLD_HUD_LAYER);
   s.scale.set(3.85*surface.width/512,.69,1);s.position.y=2.04;
