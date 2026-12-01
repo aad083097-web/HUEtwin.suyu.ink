@@ -112,14 +112,27 @@
     var hint = chip.querySelector('.hint');
     var text = chip.getAttribute('data-copy');
     var timer = null;
+    function selectText() {
+      try {
+        var target = chip.querySelector('.v');
+        if (!target) return;
+        var range = document.createRange();
+        range.selectNodeContents(target);
+        var sel = window.getSelection();
+        if (!sel) return;
+        sel.removeAllRanges();
+        sel.addRange(range);
+      } catch (e) {}
+    }
     function flash(ok) {
       chip.classList.add('copied');
-      if (hint) hint.textContent = ok ? '已复制' : '复制失败';
+      if (!ok) selectText();
+      if (hint) hint.textContent = ok ? '已复制' : '长按复制';
       clearTimeout(timer);
       timer = setTimeout(function () {
         chip.classList.remove('copied');
         if (hint) hint.textContent = '点击复制';
-      }, 1800);
+      }, 2400);
     }
     function legacy() {
       try {
