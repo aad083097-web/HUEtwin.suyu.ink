@@ -78,7 +78,18 @@ export function createGameAudio() {
     note(score, frequencies[3] * 2, start + 2.12, 2.65, .021, 'triangle');
   }
 
+  // iOS 把 Web Audio 挂在 ambient 音频会话上，侧边静音拨片一拨，整个页面就没声了，
+  // 而 AudioContext.state 仍显示 running，代码里查不出来。Safari 16.4+ 的 AudioSession
+  // 能把页面切到 playback，跟视频一样不受静音键影响；不支持时静默跳过。
+  function usePlaybackSession() {
+    const session = navigator.audioSession;
+    if (!session) return false;
+    try { if (session.type !== 'playback') session.type = 'playback'; } catch { /* older WebKit */ }
+    return true;
+  }
+
   function unlock() {
+    usePlaybackSession();
     if (!context) {
       const Audio = window.AudioContext || window.webkitAudioContext;
       if (!Audio) return;
@@ -192,6 +203,7 @@ export function createGameAudio() {
   // 在真实手势里创建并 resume 音频上下文，之后的桌面端 click 解锁照旧。
   const prime = event => {
     if (event.type === 'keydown' && event.repeat) return;
+    usePlaybackSession();                       // 息屏、来电后音频会话会回到 ambient，每次手势补一次
     if (context?.state === 'running' && !document.hidden) return;
     unlock();
   };
