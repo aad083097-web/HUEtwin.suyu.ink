@@ -34,7 +34,7 @@ export function createMinimap(onOpen) {
   const views=[];
   let worker, status='loading';
   function attach(host,overview=false) {
-    const map=toSvg('svg',{viewBox:bounds.join(' '),'aria-hidden':'true',class:overview?'echo-vector-full':'echo-vector-map'});
+    const map=toSvg('svg',{viewBox:bounds.join(' '),'aria-hidden':'true',class:overview?'echo-vector-full':'echo-vector-map',preserveAspectRatio:overview?'xMidYMid meet':'xMidYMid slice'});
     const plane=toSvg('g');
     const land=toSvg('g');
     const lineBack=toSvg('path',{class:'echo-vector-line-back','vector-effect':'non-scaling-stroke'});
@@ -112,7 +112,8 @@ export function createMinimap(onOpen) {
 
   function update(current,target,cycling,now) {
     const next=target?`${target.x},${target.z},${cycling}`:'';
-    const changed=next!==pattern;
+    const relocated=pose&&distance(pose,current)>80;
+    const changed=next!==pattern||relocated;
     const shifted=!pose||distance(pose,current)>.08||Math.abs(pose.bearing-current.bearing)>.17;
     if(shifted) pose={...current};
     goal=target;

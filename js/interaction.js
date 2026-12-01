@@ -28,7 +28,7 @@ export class Interaction {
     this.controls = c;
 
     // 选中高亮框
-    this.highlight = new THREE.Box3Helper(new THREE.Box3(), new THREE.Color('#4fc3ff'));
+    this.highlight = new THREE.Box3Helper(new THREE.Box3(), new THREE.Color('#efbd78'));
     this.highlight.visible = false;
     this.highlight.material.depthTest = false;
     this.highlight.renderOrder = 10;
@@ -116,18 +116,33 @@ export class Interaction {
   }
 
   #bindPointer(dom) {
-    // 只有“点击”（按下与抬起位置几乎不变）才拾取，拖拽旋转不会误触
-    let down = null;
-    dom.addEventListener('pointerdown', (e) => {
+    const pointers = new Set();
+    let tap = null;
+    dom.addEventListener('pointerdown', event => {
       if (!this.controls.enabled) return;
-      down = e.button === 0 ? { x: e.clientX, y: e.clientY } : null;
-      this.tween = null;                      // 用户操作时打断飞行
+      pointers.add(event.pointerId);
+      tap = event.button === 0 && pointers.size === 1
+        ? { id: event.pointerId, x: event.clientX, y: event.clientY } : null;
+      this.tween = null;
     });
-    dom.addEventListener('pointerup', (e) => {
-      if (!this.controls.enabled) { down = null; return; }
-      if (!down || Math.hypot(e.clientX - down.x, e.clientY - down.y) > 5) return;
-      const r = dom.getBoundingClientRect();
-      const ndc = new THREE.Vector2(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1);
+    dom.addEventListener('pointermove', event => {
+      if (tap?.id === event.pointerId && Math.hypot(event.clientX - tap.x, event.clientY - tap.y) > 7) tap = null;
+    });
+    const cancel = event => {
+      pointers.delete(event.pointerId);
+      if (tap?.id === event.pointerId) tap = null;
+    };
+    dom.addEventListener('pointercancel', cancel);
+    dom.addEventListener('lostpointercapture', cancel);
+    dom.addEventListener('pointerup', event => {
+      pointers.delete(event.pointerId);
+      if (tap?.id !== event.pointerId) return;
+      const moved = Math.hypot(event.clientX - tap.x, event.clientY - tap.y) > 7;
+      tap = null;
+      if (moved || !this.controls.enabled) return;
+      const rect = dom.getBoundingClientRect();
+      const ndc = new THREE.Vector2(((event.clientX - rect.left) / rect.width) * 2 - 1,
+        -((event.clientY - rect.top) / rect.height) * 2 + 1);
       this.raycaster.setFromCamera(ndc, this.camera);
       const hit = this.raycaster.intersectObjects(this.pick.meshes, false)[0];
       this.select(hit?.object.userData.pickId, hit?.object);

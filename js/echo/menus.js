@@ -1,6 +1,9 @@
 import { PLACES, PLACE, KINDS } from './world.mjs';
 import { activities, fishingRound, lakeBank } from './life.js';
 import { SPEAKERS } from './story-data.js';
+import { BIKE_POWER, CHALLENGES, FORKS } from './challenge.mjs';
+import { icon, pages as menuPages } from './interface.js';
+import { HUBS, STOPS } from './service-routes.mjs';
 
 const el=(tag,value,cls)=>{
   const node=document.createElement(tag);
@@ -37,9 +40,10 @@ const searchKey=value=>value.normalize('NFKC').toLowerCase().replace(/\s+/g,'');
 const date=(value)=>new Intl.DateTimeFormat('zh-CN',{month:'long',day:'numeric',timeZone:'Asia/Shanghai'}).format(value);
 
 export function createMenus(game) {
-  const {state,dialog,world,api,sync,resync,say,go,selectMode,startMission,startRoute,stopMission,persist,updateClimate,twin,life,story}=game;
+  const {state,dialog,world,api,sync,resync,say,go,startMission,startRoute,stopMission,persist,twin,life,story}=game;
   const contents=document.getElementById('echo-content');
   const close=document.getElementById('echo-close');
+  const tabs=dialog.querySelector('.echo-tabs');
   const note=el('p','','echo-form-status');note.setAttribute('role','status');
   let pane;
   let view=0;
@@ -69,24 +73,25 @@ export function createMenus(game) {
     contents.replaceChildren(pane,note);
     document.getElementById('echo-dialog-title').textContent=title;
     dialog.dataset.view=kind;
-    close.hidden=kind==='choice';
-    document.getElementById('campus-map').close();
-    twin.explore.setEnvironment(false);
+    tabs.hidden=kind!=='pause'&&!menuPages.some(([id])=>id===kind);
+    for(const tab of tabs.querySelectorAll('button')) {
+      if(tab.dataset.panel===kind) tab.setAttribute('aria-current','page');
+      else tab.removeAttribute('aria-current');
+    }
     twin.walk.releaseLock();twin.walk.keys.clear();twin.walk.inputPaused=true;
-    twin.walk.actorPreview=kind==='placement'||kind==='quiz';
+    game.suspendInteraction();
     twin.walk.actorFishing=false;
+    game.focusSpeaker(kind==='scene'?true:null);
     twin.requestRender();
     world.preview(null);
     world.fishingCast(false);
     if(!dialog.open) dialog.showModal();
     contents.scrollTop=0;
-    if(close.hidden) setTimeout(()=>dialog.querySelector('.echo-choice')?.focus(),30);
-    else close.focus();
+    close.focus();
     return pane;
   }
   const ready=async()=>{if(!state.visitor) await sync();};
   close.addEventListener('click',()=>dialog.close());
-  dialog.addEventListener('cancel',event=>{if(dialog.dataset.view==='choice') event.preventDefault();});
   function placeMenu(selected=state.closest.id) {
     const node=el('select');
     for(const p of PLACES) node.add(new Option(p.name,p.id,p.id===selected,p.id===selected));
@@ -96,6 +101,8 @@ export function createMenus(game) {
   function share(item) {
     const url=new URL('./',location.href);url.searchParams.set('echo','1');
     url.searchParams.set(item.type==='route'?'trail':'board',item.id);
+    const place=item.type==='route'?item.stops[0]:item.place;
+    if(place) url.searchParams.set('place',place);
     return url.href;
   }
   function shareField(item) {
@@ -110,22 +117,50 @@ export function createMenus(game) {
       catch {input.focus();input.select();convey('已选中链接，按复制即可分享');}
     }));
   }
-  function welcome() {
-    const p=show('校园回声','welcome');
-    p.append(el('p','河北工程大学 · 开放校园','echo-kicker'),el('h3','先报到，再逛校园。','echo-title'),
-      caption('序章从南门开始：一台坏掉的随身听，一段没播完的广播。跟着老周和赵知夏，把十三年前的声音接上。'),
-      caption(twin.walk.coarse?'用方向键移动，拖动画面看四周。靠近物件后点交互按钮。':'WASD 移动，鼠标或拖动画面转向。靠近物件后按 Q 交互。'),
-      caption('左上角是当前目标；T 打开剧情页接支线、看成就；不想推主线就随便逛，开始报到后随机事件会自己找上来。'),
-      row(button(story.hud().finished?'剧情档案':(story.state.started?'继续剧情':'开始报到'),()=>{
-        dialog.close();
-        if(story.hud().finished) storyPage();
-        else if(story.state.started) story.resume();
-        else story.start();
-      },'echo-primary'),button('随便逛逛',()=>dialog.close())),
-      row(button('试试雨夜送件',()=>startMission('rain')),button('玩法地图',()=>explore())));
-    const privacy=el('a','隐私说明');privacy.href='./privacy.html';
-    const browse=el('a','只想看建筑');browse.href='?view=overview';
-    p.append(row(privacy,browse));
+  function pauseMenu() {
+    const p=show('游玩暂停','pause');
+    const layout=el('div',undefined,'echo-pause-layout');
+    const controls=el('section');
+    const guide=el('dl',undefined,'echo-controls');
+    for(const [key,text] of [
+      ['WASD','移动 / 踩车与转向'], ['Shift / 空格','冲刺 / 跳跃'], ['E / R','互动 / 切换附近目标'],
+      ['M / J','地图 / 任务'], ['V','自由运镜 / 返回角色'],
+      ['B / L / X','铃声 / 便携手电 / 下车'], ['P / Esc','暂停 / 释放鼠标或关闭窗口'],
+    ]) {
+      const dt=el('dt'),dd=el('dd',text);
+      dt.append(el('kbd',key));guide.append(dt,dd);
+    }
+    controls.append(subhead('按键'),guide);
+    const session=el('section');
+    session.append(subhead('继续游玩'),caption('暂停期间，游戏时钟与骑行计时都会暂停。'));
+    const quality=el('select');
+    for(const [value,label] of [['auto','自动'],['low','流畅'],['balanced','均衡'],['high','高画质']]) {
+      quality.add(new Option(label,value,value===twin.performance.mode,value===twin.performance.mode));
+    }
+    quality.addEventListener('change',()=>twin.performance.setMode(quality.value));
+    const gallery=el('a','只看地图');gallery.href='?view=overview';
+    const sound=button(game.audio.muted?'打开声音':'声音静音',()=>{
+      sound.textContent=game.audio.toggle()?'打开声音':'声音静音';
+    });
+    session.append(button('返回校园',()=>dialog.close(),'echo-primary'),
+      row(button('自由运镜',game.film),sound),field('画质',quality),gallery);
+    layout.append(session,controls);p.append(layout);
+  }
+  function dispatch() {
+    const p=show('接驳站台','dispatch');
+    const status=caption(game.services.info());
+    status.setAttribute('role','status');
+    p.append(el('h3','周师傅 · 校园接驳','echo-title'),
+      caption('循环停靠：'+STOPS.map(stop=>stop.name).join(' → ')+' → 图书馆站'),
+      status,button('上接驳车',()=>{
+        if(!game.services.board()) convey('车辆未停靠在你身边，等它进站再上车。');
+      },'echo-primary'));
+    function update() {
+      if(!p.isConnected||!dialog.open) return;
+      status.textContent=game.services.info();
+      setTimeout(update,450);
+    }
+    update();
   }
   function placeDetails(place,query='') {
     const p=show(place.name,'place');
@@ -138,8 +173,7 @@ export function createMenus(game) {
       copyLink(url.href,'地点分享链接'));
   }
   function explore(query='') {
-    if(!pause()) selectMode('explore');
-    const p=show('探索校园','explore');
+    const p=show('校园地图','explore');
     const list=el('div',undefined,'echo-list');
     const status=caption('');
     status.setAttribute('role','status');
@@ -160,11 +194,14 @@ export function createMenus(game) {
     search.addEventListener('input',renderPlaces);
     renderPlaces();
     const map=el('div',undefined,'echo-map');
-    p.append(subhead('校园地点'),field('搜索地点',search),status,list);
-    if(!pause()) p.append(row(button(game.overview()?'回到第三人称':'俯视漫游',game.changeOverview),
-      button('校园手账',campusLife),button('麦芽',pet),button('精工湖垂钓',fish)));
-    p.append(caption('已到访 '+state.visited.size+' / '+PLACES.length+' 个地点'),map);
+    const layout=el('div',undefined,'echo-map-layout');
+    const locations=el('section',undefined,'echo-location-list');
+    locations.append(caption('已到访 '+state.visited.size+' / '+PLACES.length+' 个地点'),
+      field('搜索地点',search),status,list);
+    layout.append(map,locations);p.append(layout);
     game.minimap.placePins(map,place=>placeDetails(place,search.value),pause());
+    if(!pause()) p.append(row(button('校园手账',campusLife),button('麦芽',pet),button('精工湖垂钓',fish),
+      button('追踪接驳站台',()=>game.markHub('dispatch'))));
     if(!pause()&&game.destination()) p.append(button('结束导航',()=>{game.navigate(null);explore(search.value);}));
     if(state.route) p.append(row(button('显示下一站提示',game.routeHint),button('结束路线',()=>{stopMission('已回到探索');dialog.close();})));
     const collect=button('拾取附近材料',()=>{
@@ -238,36 +275,79 @@ export function createMenus(game) {
       }});
   }
   function survival() {
-    const p=show('挑战','survival');
+    const p=show('校园挑战','survival');
     if(state.quest) {
-      p.append(subhead(state.quest.name),caption('完成当前目标后会自动指向下一站。打开菜单期间暂停计时。'),
-        row(!state.quest.race&&button(state.quest.lit?'关闭手电':'开启手电',()=>{game.lamp();survival();}),button('结束本局',()=>{stopMission('已回到探索');dialog.close();})));
-      if(!state.quest.race) p.append(button('用零件修手电',()=>{
-        if(!state.resources.parts) return convey('去探索地点拾取零件，或在任务里领补给。',true);
-        if(state.quest.battery>=100) return convey('手电电量已满');
-        state.resources.parts--;state.quest.battery=Math.min(100,state.quest.battery+30);persist();
-        convey('已用一份零件恢复手电电量');
-      }));
-    } else {
-      p.append(subhead('雨夜送件'),caption('借车、读路标、选一条路，到 J01 取件，再把包裹送到图书馆。'),
-        button('开始雨夜送件',()=>startMission('rain'),'echo-primary'));
-      p.append(subhead('雪夜送件'),caption('在校园雪景中完成同一条接力。手电和体力仍会消耗。'),
-        button('开始雪夜送件',()=>startMission('snow')));
-      p.append(subhead('校园计时骑行'),caption(state.best?'个人最好纪录 '+Math.floor(state.best/60)+' 分 '+state.best%60+' 秒。':'骑过图书馆、精工湖和 J01，留下自己的最快成绩。'),
-        button('开始计时骑行',()=>startMission('race')));
+      const q=state.quest;
+      p.append(subhead(q.name),caption(q.index?'面板开启时暂停计时。':'借车之后开始计时。'));
+      if(!q.race) {
+        p.append(caption('踏车会消耗体力，冲刺消耗更多。停下可以恢复；体力过低时无法冲刺。'));
+        p.append(row(
+          q.battery>0&&button(q.lit?'关闭手电':'开启手电',()=>{game.toggleLamp();survival();}),
+          button('用零件充电',()=>{
+            if(!state.resources.parts) return convey('没有零件，可从校园地点或者首次完赛中获得。',true);
+            if(q.battery>=100) return convey('手电电量已满');
+            state.resources.parts--;
+            q.battery=Math.min(100,q.battery+BIKE_POWER.repair);
+            persist();survival();convey('已用一份零件给手电充电');
+          })));
+      }
+      p.append(row(button('继续本局',()=>dialog.close(),'echo-primary'),
+        button('重新出发',()=>startMission(q.kind)),
+        button('结束本局',()=>{stopMission('已回到探索');dialog.close();})));
+      return;
+    }
+    const descriptions={
+      rain:'南门借车，精工湖选路，去 J01 取件，再到图书馆交付。',
+      snow:'路线相同。雪夜电量下降更快，走近路前要多留一些电量。',
+      race:'骑过图书馆、精工湖和 J01，按顺序打卡。',
+    };
+    const clock=seconds=>countdown(seconds*1000);
+    for(const [kind,config] of Object.entries(CHALLENGES)) {
+      const card=el('section',undefined,'echo-challenge-card');
+      card.append(subhead(config.name),caption(descriptions[kind]),
+        caption(`时限 ${clock(config.seconds)} · 银章 ${clock(config.silver)} · 金章 ${clock(config.gold)}`));
+      const paths=kind==='race'?[['course','个人纪录']]:Object.entries(FORKS).map(([id,path])=>[id,path.name]);
+      for(const [path,label] of paths) {
+        const best=state.challengeRecords[kind]?.[path];
+        if(best) card.append(caption(label+' · '+clock(best)+' · '+(best<=config.gold?'金章':best<=config.silver?'银章':'完赛章')));
+      }
+      card.append(button('开始'+(kind==='race'?'计时骑行':config.name),()=>startMission(kind),'echo-primary'));
+      p.append(card);
     }
   }
+
   function fork() {
+    const q=state.quest;
+    if(!q||q.race||q.index!==1) return;
     const p=show('精工湖路标','fork');
-    p.append(caption('前面有两条能到 J01 的路。选好以后，地图会指向对应的检查点。'),
-      subhead('樱花大道近路'),caption('直奔 J01，经过一段较暗的校园小路。'),
-      button('走近路',()=>game.fork('shortcut'),'echo-primary'),
-      subhead('绕有路灯的大路'),caption('多骑一段路，在亮灯的路口可以补充电量和体力。'),
+    p.append(el('h3','你走哪条路？','echo-title'),
+      caption(`剩余时间 ${countdown(q.seconds*1000)} · 体力 ${Math.ceil(q.energy)}% · 手电 ${Math.ceil(q.battery)}%`));
+    const cost=CHALLENGES[q.kind].darkCost;
+    const short=el('section',undefined,'echo-challenge-card');
+    short.append(subhead(FORKS.shortcut.name+' · 近路'),
+      caption(`抄近路能节省路程。经过暗段消耗 ${FORKS.shortcut.energyCost} 点体力和 ${cost} 点电量；没开灯或电量不足时再扣 ${BIKE_POWER.darkEnergyCost} 点体力。`),
+      button('走近路',()=>game.fork('shortcut')));
+    const safe=el('section',undefined,'echo-challenge-card');
+    safe.append(subhead(FORKS.lit.name+' · 补给'),
+      caption(`多骑一段，补给点会补满体力并恢复 ${FORKS.lit.charge} 点电量。`),
       button('走有灯的路',()=>game.fork('lit')));
+    p.append(short,safe);
+  }
+
+  function challengeEnd(q,failure,result) {
+    const p=show(failure?'挑战结束':q.race?'骑行完成':'送件成功','completed');
+    if(failure) p.append(el('h3',failure,'echo-title'),caption(q.index?'你可以从南门立刻重试。':''));
+    else {
+      const path=q.race?'计时赛道':FORKS[q.choice].name;
+      p.append(el('p',q.name+' · '+path,'echo-kicker'),el('h3',result.grade,'echo-title'),
+        caption('用时 '+countdown(result.used*1000)+(result.personalBest?' · 该路线个人最佳':'')),
+        caption(result.first?'首次完赛获得木料和零件各一份。':'成绩已记入挑战档案。'));
+    }
+    p.append(row(button('再来一局',()=>startMission(q.kind),'echo-primary'),
+      button('挑战档案',survival),button('回到校园',()=>dialog.close())));
   }
   function create() {
     const p=show('创造','create');
-    if(!pause()) selectMode('create');
     p.append(caption('把道具放进校园，或做一条可以分享的寻宝路线。'),
       button('摆放留言板或道具',()=>editBoard(),'echo-primary'),
       button('制作三站寻宝路线',()=>editRoute()),
@@ -456,10 +536,9 @@ export function createMenus(game) {
       p.append(el('p','这封信在 '+date(item.unlock)+' 开启。'),remove(item,journal));return;
     }
     p.append(el('p',item.text,'echo-story'));
-    if(!pause()) p.append(button('回到写下这一刻的地方',()=>{
+    if(!pause()) p.append(button('前往记录地点',()=>{
       const where={...PLACE[item.place],...item.pose};
       if(!world.canPlace(where.x,where.z)) go(PLACE[item.place]);else go(where);
-      updateClimate({season:item.season,weather:item.weather,hours:item.hours});
     }));
     const pick=entry('textarea',360);pick.placeholder='粘贴你愿意公开的一句话';
     p.append(field('只分享选中的片段',pick),row(button('用这一句做故事板',()=>{
@@ -507,7 +586,8 @@ export function createMenus(game) {
       },'echo-primary'),button('整理成日记',()=>writeJournal(talk.value||state.conversation.filter(m=>m.role==='user').slice(-2).map(m=>m.content).join('\n')))));
   }
   function npc(character) {
-    const p=show('和 '+character.name+' 对话','npc');
+    const p=show(character.name,'npc');
+    game.focusSpeaker(character.id);
     p.append(caption(character.job+' · '+PLACE[character.place].name));
     if(state.provider==='aliyun') p.append(caption('AI 生成 · 阿里云百炼。内容为虚构角色即兴回复，不代表学校或真实同学。'));
     const log=el('div',undefined,'echo-chat');
@@ -520,9 +600,24 @@ export function createMenus(game) {
       log.scrollTop=log.scrollHeight;
     };
     draw();
+    p.append(log,row(button('打招呼',()=>{
+      const replies={
+        he:'刚检查完车架。有空一起骑一圈？',lin:'湖面有风的时候，拍倒影得等几秒。',
+        zhao:'下午图书馆外的人少，看一会儿校园也不错。',wen:'红砖步桥底下，路过的人说话会有回声。',
+        xu:'再绕半圈我就收工。你来散步？',lan:'从坡上能看见云往哪边走。',
+        song:'先猜一猜。哪条路能同时看见水和湖心岛？',qiao:'我在找块平整的木头，能做一只小音箱。',
+      };
+      history.push({role:'assistant',content:replies[character.id]||character.bio});draw();
+    }),button('问附近的路',()=>{
+      history.push({role:'assistant',content:PLACE[character.place].hint});draw();
+    })));
+    const work={an:['archive','追踪录音机'],lu:['lake','追踪湖畔采样点'],ran:['stadium','追踪操场采样点'],gu:['workshop','追踪巡检车']};
+    const help=work[character.id];
+    if(help) p.append(button(help[1],()=>game.markHub(help[0])));
+    if(!state.ai) return;
     const ask=entry('textarea',800);
     ask.placeholder='想和 '+character.name+' 聊什么？';
-    p.append(log,field('对 '+character.name+' 说',ask),action('发送',async()=>{
+    p.append(field('对 '+character.name+' 说',ask),action('发送',async()=>{
       await ready();
       if(!ask.value.trim()) throw Error('先写下想聊的话');
       const text=ask.value,stamp=view;
@@ -557,17 +652,17 @@ export function createMenus(game) {
         fade.addColorStop(0, 'rgba(10,15,23,0)');
         fade.addColorStop(1, 'rgba(10,15,23,.94)');
         x.fillStyle = fade; x.fillRect(0, 690, W, 390);
-        x.fillStyle = '#4fc3ff';
+        x.fillStyle = '#efbd78';
         x.font = '600 26px -apple-system,"PingFang SC",sans-serif';
         x.fillText('河北工程大学 · 校园数字孪生', 64, 1178);
-        x.fillStyle = '#ffffff';
+        x.fillStyle = '#f5efe2';
         x.font = '700 62px -apple-system,"PingFang SC",sans-serif';
         x.fillText(shot.place||shot.name.split(' · ')[0], 64, 1252);
-        x.fillStyle = '#9fb4c9';
+        x.fillStyle = '#bac9d9';
         x.font = '400 26px -apple-system,"PingFang SC",sans-serif';
         x.fillText(shot.meta||'', 64, 1296);
         x.textAlign = 'right';
-        x.fillStyle = '#4fc3ff';
+        x.fillStyle = '#efbd78';
         x.font = '700 30px -apple-system,"PingFang SC",sans-serif';
         x.fillText('校园回声', W - 64, 1252);
         x.textAlign = 'left';
@@ -578,16 +673,12 @@ export function createMenus(game) {
   }
   function photos() {
     const p=show('拍照与相册','photos');
-    const choose=el('select');
-    for(const [key,value] of Object.entries({spring:'春',summer:'夏',autumn:'秋',winter:'冬'})) choose.add(new Option(value,key,key===twin.season.key,key===twin.season.key));
-    choose.disabled=pause();
-    choose.addEventListener('change',()=>updateClimate({season:choose.value,weather:choose.value==='winter'?'snowy':'clear'}));
-    p.append(row(field('选择季节',choose),button('拍下当前机位',()=>{
+    p.append(row(button('拍下眼前的校园',()=>{
       const canvas=document.createElement('canvas');
       canvas.width=960;canvas.height=Math.round(960*twin.renderer.domElement.height/twin.renderer.domElement.width);
       twin.renderer.render(twin.scene,twin.echo?.viewCamera()||twin.camera);
       canvas.getContext('2d').drawImage(twin.renderer.domElement,0,0,canvas.width,canvas.height);
-      const seasonText=choose.options[choose.selectedIndex].text;
+      const seasonText=twin.season.label;
       state.photos.unshift({
         name:state.closest.name+' · '+seasonText,
         place:state.closest.name,
@@ -596,7 +687,7 @@ export function createMenus(game) {
       });
       state.photos=state.photos.slice(0,8);persist();photos();
     })));
-    p.append(caption('在同一机位切换四季，照片存在当前设备。「存成卡片」会合成一张带地点和天气的图，适合发朋友圈。'));
+    p.append(caption('按下快门时会记录游戏中的时间和天气。照片保存在当前设备。「存成卡片」会合成一张带地点和天气的图，适合发朋友圈。'));
     for(const shot of state.photos) {
       const img=el('img');img.alt=shot.name;img.src=shot.data;
       const bar=el('div',undefined,'echo-list');
@@ -639,12 +730,25 @@ export function createMenus(game) {
     return String(Math.floor(left/60)).padStart(2,'0')+':'+String(left%60).padStart(2,'0');
   };
   function storyPage() {
-    const p=show('剧情','story');
+    const p=show('任务与档案','story');
     const d=story.page();
     p.append(el('p',d.chapter.no+' · '+d.chapter.title,'echo-kicker'),
       el('h3',d.finished?'主线已通关':(d.quest?.title||'还站在校门口'),'echo-title'),
-      caption(d.finished?'故事讲完了，校园还在。可以继续接支线、刷成就。':(d.quest?.summary||'跟着老周，从南门开始。')));
+      caption(d.finished?'广播已经结束。可以继续探索、接支线或刷新骑行纪录。':(d.quest?.summary||'跟着老周，从南门开始。')));
 
+    if(!pause()) {
+      const work=state.fieldwork;
+      const panel=el('section',undefined,'echo-task-card');
+      const recordings=Number(work.lake||false)+Number(work.stadium||false);
+      const recordTarget=!work.recording||recordings===2?'archive':!work.lake?'lake':'stadium';
+      const deliverTarget=state.utility?'delivery':'workshop';
+      panel.append(subhead('校园委托'),
+        caption(work.archiveDone?'校园声音档案 · 已归档':`校园声音档案 · ${recordings}/2 处录音`),
+        caption(work.deliveryDone?'工坊补给 · 已签收':'工坊补给 · 借巡检车把器材送到图书馆'),
+        row(!work.archiveDone&&button(HUBS[recordTarget].label,()=>game.markHub(recordTarget)),
+          !work.deliveryDone&&button(HUBS[deliverTarget].label,()=>game.markHub(deliverTarget))));
+      p.append(panel);
+    }
     const stats=el('div',undefined,'echo-stats');
     stats.append(statBar('体力',d.stats.stamina),statBar('心情',d.stats.mood),statBar('声望',d.stats.rep));
     const extra=el('div',undefined,'echo-stats-note');
@@ -654,10 +758,24 @@ export function createMenus(game) {
 
     if(!d.quest&&!d.finished) {
       p.append(caption('序章会带你认识门卫老周、校史社的赵知夏，还有那台还能响的旧随身听。'),
-        button('开始报到',()=>{dialog.close();story.start();},'echo-primary'));
+        button('开始报到',game.beginStory,'echo-primary'));
+    }
+    const goal=game.taskGoal();
+    if (goal) {
+      const current=el('section',undefined,'echo-task-card');
+      current.append(el('p',goal.side?'当前追踪 · 支线':'当前追踪 · 主线','echo-kicker'),
+        el('h3',story.hud().objective));
+      if(!pause()) current.append(row(
+        game.canWaitForStars()&&button('在坡上等到晴夜',()=>game.waitForStars()),
+        goal.step.t==='mission' ? button('前往挑战',()=>startMission(goal.step.kind),'echo-primary') :
+          button('前往任务地标',game.travelToTask,'echo-primary'),
+        button('继续在校园走',()=>dialog.close()),
+        d.tracking==='side'&&d.quest&&button('切回主线',()=>{story.track('main');storyPage();})
+      ));
+      p.append(current);
     }
     if(d.quest) {
-      p.append(subhead('当前任务'));
+      p.append(subhead('主线进度'));
       const list=el('ol',undefined,'echo-steps');
       d.quest.steps.forEach((step,index)=>{
         const item=el('li',step.text);
@@ -665,7 +783,7 @@ export function createMenus(game) {
         if(index===d.stepIndex) item.classList.add('now');
         list.append(item);
       });
-      p.append(list,button('关掉面板，继续走',()=>dialog.close(),'echo-primary'));
+      p.append(list);
     }
     if(d.eventTasks.length) {
       p.append(subhead('临时任务'));
@@ -686,6 +804,19 @@ export function createMenus(game) {
     }
     p.append(shelf);
 
+    if(d.puzzles.length) {
+      const notes=el('details',undefined,'echo-evidence-log');
+      notes.append(el('summary',`线索笔记 · ${d.puzzles.length}`));
+      for(const clue of d.puzzles) notes.append(subhead(clue.label),caption(clue.evidence.join(' ')));
+      p.append(notes);
+    }
+    if(Object.keys(d.inventory).length) {
+      const collected=el('details',undefined,'echo-evidence-log');
+      collected.append(el('summary','收集的物件'),
+        caption(Object.entries(d.inventory).map(([item,count])=>item+' × '+count).join(' · ')));
+      p.append(collected);
+    }
+
     const side=el('div',undefined,'echo-story-side');
     p.append(subhead('支线'));
     const visible=d.side.filter(item=>item.state!=='locked');
@@ -697,12 +828,10 @@ export function createMenus(game) {
       else if(item.state==='doing') {
         const step=item.steps[item.step];
         card.append(el('span','进行中','echo-tag'),caption(step?.text||''));
-        if(step?.t==='mission') card.append(button('去挑战',()=>{dialog.close();startMission(step.kind);}));
-        if(step?.t==='fish') card.append(button('去湖边',()=>{dialog.close();fish();}));
-      } else if(item.state==='open') {
-        card.append(button('接下这条支线',()=>{
-          if(!story.acceptSide(item.id)) { convey('先完成手头这条支线，再接新的。'); return; }
-          storyPage();
+        if(d.tracking!=='side') card.append(button('追踪支线',()=>{story.track('side');storyPage();}));
+      } else if(item.state==='open'||item.state==='paused') {
+        card.append(button(item.state==='paused'?'继续这条支线':'接下这条支线',()=>{
+          if(story.acceptSide(item.id)) storyPage();
         }));
       } else {
         card.append(el('span','后续章节开放','echo-tag locked'));
@@ -745,8 +874,11 @@ export function createMenus(game) {
       if(dialog.open) dialog.close();
       onDone?.();
     };
-    dialog.addEventListener('close',done,{once:true});
+    const identity=el('div',undefined,'echo-speaker');
+    const badge=el('span',undefined,'echo-speaker-mark');
+    badge.innerHTML=icon('chat');
     const speaker=el('p','','echo-scene-speaker');
+    identity.append(badge,speaker);
     const text=el('p','','echo-scene-text');
     const hint=el('p','','echo-scene-hint');
     const next=button('继续',()=>{
@@ -754,7 +886,7 @@ export function createMenus(game) {
       if(index>=lines.length) return done();
       render();
     },'echo-primary');
-    const skip=button('跳过',done);
+    const skip=button('跳过对话',done);
     const render=()=>{
       const line=lines[index]||{who:'sys',text:'……'};
       speaker.textContent=SPEAKERS[line.who]||line.who||title;
@@ -764,29 +896,80 @@ export function createMenus(game) {
       speaker.classList.toggle('is-you',line.who==='you');
       p.scrollTop=0;
     };
-    p.append(speaker,text,hint,row(next,skip));
+    p.append(identity,text,hint,row(next,skip));
     render();
+    next.focus();
   }
 
   function storyChoice(prompt,options,onPick) {
-    const list=options?.length?options:[{key:'ok',label:'知道了',note:''}];
-    const p=show('选择','choice');
-    p.classList.add('echo-scene');
+    const p=show('作出选择','choice');
     let picked=false;
-    const pick=option=>{
-      if(picked) return;
-      picked=true;
-      dialog.close();
-      onPick?.(option);
-    };
-    dialog.addEventListener('close',()=>{if(!picked) pick(list[0]);},{once:true});
     p.append(el('p',prompt,'echo-story'));
-    for(const option of list) {
-      const node=button(option.label,()=>pick(option),'echo-choice');
+    for(const option of options) {
+      const node=button(option.label,()=>{
+        if(picked||option.locked) return;
+        picked=true;
+        dialog.close();
+        onPick(option);
+      },'echo-choice');
+      node.disabled=Boolean(option.locked);
       if(option.note) node.append(el('small',option.note));
       p.append(node);
     }
-    p.append(caption('选定之后，故事才会继续。'));
+  }
+
+  function storyPuzzle(st,onDone) {
+    const p=show(st.label,'puzzle');
+    p.append(el('p',st.text,'echo-story'));
+    const evidence=el('ul',undefined,'echo-evidence');
+    evidence.append(...st.evidence.map(line=>el('li',line)));
+    const steps=el('ol',undefined,'echo-puzzle-steps');
+    const feedback=el('p','根据信息按顺序操作。','echo-caption');
+    feedback.setAttribute('role','status');
+    const options=el('div',undefined,'echo-puzzle-options');
+    let index=0,misses=0;
+    const choices=st.options.map((name,i)=>button(name,()=>{
+      if(index>=st.answer.length) return;
+      if(i!==st.answer[index]) {
+        misses++;
+        feedback.textContent=misses>=2?'提示：这一步要先「'+st.options[st.answer[index]]+'」。':'顺序对不上。保留已完成的步骤，再看看线索。';
+        return;
+      }
+      const stage=steps.children[index++];
+      stage.textContent=name;
+      stage.classList.add('done');
+      choices[i].disabled=true;
+      misses=0;
+      if(index===st.answer.length) {
+        feedback.textContent='顺序正确。已写入线索笔记。';
+        const done=button('收起笔记，继续',()=>{dialog.close();onDone();},'echo-primary');
+        p.append(done);
+        done.focus();
+      } else feedback.textContent='正确，继续下一步。';
+    }));
+    for(let i=0;i<st.answer.length;i++) steps.append(el('li','待完成'));
+    options.append(...choices);
+    p.append(evidence,steps,options,feedback);
+  }
+
+  function storyBroadcast(st,onDone) {
+    const p=show(st.label,'broadcast');
+    let index=0,finished=false;
+    const transcript=el('p',st.segments[0],'echo-scene-text');
+    const count=el('p',`1 / ${st.segments.length}`,'echo-caption');
+    transcript.setAttribute('aria-live','polite');
+    const next=button('下一段',()=>{
+      if(finished) return;
+      if(index+1===st.segments.length) {
+        finished=true;
+        dialog.close();onDone();return;
+      }
+      transcript.textContent=st.segments[++index];
+      count.textContent=`${index+1} / ${st.segments.length}`;
+      if(index+1===st.segments.length) next.textContent='听完，继续';
+    },'echo-primary');
+    p.append(el('p','旧校园广播 · 录音转写','echo-kicker'),transcript,count,row(next));
+    next.focus();
   }
 
   function storyEnding(ending) {
@@ -797,6 +980,10 @@ export function createMenus(game) {
       row(button('继续留在校园',()=>dialog.close(),'echo-primary'),button('打开剧情档案',()=>storyPage())));
   }
 
-  const pages={welcome,explore,story:storyPage,survival,create,journal,partner};
-  return {open:kind=>pages[kind]?.(),completed,fork,route,board,npc,pet,fish,placeDetails,toggleLamp:game.lamp,storyScene,storyChoice,storyEnding};
+  const views={pause:pauseMenu,explore,story:storyPage,survival,create,journal,partner};
+  tabs.addEventListener('click',event=>{
+    const tab=event.target.closest('[data-panel]');
+    if(tab) views[tab.dataset.panel]?.();
+  });
+  return {open:kind=>views[kind]?.(),dispatch,completed,fork,route,board,npc,pet,fish,placeDetails,toggleLamp:game.lamp,storyScene,storyChoice,storyPuzzle,storyBroadcast,storyEnding,challengeEnd};
 }

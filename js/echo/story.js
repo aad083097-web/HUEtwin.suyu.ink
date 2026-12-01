@@ -1,7 +1,7 @@
 // 校园回声 · 剧情引擎
 // 只做三件事：推进步骤、算属性和目标、把该演的东西交给界面。
-import { PLACE, NPC } from './world.mjs';
-import { CHAPTERS, QUESTS, MAIN, SIDE, EVENTS, ENDINGS, ACHIEVEMENTS, SPEAKERS } from './story-data.js';
+import { PLACES, PLACE, NPC } from './world.mjs';
+import { CHAPTERS, QUESTS, MAIN, SIDE, EVENTS, ENDINGS, ACHIEVEMENTS, SPEAKERS, BROADCAST_STEPS } from './story-data.js';
 
 const SAVE_KEY = 'campus-echo-story-v1';
 const clamp = (n, lo, hi) => Math.max(lo, Math.min(hi, n));
@@ -15,11 +15,14 @@ export function createStory(ctx) {
   const attach = m => { menus = m; };
 
   const save = load();
+  let waitStep = null, waitTime = 0, sideWaitStep = null, sideWaitTime = 0;
+  let lastSave = 0, nextEvent = 90, playTime = 0;
+  const lastEvent = {};
   const s = {
     started: false, mainIndex: 0, step: 0, stepDone: 0, flags: {}, ending: null,
     stats: { stamina: 100, mood: 60, rep: 0, echoes: 0, credits: 0 },
     inventory: {}, side: {}, done: {}, achievements: [], log: [], hours: 12, weather: 'clear',
-    sideDone: 0, visited: 0, seenChapters: [], eventTasks: [],
+    sideDone: 0, visited: 0, seenChapters: [], eventTasks: [], puzzles: [], activeSide: null, tracking: 'main',
     ...save,
   };
   s.stats = { stamina: 100, mood: 60, rep: 0, echoes: 0, credits: 0, ...(save.stats || {}) };
@@ -29,26 +32,45 @@ export function createStory(ctx) {
   s.done = save.done || {};
   s.achievements = save.achievements || [];
   s.log = save.log || [];
-  s.eventTasks = save.eventTasks || [];
+  s.eventTasks = Array.isArray(save.eventTasks) ? save.eventTasks : [];
+  s.puzzles = Array.isArray(save.puzzles) ? save.puzzles : [];
+  s.activeSide = Object.hasOwn(save, 'activeSide') ? save.activeSide :
+    Object.keys(s.side).find(id => SIDE[id] && !s.side[id].done) || null;
+  // The starwatch quest formerly began with the weather check.
+  if (save.version !== 2) {
+    if (s.side.s8 && !s.side.s8.done) s.side.s8.step = 0;
+    if (s.side.s4 && !s.side.s4.done) s.side.s4.stepDone = Math.min(s.side.s4.stepDone || 0, SIDE.s4.steps[0].repeat - 1);
+  }
+  for (let i = 0; i <= Math.min(s.mainIndex, MAIN.length - 1); i++) {
+    const steps = QUESTS[MAIN[i]].steps;
+    const completed = i < s.mainIndex ? steps.length : s.step;
+    for (const st of steps.slice(0, completed)) {
+      if (st.t === 'puzzle' && !s.puzzles.includes(st.id)) s.puzzles.push(st.id);
+    }
+  }
 
   const saveNow = () => {
     try {
       localStorage.setItem(SAVE_KEY, JSON.stringify({
-        started: s.started, mainIndex: s.mainIndex, step: s.step, stepDone: s.stepDone,
+        version: 2, started: s.started, mainIndex: s.mainIndex, step: s.step, stepDone: s.stepDone,
         flags: s.flags, ending: s.ending, stats: s.stats, inventory: s.inventory,
         side: s.side, done: s.done, achievements: s.achievements, log: s.log.slice(0, 30),
         sideDone: s.sideDone, seenChapters: s.seenChapters, eventTasks: s.eventTasks,
-        savedAt: Date.now(),
+        activeSide: s.activeSide, tracking: s.tracking, puzzles: s.puzzles, savedAt: Date.now(),
       }));
     } catch { /* 无痕模式下就只在内存里走 */ }
     persist?.();
   };
   function load() {
-    try { return JSON.parse(localStorage.getItem(SAVE_KEY) || '{}'); } catch { return {}; }
+    try {
+      const value = JSON.parse(localStorage.getItem(SAVE_KEY) || '{}');
+      return value && typeof value === 'object' && !Array.isArray(value) ? value : {};
+    } catch { return {}; }
   }
 
   const quest = () => QUESTS[MAIN[s.mainIndex]] || null;
   const step = () => quest()?.steps[s.step] || null;
+  const stepCount = q => q?.id === 'c4-1' && s.flags['broadcast:small'] ? BROADCAST_STEPS.small : q?.steps.length || 0;
   const isDialogOpen = () => Boolean(ctx.isDialogOpen?.());
   const chapter = () => {
     const q = quest();
@@ -59,7 +81,11 @@ export function createStory(ctx) {
   function spotOf(st, q = quest()) {
     if (!st) return null;
     if (Number.isFinite(st.x) && Number.isFinite(st.z)) return { x: st.x, z: st.z };
-    const placeSpot = p => (p ? { x: p.spot?.[0] ?? p.x, z: p.spot?.[1] ?? p.z } : null);
+    const placeSpot = p => {
+      if (!p) return null;
+      const [x, z] = p.taskSpot || p.spot || [p.x, p.z];
+      return { x, z };
+    };
     if (st.npc && NPC[st.npc]) return placeSpot(PLACE[NPC[st.npc].place]);
     return placeSpot(PLACE[st.at || q?.place || 'gate']);
   }
@@ -112,8 +138,7 @@ export function createStory(ctx) {
     document.body.append(card);
     requestAnimationFrame(() => card.classList.add('in'));
     const close = () => { card.classList.remove('in'); setTimeout(() => card.remove(), 500); };
-    card.addEventListener('click', close);
-    setTimeout(close, 4200);
+    setTimeout(close, 2500);
   }
 
   function startQuest(index = s.mainIndex, { silent = false } = {}) {
@@ -123,32 +148,25 @@ export function createStory(ctx) {
     s.started = true;
     const ch = chapterOf(q.chapter);
     if (!s.seenChapters.includes(ch.id)) chapterCard(ch);
-    if (!silent) say(q.summary + (index === 0 ? ' 跟着左上角目标走，靠近后按 Q 或点交互。' : ''));
+    if (!silent) say(q.summary + (index === 0 ? ' 沿着任务标记走，到附近按 E 互动。' : ''));
     saveNow();
     enterStep();
   }
 
   function enterStep() {
-    const q = quest(), st = step();
-    if (!q || !st) return;
-    s.stepDone = 0;
-    if (st.t === 'wait') st._left = st.seconds || 5;
-    if (st.t === 'choose' && !isDialogOpen()) {
-      setTimeout(() => { if (!isDialogOpen()) openChoice(st); }, 300);
-    }
-    saveNow();
+    waitStep = null;
+    waitTime = 0;
   }
 
   function openChoice(st) {
-    const options = st.options.filter(o => {
-      if (!o.need) return true;
-      if (o.need.rep && s.stats.rep < o.need.rep) return false;
-      if (o.need.side && s.sideDone < o.need.side) return false;
-      return true;
-    });
+    const options = st.options.map(o => ({
+      ...o, locked: (o.need?.rep || 0) > s.stats.rep || (o.need?.side || 0) > s.sideDone,
+      note: o.need ? o.note + ` 当前声望 ${s.stats.rep}，已完成 ${s.sideDone} 条支线。` : o.note,
+    }));
     menus?.storyChoice(st.text, options, pick => {
+      if (step() !== st || pick.locked) return;
       if (pick.flag !== undefined) s.flags[pick.flag] = true;
-      s.flags['choice:' + (pick.key || '')] = true;
+      s.flags['choice:' + pick.key] = true;
       if (pick.reply) say(pick.reply);
       if (quest()?.ending) return finishStory(pick.key);
       nextStep();
@@ -158,8 +176,8 @@ export function createStory(ctx) {
   function nextStep() {
     const q = quest();
     if (!q) return;
-    if (s.step + 1 < q.steps.length) {
-      s.step++; s.stepDone = 0; enterStep();
+    if (s.step + 1 < stepCount(q)) {
+      s.step++; s.stepDone = 0; enterStep(); saveNow();
     } else {
       completeQuest();
     }
@@ -168,20 +186,23 @@ export function createStory(ctx) {
   function completeQuest() {
     const q = quest();
     if (!q) return;
+    if (s.done[q.id]) return;
     if (q.reward) applyEffect(q.reward);
+    const broadcastBonus = q.id === 'c4-1' && s.flags['broadcast:big'] ? 8 : 0;
+    if (broadcastBonus) applyEffect({ rep: broadcastBonus });
     const inChapter = MAIN.filter(id => QUESTS[id].chapter === q.chapter);
     const chapterBonus = inChapter[inChapter.length - 1] === q.id ? 1 : 0;
     if (chapterBonus) s.stats.credits += chapterBonus;
     s.done[q.id] = true;
     log('完成 · ' + q.title);
-    const reward = [effectText(q.reward), chapterBonus ? '学分+1' : ''].filter(Boolean).join(' · ');
+    const reward = [effectText(q.reward), broadcastBonus ? '加场声望+8' : '', chapterBonus ? '学分+1' : ''].filter(Boolean).join(' · ');
     say('任务完成：' + q.title + (reward ? ' · ' + reward : ''));
     const next = QUESTS[MAIN[s.mainIndex + 1]];
     if (!next) { s.mainIndex++; return finishAll(); }
     if (next.chapter !== q.chapter) chapterCard(chapterOf(next.chapter));
     s.mainIndex++; s.step = 0; s.stepDone = 0;
+    enterStep();
     saveNow();
-    setTimeout(() => { if (!isDialogOpen()) enterStep(); }, 600);
   }
 
   function finishStory(key) {
@@ -209,66 +230,75 @@ export function createStory(ctx) {
   }
 
   // ---------- 交互 ----------
-  function sideGoal() {
-    const a = sideStep();
-    if (!a) return null;
-    const st = a.step;
-    if (st.t === 'fish') return { x: ctx.lakeBank.x, z: ctx.lakeBank.z, r: 22, text: st.text, passive: true };
-    if (st.t === 'mission') return { ...PLACE.gate, r: 16, text: st.text, passive: true };
-    if (!['talk', 'npc', 'take', 'do', 'reach'].includes(st.t)) return null;
-    const p = spotOf(st, { place: a.data.place });
-    if (!p) return null;
-    return { x: p.x, z: p.z, r: st.t === 'reach' ? 16 : 14, text: st.text, side: true };
+  function taskGoal(st, q, side = false) {
+    if (!st) return null;
+    const passive = !['talk', 'npc', 'take', 'do', 'puzzle', 'listen', 'choose'].includes(st.t);
+    const explicit = Number.isFinite(st.x) && Number.isFinite(st.z);
+    const nearest = explicit ? PLACES.reduce((a,b) => dist(st,a) <= dist(st,b) ? a : b).id : null;
+    const place = st.t === 'fish' ? 'lake' : st.t === 'mission' ? 'gate' : st.at || nearest || NPC[st.npc]?.place || q?.place;
+    const position = st.t === 'fish' ? ctx.lakeBank : st.t === 'mission' ? PLACE.gate : spotOf(st, q);
+    if (!position) return null;
+    const range = st.t === 'fish' ? 22 : st.t === 'wait' || st.t === 'condition' ? 55 : Math.max(st.r || 18, 12);
+    return { ...position, r: range, label: actionLabel(st), text: st.text, passive, side, place, step: st };
   }
 
   function currentGoal() {
     if (!s.started) return null;
-    const q = quest(), st = step();
-    if (!q || !st) return sideGoal();
-    if (['talk', 'npc', 'take', 'do'].includes(st.t)) {
-      const p = spotOf(st, q);
-      if (!p) return null;
-      return { x: p.x, z: p.z, r: Math.max(st.r || 18, 12), label: actionLabel(st), text: st.text, step: st };
-    }
-    if (st.t === 'reach') {
-      const p = spotOf(st, q);
-      return p ? { x: p.x, z: p.z, r: Math.max(st.r || 18, 14), text: st.text, passive: true } : null;
-    }
-    if (st.t === 'fish') {
-      return { x: ctx.lakeBank.x, z: ctx.lakeBank.z, r: 22, text: st.text, passive: true };
-    }
-    if (st.t === 'mission') {
-      const p = PLACE.gate;
-      return { x: p.x, z: p.z, r: 14, text: st.text, passive: true };
-    }
-    return null;
+    const side = sideStep();
+    if ((s.tracking === 'side' || s.ending) && side) return taskGoal(side.step, side.data, true);
+    return taskGoal(step(), quest());
+  }
+
+  function track(which) {
+    s.tracking = which === 'side' && sideStep() ? 'side' : 'main';
+    saveNow();
   }
 
   function actionLabel(st) {
     if (st.t === 'talk') return '和 ' + (SPEAKERS[st.who] || st.who) + ' 说话';
     if (st.t === 'npc') return '和 ' + (SPEAKERS[st.npc] || NPC[st.npc]?.name || '同学') + ' 说话';
     if (st.t === 'take') return '捡起 ' + st.item;
+    if (st.t === 'puzzle' || st.t === 'listen') return st.label;
+    if (st.t === 'choose') return '作出选择';
+    if (st.t === 'fish') return '在精工湖垂钓';
     if (st.t === 'do') return st.label + (st.repeat > 1 ? '（' + (s.stepDone + 1) + '/' + st.repeat + '）' : '');
     return '';
   }
 
   function actionAt(pose) {
-    if (!s.started || state.quest || state.route) return null;
-    const st = step();
-    if (!st || !['talk', 'npc', 'take', 'do'].includes(st.t)) return null;
-    const p = spotOf(st);
-    if (!p || dist(pose, p) > Math.max(st.r || 18, 12)) return null;
-    return { label: actionLabel(st), run: () => interact() };
+    if (!s.started || state.quest || state.route || isDialogOpen() || pose.flying) return null;
+    const goal = currentGoal();
+    if (!goal || dist(pose, goal) > goal.r) return null;
+    if (goal.side) return sideActionAt(pose);
+    if (goal.passive) return null;
+    return { label: goal.label, run: () => {
+      if (step() === goal.step && !isDialogOpen()) interact();
+    } };
   }
 
   function interact() {
     if (!s.started) return false;
     const st = step();
     if (!st) return false;
-    const q = quest();
+    if (st.t === 'puzzle') {
+      menus?.storyPuzzle(st, () => {
+        if (step() !== st) return;
+        if (!s.puzzles.includes(st.id)) s.puzzles.push(st.id);
+        log('复原 · ' + st.label);
+        nextStep();
+      });
+      return true;
+    }
+    if (st.t === 'listen') {
+      const broadcast = st.recordedLine && s.flags['tape:record'] ?
+        { ...st, segments: [...st.segments, st.recordedLine] } : st;
+      menus?.storyBroadcast(broadcast, () => { if (step() === st) nextStep(); });
+      return true;
+    }
+    if (st.t === 'choose') { openChoice(st); return true; }
     if (st.t === 'talk' || st.t === 'npc') {
       const who = st.who || st.npc;
-      menus?.storyScene(SPEAKERS[who] || NPC[who]?.name || '校园回声', st.lines || [], () => nextStep());
+      menus?.storyScene(SPEAKERS[who] || NPC[who]?.name || '校园回声', st.lines || [], () => { if (step() === st) nextStep(); });
       return true;
     }
     if (st.t === 'take') {
@@ -293,20 +323,26 @@ export function createStory(ctx) {
   }
 
   // ---------- 支线 ----------
+  function sideUnlocked(data) {
+    return s.started && (Boolean(s.ending) ||
+      CHAPTERS.findIndex(c => c.id === data.chapter) <= CHAPTERS.findIndex(c => c.id === quest()?.chapter));
+  }
+
   function acceptSide(id) {
-    if (!s.started || !SIDE[id] || s.side[id]) return false;
-    if (sideQuest()) { say('先把手头这条支线做完，再接新的。'); return false; }
-    s.side[id] = { step: 0, done: false };
-    say('接下支线：' + SIDE[id].title);
-    log('支线 · ' + SIDE[id].title);
-    saveNow();
+    const data = SIDE[id];
+    if (!data || !sideUnlocked(data) || s.side[id]?.done) return false;
+    if (!s.side[id]) {
+      s.side[id] = { step: 0, done: false };
+      log('支线 · ' + data.title);
+    }
+    s.activeSide = id;
+    sideWaitStep = null;
+    track('side');
     return true;
   }
   function sideQuest() {
-    for (const [id, prog] of Object.entries(s.side)) {
-      if (!prog.done) return { id, progress: prog, data: SIDE[id] };
-    }
-    return null;
+    const id = s.activeSide, progress = s.side[id], data = SIDE[id];
+    return progress && data && !progress.done && data.steps[progress.step] ? { id, progress, data } : null;
   }
   function sideStep() {
     const a = sideQuest();
@@ -316,12 +352,19 @@ export function createStory(ctx) {
   function sideActionAt(pose) {
     if (!s.started) return null;
     const a = sideStep();
-    if (!a || a.step.t !== 'do') return null;
-    const p = spotOf(a.step, { place: a.data.place });
-    if (!p || dist(pose, p) > (a.step.r || 14)) return null;
+    if (!a || !['do', 'take'].includes(a.step.t)) return null;
+    const p = taskGoal(a.step, a.data, true);
+    if (!p || dist(pose, p) > p.r) return null;
     return {
-      label: a.step.label + '（' + (s.side[a.id].stepDone || 0) + '/' + a.step.repeat + '）',
-      run: () => sideInteract(),
+      label: a.step.t === 'take' ? p.label : a.step.label + '（' + (a.progress.stepDone || 0) + '/' + a.step.repeat + '）',
+      run: () => {
+        if (isDialogOpen() || sideStep()?.step !== a.step) return;
+        if (a.step.t === 'take') {
+          s.inventory[a.step.item] = (s.inventory[a.step.item] || 0) + 1;
+          say('拿到了：' + a.step.item);
+          sideAdvance(a.id);
+        } else sideInteract();
+      },
     };
   }
   function sideInteract() {
@@ -336,9 +379,10 @@ export function createStory(ctx) {
   }
   function sideAdvance(id, { silent = false } = {}) {
     const prog = s.side[id], data = SIDE[id];
-    if (!prog || !data) return;
+    if (!prog || !data || prog.done) return;
     if (prog.step + 1 >= data.steps.length) {
       prog.done = true; s.sideDone++;
+      s.activeSide = null; s.tracking = 'main';
       applyEffect(data.reward);
       say('支线完成：' + data.title + (effectText(data.reward) ? ' · ' + effectText(data.reward) : ''));
       log('支线完成 · ' + data.title);
@@ -349,31 +393,23 @@ export function createStory(ctx) {
     }
     saveNow();
   }
-  function tickSide(pose, hours) {
+  function tickSide(dt, pose, hours) {
     const a = sideStep();
     if (!a) return;
-    const st = a.step, prog = s.side[a.id];
-    if (st.t === 'reach') {
-      const p = spotOf(st, { place: a.data.place });
-      if (p && dist(pose, p) <= Math.max(st.r || 18, 12)) sideAdvance(a.id);
-    } else if (st.t === 'take') {
-      const p = spotOf(st, { place: a.data.place });
-      if (p && dist(pose, p) <= Math.max(st.r || 12, 12)) {
-        s.inventory[st.item] = (s.inventory[st.item] || 0) + 1;
-        say('拿到了：' + st.item);
-        sideAdvance(a.id);
-      }
-    } else if (st.t === 'condition') {
-      if ((!st.hours || inWindow(hours, st.hours)) && (!st.weather || st.weather.includes(s.weather))) sideAdvance(a.id);
-    } else if (st.t === 'fish' || st.t === 'mission') {
-      // 由钓鱼 / 任务完成回调推进
+    const st = a.step, p = taskGoal(st, a.data, true);
+    if (sideWaitStep !== st) { sideWaitStep = st; sideWaitTime = 0; }
+    if (!p || pose.flying || dist(pose, p) > p.r) return;
+    if (st.t === 'reach') sideAdvance(a.id);
+    else if (st.t === 'condition' && (!st.hours || inWindow(hours, st.hours)) &&
+      (!st.weather || st.weather.includes(s.weather))) sideAdvance(a.id);
+    else if (st.t === 'wait') {
+      sideWaitTime += dt;
+      if (sideWaitTime >= st.seconds) sideAdvance(a.id);
     }
   }
 
-  // ---------- 随机事件 ----------
-  let nextEvent = Date.now() + 70000 + Math.random() * 60000;
-  const lastEvent = {};
-  function fireEvent(pose, hours, placeId, riding) {
+  // ---------- 校园偶遇 ----------
+  function fireEvent(hours, placeId, riding) {
     const chapterIndex = s.ending ? CHAPTERS.length : CHAPTERS.findIndex(ch => ch.id === quest()?.chapter);
     const pool = EVENTS.filter(e => {
       const c = e.cond || {};
@@ -382,17 +418,16 @@ export function createStory(ctx) {
       if (c.weather && !c.weather.includes(s.weather)) return false;
       if (c.hours && !inWindow(hours, c.hours)) return false;
       if (c.riding && !riding) return false;
-      if (lastEvent[e.id] && Date.now() - lastEvent[e.id] < (e.cooldown || 240) * 1000) return false;
+      if (lastEvent[e.id] !== undefined && playTime - lastEvent[e.id] < (e.cooldown || 240)) return false;
       return true;
     });
     if (!pool.length) return;
     const total = pool.reduce((n, e) => n + (e.weight || 1), 0);
     let roll = Math.random() * total;
     const ev = pool.find(e => (roll -= (e.weight || 1)) <= 0) || pool[0];
-    lastEvent[ev.id] = Date.now();
+    lastEvent[ev.id] = playTime;
     s.log.unshift({ at: Date.now(), text: '事件 · ' + ev.title });
     s.log = s.log.slice(0, 30);
-    if (ev.set?.weather) ctx.setWeather?.(ev.set.weather);
     if (ev.effect) applyEffect(ev.effect);
     const lines = ev.lines || [];
     if (ev.options) {
@@ -411,83 +446,69 @@ export function createStory(ctx) {
     }
     saveNow();
   }
-  function tickEvents(now, pose, hours, placeId, riding) {
+  function tickEvents(pose, hours, placeId, riding, canTrigger) {
     // 临时任务：到点给奖励，超时作废
     for (const task of s.eventTasks) {
       if (task.done) continue;
       if (Date.now() > task.until) { task.done = true; task.failed = true; continue; }
       const p = PLACE[task.place];
-      if (p && dist(pose, p) < 16) {
+      if (canTrigger && p && !pose.flying && dist(pose, p) < 16) {
         task.done = true;
         applyEffect({ mood: 3, rep: 2 });
         say('临时任务完成：' + task.title);
+        log('完成 · ' + task.title);
       }
     }
-    s.eventTasks = s.eventTasks.filter(t => !t.done);
-    if (isDialogOpen() || state.quest || state.route) return;
-    if (now < nextEvent) return;
-    nextEvent = now + 110000 + Math.random() * 110000;
-    fireEvent(pose, hours, placeId, riding);
+    const activeTasks = s.eventTasks.filter(t => !t.done);
+    if (activeTasks.length !== s.eventTasks.length) { s.eventTasks = activeTasks; saveNow(); }
+    if (!canTrigger || playTime < nextEvent || actionAt(pose)) return;
+    nextEvent = playTime + 110 + Math.random() * 110;
+    fireEvent(hours, placeId, riding);
   }
 
   // ---------- 每帧 ----------
-  let lastSave = 0;
   function tick(dt, now, pose, info) {
     s.hours = info.hours;
     s.weather = info.weather;
-    if (info.visited && info.visited !== s.visited) { s.visited = info.visited; checkAchievements(); }
     if (!s.started) return;
-
-    // 体力：动起来掉，站着回
-    const moving = info.speed > 1.2;
-    s.stats.stamina = clamp(s.stats.stamina + (moving ? -0.35 : 0.5) * dt, 0, 100);
-    if (s.stats.stamina <= 0 && !s.tired) { s.tired = true; say('体力见底了，站一会儿再走。'); }
-    if (s.stats.stamina > 15) s.tired = false;
-    s.stats.mood = clamp(s.stats.mood - 0.01 * dt, 0, 100);
-
-    if (state.quest || state.route) { tickEvents(now, pose, info.hours, info.placeId, info.riding); return; }
-    if (isDialogOpen()) return;
-
-    const st = step();
-    if (!st) {
-      tickSide(pose, info.hours);
-      tickEvents(now, pose, info.hours, info.placeId, info.riding);
-      return;
-    }
-    if (st.t === 'reach') {
-      const p = spotOf(st);
-      if (p && dist(pose, p) <= Math.max(st.r || 18, 14)) {
-        if (!st.hours || inWindow(info.hours, st.hours) || st.loose) nextStep();
-        else if (!st._warned) { st._warned = true; say(st.lateText || '现在还不是时候。'); }
+    if (info.visited !== s.visited) s.visited = info.visited;
+    const canPlay = !state.quest && !state.route && !isDialogOpen() && !info.paused;
+    if (canPlay) {
+      playTime += dt;
+      if (!info.riding && !pose.flying) {
+        s.stats.stamina = clamp(s.stats.stamina + (info.sprinting ? -1.15 : 1.1) * dt, 0, 100);
+        if (s.stats.stamina <= 0 && !s.tired) { s.tired = true; say('体力见底，步行或停下可恢复奔跑。'); }
+        if (s.stats.stamina >= 15) s.tired = false;
       }
-    } else if (st.t === 'wait') {
-      st._left = Math.max(0, (st._left ?? st.seconds) - dt);
-      if (st._left <= 0) nextStep();
-    } else if (st.t === 'condition') {
-      if ((!st.hours || inWindow(info.hours, st.hours)) && (!st.weather || st.weather.includes(s.weather))) nextStep();
-    } else if (st.t === 'choose') {
-      if (!isDialogOpen() && !st._opening) { st._opening = true; openChoice(st); }
-    } else if (st.t === 'fish') {
-      const p = ctx.lakeBank;
-      if (dist(pose, p) <= 22) {
-        // 站在钓点就提示，实际钓鱼从菜单里开
-      }
+      const st = step(), goal = taskGoal(st, quest());
+      const atGoal = goal && !pose.flying && dist(pose, goal) <= goal.r;
+      if (st?.t === 'reach' && atGoal && (!st.hours || st.loose || inWindow(info.hours, st.hours))) nextStep();
+      else if (st?.t === 'wait' && atGoal) {
+        if (waitStep !== st) { waitStep = st; waitTime = 0; }
+        waitTime += dt;
+        if (waitTime >= st.seconds) nextStep();
+      } else if (st?.t === 'condition' && atGoal &&
+        (!st.hours || inWindow(info.hours, st.hours)) &&
+        (!st.weather || st.weather.includes(s.weather))) nextStep();
+      tickSide(dt, pose, info.hours);
+      checkAchievements();
     }
-    tickSide(pose, info.hours);
-    tickEvents(now, pose, info.hours, info.placeId, info.riding);
+    tickEvents(pose, info.hours, info.placeId, info.riding, canPlay && !pose.flying);
     if (now - lastSave > 15000) { lastSave = now; saveNow(); }
   }
 
   // ---------- 给界面的数据 ----------
   function objective() {
     if (!s.started) return '去南门找老周报到';
-    if (s.ending) {
-      const a = sideStep();
-      return a ? '支线：' + a.step.text : '主线已通关 · 可以继续自由探索';
+    const a = sideStep();
+    if ((s.tracking === 'side' || s.ending) && a) {
+      const t = a.step;
+      return '支线：' + t.text + (t.t === 'wait' ? '（' + Math.ceil(t.seconds - sideWaitTime) + ' 秒）' : '');
     }
+    if (s.ending) return '主线已通关 · 可以继续自由探索';
     const st = step();
     if (!st) return '自由探索';
-    if (st.t === 'wait') return st.text + '（' + Math.ceil(st._left ?? st.seconds) + 's）';
+    if (st.t === 'wait') return st.text + '（' + Math.ceil(st.seconds - waitTime) + ' 秒）';
     if (st.t === 'do') return st.text + '（' + s.stepDone + '/' + st.repeat + '）';
     if (st.t === 'choose') return st.text;
     if (st.t === 'condition') return st.text;
@@ -502,7 +523,7 @@ export function createStory(ctx) {
     return {
       started: s.started, finished: Boolean(s.ending), chapterNo: ch.no, chapterTitle: ch.title,
       questTitle: q?.title || '', objective: objective(),
-      step: s.step, steps: q?.steps.length || 0,
+      step: s.step, steps: stepCount(q), tracking: s.tracking,
       percent: Math.round((idx / MAIN.length) * 100), stats: s.stats,
       eventTask: s.eventTasks.find(t => !t.done) || null,
       side: sideQuest(),
@@ -514,11 +535,13 @@ export function createStory(ctx) {
     const q = s.started ? quest() : null;
     const sideList = Object.values(SIDE).map(d => {
       const prog = s.side[d.id];
-      const unlocked = Boolean(s.ending) || CHAPTERS.findIndex(c => c.id === d.chapter) <= CHAPTERS.findIndex(c => c.id === (q?.chapter || 'p0'));
-      return { ...d, unlocked, state: prog ? (prog.done ? 'done' : 'doing') : (unlocked ? 'open' : 'locked'), step: prog?.step || 0 };
+      const unlocked = sideUnlocked(d);
+      return { ...d, unlocked, state: prog ? (prog.done ? 'done' : s.activeSide === d.id ? 'doing' : 'paused') : (unlocked ? 'open' : 'locked'), step: prog?.step || 0 };
     });
     return {
-      chapter: ch, quest: q, stepIndex: s.step, stats: s.stats, inventory: s.inventory,
+      chapter: ch, quest: q && { ...q, steps: q.steps.slice(0, stepCount(q)) }, stepIndex: s.step,
+      stats: s.stats, inventory: s.inventory, sideDone: s.sideDone, tracking: s.tracking,
+      puzzles: Object.values(QUESTS).flatMap(quest => quest.steps.filter(st => st.id && s.puzzles.includes(st.id))),
       mainIndex: s.mainIndex, mainTotal: MAIN.length, side: sideList, flags: s.flags,
       achievements: ACHIEVEMENTS.map(a => ({ ...a, got: s.achievements.includes(a.id) })),
       ending: s.ending ? ENDINGS[s.ending] : null, badges: badges(), log: s.log,
@@ -547,14 +570,12 @@ export function createStory(ctx) {
   // ---------- 对外 ----------
   function start() {
     if (s.started && s.ending) return false;
-    if (!s.started) { nextEvent = Date.now() + 90000; startQuest(0); s.started = true; saveNow(); return true; }
-    enterStep();
+    if (!s.started) startQuest(0);
     return true;
   }
   function resume() {
     if (!s.started) return start();
     if (s.ending) return false;
-    enterStep();
     say('继续：' + objective());
     return true;
   }
@@ -596,14 +617,14 @@ export function createStory(ctx) {
 
   function eventNow() {
     if (!new URLSearchParams(location.search).has('debug')) return false;
-    fireEvent(null, s.hours, state.closest?.id || 'gate', Boolean(state.bike));
+    fireEvent(s.hours, state.closest?.id || 'gate', Boolean(state.bike));
     return true;
   }
 
   return {
     attach, start, resume, restore, reset, tick, notify, skip, eventNow,
     goal: currentGoal, actionAt, interact, sideActionAt,
-    hud, page, acceptSide, save: saveNow,
+    hud, page, acceptSide, track, save: saveNow,
     get state() { return s; },
     get current() { return { quest: quest(), step: step() }; },
   };

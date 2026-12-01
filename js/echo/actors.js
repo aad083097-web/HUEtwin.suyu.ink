@@ -111,20 +111,18 @@ export function createActors({scene,camera,walk,requestRender}, world, {onTalk,o
   }
   const playerShadow=shadow(player.root,1.05,.84);
   shadow(dog.root,1.18,.85);
-  const specials=NPCS.filter(n=>n.id!=='he').map(n=>[cast(),n]).sort(([a],[b])=>a-b).slice(0,5).map(([,n])=>n);
-  const roster=[NPCS.find(n=>n.id==='he'),...specials];
+  const roster=NPCS;
   const assigned=[];
   function placeActor(actor,p,bearing) {
     const x=group.position.x+p.x*walk.scale,z=group.position.z+p.z*walk.scale;
     const s=walk.scale;
-    const terrain=walk.heightAt(x,z);
-    const floor=terrain===undefined?undefined:walk.physics.support(x,z,terrain+.7*s,.85*s)??terrain;
+    const floor=walk.surfaceAt(x,z);
     actor.position.set(p.x,floor===undefined?.24:(floor-group.position.y)/s+.006,p.z);
     actor.rotation.y=-T.MathUtils.degToRad(bearing);
   }
   for(const npc of roster) {
     const place=PLACE[npc.place];
-    let pos;
+    let pos=npc.anchor?{x:npc.anchor[0],z:npc.anchor[1]}:null;
     for(let i=0;i<32&&!pos;i++) {
       const angle=(npc.id==='he'?1.22+cast()*.56:cast()*2)*Math.PI;
       const radius=(npc.id==='he'?4.6:6)+cast()*4;
@@ -134,7 +132,7 @@ export function createActors({scene,camera,walk,requestRender}, world, {onTalk,o
     pos ||= {x:place.spot[0],z:place.spot[1]};
     const actorsWithBags=['he','lan','wen','xu'];
     const look={he:2,lin:0,zhao:3,wen:1,xu:2,lan:0,song:3,qiao:1}[npc.id];
-    const actor=makePackCharacter(npcModels[npc.id],{colors:npc,style:look,backpack:actorsWithBags.includes(npc.id)},requestRender);
+    const actor=makePackCharacter(npcModels[npc.id]||(['an','lu','ran'].includes(npc.id)?'woman-casual':'man-casual'),{colors:npc,style:look,backpack:actorsWithBags.includes(npc.id)},requestRender);
     actor.root.name=npc.name;
     actor.root.userData.npc=npc.id;
     const label=nameTag(npc.name);
@@ -145,7 +143,51 @@ export function createActors({scene,camera,walk,requestRender}, world, {onTalk,o
     assigned.push({npc,actor,label,pos,bearing});
   }
 
+  const storyActors=new Map();
+  let storyActor=null, storyLocation=null;
+  function setStoryActor(goal,id,name) {
+    const next=goal?`${id}:${goal.x}:${goal.z}`:null;
+    if(next===storyLocation) return;
+    if(storyActor) storyActor.actor.root.visible=false;
+    for(const source of assigned) source.actor.root.visible=true;
+    storyActor=null;
+    storyLocation=next;
+    if(!goal||!name) {requestRender();return;}
+    if(!storyActors.has(id)) {
+      const npc=NPCS.find(item=>item.id===id)||{id,name,color:0x56617b,skin:0xd4a984,hair:0x363134};
+      const actor=makePackCharacter(npcModels[id]||'man-casual',{colors:npc},requestRender);
+      const label=nameTag(name);
+      label.position.y=2.15;label.scale.multiplyScalar(.4);
+      actor.root.name=name;actor.root.add(label);shadow(actor.root,1,.7);group.add(actor.root);
+      storyActors.set(id,{actor,label,npc:{...npc,story:true}});
+    }
+    storyActor=storyActors.get(id);
+    const offsets=[[2,0],[0,2],[-2,0],[0,-2],[0,0],[4,0],[0,4],[-4,0],[0,-4]];
+    const positions=offsets.map(([x,z])=>({x:goal.x+x,z:goal.z+z}));
+    storyActor.pos=positions.find(p=>world.canPlace(p.x,p.z))||goal;
+    storyActor.bearing=180;
+    placeActor(storyActor.actor.root,storyActor.pos,storyActor.bearing);
+    storyActor.actor.root.visible=true;
+    for(const source of assigned) if(source.npc.id===id) source.actor.root.visible=false;
+    requestRender();
+  }
+
   const chase=new T.PerspectiveCamera();
+  const chasePivot=new T.Vector3();
+  const raisedShot=new T.Vector3();
+  let chaseHeight;
+  const dialogueCamera=new T.PerspectiveCamera();
+  const dialogueTarget=new T.Vector3();
+  let focusActive=false,focusWeight=0;
+  function focusSpeaker(id) {
+    const record=id===true?storyActor:assigned.find(item=>item.npc.id===id);
+    focusActive=Boolean(record?.actor.root.visible);
+    if(focusActive) {
+      record.actor.root.getWorldPosition(dialogueTarget);
+      dialogueTarget.y+=1.48*walk.scale;
+    }
+    requestRender();
+  }
   const headingTarget=new T.Quaternion();
   const up=new T.Vector3(0,1,0);
   let facing, wasVisible=false;
@@ -153,71 +195,62 @@ export function createActors({scene,camera,walk,requestRender}, world, {onTalk,o
   const ray=new T.Raycaster();
   const snapshots=[];
   let after=false,dogPos,playerLast,petPhase=0,walkPhase=0,lastPose,touched=0,recalc=0,blockedUntil=0;
-  let third=true,overview=false;
-  try {
-    const mode=localStorage.getItem('campus-echo-camera');
-    third=mode!=='first';overview=mode==='overview';walk.mapMovement=overview;
-  } catch { /* default */ }
   let input;
-  function activeChase() {return (third||walk.actorFishing)&&walk.active&&!walk.riding&&!walk.flying&&!walk.actorPreview;}
+  function activeChase() {return walk.active;}
   function viewCamera() {
+    const base=roamingCamera();
+    if(focusWeight<.002) return base;
+    dialogueCamera.position.copy(base.position);
+    dialogueCamera.lookAt(dialogueTarget);
+    dialogueCamera.quaternion.slerpQuaternions(base.quaternion,dialogueCamera.quaternion,focusWeight);
+    dialogueCamera.projectionMatrix.copy(base.projectionMatrix);
+    dialogueCamera.projectionMatrixInverse.copy(base.projectionMatrixInverse);
+    dialogueCamera.updateMatrixWorld();
+    return dialogueCamera;
+  }
+  function roamingCamera() {
     if(!activeChase()) {player.root.visible=false;return camera;}
     const p=lastPose||walk.pose();
     const heading=T.MathUtils.degToRad(p.bearing);
     const a=Math.sin(heading),b=Math.cos(heading),s=walk.scale;
     const origin=camera.position;
+    chasePivot.copy(origin).y-=.30*s;
     if(walk.actorFishing) {
       const focus=world.fishingPoint();
       if(focus) {
         player.root.visible=true;
         chase.position.set(origin.x+2.6*s,origin.y+7*s,origin.z+9.4*s);
-        walk.clipCamera(origin,chase.position);
+        walk.clipCamera(chasePivot,chase.position);
+        player.root.visible=chase.position.distanceToSquared(chasePivot)>(.78*s)**2;
         chase.lookAt(focus.x,focus.y-.2*s,focus.z);
         chase.aspect=camera.aspect;chase.fov=49;chase.near=.12;chase.far=camera.far;
         chase.updateProjectionMatrix();chase.updateMatrixWorld();
         return chase;
       }
     }
-    if(overview) {
-      player.root.visible=true;
-      chase.position.set(origin.x,origin.y+17*s,origin.z+11.6*s);
-        walk.clipCamera(origin,chase.position);
-      chase.lookAt(origin.x,origin.y-.80*s,origin.z-3*s);
-      chase.aspect=camera.aspect;chase.fov=chase.aspect<1?52:47;chase.near=.12;chase.far=camera.far;
-      chase.updateProjectionMatrix();chase.updateMatrixWorld();
-      return chase;
-    }
-    // 追尾镜头：镜头离地约 2.1 米（眼睛上方 0.42 米），比之前压在 2.9 米更接近 GTA 这类越肩视角，
-    // 人物在画面里更大、周围草和台阶看得更清楚，也不容易一眼看到隔壁楼顶。
-    const d=3.6*s;
-    const sx=-a*d+b*.48*s,sz=b*d+a*.48*s,y=origin.y+.42*s;
+    const d=(walk.passenger || walk.vehicleSpeed ? 6.2 : walk.riding ? 4.6 : 3.6)*s;
+    const sx=-a*d+b*.48*s,sz=b*d+a*.48*s,y=(chaseHeight??origin.y)+.42*s;
     chase.position.set(origin.x+sx,y,origin.z+sz);
-    walk.clipCamera(origin,chase.position);
-    if(chase.position.distanceToSquared(origin)<(.65*s)**2) {
-      player.root.visible=false;
-      return camera;
+    walk.clipCamera(chasePivot,chase.position);
+    const room=chase.position.distanceToSquared(chasePivot);
+    if(room<(.95*s)**2) {
+      raisedShot.set(origin.x+sx*.55,origin.y+1.57*s,origin.z+sz*.55);
+      walk.clipCamera(chasePivot,raisedShot);
+      if(raisedShot.distanceToSquared(chasePivot)>room) chase.position.copy(raisedShot);
     }
-    player.root.visible=true;
+    player.root.visible=chase.position.distanceToSquared(chasePivot)>(.78*s)**2;
     chase.lookAt(origin.x+a*4.2*s,origin.y+Math.sin(T.MathUtils.degToRad(p.pitch))*4.65*s-.18*s,origin.z-b*4.2*s);
     chase.aspect=camera.aspect;chase.fov=53;chase.near=.12;chase.far=camera.far;
     chase.updateProjectionMatrix();
     chase.updateMatrixWorld();
     return chase;
   }
-  function setOverview(enabled) {
-    overview=enabled;third=true;walk.mapMovement=enabled;
-    if(enabled) walk.releaseLock();
-    try {localStorage.setItem('campus-echo-camera',enabled?'overview':'third');} catch { /* active only */ }
-    requestRender();
-  }
-  function viewToggle() {
-    if(overview) {setOverview(false);return true;}
-    third=!third;
-    try {localStorage.setItem('campus-echo-camera',third?'third':'first');} catch { /* active only */ }
-    requestRender();
-    return third;
-  }
   function tick(now,dt) {
+    const focusGoal=focusActive ? .84 : 0;
+    if(Math.abs(focusWeight-focusGoal)>.001) {
+      focusWeight=T.MathUtils.damp(focusWeight,focusGoal,9,dt);
+      requestRender();
+    }
     const p=walk.pose();
     const dx=playerLast?p.x-playerLast.x:0, dz=playerLast?p.z-playerLast.z:0;
     const displacement=Math.hypot(dx,dz);
@@ -228,7 +261,13 @@ export function createActors({scene,camera,walk,requestRender}, world, {onTalk,o
     lastPose=p;
     const visible=activeChase();
     if(visible) {
-      const footY=p.height-(walk.eyeHeight??1.68);
+      const y=camera.position.y,s=walk.scale;
+      const prior=chaseHeight;
+      chaseHeight=!wasVisible||relocated||prior===undefined ? y :
+        T.MathUtils.clamp(T.MathUtils.damp(prior,y,14,dt),y-.23*s,y+.23*s);
+      if(prior!==undefined&&Math.abs(chaseHeight-prior)>.001*s) requestRender(1);
+      const onSeat=walk.passenger||walk.riding;
+      const footY=p.height-(walk.passenger?1.83:(walk.eyeHeight??1.68));
       player.root.position.set(p.x,footY,p.z);
       const cameraYaw=-T.MathUtils.degToRad(p.bearing);
       if(!wasVisible||relocated||facing===undefined||walk.actorFishing) {
@@ -236,24 +275,25 @@ export function createActors({scene,camera,walk,requestRender}, world, {onTalk,o
         player.root.rotation.y=facing;
       }
       // 镜头不跟着转身；用碰撞求解后的移动方向更新人物朝向。
-      if(speed>.35&&!walk.actorFishing) facing=Math.atan2(-dx,-dz);
+      if(onSeat) facing=cameraYaw;
+      else if(speed>.35&&!walk.actorFishing) facing=Math.atan2(-dx,-dz);
       headingTarget.setFromAxisAngle(up,facing);
       if(player.root.quaternion.angleTo(headingTarget)>1e-4) {
         player.root.quaternion.rotateTowards(headingTarget,16*dt);
         requestRender(1);
       }
       walkPhase+=Math.min(10,speed)*2.7*dt;
-      if(player.animate(walkPhase,speed,dt,{airborne:!walk.grounded&&walk.lift>.05,
+      if(player.animate(walkPhase,onSeat?0:speed,dt,{seated:Boolean(onSeat),airborne:!onSeat&&!walk.grounded&&walk.lift>.05,
         jump:T.MathUtils.smoothstep(walk.lift,.05,.58)})) requestRender(1);
-      player.groundFeet(walk.physics,walk.grounded);
+      player.groundFeet(walk.physics,walk.grounded&&!onSeat);
 
-      const s=walk.scale, eye=walk.camera.position;
+      const eye=walk.camera.position;
       const floor=walk.physics.support(eye.x,eye.z,group.position.y+(footY+.24)*s,.90*s);
-      playerShadow.visible=floor!==undefined;
+      playerShadow.visible=!onSeat&&floor!==undefined;
       if(playerShadow.visible) {
         playerShadow.position.y=((floor-group.position.y)/s-footY+.012)/player.root.scale.y;
       }
-    }
+    } else chaseHeight=undefined;
     wasVisible=visible;
     if(walk.flying) {
       dog.root.visible=false;
@@ -301,7 +341,7 @@ export function createActors({scene,camera,walk,requestRender}, world, {onTalk,o
     }
     if(now>=recalc) {
       recalc=now+120;
-      for(const record of assigned) {
+      for(const record of storyActor?[...assigned,storyActor]:assigned) {
         const range=distance(p,record.pos);
         const show=range<20;
         if(record.label.visible!==show) {record.label.visible=show;requestRender();}
@@ -313,24 +353,28 @@ export function createActors({scene,camera,walk,requestRender}, world, {onTalk,o
       }
     }
   }
-  function nearest(p) {
-    return assigned.filter(a=>distance(p,a.pos)<6.3).sort((a,b)=>distance(p,a.pos)-distance(p,b.pos))[0]?.npc;
+  const petNearby=p=>dog.root.visible&&dogPos&&distance(p,dogPos)<4.5;
+  function nearby(p) {
+    return assigned.filter(record=>record.actor.root.visible&&distance(p,record.pos)<7)
+      .sort((a,b)=>distance(p,a.pos)-distance(p,b.pos)).map(record=>record.npc);
   }
   function inspectPointer(event) {
-    if(walk.inputPaused||!walk.active||walk.flying||event.button!==0) return;
-    if(event.type==='pointerdown') {input={x:event.clientX,y:event.clientY};return;}
-    if(!input||Math.hypot(event.clientX-input.x,event.clientY-input.y)>8) return;
+    if(walk.inputPaused||walk.cameraMode||walk.passenger||!walk.active||walk.flying||event.button!==0) return;
+    if(event.type==='pointerdown') {input={id:event.pointerId,x:event.clientX,y:event.clientY,locked:Boolean(walk.locked)};return;}
+    const press=input;
     input=null;
+    if(!press||press.id!==event.pointerId||Math.hypot(event.clientX-press.x,event.clientY-press.y)>8) return;
     const point=walk.pose();
     const cam=viewCamera();
-    if(walk.locked) cursor.set(0,0);
+    if(press.locked) cursor.set(0,0);
     else {
       const box=walk.canvas.getBoundingClientRect();
       cursor.set((event.clientX-box.left)/box.width*2-1,1-(event.clientY-box.top)/box.height*2);
     }
     ray.setFromCamera(cursor,cam);
-    const contacts=assigned.filter(record=>distance(point,record.pos)<15.0);
-    for(const hit of ray.intersectObjects([...contacts.map(r=>r.actor.root),...(dog.root.visible?[dog.root]:[])],true)) {
+    const roster=storyActor?[...assigned,storyActor]:assigned;
+    const contacts=roster.filter(record=>record.actor.root.visible&&distance(point,record.pos)<7);
+    for(const hit of ray.intersectObjects([...contacts.map(r=>r.actor.root),...(petNearby(point)?[dog.root]:[])],true)) {
       let root=hit.object;
       while(root.parent&&root.parent!==group) root=root.parent;
       if(root===dog.root) {onPet();return;}
@@ -341,5 +385,5 @@ export function createActors({scene,camera,walk,requestRender}, world, {onTalk,o
   walk.canvas.addEventListener('pointerdown',inspectPointer);
   walk.canvas.addEventListener('pointerup',inspectPointer);
   const playWithPet=()=>{touched=performance.now()+3200;requestRender();};
-  return {tick,nearest,viewCamera,viewToggle,setOverview,overview:()=>overview,third:()=>third,cast:assigned,pet:dog.root,playWithPet,player:player.root};
+  return {tick,nearby,petNearby,setStoryActor,focusSpeaker,viewCamera,cast:assigned,pet:dog.root,playWithPet,player:player.root};
 }

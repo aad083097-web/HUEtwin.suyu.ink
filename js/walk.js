@@ -1,8 +1,4 @@
-// 第一人称漫游 + 飞行。操作方式照 Unity 校园漫游：
-//   WASD / 方向键移动，Shift 加速，鼠标转向（点击画面锁定鼠标，Esc 只是释放鼠标，不退出漫游），
-//   空格跳跃，F 切换飞行；飞行时空格上升、C 下降、Shift 加速。
-// 触屏：滑动转向，屏幕按钮移动。
-// 事件（addEventListener）：start / stop / lock（locked）/ lockfailed / flight（flying）/ notice（text）
+// 校园角色移动、骑行、飞行与鼠标视角。
 import * as THREE from 'three';
 
 const KEYS = new Set(['KeyW', 'KeyA', 'KeyS', 'KeyD', 'KeyC', 'ArrowUp', 'ArrowLeft', 'ArrowDown', 'ArrowRight', 'ShiftLeft', 'ShiftRight', 'Space']);
@@ -19,8 +15,6 @@ export class Walk extends THREE.EventDispatcher {
     super();
     Object.assign(this, { camera, canvas, interaction, physics, onChange, scale: campus.scale, box: campus.box, model: campus.model });
     this.baseY = campus.model.position.y;               // 校园地面（模型坐标 y = 0）对应的世界高度
-    this.hud = document.getElementById('walk-hud');
-    this.enter = document.getElementById('walk-enter');
     this.coarse = matchMedia('(pointer: coarse)').matches;
     this.keys = new Set();
     this.rotation = new THREE.Euler(0, 0, 0, 'YXZ');
@@ -28,11 +22,9 @@ export class Walk extends THREE.EventDispatcher {
     this.grounded = false;
     this.spawn = campus.model.localToWorld(new THREE.Vector3(0, 0, 576));   // 南门内侧
     this.bind();
-    this.enter.disabled = false;
   }
 
   bind() {
-    this.enter.addEventListener('click', () => this.start());
     document.addEventListener('pointerlockchange', () => {
       const locked = document.pointerLockElement === this.canvas;
       if (locked && !this.active) { document.exitPointerLock(); return; }
@@ -45,7 +37,7 @@ export class Walk extends THREE.EventDispatcher {
     document.addEventListener('pointerlockerror', this.pointerFallback);
 
     document.addEventListener('keydown', e => {
-      if (!this.active || this.inputPaused || e.ctrlKey || e.metaKey || e.altKey) return;
+      if (!this.active || this.inputPaused || this.cameraMode || this.passenger || e.ctrlKey || e.metaKey || e.altKey) return;
       if (document.querySelector('dialog[open]')) return;   // 地图打开时不响应移动键
       if (e.code === 'KeyF') {
         e.preventDefault();
@@ -53,7 +45,7 @@ export class Walk extends THREE.EventDispatcher {
         return;
       }
       if (!KEYS.has(e.code)) return;
-      if (e.target instanceof HTMLInputElement && e.code.startsWith('Arrow')) return;   // 时间滑块有焦点时方向键留给滑块
+      if (e.target.closest?.('input, textarea, select, [contenteditable]')) return;
       e.preventDefault();
       if (e.code === 'Space' && !e.repeat && !this.flying) this.jump();
       this.keys.add(e.code);
@@ -61,11 +53,11 @@ export class Walk extends THREE.EventDispatcher {
     document.addEventListener('keyup', e => this.keys.delete(e.code));
     window.addEventListener('blur', () => { this.keys.clear(); this.drag = null; });
     document.addEventListener('mousemove', e => {
-      if (this.active && this.locked) this.look(e.movementX, e.movementY);
+      if (this.active && !this.inputPaused && this.locked) this.look(e.movementX, e.movementY);
     });
     // 画面没有锁定鼠标时：点击会尝试重新锁定；同时允许按住拖动转向（锁不上、触屏时靠它）
     this.canvas.addEventListener('pointerdown', e => {
-      if (!this.active || this.locked || this.drag || (this.mapMovement && !this.riding && !this.flying)) return;
+      if (!this.active || this.inputPaused || this.cameraMode || this.passenger || this.locked || this.drag || (this.mapMovement && !this.riding && !this.flying)) return;
       this.drag = { id: e.pointerId, x: e.clientX, y: e.clientY };
       this.canvas.setPointerCapture(e.pointerId);
       if (!this.coarse && e.pointerType === 'mouse') this.requestLock();
@@ -79,17 +71,6 @@ export class Walk extends THREE.EventDispatcher {
     const releaseDrag = e => { if (this.drag?.id === e.pointerId) this.drag = null; };
     for (const event of ['pointerup', 'pointercancel', 'lostpointercapture']) this.canvas.addEventListener(event, releaseDrag);
 
-    for (const button of this.hud.querySelectorAll('[data-move]')) {
-      const key = button.dataset.move;
-      button.addEventListener('pointerdown', e => {
-        e.preventDefault();
-        button.setPointerCapture(e.pointerId);
-        if (key === 'Space' && !this.flying) this.jump(); else this.keys.add(key);
-      });
-      for (const event of ['pointerup', 'pointercancel', 'lostpointercapture']) {
-        button.addEventListener(event, () => this.keys.delete(key));
-      }
-    }
   }
 
   requestLock() {
@@ -172,12 +153,10 @@ export class Walk extends THREE.EventDispatcher {
     this.interaction.tween = null;
     this.interaction.select(null);
     controls.enabled = false;
-    this.enter.blur();
     this.active = true;
     this.locked = false;
     this.placeAtGate();
     document.body.classList.add('walking');
-    this.hud.hidden = false;
     if (!this.coarse && lock) this.requestLock();
     this.dispatchEvent({ type: 'start' });
     this.onChange();
@@ -194,9 +173,7 @@ export class Walk extends THREE.EventDispatcher {
     controls.target.copy(this.saved.target);
     controls.enabled = true;
     controls.update();
-    this.hud.hidden = true;
     document.body.classList.remove('walking', 'flying');
-    this.enter.focus({ preventScroll: true });
     this.dispatchEvent({ type: 'stop' });
     this.onChange();
   }
@@ -253,12 +230,18 @@ export class Walk extends THREE.EventDispatcher {
 
   heightAt(x, z) { return this.physics.terrain(x, z, this.box.max.y + this.scale); }
 
-  waterAt(x, z, floor, top = floor + 1.5 * this.scale) {
-    return this.physics.water(x, z, top, top - floor + .08 * this.scale) !== undefined;
+  surfaceAt(x, z) {
+    const terrain = this.heightAt(x, z);
+    if (terrain === undefined) return;
+    return this.physics.support(x, z, terrain + .95 * this.scale, 1.3 * this.scale) ?? terrain;
   }
 
-  wallBelow(x, z, y, distance) {
-    return this.physics.support(x, z, y, distance) !== undefined;
+  get rideFloor() {
+    return (this.camera.position.y - this.baseY) / this.scale - (this.eyeHeight ?? EYE_HEIGHT) - .025;
+  }
+
+  waterAt(x, z, floor, top = floor + 1.5 * this.scale) {
+    return this.physics.water(x, z, top, top - floor + .08 * this.scale) !== undefined;
   }
 
   clipCamera(from, to) { return this.physics.clipCamera(from, to); }
@@ -280,10 +263,13 @@ export class Walk extends THREE.EventDispatcher {
     const p = this.camera.position, s = this.scale;
     if ((dx || dz) && this.outside(p.x + dx, p.z + dz, .34 * s)) dx = dz = 0;
     if (!flight && (dx || dz)) {
-      const support = this.physics.support(p.x + dx, p.z + dz, p.y - .20 * s);
-      if (support !== undefined && this.waterAt(p.x + dx, p.z + dz, support, p.y)) dx = dz = 0;
+      const water = this.physics.water(p.x + dx, p.z + dz, p.y, 241 * s);
+      if (water !== undefined) {
+        const support = this.physics.support(p.x + dx, p.z + dz, p.y - .20 * s);
+        if (support !== undefined && water >= support - .08 * s) dx = dz = 0;
+      }
     }
-    const result = this.physics.move(p, eyeHeight, dx, dy, dz, flight);
+    const result = this.physics.move(p, eyeHeight, dx, dy, dz, flight ? 'flight' : this.riding ? 'ride' : 'walk');
     p.x += result.x;
     p.y += result.y;
     p.z += result.z;
@@ -304,7 +290,7 @@ export class Walk extends THREE.EventDispatcher {
   }
 
   update(dt) {
-    if (this.inputPaused) return false;
+    if (this.inputPaused || this.cameraMode || this.passenger) return false;
     if (this.riding) return this.updateBike(dt);
     return this.flying ? this.updateFlight(dt) : this.updateWalk(dt);
   }
@@ -346,18 +332,22 @@ export class Walk extends THREE.EventDispatcher {
   }
 
   updateBike(dt) {
+    if (dt <= 0) return false;
     const { f, r, sprint } = this.axes();
-    const wanted = f > 0 ? BIKE_SPEED * (sprint ? 1.25 : 1) : 0;
-    this.bikeSpeed = THREE.MathUtils.damp(this.bikeSpeed || 0, wanted, f < 0 ? 13 : f ? 2.2 : 1.9, dt);
-    if (this.bikeSpeed < .10 && !f) this.bikeSpeed = 0;
-    const steer = r * (.70 + Math.min(this.bikeSpeed, 10) * .07) * dt;
+    const wanted = f > 0 ? (this.vehicleSpeed ?? BIKE_SPEED) * (sprint && !this.vehicleSpeed && !this.bikeBoostDisabled ? 1.25 : 1) : 0;
+    this.driveSpeed = THREE.MathUtils.damp(this.driveSpeed || 0, wanted, f < 0 ? 13 : f ? 2.2 : 1.9, dt);
+    if (this.driveSpeed < .10 && !f) this.driveSpeed = 0;
+    const steer = r * (.70 + Math.min(this.bikeSpeed || 0, 10) * .07) * dt;
     this.rotation.y -= steer;
     if (steer) this.camera.rotation.copy(this.rotation);
-    if (!this.bikeSpeed && this.grounded && (this.eyeHeight ?? EYE_HEIGHT) === BIKE_EYE) return Boolean(steer);
+    if (!this.driveSpeed && !this.bikeSpeed && this.grounded && this.eyeHeight === BIKE_EYE) return Boolean(steer);
+    const p = this.camera.position, x = p.x, z = p.z;
     this.adjustEyeHeight(BIKE_EYE);
-    const moved = this.gravityStep(dt, -Math.sin(this.rotation.y) * this.bikeSpeed,
-      -Math.cos(this.rotation.y) * this.bikeSpeed, BIKE_EYE);
-    if (!moved && this.grounded) this.bikeSpeed = 0;
+    const moved = this.gravityStep(dt, -Math.sin(this.rotation.y) * this.driveSpeed,
+      -Math.cos(this.rotation.y) * this.driveSpeed, BIKE_EYE);
+    const speed = Math.min(this.driveSpeed, Math.hypot(p.x - x, p.z - z) / (this.scale * dt));
+    this.bikeSpeed = THREE.MathUtils.damp(this.bikeSpeed || 0, speed, 15, dt);
+    if (this.bikeSpeed < .08) this.bikeSpeed = 0;
     return moved || Boolean(steer);
   }
 
@@ -373,7 +363,7 @@ export class Walk extends THREE.EventDispatcher {
     const changedEye = (this.eyeHeight ?? EYE_HEIGHT) !== EYE_HEIGHT;
     this.adjustEyeHeight(EYE_HEIGHT);
     if (!(f || r || changedEye) && this.grounded && this.velocity === 0) return false;
-    const speed = (sprint ? RUN_SPEED : WALK_SPEED) / Math.max(1, Math.hypot(f, r));
+    const speed = (sprint && !this.storySprintDisabled ? RUN_SPEED : WALK_SPEED) / Math.max(1, Math.hypot(f, r));
     const a = Math.sin(this.rotation.y), b = Math.cos(this.rotation.y);
     if (this.mapMovement && (f || r)) {
       this.rotation.y = -Math.atan2(r, f);

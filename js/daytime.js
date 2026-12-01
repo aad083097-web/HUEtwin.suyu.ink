@@ -18,49 +18,13 @@ export function sunPosition(hours, declDeg, out = new THREE.Vector3()) {
   return { dir: out, elevation: THREE.MathUtils.radToDeg(el), azimuth: (THREE.MathUtils.radToDeg(az) + 360) % 360 };
 }
 
-/** 昼长（小时），用于季节提示 */
-export function dayLength(declDeg) {
-  const c = -Math.tan(LAT) * Math.tan(THREE.MathUtils.degToRad(declDeg));
-  return (2 * THREE.MathUtils.radToDeg(Math.acos(THREE.MathUtils.clamp(c, -1, 1)))) / 15;
-}
-
 export class DayTime {
-  constructor(hours = 10.5) {
-    this.hours = hours;
-    this.playing = false;
-    this.speed = 0.25;       // 播放时每秒走多少小时（一天约 96 秒）
-    this.target = null;      // 点击“实时”等跳转时平滑过去
-  }
+  constructor(hours = 10.5) { this.hours = hours; }
 
-  set(hours, smooth = false) {
-    hours = ((hours % 24) + 24) % 24;
-    if (smooth) this.target = hours;
-    else { this.hours = hours; this.target = null; }
-  }
-
-  /** 跟随电脑当前时间（按北京时间） */
-  now() {
-    const d = new Date();
-    const utc = d.getUTCHours() + d.getUTCMinutes() / 60;
-    this.set(utc + 8, true);
-  }
+  set(hours) { this.hours = ((hours % 24) + 24) % 24; }
 
   get label() {
-    const h = Math.floor(this.hours), m = Math.floor((this.hours - h) * 60);
-    return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
-  }
-
-  /** 返回时间是否在变化 */
-  update(dt) {
-    if (this.target != null) {
-      let diff = this.target - this.hours;
-      if (diff > 12) diff -= 24; else if (diff < -12) diff += 24;   // 走近路，跨午夜也不绕一圈
-      if (Math.abs(diff) < 0.01) { this.hours = this.target; this.target = null; return true; }
-      this.hours = (this.hours + diff * (1 - Math.exp(-dt * 3)) + 24) % 24;
-      return true;
-    }
-    if (!this.playing) return false;
-    this.hours = (this.hours + dt * this.speed) % 24;
-    return true;
+    const minute = Math.floor(this.hours * 60 + 1e-6) % 1440;
+    return `${String(Math.floor(minute / 60)).padStart(2, '0')}:${String(minute % 60).padStart(2, '0')}`;
   }
 }

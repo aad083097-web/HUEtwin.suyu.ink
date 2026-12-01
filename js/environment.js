@@ -10,6 +10,8 @@ import { applyPureGround } from './pureNatureSurfaces.js';
 
 const { smoothstep, clamp } = THREE.MathUtils;
 const DAY_GROUND_BOUNCE = new THREE.Color('#a39b8e');
+const NIGHT_PLAY_SKY = new THREE.Color('#adbed9');
+const NIGHT_PLAY_GROUND = new THREE.Color('#5c5a57');
 
 export class Environment {
   constructor(renderer, scene, box, { shadowMapSize = 4096, ground = box.min.y, natureMaps } = {}) {
@@ -150,7 +152,7 @@ export class Environment {
   }
 
   /** 把一组已插值好的参数应用到场景（天气/季节/时间变化时调用）*/
-  apply(p) {
+  apply(p, playing = false) {
     // 光的方向变化超过约 0.3° 才重算阴影，时间播放时不会每帧都重画一遍阴影
     if (p.lightDir.angleTo(this.lightDir) > 0.005 || this.lightDir.lengthSq() === 0) {
       this.lightDir.copy(p.lightDir);
@@ -159,10 +161,15 @@ export class Environment {
     this.sun.color.copy(p.lightColor);
     this.sun.intensity = p.lightIntensity;
     this.sun.shadow.intensity = p.shadow;
-    // 白天保留背光立面的散射光与地面反射，夜间继续沿用原有月光补光。
     this.hemi.intensity = p.hemi * (1 + p.day * 1.10);
     this.hemi.color.copy(p.hemiColor);
     this.hemi.groundColor.set('#4a5a32').lerp(DAY_GROUND_BOUNCE, p.day).lerp(p.fogColor, 0.35).multiplyScalar(THREE.MathUtils.lerp(0.25, 1, p.day));
+    if (playing) {
+      // 路灯照射范围之外仍应能分辨路面、建筑和角色。
+      this.hemi.intensity += .32 * p.night;
+      this.hemi.color.lerp(NIGHT_PLAY_SKY, .70 * p.night);
+      this.hemi.groundColor.lerp(NIGHT_PLAY_GROUND, .65 * p.night);
+    }
     this.scene.environmentIntensity = p.env;
     this.renderer.toneMappingExposure = p.exposure;
 

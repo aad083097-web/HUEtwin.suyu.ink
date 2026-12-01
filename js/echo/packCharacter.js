@@ -11,7 +11,7 @@ export function makePackCharacter(model, {colors,style,backpack}, requestRender)
   const root=new T.Group();
   const visual=new T.Group();
   root.add(visual);
-  let mixer,clips,action,current,mesh,soles,fallback,measured=false,restOffset=0;
+  let mixer,clips,action,current,mesh,soles,fallback,legs,measured=false,restOffset=0;
   const contact=new T.Vector3(), scale=new T.Vector3();
   load().then(({scene,animations})=>{
     const figure=clone(scene);
@@ -30,6 +30,8 @@ export function makePackCharacter(model, {colors,style,backpack}, requestRender)
       mesh.getVertexPosition(i,contact).applyMatrix4(mesh.matrixWorld);
       if(contact.y<.028) soles.push(i);
     }
+    legs=['L','R'].map(side=>['Hip','Knee','Ankle'].map(name=>
+      figure.getObjectByName(name+'_'+side)));
     mesh.frustumCulled=false;
     visual.add(figure);
     mixer=new T.AnimationMixer(figure);
@@ -68,6 +70,27 @@ export function makePackCharacter(model, {colors,style,backpack}, requestRender)
     return floor;
   }
 
+  const joint=new T.Vector3(), limb=new T.Vector3(), direction=new T.Vector3();
+  const facing=new T.Quaternion(), parentFacing=new T.Quaternion(), delta=new T.Quaternion();
+  function aimBone(bone, tip, y, z) {
+    bone.getWorldPosition(joint);tip.getWorldPosition(limb);
+    limb.sub(joint).normalize();
+    direction.set(0,y,z).normalize().applyQuaternion(facing);
+    delta.setFromUnitVectors(limb,direction);
+    bone.parent.getWorldQuaternion(parentFacing);
+    delta.premultiply(parentFacing.clone().invert()).multiply(parentFacing);
+    bone.quaternion.premultiply(delta);
+    bone.updateWorldMatrix(false,true);
+  }
+  function seatedPose() {
+    root.updateWorldMatrix(true,true);
+    root.getWorldQuaternion(facing);
+    for(const [hip,knee,ankle] of legs) {
+      if(!hip||!knee||!ankle) continue;
+      aimBone(hip,knee,-.20,-1);
+      aimBone(knee,ankle,-1,.12);
+    }
+  }
   function animate(phase,speed,dt,pose={}) {
     if(!mixer) {fallback?.animate(phase,speed,dt,pose);return false;}
     const name=pose.airborne?'jump':speed>6.5?'run':speed>.35?'walk':'idle';
@@ -84,6 +107,7 @@ export function makePackCharacter(model, {colors,style,backpack}, requestRender)
     }
     if(name==='walk'||name==='run') action.setEffectiveTimeScale(T.MathUtils.clamp(speed/(name==='run'?6:3.3),.55,1.65));
     mixer.update(dt);
+    if(pose.seated) seatedPose();
     return true;
   }
 

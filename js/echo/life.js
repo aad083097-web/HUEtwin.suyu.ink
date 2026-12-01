@@ -6,7 +6,7 @@ const fishTypes=[
 ];
 const day=()=>new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Shanghai',year:'numeric',month:'2-digit',day:'2-digit'}).format();
 export const activities=[['pet','陪麦芽玩一下'],['fish','在精工湖做一次观察记录'],['bike','从校园车架借一次自行车']];
-export const lakeBank={id:'lake',name:'精工湖南岸钓点',x:-35,z:-67};
+export const lakeBank={id:'lake',name:'精工湖南岸钓点',x:-36,z:-52};
 
 export function createLife(data,persist) {
   data.bond=Number.isFinite(data.bond)?data.bond:0;

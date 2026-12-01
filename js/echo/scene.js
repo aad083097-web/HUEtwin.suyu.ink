@@ -64,7 +64,8 @@ function smallObject(kind, ghost=false) {
 export function nameTag(value) {
   const surface=document.createElement('canvas');surface.width=512;surface.height=92;
   const ctx=surface.getContext('2d');
-  ctx.fillStyle='#17332a';ctx.beginPath();ctx.roundRect(4,5,504,82,15);ctx.fill();
+  ctx.fillStyle='#161c2b';ctx.beginPath();ctx.roundRect(4,5,504,82,12);ctx.fill();
+  ctx.strokeStyle='#96764d';ctx.lineWidth=3;ctx.stroke();
   ctx.font='bold 37px system-ui, sans-serif';ctx.textAlign='center';ctx.textBaseline='middle';ctx.fillStyle='#f8efd9';
   ctx.fillText(value.slice(0,16),256,47,460);
   const texture=new T.CanvasTexture(surface);
@@ -81,15 +82,9 @@ export function createWorld({scene, camera, walk, requestRender}) {
   scene.add(camera);
   const rack=new Map();
   const all=new Map();
-  const handles=new T.Group();
-  box(handles,rubber,-.27,-.39,-.56,.15,.046,.045);
-  box(handles,rubber,.27,-.39,-.56,.15,.046,.045);
-  bar(handles,steel,[-.24,-.39,-.56],[.24,-.39,-.56],.020);
-  bar(handles,paint,[0,-.42,-.55],[0,-.76,-.47],.046);
-  handles.visible=false;camera.add(handles);
   const warp=(g,x,z,yaw=0)=>{
     const worldX=group.position.x+x*walk.scale,worldZ=group.position.z+z*walk.scale;
-    const floor=walk.heightAt(worldX,worldZ);
+    const floor=walk.surfaceAt(worldX,worldZ);
     g.position.set(x,floor===undefined?.24:(floor-group.position.y)/walk.scale,z);
     g.rotation.y=T.MathUtils.degToRad(yaw);
   };
@@ -98,6 +93,7 @@ export function createWorld({scene, camera, walk, requestRender}) {
     const [x,z]=place.bike;warp(g,x,z,20);group.add(g);rack.set(place.id,g);
   }
   const parked=bikeModel();parked.visible=false;group.add(parked);
+  const movingBike=bikeModel();movingBike.visible=false;group.add(movingBike);
   const waypoint=new T.Group();
   const ring=new T.Mesh(new T.TorusGeometry(.82,.075,8,28),signal);
   ring.rotation.x=-Math.PI/2;ring.position.y=.23;waypoint.add(ring);
@@ -171,11 +167,16 @@ export function createWorld({scene, camera, walk, requestRender}) {
     requestRender();
   }
   function rider(active,station,parking) {
-    handles.visible=active;
+    movingBike.visible=active;
     for(const [id,g] of rack) g.visible=(station||parking?.phase)!==id;
     parked.visible=Boolean(parking);
     if(parking) warp(parked,parking.x,parking.z,-parking.bearing);
     requestRender();
+  }
+  function updateRide(p) {
+    if(!movingBike.visible) return;
+    movingBike.position.set(p.x,walk.rideFloor,p.z);
+    movingBike.rotation.y=-T.MathUtils.degToRad(p.bearing);
   }
   function target(p) {
     waypoint.visible=!!p;
@@ -191,9 +192,8 @@ export function createWorld({scene, camera, walk, requestRender}) {
   }
   function canPlace(x,z) {
     const worldX=group.position.x+x*walk.scale,worldZ=group.position.z+z*walk.scale;
-    const floor=walk.heightAt(worldX,worldZ);
-    return floor!==undefined && !walk.waterAt(worldX,worldZ,floor) &&
-      !walk.wallBelow(worldX,worldZ,floor+2.2*walk.scale,2.05*walk.scale);
+    const floor=walk.surfaceAt(worldX,worldZ);
+    return floor!==undefined && !walk.waterAt(worldX,worldZ,floor) && walk.physics.clearAt(worldX,floor,worldZ);
   }
-  return {updateBoards, preview, rider, target, detail, canPlace, fishingCast, fishingPoint};
+  return {updateBoards, preview, rider, updateRide, target, detail, canPlace, fishingCast, fishingPoint};
 }

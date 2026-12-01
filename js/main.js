@@ -12,41 +12,45 @@ import { Particles } from './particles.js';
 import { Interaction } from './interaction.js';
 import { Walk } from './walk.js';
 import { createCampusPhysics } from './campusPhysics.js';
-import { bindExplore } from './explore.js';
-import { UI, bindMobileControls } from './ui.js';
+import { UI } from './ui.js';
+import { createCampusClock } from './campus-clock.mjs';
+import { createGameAudio } from './echo/audio.js';
 import { createTrees } from './trees.js';
 import { createGrass } from './grass.js';
 import { createPlantGround } from './plantGround.js';
 import { createNight, createSurfaceHeight } from './night.js';
 import { createCity } from './city.js';
-import { WEATHERS } from './data/presets.js';
-import { applyLibraryPreview, LIBRARY_PREVIEW_POSE } from './libraryPreview.js';
+import { applyLibraryPreview } from './libraryPreview.js';
 import { loadPureNature } from './pureNatureAssets.js';
 import { createPureNaturePlants } from './pureNaturePlants.js';
 import { applyPureSurfaces, PURE_WATER } from './pureNatureSurfaces.js';
 import { createPerformance, QUALITY_NAMES, resizeRenderer } from './performance.js';
 import { track, trackVisit } from './analytics.js';
 
-const isMobile = matchMedia('(pointer: coarse)').matches || Math.min(innerWidth, innerHeight) < 600;
+const mobileOnly = /Android|iPhone|iPad|iPod/i.test(navigator.userAgent) ||
+  (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1) ||
+  matchMedia('(any-pointer: coarse) and (any-hover: none)').matches;
+const isMobile = mobileOnly || Math.min(innerWidth, innerHeight) < 600;
 const ui = new UI();
 const q = new URLSearchParams(location.search);
-const isDebug = q.has('debug');
-// 弱网 / 省流 / 低端机：默认走轻量档，先让人进得来，再谈画质
+const isDebug = q.get('debug') === '1';
 const connection = navigator.connection || {};
 const saveData = connection.saveData === true || ['slow-2g', '2g', '3g'].includes(connection.effectiveType || '');
 const lowEnd = !isDebug && (saveData || (isMobile && (navigator.deviceMemory || 4) <= 2));
-let echoMode = q.get('echo') === '1';
-// 从落地层第一次进游戏时不要套图书馆俯拍机位：落在南门地面，才有欢迎页和引导
-let skipPreviewPose = false;
-const libraryView = q.get('view') === 'library-preview' ||
-  (!q.has('view') && !q.has('board') && !q.has('trail') && !q.has('pose'));
-const libraryPreview = libraryView && q.get('library') !== 'original';
+const libraryPreview = q.get('view') === 'library-preview' && q.get('library') !== 'original';
+let echoMode = false;
+let gameAudio;
 
 // ---------- 打不开 3D 时的兜底：给一张图和一条出路，不要停在 0% ----------
-function showFatal(title, detail) {
-  const loading = document.getElementById('loading');
-  if (loading) loading.hidden = true;
-  document.getElementById('landing')?.remove();
+function showFatal(title, detail, temporary = false) {
+  if (document.querySelector('.fatal')) return;
+  if (!temporary) {
+    document.querySelectorAll('dialog[open]').forEach(dialog => dialog.close());
+    if (document.pointerLockElement) document.exitPointerLock();
+    const loading = document.getElementById('loading');
+    if (loading) loading.hidden = true;
+    document.getElementById('landing')?.remove();
+  }
   document.body.insertAdjacentHTML('beforeend', `
     <div class="fatal" role="alert">
       <img src="./assets/cover.webp" alt="校园俯瞰" />
@@ -61,6 +65,7 @@ function showFatal(title, detail) {
   const box = document.querySelector('.fatal');
   box.querySelector('h2').textContent = title;
   box.querySelector('p').textContent = detail;
+  return box;
 }
 
 // ---------- 渲染器与相机 ----------
@@ -73,9 +78,15 @@ try {
   showFatal('这台设备暂时打不开 3D 校园', '浏览器没有可用的 WebGL。可以更新浏览器、关掉省电模式后重试，或者先看平面图和照片。');
   throw error;
 }
+let contextNotice;
 canvas.addEventListener('webglcontextlost', (event) => {
   event.preventDefault();
-  showFatal('3D 画面被系统中断了', '多半是显存不够，或者切到后台太久。回到页面点「重新加载」就能恢复。');
+  contextNotice = showFatal('3D 画面暂时中断', '浏览器恢复画面后会继续游戏。若长时间停在这里，可以重新加载。', true);
+});
+canvas.addEventListener('webglcontextrestored', () => {
+  contextNotice?.remove();
+  contextNotice = undefined;
+  requestRender();
 });
 canvas.addEventListener('pointerdown', () => track('first_interact'), { once: true });
 resizeRenderer(renderer, isMobile ? 0 : 1);
@@ -95,6 +106,8 @@ function updateNear(target) {
 // ---------- 按需渲染：只有画面会变化时才画 ----------
 let dirtyFrames = 2;
 const requestRender = (frames = 2) => { dirtyFrames = Math.max(dirtyFrames, frames); };
+let resizePending = false;
+const requestResize = () => { resizePending = true; requestRender(); };
 
 async function start() {
   const skipNature = lowEnd || q.get('nature') === 'original';
@@ -197,26 +210,24 @@ async function start() {
 
   // 动画片段：默认不自动播放
   const mixer = new THREE.AnimationMixer(model);
-  const actions = animations.map((clip) => mixer.clipAction(clip));
-  let playing = false;
+  const playing = animations.length > 0;
+  for (const clip of animations) mixer.clipAction(clip).play();
 
   const interaction = new Interaction(camera, canvas, box, pick, {
     onChange: () => requestRender(),
     onSelect: (item, hit) => { ui.showInfo(item, item ? nodePath(hit, model) : ''); requestRender(); },
   });
   scene.add(interaction.highlight);
-  let physics;
-  try {
-    physics = await createCampusPhysics(campus, treeRows, plantHeight);
-    console.info('[physics]', physics.stats);
-  } catch (error) {
-    console.error('校园碰撞加载失败', error);
-    ui.error('校园碰撞加载失败，请刷新后再试');
-    return;
+  let walk = null;
+  if (echoMode) {
+    try {
+      const physics = await createCampusPhysics(campus, treeRows, plantHeight);
+      walk = new Walk(camera, canvas, campus, interaction, physics, requestRender);
+    } catch (error) {
+      console.error('校园碰撞加载失败，切换到模型浏览', error);
+      echoMode = false;
+    }
   }
-  const walk = new Walk(camera, canvas, campus, interaction, physics, requestRender);
-  const explore = await bindExplore({ walk, requestRender });
-  bindMobileControls(walk, explore);
 
   const views = interaction.presets();
   const overview = views[0];
@@ -224,17 +235,30 @@ async function start() {
   interaction.controls.target.set(...overview.target);
   interaction.controls.update();
 
-  // URL 参数：?weather=rainy&season=autumn&view=01_library，可直接打开指定场景（也方便分享与测试）
-  if (libraryView) {
-    season.set('autumn'); season.blend.jump();
-    weather.set('clouds'); weather.blend.jump();
-    time.set(8.25);
-  }
-  if (q.get('season')) { season.set(q.get('season')); season.blend.jump(); }
-  if (q.get('weather')) { weather.set(q.get('weather')); weather.blend.jump(); }
-  if (q.get('time') != null) {      // ?time=18.5 或 ?time=18:30
-    const [h, m = 0] = q.get('time').split(':').map(Number);
-    if (Number.isFinite(h)) time.set(h + m / 60);
+  let storage;
+  try { storage = window.localStorage; } catch { /* maintain the clock in memory */ }
+  const clock = echoMode ? createCampusClock({ storage }) : null;
+  const updateWorld = (force = false) => {
+    if (!clock) return false;
+    const current = clock.sample();
+    const changed = season.key !== current.season || weather.key !== current.weather;
+    season.set(current.season);
+    weather.set(current.weather);
+    const hours = Math.floor(current.hours * 240 + 1e-6) / 240;
+    const advanced = time.hours !== hours;
+    if (advanced || force) time.set(hours);
+    if (force) { weather.blend.jump(); season.blend.jump(); }
+    ui.worldTime(current, time.label, weather.label);
+    return changed || advanced || force;
+  };
+  updateWorld(true);
+  if (!echoMode && !mobileOnly && isDebug) {
+    if (q.get('season')) { season.set(q.get('season')); season.blend.jump(); }
+    if (q.get('weather')) { weather.set(q.get('weather')); weather.blend.jump(); }
+    if (q.has('time')) {
+      const [h, m = 0] = q.get('time').split(':').map(Number);
+      if (Number.isFinite(h)) time.set(h + m / 60);
+    }
   }
 
   const batches = animations.length ? null : createCampusBatches(model);
@@ -247,7 +271,7 @@ async function start() {
   performanceSettings = createPerformance({
     mobile: isMobile, mode: q.get('quality') || (lowEnd ? 'low' : undefined),
     apply: (level, resolution) => {
-      resizeRenderer(renderer, level, resolution);
+      requestResize();
       if (currentQuality !== level) {
         currentQuality = level;
         env.setQuality(level);
@@ -255,29 +279,14 @@ async function start() {
         night?.setQuality(level);
         qualitySelect.title = `当前画质：${QUALITY_NAMES[level]}`;
       }
-      requestRender();
     },
   });
   qualitySelect.value = performanceSettings.mode;
   qualitySelect.addEventListener('change', () => performanceSettings.setMode(qualitySelect.value));
 
-  ui.bind({
-    weather, season, time, views,
-    animation: { clips: animations },
-    onWeather: (k) => {
-      weather.set(k);
-      const hour = WEATHERS[k]?.forceHour;          // 火烧云 / 蓝调只在日落前后好看，选中直接跳过去
-      if (hour != null) { time.set(hour, true); ui.clock(); }
-      requestRender();
-    },
-    onSeason: (k) => { season.set(k); requestRender(); },
-    onTime: () => { applyClimate(); requestRender(); },
-    onView: (v) => { interaction.goPreset(v); requestRender(); },
-    onAnim: () => {
-      playing = !playing;
-      actions.forEach((a) => { a.paused = !playing; if (playing && !a.isRunning()) a.play(); });
-      return playing;
-    },
+  ui.bindGallery({
+    views,
+    onView: view => { interaction.goPreset(view); requestRender(); },
     onFocus: (id, fly) => {
       if (!id) return interaction.select(null);
       if (fly) interaction.focus(id);
@@ -285,11 +294,10 @@ async function start() {
     },
   });
 
-  ui.status();
   // 首帧应用初始参数
   const applyClimate = () => {
     const p = composeClimate(season.values, weather.values, time.hours);
-    env.apply(p);
+    env.apply(p, echoMode);
     particles.setIntensity(p);
     night?.setWeight(p.night);
     for (const layer of plants) {
@@ -310,35 +318,32 @@ async function start() {
   clearTimeout(slowTimer);
   ui.hideLoading();
   track('model_ready');
-  const startView = views.find((v) => v.key === q.get('view'));
-  if (startView) interaction.goPreset(startView);
-  if (q.get('pick')) interaction.select(q.get('pick'), pick.byId.get(q.get('pick'))?.root);
-  // ?pose=x,z,高度,朝向,俯仰：直接站到校园里的指定位置（米，朝向正北 0 顺时针）。高度大于 3 米就是飞行状态
-  if (q.get('pose')) {
-    const [x, z, height, bearing, pitch] = q.get('pose').split(',').map(Number);
-    if ([x, z].every(Number.isFinite)) { walk.start(); walk.setPose({ x, z, height, bearing, pitch }); }
-  }
-
-  const twin = { scene, camera, renderer, weather, season, time, interaction, env, particles, plants, night, walk, explore, plant: plantQuery, nature: purePlants ? { plants: purePlants, surfaces: natureSurfaces } : null, applyClimate, requestRender, performance: performanceSettings };
-  // 调试口子只对 ?debug=1 打开：生产环境不给外部随便改场景状态
+  const aliases = { library: '01_library', stadium: 'sports_center' };
+  const viewKey = q.get('view') === 'library-preview' ? '01_library' :
+    q.get('view') || (aliases[q.get('place')] || q.get('place'));
+  const startView = views.find(v => v.key === viewKey);
+  if (!echoMode && startView) interaction.goPreset(startView);
+  if (!echoMode && q.get('pick')) interaction.select(q.get('pick'), pick.byId.get(q.get('pick'))?.root);
+  const twin = { scene, camera, renderer, weather, season, time, clock, audio:gameAudio, interaction, env, particles, plants,
+    night, walk, plant: plantQuery, nature: purePlants ? { plants: purePlants, surfaces: natureSurfaces } : null,
+    applyClimate, updateWorld, requestRender, performance: performanceSettings };
   if (isDebug) window.twin = twin;
 
   let game = null;
   if (echoMode) {
     try {
       const { startEcho } = await import('./echo/game.js');
-      game = startEcho(twin, ui, libraryView && !skipPreviewPose ? LIBRARY_PREVIEW_POSE : null);
+      game = startEcho(twin);
       twin.echo = game;
+      updateWorld();
+      window.addEventListener('pagehide', clock.save);
+      document.addEventListener('visibilitychange', () => { if (document.hidden) clock.save(); });
     } catch (error) {
       console.error('[校园回声]', error);
-      document.body.classList.remove('echo-play');
-      echoMode = false;
+      showFatal('校园剧情加载失败', '刷新后再试，或从开场进入校园模型。');
     }
-  }
-
-  if (!game && libraryView) {
-    walk.start({ lock: false });
-    walk.setPose(LIBRARY_PREVIEW_POSE);
+  } else {
+    document.getElementById('gallery').hidden = false;
   }
 
   // ---------- 主循环 ----------
@@ -347,15 +352,14 @@ async function start() {
   let frames = 0, callbacks = 0, fpsTime = 0;
   renderer.setAnimationLoop(() => {
     timer.update();
+    if (contextNotice) return;
     const elapsed = timer.getDelta();
     const dt = Math.min(elapsed, 0.1);
 
-    const timeMoving = time.update(dt);
-    if (timeMoving) ui.clock();
-    const climateMoving = weather.update(dt) | season.update(dt) | timeMoving;
+    if (game && !game.paused()) clock.tick(Math.min(elapsed, 0.5));
+    const climateMoving = (game && updateWorld()) | weather.update(dt) | season.update(dt);
     if (climateMoving) applyClimate();
-    const cameraMoving = walk.active ? walk.update(dt) : interaction.update(dt);
-    explore.tick(performance.now());
+    const cameraMoving = walk?.active ? walk.update(dt) : interaction.update(dt);
     game?.tick(performance.now(), dt);
     if (playing) mixer.update(dt);
 
@@ -367,8 +371,13 @@ async function start() {
 
     if (dirtyFrames > 0) {
       dirtyFrames--;
+      // 改画布尺寸会清空上一帧，必须和下一次绘制放在同一帧。
+      if (resizePending) {
+        resizePending = false;
+        resizeRenderer(renderer, performanceSettings.level, performanceSettings.resolution);
+      }
       if (env.tick(dt)) requestRender(1);
-      if (walk.active) {
+      if (walk?.active) {
         const near = libraryPreview && walk.flying
           ? THREE.MathUtils.clamp((camera.position.y - env.ground) * .035, .12, 5)
           : .12;
@@ -377,11 +386,11 @@ async function start() {
         updateNear(interaction.controls.target);
       }
       const liveCamera = game?.viewCamera() ?? camera;
-      env.follow(liveCamera, { walking: walk.active, flying: walk.flying, target: interaction.controls.target });
+      env.follow(liveCamera, { walking: Boolean(walk?.active && !walk.cameraMode), flying: Boolean(walk?.flying || walk?.cameraMode), target: interaction.controls.target });
       for (const layer of plants) layer.update?.(liveCamera.position, performance.now());
       night?.update(liveCamera.position, performance.now());
       // 漫游时轨道观察点停在进入前的位置，粒子体积要改以相机为中心
-      if (particles.active) particles.update(dt, liveCamera, interaction.controls.target, walk.active);
+      if (particles.active) particles.update(dt, liveCamera, interaction.controls.target, Boolean(walk?.active));
       renderer.render(scene, liveCamera);
       frames++;
     }
@@ -403,46 +412,58 @@ let performanceSettings;
 addEventListener('resize', () => {
   camera.aspect = innerWidth / innerHeight;
   camera.updateProjectionMatrix();
-  resizeRenderer(renderer, performanceSettings?.level ?? (isMobile ? 0 : 1), performanceSettings?.resolution);
-  requestRender();
+  requestResize();
 });
 
 // ---------- 入口：先落地，再加载 ----------
-// 带分享参数的链接（board / trail / place / pose / pick）直接进内容，不挡一层。
-const deepLink = ['board', 'trail', 'place', 'pose', 'pick', 'view'].some((key) => q.has(key)) || q.get('echo') === '1';
+const deepLink = ['board', 'trail', 'place', 'pose', 'pick', 'view', 'echo'].some(key => q.has(key));
 const landing = document.getElementById('landing');
-
-function begin(mode) {
-  echoMode = mode === 'play';
-  skipPreviewPose = mode === 'play' && !q.has('view');
-  track('enter', mode);
-  if (mode === 'browse') document.body.classList.remove('echo-play');
-  if (landing) {
-    landing.classList.add('landed');
-    setTimeout(() => landing.remove(), 260);
+const play = document.getElementById('landing-play');
+const browse = document.getElementById('landing-browse');
+let started = false;
+function begin(mode, gesture = false) {
+  if (started) return;
+  started = true;
+  echoMode = !mobileOnly && mode === 'play';
+  if(echoMode) {
+    gameAudio = createGameAudio();
+    if(gesture) gameAudio.unlock();
   }
-  const loading = document.getElementById('loading');
-  if (loading) loading.hidden = false;
-  if (lowEnd && mode === 'play') {
-    const note = document.getElementById('loading-note');
-    if (note) note.textContent = '检测到省流模式或较慢的网络，这一次先按轻量画质加载。';
-  }
-  start().catch((error) => {
+  track('enter', echoMode ? 'play' : 'browse');
+  landing.hidden = true;
+  document.getElementById('loading').hidden = false;
+  if (lowEnd) document.getElementById('loading-note').textContent = '正在以流畅画质载入校园。';
+  start().catch(error => {
     console.error('[start]', error);
-    showFatal('校园没能加载起来', '可能是网络中断或浏览器限制。点「重新加载」再试一次。');
+    showFatal('校园没能加载起来', '网络中断或浏览器限制。刷新重试，或先看校园平面图。');
   });
 }
-
-if (landing && !deepLink) {
+if (mobileOnly) {
+  play.hidden = true;
+  document.getElementById('gallery-play').hidden = true;
+  document.getElementById('mobile-entry-note').hidden = false;
+  document.getElementById('gallery-mobile-note').hidden = false;
+  document.getElementById('gallery-gesture').textContent = '单指旋转 · 双指缩放 · 点按建筑';
+}
+if (!deepLink) {
   landing.hidden = false;
   track('landing_view');
   trackVisit();
-  document.getElementById('landing-play')?.addEventListener('click', () => begin('play'));
-  document.getElementById('landing-browse')?.addEventListener('click', () => begin('browse'));
-  let visited = false;
-  try { visited = Boolean(localStorage.getItem('campus-echo-play')); } catch { /* 无痕模式 */ }
-  const play = document.getElementById('landing-play');
-  if (visited && play) play.textContent = '继续上次';
+  play.addEventListener('click', () => {
+    const url = new URL(location.href);
+    url.searchParams.set('echo', '1');
+    history.replaceState(null, '', url);
+    begin('play', true);
+  });
+  browse.addEventListener('click', () => {
+    history.replaceState(null, '', '?view=overview');
+    begin('browse');
+  });
+  try {
+    if (JSON.parse(localStorage.getItem('campus-echo-story-v1') || '{}')?.started) {
+      play.firstChild.textContent = '继续游戏 ';
+    }
+  } catch { /* unreadable storage is treated as a new visit */ }
 } else {
-  begin(q.get('echo') === '1' ? 'play' : 'browse');
+  begin(q.get('echo') === '1' || (!q.has('echo') && (q.has('board') || q.has('trail'))) ? 'play' : 'browse');
 }

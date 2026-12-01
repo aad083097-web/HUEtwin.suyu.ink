@@ -1,4 +1,6 @@
 // 默认按实际绘制速度选择档位，静止时保留按需渲染。
+import { Vector2 } from 'three';
+
 export const QUALITY_NAMES = ['流畅', '均衡', '高画质'];
 export const QUALITY_MODES = ['low', 'balanced', 'high'];
 
@@ -50,6 +52,7 @@ export function resizeRenderer(renderer, level, resolution = 1) {
   // 保留至少 90% 的 CSS 像素分辨率。高分屏只限制超采样倍率。
   const maxRatio = [1, 1.12, 1.65][level];
   const scale = Math.min(devicePixelRatio, maxRatio) * resolution;
-  if (renderer.getPixelRatio() !== scale) renderer.setPixelRatio(scale);
-  renderer.setSize(innerWidth, innerHeight);
+  const current = renderer.getSize(new Vector2());
+  if (renderer.getPixelRatio() === scale && current.x === innerWidth && current.y === innerHeight) return;
+  renderer.setDrawingBufferSize(innerWidth, innerHeight, scale);
 }
