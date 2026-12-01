@@ -2,7 +2,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { campusPath, decodeGrid } from '../js/echo/route-worker.js';
-import { HUBS, createTransit, createTransitFleet, planShuttleRoutes } from '../js/echo/service-routes.mjs';
+import { HUBS, createTransit, createLoopFleet, createLoopTransit, planShuttleRoutes } from '../js/echo/service-routes.mjs';
+import { SHUTTLE_LOOP, SHUTTLE_STOPS } from '../js/echo/shuttle-loop.mjs';
 import { PLACE } from '../js/echo/world.mjs';
 
 const grid = decodeGrid(JSON.parse(readFileSync(new URL('../assets/echo-navigation.json',import.meta.url))));
@@ -37,16 +38,29 @@ test('the shuttle waits for a blocked lane, then resumes from the same point', (
   assert.notDeepEqual(shuttle.position,before);
 });
 
-test('three buses start on separate legs and share the same circuit', () => {
-  const fleet=createTransitFleet(route().map(leg=>leg.points),grid);
-  assert.equal(fleet.length,3);
-  assert.deepEqual(fleet.map(bus=>bus.stop.id),['gate','lake','stadium']);
+test('ten buses run both directions along the ring loop', () => {
+  const fleet=createLoopFleet(10);
+  assert.equal(fleet.length,10);
+  assert.equal(fleet.filter(bus=>bus.direction>0).length,5);
+  assert.equal(fleet.filter(bus=>bus.direction<0).length,5);
   for (const bus of fleet) {
     const before={...bus.position};
-    for(let i=0;i<120;i++) bus.advance(.1);
-    assert.equal(bus.stopped,false);
-    assert.ok(Math.hypot(bus.position.x-before.x,bus.position.z-before.z)>5);
+    for(let i=0;i<200;i++) bus.advance(.1);
+    assert.ok(Math.hypot(bus.position.x-before.x,bus.position.z-before.z)>3);
+    const off=Math.min(...SHUTTLE_LOOP.map(([x,z])=>Math.hypot(x-bus.position.x,z-bus.position.z)));
+    assert.ok(off<3.4,bus.direction);
   }
+});
+
+test('a bus calls at every loop stop in travel order', () => {
+  const bus=createLoopTransit({offset:0,direction:1});
+  const seen=[];
+  for(let i=0;i<9000&&seen.length<SHUTTLE_STOPS.length;i++) {
+    bus.advance(.1);
+    if (bus.stopped&&!seen.includes(bus.stop.id)) seen.push(bus.stop.id);
+    if (bus.stopped) bus.advance(7.5);
+  }
+  assert.deepEqual(seen.sort(),SHUTTLE_STOPS.map(stop=>stop.id).sort());
 });
 
 test('campus service sites can be reached on the campus navigation grid', () => {

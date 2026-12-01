@@ -4,8 +4,7 @@ import { nameTag } from './scene.js';
 import { makePackCharacter } from './packCharacter.js';
 import { addContactShadow } from './contact-shadow.js';
 import { CAMPUS_DRIVERS } from './world.mjs';
-import { HUBS, createTransitFleet, planShuttleRoutes } from './service-routes.mjs';
-import { decodeGrid } from './route-worker.js';
+import { HUBS, createLoopFleet } from './service-routes.mjs';
 
 const hull = new T.MeshStandardMaterial({color:0x487d83,roughness:.52});
 const busPaint = new T.MeshStandardMaterial({color:0xf4f1eb,roughness:.42});
@@ -194,21 +193,15 @@ export function createServices(twin, state, tools) {
     place(node,hub);group.add(node);markers.push({hub,badge});
   }
 
-  fetch(new URL('../../assets/echo-navigation.json',import.meta.url)).then(response => {
-    if (!response.ok) throw Error('地图资源不可用');
-    return response.json();
-  }).then(config => {
-    const grid = decodeGrid(config);
-    const legs=planShuttleRoutes(grid);
-    if (legs.some(leg=>!leg)) throw Error('无法规划接驳路线');
-    createTransitFleet(legs.map(leg=>leg.points),grid).forEach((track,index)=>{
+  try {
+    createLoopFleet(10).forEach((track,index)=>{
       const bus=Object.assign(makeShuttle(requestRender,index),{track});
       place(bus.root,track.position);
       group.add(bus.root);
       fleet.push(bus);
     });
     requestRender();
-  }).catch(() => { loadingError = true; });
+  } catch { loadingError = true; }
 
   function tick(dt, paused) {
     if (state.utility) {
@@ -257,6 +250,7 @@ export function createServices(twin, state, tools) {
       }
       root.position.set(pos.x,T.MathUtils.damp(root.position.y,bus.cachedFloor,12,age),pos.z);
       root.rotation.y=-T.MathUtils.degToRad(pos.bearing);
+      root.visible=bus===passenger||gap<170;
       bus.label.visible=!passenger&&gap<32;
       bus.driver.root.visible=gap<58||bus===passenger;
       if (bus.driver.root.visible) {
@@ -305,7 +299,7 @@ export function createServices(twin, state, tools) {
   }
   function info() {
     const track=(passenger||nearest())?.track;
-    if (!track) return loadingError?'接驳路线暂不可用':fleet.length?'内环接驳 · 3 辆车循环运行':'正在准备接驳路线';
+    if (!track) return loadingError?'接驳路线暂不可用':fleet.length?'环线接驳 · 双向 10 辆车循环运行':'正在准备接驳路线';
     return track.stopped
       ? `${track.stop.name} · ${track.remaining} 秒后开往${track.next.name}` : `行驶中 · 下一站 ${track.next.name}`;
   }

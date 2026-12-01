@@ -1,5 +1,6 @@
 import { STORY_SITES } from './world.mjs';
 import { campusPath } from './route-worker.js';
+import { SHUTTLE_LOOP, SHUTTLE_STOPS } from './shuttle-loop.mjs';
 
 export const STOPS = [
   { id:'gate', name:'南门站', x:-20, z:520 },
@@ -146,4 +147,109 @@ export function createTransit(routes,grid,{firstLeg=0,paths=prepareTracks(routes
 export function createTransitFleet(routes,grid) {
   const paths=prepareTracks(routes,grid);
   return [0,2,4].map(firstLeg=>createTransit(routes,grid,{firstLeg,paths}));
+}
+
+/* ── 环线接驳：沿校园内环路闭合行驶，双向循环 ─────────────────────────── */
+const LOOP_LENGTHS=(()=>{
+  const lengths=[0];
+  for(let i=1;i<SHUTTLE_LOOP.length;i++) lengths.push(lengths.at(-1)+distance(SHUTTLE_LOOP[i-1],SHUTTLE_LOOP[i]));
+  lengths.push(lengths.at(-1)+distance(SHUTTLE_LOOP.at(-1),SHUTTLE_LOOP[0]));
+  return lengths;
+})();
+const LOOP_TOTAL=LOOP_LENGTHS.at(-1);
+const LANE=2.1;
+
+function loopSample(meters) {
+  const total=LOOP_TOTAL;
+  const m=((meters%total)+total)%total;
+  let low=1,high=LOOP_LENGTHS.length-1;
+  while(low<high){
+    const mid=(low+high)>>1;
+    if(LOOP_LENGTHS[mid]<m) low=mid+1; else high=mid;
+  }
+  const start=LOOP_LENGTHS[low-1];
+  return blend(SHUTTLE_LOOP[low-1],SHUTTLE_LOOP[low%SHUTTLE_LOOP.length],(m-start)/(LOOP_LENGTHS[low]-start||1));
+}
+function loopTangent(meters) {
+  const a=loopSample(meters-1.5),b=loopSample(meters+1.5);
+  return [b[0]-a[0],b[1]-a[1]];
+}
+function laneShift(meters,dir) {
+  const t=loopTangent(meters),len=Math.hypot(t[0],t[1])||1;
+  return [-t[1]/len*LANE*dir,t[0]/len*LANE*dir];
+}
+
+export function createLoopTransit({offset=0,direction=1}={}) {
+  const dir=direction<0?-1:1;
+  const total=LOOP_TOTAL;
+  let progress=((offset%total)+total)%total;
+  let speed=0,steering=0,dwell=0,armed=true,lastStop=0;
+  const first=loopSample(progress);
+  const position={x:first[0],z:first[1],bearing:heading(first,loopSample(progress+dir*6))};
+
+  function gapTo(stop,from) {
+    return dir>0 ? ((stop.mile-from)%total+total)%total : ((from-stop.mile)%total+total)%total;
+  }
+  function nextStopAhead(from) {
+    let best,bestGap=Infinity;
+    SHUTTLE_STOPS.forEach((stop,index)=>{
+      const gap=gapTo(stop,from);
+      if(gap>4&&gap<bestGap) {bestGap=gap;best={index,gap,stop};}
+    });
+    return best;
+  }
+  function advance(dt,blocked=false) {
+    if(dwell>0) {steering=0;dwell=Math.max(0,dwell-dt);return;}
+    if(blocked) {speed=0;return;}
+    const preview=Math.min(7,2+speed*.4);
+    const here=loopSample(progress),ahead=loopSample(progress+dir*preview),far=loopSample(progress+dir*(preview+7));
+    const desired=heading(here,ahead);
+    const turn=angleDelta(position.bearing,desired);
+    steering=Math.max(-.5,Math.min(.5,turn*.025));
+    const corner=Math.abs(angleDelta(desired,heading(ahead,far)));
+    const next=nextStopAhead(progress);
+    const brake=next?Math.min(1,Math.max(.12,(next.gap-7)/28)):1;
+    const target=Math.max(.5,Math.min(9/(1+corner*.02),9*brake,9/(1+Math.abs(turn)*.04)));
+    speed+=Math.max(-5*dt,Math.min(2.6*dt,target-speed));
+    position.bearing+=Math.max(-70*dt,Math.min(70*dt,turn*(1-Math.exp(-dt*6))));
+    const moved=Math.max(0,speed)*dt;
+    const before=progress;
+    progress=((progress+dir*moved)%total+total)%total;
+    if(armed) {
+      for(let i=0;i<SHUTTLE_STOPS.length;i++) {
+        const gap=gapTo(SHUTTLE_STOPS[i],before);
+        if(gap<=moved+1e-6) {
+          progress=SHUTTLE_STOPS[i].mile;speed=0;dwell=STOP_SECONDS;lastStop=i;armed=false;break;
+        }
+      }
+    } else {
+      let nearest=Infinity;
+      for(const stop of SHUTTLE_STOPS) {
+        const raw=Math.abs(progress-stop.mile);
+        nearest=Math.min(nearest,Math.min(raw,total-raw));
+      }
+      if(nearest>12) armed=true;
+    }
+    const point=loopSample(progress),shift=laneShift(progress,dir);
+    position.x=point[0]+shift[0];position.z=point[1]+shift[1];
+  }
+  return {
+    position,advance,
+    get speed(){return speed;},
+    get steering(){return steering;},
+    get stopped(){return dwell>0;},
+    get remaining(){return Math.ceil(dwell);},
+    get stop(){return SHUTTLE_STOPS[lastStop];},
+    get next(){const n=nextStopAhead(progress);return n?n.stop:SHUTTLE_STOPS[lastStop];},
+    get direction(){return dir;},
+    get progress(){return progress;},
+  };
+}
+
+export function createLoopFleet(count=10) {
+  const forward=Math.ceil(count/2),backward=count-forward;
+  const fleet=[];
+  for(let i=0;i<forward;i++) fleet.push(createLoopTransit({offset:LOOP_TOTAL/forward*i,direction:1}));
+  for(let i=0;i<backward;i++) fleet.push(createLoopTransit({offset:LOOP_TOTAL/backward*(i+.5),direction:-1}));
+  return fleet;
 }

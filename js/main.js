@@ -20,6 +20,7 @@ import { UI } from './ui.js';
 import { createCampusClock } from './campus-clock.mjs';
 import { createGameAudio } from './echo/audio.js';
 import { installTapFallback } from './echo/tap.js';
+import { installWeChatHint } from './echo/wechat.js';
 import { createForestAudibility, nearbyGrass, wildlifeLevels } from './forest-audio.js';
 import { createTrees } from './trees.js';
 import { createGrass } from './grass.js';
@@ -627,6 +628,7 @@ function syncOrientation() {
 if (touchMode) {
   document.body.classList.add('touch-campus');
   installTapFallback();                     // 按住摇杆时点按钮没有 click，靠这一层兜底
+  installWeChatHint();                      // 微信里上下栏去不掉，给一条换浏览器的出路
   for (const type of ['contextmenu', 'selectstart']) {
     document.addEventListener(type, event => {
       if (!event.target.closest?.('input, textarea, [contenteditable], .echo-photo-preview')) event.preventDefault();
