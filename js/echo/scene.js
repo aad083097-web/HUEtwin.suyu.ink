@@ -14,8 +14,9 @@ const wood = new T.MeshStandardMaterial({color:0x845034,roughness:.86});
 const paper = new T.MeshStandardMaterial({color:0xe9dbad,roughness:.78});
 const ink = new T.MeshStandardMaterial({color:0x182e29,roughness:.66});
 const steel = new T.MeshStandardMaterial({color:0xb9ceca,metalness:.48,roughness:.45});
-const paint = new T.MeshStandardMaterial({color:0x4fa898,metalness:.25,roughness:.55});
 const yellow = new T.MeshStandardMaterial({color:0xffcc28,metalness:.20,roughness:.62});
+const red = yellow.clone();
+red.color.setHex(0xd84a4a);
 const rubber = new T.MeshStandardMaterial({color:0x24312e,roughness:.95});
 const signal = new T.MeshStandardMaterial({color:0xeebc67,emissive:0xa2722d,emissiveIntensity:.46});
 const muted = new T.MeshStandardMaterial({color:0x9ba97c,transparent:true,opacity:.62,depthWrite:false});
@@ -48,7 +49,7 @@ saddleSolid.translate(0, -(BIKE_SEAT_HEIGHT - .012) / 2, 0);
 const saddleGeometry = mergeVertices(saddleSolid);
 saddleSolid.dispose();
 
-function bikeModel(frame=paint) {
+function bikeModel() {
   const g=new T.Group();
   g.rotation.order='YXZ';
   const steering=new T.Group();
@@ -73,7 +74,7 @@ function bikeModel(frame=paint) {
   const rear=[0,.33,REAR_AXLE_Z],crankCenter=[0,CRANK_Y,CRANK_Z];
   const seatTube=[0,BIKE_SEAT_Y-.11,BIKE_SEAT_Z],headTube=[0,.79,STEER_PIVOT_Z];
   for (const [start,end] of [[rear,crankCenter],[rear,seatTube],[crankCenter,seatTube],[crankCenter,headTube],[seatTube,headTube]]) {
-    bar(g,frame,start,end,.035);
+    bar(g,yellow,start,end,.035);
   }
   for (const side of [-1,1]) bar(steering,steel,[side*.043,.82,0],[side*.043,.32,FRONT_AXLE_Z-STEER_PIVOT_Z],.024);
   bar(steering,steel,[0,.79,0],[0,GRIP_Y,GRIP_Z-STEER_PIVOT_Z]);
@@ -162,7 +163,7 @@ function keepTiresAboveRoad(walk,bike,group,floor) {
   bike.position.y+=correction;
 }
 
-async function addRoadsideBikes(group,walk,canPlace,requestRender) {
+async function addRoadsideBikes(group,walk,requestRender) {
   const response=await fetch(new URL('../../assets/echo-navigation.json',import.meta.url));
   if (!response.ok) return;
   const {cells,width,height,x,z,step}=decodeGrid(await response.json());
@@ -189,15 +190,16 @@ async function addRoadsideBikes(group,walk,canPlace,requestRender) {
   const points=[];
   for (const p of candidates) {
     if (stations.some(([a,b])=>Math.hypot(a-p.x,b-p.z)<8) ||
-        points.some(q=>Math.hypot(q.x-p.x,q.z-p.z)<16) || !canPlace(p.x,p.z)) continue;
+        points.some(q=>Math.hypot(q.x-p.x,q.z-p.z)<12) || !walk.canLandAt(p)) continue;
     const floor=walk.surfaceAt(group.position.x+p.x*walk.scale,group.position.z+p.z*walk.scale);
     if (floor===undefined) continue;
     const level=(floor-group.position.y)/walk.scale;
     const fit=wheelProfile(walk,p.x,p.z,p.yaw,0,level);
-    points.push({...p,y:fit.center+.018,pitch:fit.pitch});
-    if (points.length===100) break;
+    const index=points.length;
+    points.push({...p,id:`roadside:${index}`,index,y:fit.center+.018,pitch:fit.pitch,red:index%5===4});
+    if (points.length===180) break;
   }
-  const template=bikeModel(yellow);
+  const template=bikeModel();
   template.updateMatrixWorld(true);
   const batches=new Map();
   template.traverse(mesh=>{
@@ -208,24 +210,47 @@ async function addRoadsideBikes(group,walk,canPlace,requestRender) {
     if (mesh.geometry !== saddleGeometry) mesh.geometry.dispose();
   });
   const rack=new T.Group();
-  rack.name='路边黄色自行车';
+  rack.name='路边共享自行车';
   rack.userData.count=points.length;
   const transform=new T.Object3D();
   for (const [material,parts] of batches) {
-    const mesh=new T.InstancedMesh(mergeGeometries(parts),material,points.length);
+    const frame=material===yellow;
+    const paint=frame?yellow.clone():material;
+    if (frame) paint.color.setHex(0xffffff);
+    const mesh=new T.InstancedMesh(mergeGeometries(parts),paint,points.length);
     parts.forEach(part=>part.dispose());
     points.forEach((point,index)=>{
       transform.position.set(point.x,point.y,point.z);
       transform.rotation.set(point.pitch,point.yaw,0,'YXZ');
       transform.updateMatrix();
       mesh.setMatrixAt(index,transform.matrix);
+      if (frame) mesh.setColorAt(index,point.red?red.color:yellow.color);
     });
     mesh.instanceMatrix.needsUpdate=true;
     rack.add(mesh);
   }
-  addContactShadows(rack,points,.85,2.15);
+  const shadows=addContactShadows(rack,points,.85,2.15);
+  function writeBike(point, visible, moved=false) {
+    transform.position.set(point.x,point.y,point.z);
+    transform.rotation.set(point.pitch,point.yaw,0,'YXZ');
+    transform.scale.setScalar(Number(visible));
+    transform.updateMatrix();
+    for (const batch of rack.children) {
+      if (batch===shadows) continue;
+      batch.setMatrixAt(point.index,transform.matrix);
+      batch.instanceMatrix.needsUpdate=true;
+      if (moved) batch.computeBoundingSphere();
+    }
+    transform.position.y+=SHADOW_LIFT;
+    transform.scale.set(visible?.85:0,Number(visible),visible?2.15:0);
+    transform.updateMatrix();
+    shadows.setMatrixAt(point.index,transform.matrix);
+    shadows.instanceMatrix.needsUpdate=true;
+    if (moved) shadows.computeBoundingSphere();
+  }
   group.add(rack);
   requestRender();
+  return {points,writeBike};
 }
 
 function smallObject(kind, ghost=false) {
@@ -251,18 +276,23 @@ function smallObject(kind, ghost=false) {
 }
 export const WORLD_HUD_LAYER=2;
 
-export function nameTag(value) {
-  const surface=document.createElement('canvas');surface.width=512;surface.height=92;
+export function nameTag(value,{compact=false}={}) {
+  const surface=document.createElement('canvas');
   const ctx=surface.getContext('2d');
-  ctx.fillStyle='#fffdf8';ctx.beginPath();ctx.roundRect(4,5,504,82,26);ctx.fill();
+  const text=value.slice(0,16),font=`bold ${compact?42:37}px system-ui, sans-serif`;
+  ctx.font=font;
+  surface.width=compact?Math.max(92,Math.ceil(ctx.measureText(text).width)+42):512;
+  surface.height=92;
+  const w=surface.width;
+  ctx.fillStyle='#fffdf8';ctx.beginPath();ctx.roundRect(4,5,w-8,82,26);ctx.fill();
   ctx.strokeStyle='#ba7d89';ctx.lineWidth=5;ctx.stroke();
-  ctx.font='bold 37px system-ui, sans-serif';ctx.textAlign='center';ctx.textBaseline='middle';ctx.fillStyle='#28374c';
-  ctx.fillText(value.slice(0,16),256,47,460);
+  ctx.font=font;ctx.textAlign='center';ctx.textBaseline='middle';ctx.fillStyle='#28374c';
+  ctx.fillText(text,w/2,47,w-28);
   const texture=new T.CanvasTexture(surface);
   texture.colorSpace=T.SRGBColorSpace;
   const s=new T.Sprite(new T.SpriteMaterial({map:texture,toneMapped:false}));
   s.layers.set(WORLD_HUD_LAYER);
-  s.scale.set(3.85,.69,1);s.position.y=2.04;
+  s.scale.set(3.85*surface.width/512,.69,1);s.position.y=2.04;
   return s;
 }
 
@@ -294,10 +324,41 @@ export function createWorld({scene, camera, walk, requestRender}) {
   }
   const parked=bikeModel();addContactShadow(parked,.85,2.15);parked.visible=false;group.add(parked);
   const movingBike=bikeModel();movingBike.name='玩家自行车';movingBike.visible=false;group.add(movingBike);
+  const movingFrame=[];
+  movingBike.traverse(node=>{if(node.material===yellow) movingFrame.push(node);});
   const ridingShadow=addContactShadow(group,.88,2.17);
   ridingShadow.visible=false;
   let pedalPhase=0, wheelPhase=0, frontWheelPhase=0, rideFloor, ridePitch=0, supportLean=0, contactKey='';
-  addRoadsideBikes(group,walk,canPlace,requestRender).catch(error=>console.warn('路边自行车未能加载',error));
+  let roadside, ridingRoadside;
+  addRoadsideBikes(group,walk,requestRender)
+    .then(result=>{roadside=result;})
+    .catch(error=>console.warn('路边自行车未能加载',error));
+
+  function nearbyRoadside(p) {
+    return roadside?.points.filter(bike=>bike!==ridingRoadside&&Math.hypot(bike.x-p.x,bike.z-p.z)<=4.5) ?? [];
+  }
+
+  const bikeCenter=new T.Vector3();
+  function pickRoadside(ray,p) {
+    let hit=null, nearest=Infinity;
+    for (const point of nearbyRoadside(p)) {
+      bikeCenter.set(point.x,point.y+.53,point.z);
+      group.localToWorld(bikeCenter);
+      if (ray.distanceSqToPoint(bikeCenter)>(.84*walk.scale)**2) continue;
+      const depth=bikeCenter.distanceToSquared(ray.origin);
+      if (depth<nearest) {nearest=depth;hit=point;}
+    }
+    return hit;
+  }
+
+  function parkRoadside(p, bearing) {
+    if (!ridingRoadside||!walk.canLandAt(p)) return;
+    const yaw=T.MathUtils.degToRad(-bearing);
+    const floor=walk.rideFloor;
+    const fit=wheelProfile(walk,p.x,p.z,yaw,0,floor);
+    Object.assign(ridingRoadside,{x:p.x,z:p.z,y:fit.center+.018,yaw,pitch:fit.pitch});
+    roadside.writeBike(ridingRoadside,true,true);
+  }
   const waypoint=new T.Group();
   const ring=new T.Mesh(new T.TorusGeometry(.82,.075,8,28),signal);
   ring.rotation.x=-Math.PI/2;ring.position.y=.23;waypoint.add(ring);
@@ -373,6 +434,10 @@ export function createWorld({scene, camera, walk, requestRender}) {
   }
   function rider(active,station,parking) {
     if (movingBike.visible!==active) {rideFloor=undefined;ridePitch=0;supportLean=0;contactKey='';}
+    if (ridingRoadside) roadside.writeBike(ridingRoadside,true);
+    ridingRoadside=roadside?.points.find(bike=>bike.id===station);
+    if (ridingRoadside) roadside.writeBike(ridingRoadside,false);
+    for (const part of movingFrame) part.material=ridingRoadside?.red?red:yellow;
     movingBike.visible=active;
     ridingShadow.visible=active;
     for(const [id,g] of rack) g.visible=(station||parking?.phase)!==id;
@@ -431,5 +496,5 @@ export function createWorld({scene, camera, walk, requestRender}) {
     const floor=walk.surfaceAt(worldX,worldZ);
     return floor!==undefined && !walk.waterAt(worldX,worldZ,floor) && walk.physics.clearAt(worldX,floor,worldZ);
   }
-  return {updateBoards, preview, rider, updateRide, pedalAngle:()=>movingBike.visible?pedalPhase:undefined, bikeFloor:()=>rideFloor, bikePitch:()=>ridePitch, bikeLean:()=>movingBike.rotation.z, target, detail, canPlace, fishingCast, fishingPoint};
+  return {updateBoards, preview, rider, nearbyRoadside, pickRoadside, parkRoadside, updateRide, pedalAngle:()=>movingBike.visible?pedalPhase:undefined, bikeFloor:()=>rideFloor, bikePitch:()=>ridePitch, bikeLean:()=>movingBike.rotation.z, target, detail, canPlace, fishingCast, fishingPoint};
 }

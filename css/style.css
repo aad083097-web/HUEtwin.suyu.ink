@@ -124,3 +124,28 @@ kbd {font:600 .68rem/1.2 ui-monospace,monospace}
   background:#fffdf3e8;border:1px solid #d4dce3;border-radius:999px;
   padding:4px 12px;color:var(--text);
 }
+
+.loading-sub::before,.scene-busy::before,[aria-busy="true"].echo-form-status::before,
+.echo-phone output[aria-busy="true"]::before,.echo-dialog button[aria-busy="true"]::before {
+  content:"";display:inline-block;box-sizing:border-box;width:.9em;height:.9em;
+  margin-right:.48em;vertical-align:-.06em;border:2px solid currentColor;
+  border-right-color:transparent;border-radius:50%;animation:campus-loading-spin .8s linear infinite;
+}
+@keyframes campus-loading-spin {to {transform:rotate(1turn)}}
+.scene-busy {
+  position:fixed;z-index:19;top:max(91px,calc(74px + env(safe-area-inset-top)));right:clamp(14px,2vw,30px);
+  margin:0;padding:8px 12px;border:1px solid var(--edge);border-radius:8px;
+  background:#fffdf8;color:#28374c;font-size:.8rem;pointer-events:none;
+}
+@media (prefers-reduced-motion:reduce) {
+  .loading-sub::before,.scene-busy::before,.echo-phone output[aria-busy="true"]::before,
+  .echo-dialog button[aria-busy="true"]::before {animation:none}
+}
+label:has(select[aria-busy="true"])::after {
+  content:"正在切换画质";color:var(--accent);font-size:.76rem;
+  animation:campus-loading-pulse .85s ease-in-out infinite alternate;
+}
+@keyframes campus-loading-pulse {to {opacity:.52}}
+@media (prefers-reduced-motion:reduce) {
+  label:has(select[aria-busy="true"])::after {animation:none}
+}

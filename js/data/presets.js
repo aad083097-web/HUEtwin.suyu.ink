@@ -7,7 +7,7 @@
 
 export const SEASONS = {
   spring: {
-    dormancy: 0, bloom: 1, butterflies: 1, fireflies: 0, crickets: 0,
+    dormancy: 0, grassCure: 0, bloom: 1, butterflies: 1, fireflies: 0, crickets: 0,
     label: '春', hint: '嫩绿植被 · 暖色温',
     declination: 0,                             // 太阳赤纬（度）：春分前后约 0°，决定正午太阳高度与昼长
     sunIntensity: 3.0,
@@ -16,7 +16,7 @@ export const SEASONS = {
     groundSnow: 0, leaves: 0, snowFall: 0, ice: 0,
   },
   summer: {
-    dormancy: 0, bloom: 1, butterflies: 0, fireflies: 1, crickets: 1,
+    dormancy: 0, grassCure: 0, bloom: 1, butterflies: 0, fireflies: 1, crickets: 1,
     label: '夏', hint: '深绿植被 · 高照度 · 阴影锐利',
     declination: 23.44,                         // 夏至
     sunIntensity: 3.3,
@@ -25,7 +25,7 @@ export const SEASONS = {
     groundSnow: 0, leaves: 0, snowFall: 0, ice: 0,
   },
   autumn: {
-    dormancy: 0, bloom: 0, butterflies: 0, fireflies: 0, crickets: 0,
+    dormancy: 0, grassCure: .68, bloom: 0, butterflies: 0, fireflies: 0, crickets: 0,
     label: '秋', hint: '金黄橙红 · 暖金斜射光 · 落叶飘落',
     declination: -4,                            // 秋分后（10 月中）
     sunIntensity: 2.9,
@@ -34,7 +34,7 @@ export const SEASONS = {
     groundSnow: 0, leaves: 1, snowFall: 0, ice: 0,
   },
   winter: {
-    dormancy: 1, bloom: 0, butterflies: 0, fireflies: 0, crickets: 0,
+    dormancy: 1, grassCure: 1, bloom: 0, butterflies: 0, fireflies: 0, crickets: 0,
     label: '冬', hint: '枯黄草地 · 湖面结冰 · 光影柔和',
     declination: -23.44,                        // 冬至
     sunIntensity: 2.0,
@@ -47,19 +47,19 @@ export const SEASONS = {
 export const WEATHERS = {
   sunny: {
     label: '晴', sunMul: 1.0, hemiMul: 1.0, envMul: 1.0, shadow: 1.0,
-    exposure: 0.9, fogColor: '#b4c8dc', fogDensity: 0.00008, fogSunK: 0.5,
+    exposure: 0.9, fogColor: '#b4c8dc', fogDensity: 0.000062, fogSunK: 0.5,
     cloud: 0.2, cloudHigh: 0.08, towerClouds: 0, cloudDensity: 0.45, overcast: 0, burn: 0.7, deep: 0, flash: 0,
     wet: 0, snowCover: 0, rain: 0, snow: 0, desat: 0, emissive: 1.0, coolTint: false,
   },
   clear: {
     label: '大晴天', sunMul: 1.08, hemiMul: 0.95, envMul: 1.0, shadow: 1.05,
-    exposure: 0.84, fogColor: '#aec6e0', fogDensity: 0.00006, fogSunK: 0.45,
+    exposure: 0.84, fogColor: '#aec6e0', fogDensity: 0.000045, fogSunK: 0.45,
     cloud: 0.05, cloudHigh: 0.03, towerClouds: 0, cloudDensity: 0.4, overcast: 0, burn: 0.55, deep: 0.85, flash: 0,
     wet: 0, snowCover: 0, rain: 0, snow: 0, desat: 0, emissive: 1.0, coolTint: false,
   },
   clouds: {
     label: '大白云', sunMul: 0.92, hemiMul: 1.0, envMul: 1.0, shadow: 0.85,
-    exposure: 0.88, fogColor: '#b9cbdd', fogDensity: 0.00009, fogSunK: 0.4,
+    exposure: 0.88, fogColor: '#b9cbdd', fogDensity: 0.000072, fogSunK: 0.4,
     cloud: 0.50, cloudHigh: 0.09, towerClouds: 1, cloudDensity: 0.98, overcast: 0, burn: 0.4, deep: 0.5, flash: 0,
     wet: 0, snowCover: 0, rain: 0, snow: 0, desat: 0, emissive: 1.0, coolTint: false,
   },

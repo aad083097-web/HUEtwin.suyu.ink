@@ -50,4 +50,5 @@ export function addContactShadows(root,points,width,depth) {
   mesh.instanceMatrix.needsUpdate=true;
   mesh.computeBoundingSphere();
   root.add(mesh);
+  return mesh;
 }

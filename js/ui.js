@@ -1,7 +1,16 @@
+import { WORLD_EPOCH } from './campus-clock.mjs';
+
+const dateFormat = new Intl.DateTimeFormat('zh-CN', { year:'numeric',month:'long',day:'numeric',timeZone:'Asia/Shanghai' });
 const $ = id => document.getElementById(id);
 
 export class UI {
   stage(text) { $('loading-sub').textContent = text; }
+  sceneBusy(text) {
+    const status=$('scene-busy');
+    if (!status) return;
+    if (text) status.textContent=text;
+    status.hidden=!text;
+  }
   progress(fraction, text) {
     $('loading-bar').style.width = `${Math.round(fraction * 100)}%`;
     $('loading-text').textContent = text ?? `${Math.round(fraction * 100)}%`;
@@ -35,13 +44,17 @@ export class UI {
     });
   }
 
-  worldTime(label, season, drill) {
+  worldTime(label, season, drill, day) {
     const clock = $('echo-clock');
     if (!clock) return;
-    const snapshot = `${label}|${season}|${drill}`;
+    const snapshot = `${label}|${season}|${drill}|${day}`;
     if (snapshot === this.lastClock) return;
     this.lastClock = snapshot;
     clock.textContent = label;
+    if (this.lastWorldDay !== day) {
+      $('echo-date').textContent = dateFormat.format(WORLD_EPOCH+(day-1)*86400000);
+      this.lastWorldDay = day;
+    }
     $('echo-season').textContent = season + '季';
     $('echo-clock-mode').hidden = !drill;
   }

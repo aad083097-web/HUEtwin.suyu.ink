@@ -24,7 +24,8 @@ const LAWN_MATERIALS = new Set([
   '内环 · 绿化带草面', '内环 · 绿化带草面.001',
 ]);
 export const LIBRARY_MEADOW = 'library_flower_meadow__图书馆西南花草地';
-const meadowMesh = mesh => (mesh.userData.name || mesh.name) === LIBRARY_MEADOW;
+const LIBRARY_GLAZING = '图书馆__图书馆蓝灰幕墙';
+const LIBRARY_MULLIONS = '图书馆__图书馆窗框';
 const CIVIC_NIGHT_GLASS = /^(?:图书馆__图书馆蓝灰幕墙|(?:会议服务中心|综合服务中心).*__蓝灰玻璃|创新创业中心.*__(?:蓝灰玻璃|航拍玻璃|航拍窗扇))/;
 
 /** 按 mesh / 材质名决定材质效果类型（见 materialFx.js）*/
@@ -32,7 +33,7 @@ function materialKind(mesh, m) {
   if (CIVIC_NIGHT_GLASS.test(mesh.userData.name || mesh.name)) return 'civicGlass';
   if (WATER.test(mesh.name) || WATER.test(m.name)) return 'water';
   if (LAWN_MATERIALS.has(m.name)) return 'lawn';
-  if (m.name === '裸地 · 土色') return meadowMesh(mesh) ? 'meadow' : 'lawn';
+  if (m.name === '裸地 · 土色') return 'lawn';
   if (/· veg$/.test(m.name)) return /grass|campus/.test(m.name) ? 'grass' : 'veg';   // 植被材质在压缩阶段已单独拆出
   if (/橙砖/.test(m.name)) return 'facade';
   return 'base';
@@ -164,6 +165,11 @@ function fixModel(model) {
     if (!o.isMesh) return;
     stats.meshes++;
     const g = o.geometry;
+    if ((o.userData.name || o.name) === LIBRARY_MEADOW) {
+      // Retain the boundary as a planting guide and render the continuous campus turf underneath.
+      o.visible = false;
+      return;
+    }
     if (LIBRARY_PLAZA_LAWN.test(o.userData.name || o.name)) {
       // The grass inserts sit inside the paving footprint. Raise their finished surface
       // above the adjacent stone's tessellation so it cannot win the depth test.
@@ -178,7 +184,8 @@ function fixModel(model) {
     // 底座同理：单独一份材质，好给它设置深度偏移
     if (/^site_base/.test(o.name)) o.material = o.material.clone();
     // 这四栋楼的玻璃与其他建筑共用调色板，独立材质可把夜间亮窗限在这些幕墙。
-    if (CIVIC_NIGHT_GLASS.test(o.userData.name || o.name) || meadowMesh(o)) {
+    const name = o.userData.name || o.name;
+    if (CIVIC_NIGHT_GLASS.test(name) || name === LIBRARY_MULLIONS) {
       const isolate = material => {
         const copy = material.clone();
         // Three 克隆 userData，但不克隆 onBeforeCompile。
@@ -198,6 +205,11 @@ function fixModel(model) {
       if (m.name === '裸地 · 土色' || LAWN_MATERIALS.has(m.name)) m.color.setRGB(0.15, 0.27, 0.06);   // 草坪反照率：原值 (0.40, 0.69, 0.19) 比真实草地亮 3 倍，晴天会被晒成一片淡绿
       const offset = /^site_base/.test(o.name) ? 4 : /^landscape__/.test(o.userData.name || o.name) ? 2 : /· campus · veg$/.test(m.name) ? 2 : /· grass · veg$/.test(m.name) ? 1 : 0;
       if (offset) Object.assign(m, { polygonOffset: true, polygonOffsetFactor: offset, polygonOffsetUnits: offset * 2 });
+      // Keep the glazing and its frames ahead of the backing surface when
+      // the campus-scale depth buffer can't resolve their separation.
+      if (name === LIBRARY_GLAZING || name === LIBRARY_MULLIONS) Object.assign(m, {
+        polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: name === LIBRARY_GLAZING ? -10 : -12,
+      });
       patchMaterial(m, materialKind(o, m));
     }
   });
@@ -213,6 +225,86 @@ function fixModel(model) {
   empties.forEach((o) => o.removeFromParent());
   stats.removedEmpty = empties.length;
   return stats;
+}
+
+/** Animate the original cloth and its stars together while the flag is in view. */
+export function createLibraryFlagWind(model) {
+  const fabric='图书馆南广场国旗__国旗红';
+  const stars='图书馆南广场国旗__国旗五星金黄';
+  const parts=[];
+  let anchor, length;
+  model.traverse(mesh=>{
+    const name=mesh.userData.name||mesh.name;
+    if (!mesh.isMesh||(name!==fabric&&name!==stars)) return;
+    const source=mesh.geometry;
+    if (name===fabric) {
+      source.computeBoundingBox();
+      anchor=source.boundingBox.min.x;
+      length=source.boundingBox.max.x-anchor;
+    }
+    const {position}=source.attributes;
+    const index=source.index;
+    const vertices=[];
+    const midpoint=(a,b)=>a.clone().lerp(b,.5);
+    function split(a,b,c,depth) {
+      if (!depth) {
+        vertices.push(a.x,a.y,a.z,b.x,b.y,b.z,c.x,c.y,c.z);
+        return;
+      }
+      const ab=midpoint(a,b),bc=midpoint(b,c),ca=midpoint(c,a);
+      split(a,ab,ca,depth-1);
+      split(ab,b,bc,depth-1);
+      split(ca,bc,c,depth-1);
+      split(ab,bc,ca,depth-1);
+    }
+    const vertex=i=>new THREE.Vector3().fromBufferAttribute(position,index?index.getX(i):i);
+    for (let i=0;i<(index?.count??position.count);i+=3) {
+      split(vertex(i),vertex(i+1),vertex(i+2),name===fabric?3:2);
+    }
+    const geometry=new THREE.BufferGeometry();
+    const attribute=new THREE.Float32BufferAttribute(vertices,3).setUsage(THREE.DynamicDrawUsage);
+    geometry.setAttribute('position',attribute);
+    geometry.computeVertexNormals();
+    geometry.computeBoundingSphere();
+    geometry.boundingSphere.radius+=.6;
+    mesh.geometry=geometry;
+    parts.push({mesh,attribute,original:attribute.array.slice()});
+  });
+  if (!parts.length||!length) return null;
+  const bounds=new THREE.Box3();
+  for (const {mesh} of parts) bounds.expandByObject(mesh);
+  const center=bounds.getCenter(new THREE.Vector3());
+  const radius=bounds.getSize(new THREE.Vector3()).length()*.65;
+  const sphere=new THREE.Sphere(center,radius);
+  const clip=new THREE.Matrix4(),frustum=new THREE.Frustum();
+  const reducedMotion=matchMedia('(prefers-reduced-motion: reduce)');
+  let last=-Infinity, still=true;
+  return (camera,now,rain)=>{
+    const reduced=reducedMotion.matches;
+    if (reduced&&still) return false;
+    const distance=camera.position.distanceTo(center)/model.scale.x;
+    if (distance>520||now-last<(distance<125?1000/28:1000/14)) return false;
+    camera.updateMatrixWorld();
+    frustum.setFromProjectionMatrix(clip.multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse));
+    if (!frustum.intersectsSphere(sphere)) return false;
+    last=now;
+    still=reduced;
+    const seconds=now/1000;
+    const gust=reduced?0:.78+.21*Math.sin(seconds*1.6)+.30*rain;
+    for (const {mesh,attribute,original} of parts) {
+      const positions=attribute.array;
+      for (let i=0;i<positions.length;i+=3) {
+        const span=THREE.MathUtils.clamp((original[i]-anchor)/length,0,1);
+        const amplitude=span*span*gust;
+        const phase=span*8.5-seconds*5.7+original[i+1]*.56;
+        positions[i+1]=original[i+1]+amplitude*.115*Math.sin(phase-.6);
+        positions[i+2]=original[i+2]+amplitude*(.39*Math.sin(phase)+.086*Math.sin(phase*2.1+1));
+      }
+      attribute.needsUpdate=true;
+      mesh.geometry.computeVertexNormals();
+    }
+    return true;
+  };
 }
 
 /** 计算包围盒 → 居中到原点 → 统一缩放 → 最低点接地 */

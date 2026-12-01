@@ -48,7 +48,7 @@ export class Walk extends THREE.EventDispatcher {
     document.addEventListener('pointerlockerror', this.pointerFallback);
 
     document.addEventListener('keydown', e => {
-      if (!this.active || this.inputPaused || this.cameraMode || e.ctrlKey || e.metaKey || e.altKey) return;
+      if (!this.active || this.inputPaused || (this.cameraMode && this.photoYaw===undefined) || e.ctrlKey || e.metaKey || e.altKey) return;
       if (document.querySelector('dialog[open]')) return;   // 地图打开时不响应移动键
       if (this.passenger && !['KeyA','KeyD','ArrowLeft','ArrowRight'].includes(e.code)) return;
       if (e.code === 'KeyF') {
@@ -59,6 +59,7 @@ export class Walk extends THREE.EventDispatcher {
         return;
       }
       if (!KEYS.has(e.code)) return;
+      if (this.photoYaw!==undefined && e.code==='Space' && e.target.closest?.('button')) return;
       if (e.target.closest?.('input, textarea, select, [contenteditable]')) return;
       e.preventDefault();
       if (e.code === 'Space' && !e.repeat && !this.flying && !this.riding) this.jump();
@@ -328,7 +329,7 @@ export class Walk extends THREE.EventDispatcher {
   }
 
   update(dt) {
-    if (this.inputPaused || this.cameraMode || this.passenger) return false;
+    if (this.inputPaused || (this.cameraMode && this.photoYaw===undefined) || this.passenger) return false;
     if (this.riding) return this.updateBike(dt);
     return this.flying ? this.updateFlight(dt) : this.updateWalk(dt);
   }
@@ -448,12 +449,13 @@ export class Walk extends THREE.EventDispatcher {
     this.adjustEyeHeight(EYE_HEIGHT);
     if (!(f || r || changedEye) && this.grounded && this.velocity === 0) return false;
     const speed = (sprint && !this.storySprintDisabled ? RUN_SPEED : WALK_SPEED) / Math.max(1, Math.hypot(f, r));
-    const a = Math.sin(this.rotation.y), b = Math.cos(this.rotation.y);
-    if (this.mapMovement && (f || r)) {
+    const a = Math.sin(this.photoYaw??this.rotation.y), b = Math.cos(this.photoYaw??this.rotation.y);
+    const mapMovement=this.mapMovement&&this.photoYaw===undefined;
+    if (mapMovement && (f || r)) {
       this.rotation.y = -Math.atan2(r, f);
       this.camera.rotation.copy(this.rotation);
     }
-    return this.gravityStep(dt, (this.mapMovement ? r : r * b - f * a) * speed,
-      (this.mapMovement ? -f : -r * a - f * b) * speed, EYE_HEIGHT) || changedEye;
+    return this.gravityStep(dt, (mapMovement ? r : r * b - f * a) * speed,
+      (mapMovement ? -f : -r * a - f * b) * speed, EYE_HEIGHT) || changedEye;
   }
 }

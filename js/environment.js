@@ -15,7 +15,7 @@ const NIGHT_PLAY_SKY = new THREE.Color('#adbed9');
 const NIGHT_PLAY_GROUND = new THREE.Color('#5c5a57');
 
 export class Environment {
-  constructor(renderer, scene, box, { shadowMapSize = 4096, ground = box.min.y, natureMaps } = {}) {
+  constructor(renderer, scene, box, { shadowMapSize = 4096, ground = box.min.y, natureMaps, mobile = false } = {}) {
     this.scene = scene;
     this.renderer = renderer;
     this.box = box;
@@ -26,7 +26,7 @@ export class Environment {
     scene.fog = new THREE.FogExp2('#b4c8dc', 0.00012);
 
     this.#createSky();
-    this.#createTerrain(natureMaps);
+    this.#createTerrain(natureMaps, mobile);
     this.#createLights(shadowMapSize);
   }
 
@@ -71,8 +71,8 @@ export class Environment {
     this.flashBase = 0; this.flashT = 3; this.flashLevel = 0;   // 雷雨闪电
   }
 
-  #createTerrain(natureMaps) {
-    const geo = createTerrain(this.box, { mobile: true });  // 仅用于校园外的低起伏远景
+  #createTerrain(natureMaps, mobile) {
+    const geo = createTerrain(this.box, { mobile });  // 仅用于校园外的低起伏远景
     const mat = new THREE.MeshStandardMaterial({ vertexColors: true, map: natureMaps ? null : grassDetail(), roughness: 0.95, metalness: 0 });
     mat.name = 'terrain';
     patchMaterial(mat, 'grass');
@@ -226,7 +226,7 @@ export class Environment {
 
     fx.uSnow.value = p.snowCover;
     fx.uWinterCover.value = p.winterCover;
-    fx.uDormancy.value = p.dormancy;
+    fx.uGrassCure.value = p.grassCure;
     fx.uBloom.value = p.bloom;
     fx.uWet.value = p.wet;
     fx.uDesat.value = p.desat;

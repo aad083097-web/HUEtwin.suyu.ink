@@ -73,9 +73,9 @@ export function fadeWithDistance(material, limits, wind, growth, dry) {
       `);
     if (dry) shader.fragmentShader=shader.fragmentShader.replace('#include <color_fragment>', `
       #include <color_fragment>
-      float grassLight = dot(diffuseColor.rgb, vec3(.21,.72,.07));
-      vec3 dryGrass = vec3(.59,.39,.14) * clamp(.45 + grassLight * 2.8,.48,1.13);
-      diffuseColor.rgb = mix(diffuseColor.rgb,dryGrass,uDormancy);
+      #ifndef IS_GRASS
+        diffuseColor.rgb = fxGrassTint(diffuseColor.rgb);
+      #endif
     `);
   };
   material.customProgramCacheKey = () => cacheKey + (wind ? '-plant-wind' : '-plant-distance') + (growth ? '-season' : '') + (dry ? '-dry' : '');
@@ -326,13 +326,13 @@ export function createPureNaturePlants(assets, data, groundAt, surfaceAt, waterA
     const x = (i + .1 + a * .8) * step, z = (j + .1 + b * .8) * step;
     const y = groundAt(x, z);
     let point = null;
-    if (meadowAt(x,z)===undefined && canGrow(x, z, y)) {
+    if (canGrow(x, z, y)) {
       const kind = tier === 2 ? 'GrassHorizon'
         : tier === 1 ? 'GrassMountain1'
         : naturalGrass[Math.floor(r*naturalGrass.length)];
       const coverKind = meadowGrasses.includes(kind) ? 'Grass1' : kind;
-      const factor = [1.27, 1.42, 1.50][tier] * (isMeadow(x, z) ? 1.13 : 1);
-      const bloom = tier<2 && hash(i,j,165+tier)<.66;
+      const factor = [1.27, 1.42, 1.50][tier];
+      const bloom = tier<2 && meadowAt(x,z)===undefined && hash(i,j,165+tier)<.66;
       const mixed = tier===0 && meadowFlowers.length && hash(i,j,193)<.46;
       const flower = bloom ? mixed ? meadowFlowers[Math.floor(b*meadowFlowers.length)] : bloomNames[tier*2+Number(a>.58)] : null;
       point = { x, y, z, kind, coverKind, factor, shade: b, flower, planting:tier<2 };
@@ -420,10 +420,10 @@ export function createPureNaturePlants(assets, data, groundAt, surfaceAt, waterA
   function setDecorations() {
     for (const { mesh } of groups) mesh.count = 0;
     Object.assign(stats, { grass: 0, flowers: 0, ferns: 0, shrubs: 0, reeds: 0, rocks: 0, pebbles: 0, bloomSlots: 0, plantingSlots: 0 });
-    const bands=[[0,0,15,25],[14,24,43,61],[42,60,85,116]]
+    const bands=[[0,0,15,25],[14,24,43,61],[42,60,102,144]]
       .map(band=>band.map(distance=>distance*CAMPUS_DETAIL_RANGE));
     const steps=[[1.13,1.97,3.9],[.83,1.58,3.42],[.70,1.43,3.05]][quality]
-      .map((stride,index)=>stride*[1.17,1.65,1.8][index]);
+      .map((stride,index)=>stride*[1.17,1.65,2.12][index]);
     const altitude = p.y - (groundAt(p.x, p.z) ?? 2);
     for (const [tier, band] of bands.entries()) {
       grassBands[tier].fromArray(band).multiplyScalar(modelScale);

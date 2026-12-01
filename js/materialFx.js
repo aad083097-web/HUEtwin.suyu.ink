@@ -4,7 +4,7 @@ import * as THREE from 'three';
 
 export const fx = {
   uSnow: { value: 0 },          // 积雪覆盖程度 0~1（只盖朝上的面）
-  uDormancy: { value: 0 },
+  uGrassCure: { value: 0 },
   uBloom: { value: 0 },
   uWinterCover: { value: 0 },   // 冬季的连续积雪层，独立于降雪天气
   uWet: { value: 0 },           // 湿润程度 0~1（压暗 + 变光滑 = 反光）
@@ -33,7 +33,7 @@ export const vegFx = {
 };
 
 const COMMON_GLSL = /* glsl */ `
-uniform float uSnow, uWinterCover, uDormancy, uBloom;
+uniform float uSnow, uWinterCover, uGrassCure, uBloom;
 uniform float uWet;
 uniform float uDesat;
 uniform float uEmissive;
@@ -48,6 +48,17 @@ float fxHash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453
 float fxNoise(vec2 p) {
   vec2 i = floor(p), f = fract(p); vec2 u = f * f * (3.0 - 2.0 * f);
   return mix(mix(fxHash(i), fxHash(i + vec2(1, 0)), u.x), mix(fxHash(i + vec2(0, 1)), fxHash(i + vec2(1, 1)), u.x), u.y);
+}
+vec3 fxGrassTint(vec3 live) {
+  float luminance = dot(live, vec3(.21,.72,.07));
+  vec3 straw = vec3(.41,.337,.128) * clamp(.56 + luminance * 2.0,.57,1.25);
+  return mix(live, straw, uGrassCure);
+}
+float fxTurfPattern(vec2 ground) {
+  float clumps = fxNoise(ground * .34);
+  float mottling = fxNoise(ground * .092);
+  float fade = 1.0 - smoothstep(.22, .88, length(fwidth(ground * .34)));
+  return mix(.89, 1.11, mottling) * (1.0 + (clumps - .5) * .39 * fade);
 }
 `;
 
@@ -70,17 +81,7 @@ const APPLY_GLSL = /* glsl */ `
 
 #if defined(IS_LAWN) && !defined(PN_GROUND)
   // 草坪底面本身保留细密的草纹，离开草叶实例绘制半径仍有连续草面。
-  diffuseColor.rgb *= mix(0.83, 1.18, fxNoise(vWorldPosFx.xz * 0.34));
-  #ifdef IS_MEADOW
-    // 用原花草地网格的边界限制补植，右半段延续左边的短草斑纹。
-    vec2 tufts = vWorldPosFx.xz * .51;
-    vec2 tile = floor(tufts);
-    vec2 offset = vec2(fxHash(tile + 7.2), fxHash(tile - 19.4)) * .48 - .24;
-    float tuft = (1.0 - smoothstep(.12, .29, length(fract(tufts) - .5 - offset)))
-      * step(.29, fxHash(tile + 8.4));
-    float east = smoothstep(-159.0, -143.0, vMeadowX);
-    diffuseColor.rgb *= 1.0 - east * tuft * .63;
-  #endif
+  diffuseColor.rgb *= fxTurfPattern(vWorldPosFx.xz);
   float lawnDistance = distance(vWorldPosFx, cameraPosition);
   if (uDetail > 0.0 && lawnDistance < 135.0) {
     float lawnGrain = fxNoise(vWorldPosFx.xz * 6.8);
@@ -93,8 +94,7 @@ const APPLY_GLSL = /* glsl */ `
   #else
     float dryArea = smoothstep(.007,.050,diffuseColor.g - max(diffuseColor.r,diffuseColor.b));
   #endif
-  vec3 dryTurf = vec3(.39,.255,.093) * (.70 + lum * 1.6);
-  diffuseColor.rgb = mix(diffuseColor.rgb, dryTurf, uDormancy * dryArea);
+  diffuseColor.rgb = mix(diffuseColor.rgb, fxGrassTint(diffuseColor.rgb), dryArea);
 #endif
 
 #ifdef IS_PLAZA
@@ -216,15 +216,17 @@ const APPLY_GLSL = /* glsl */ `
 #endif
 
 #ifdef IS_CIVIC_GLASS
-  if (uNight > 0.01) {
-    vec3 wn = inverseTransformDirection(normal, viewMatrix);
-    if (abs(wn.y) < 0.50) {
-      vec2 tangent = normalize(vec2(-wn.z, wn.x));
-      vec2 cell = floor(vec2(dot(vWorldPosFx.xz, tangent) / 1.75, vWorldPosFx.y / 1.85));
-      float on = step(0.70, fxHash(cell + floor(dot(vWorldPosFx.xz, vec2(wn.x, wn.z))) * 3.7));
-      vec3 windowLight = mix(vec3(0.59, 0.73, 0.96), vec3(0.88, 0.92, 1.0), fxHash(cell.yx + 2.7));
-      totalEmissiveRadiance += windowLight * uNight * on * 1.08;
-    }
+  vec3 paneNormal = inverseTransformDirection(normal, viewMatrix);
+  if (abs(paneNormal.y) < .50) {
+    vec2 tangent = normalize(vec2(-paneNormal.z, paneNormal.x));
+    vec2 pane = vec2(dot(vWorldPosFx.xz, tangent) / 1.75, vWorldPosFx.y / 1.85);
+    vec2 cell = floor(pane);
+    float on = step(.70, fxHash(cell + floor(dot(vWorldPosFx.xz, paneNormal.xz)) * 3.7));
+    vec3 lamp = mix(vec3(.55,.68,.89),vec3(.94,.89,.78),fxHash(cell.yx + 2.7));
+    float footprint = max(fwidth(pane.x),fwidth(pane.y));
+    totalEmissiveRadiance += mix(lamp * on,vec3(.22,.235,.25),smoothstep(.25,.95,footprint)) * uNight;
+    float distanceTint = smoothstep(65.0, 320.0, distance(vWorldPosFx, cameraPosition));
+    totalEmissiveRadiance += vec3(.07,.12,.16) * uDay * distanceTint;
   }
 #endif
 
@@ -249,8 +251,18 @@ const APPLY_GLSL = /* glsl */ `
 }
 `;
 
+// Rebalance the fully lit surfaces before tone mapping, including lake reflections.
+const NIGHT_SURFACE_GLSL = /* glsl */ `
+#if defined(IS_WATER)
+  outgoingLight *= mix(1.0, .57, smoothstep(.24, 1.0, uNight));
+#elif defined(IS_NIGHT_GROUND) || defined(IS_GRASS) || defined(PN_GROUND)
+  float facingSky = inverseTransformDirection(normal, viewMatrix).y;
+  outgoingLight *= 1.0 - .27 * smoothstep(.24, 1.0, uNight) * smoothstep(.21, .80, facingSky);
+#endif
+`;
+
 const DEFINES = {
-  plaza: ['IS_PLAZA'], asphalt: ['IS_ASPHALT'], paving: ['IS_PAVING'], treeImpostor: ['IS_VEG', 'IS_FOLIAGE', 'IS_TREE_IMPOSTOR'], meadow: ['IS_VEG', 'IS_GRASS', 'IS_LAWN', 'IS_MEADOW'], lawn: ['IS_VEG', 'IS_GRASS', 'IS_LAWN'], civicGlass: ['IS_CIVIC_GLASS'], foliage: ['IS_VEG', 'IS_FOLIAGE'], bark: ['IS_BARK'], veg: ['IS_VEG'], grass: ['IS_VEG', 'IS_GRASS'], water: ['IS_WATER'], facade: ['IS_FACADE'] };
+  plaza: ['IS_PLAZA'], asphalt: ['IS_ASPHALT'], paving: ['IS_PAVING'], treeImpostor: ['IS_VEG', 'IS_FOLIAGE', 'IS_TREE_IMPOSTOR'], meadow: ['IS_VEG', 'IS_GRASS', 'IS_LAWN'], lawn: ['IS_VEG', 'IS_GRASS', 'IS_LAWN'], civicGlass: ['IS_CIVIC_GLASS'], foliage: ['IS_VEG', 'IS_FOLIAGE'], bark: ['IS_BARK'], veg: ['IS_VEG'], grass: ['IS_VEG', 'IS_GRASS'], water: ['IS_WATER'], facade: ['IS_FACADE'] };
 
 /** 给一个材质挂上效果补丁。kind：base 普通 / bark 树皮 / veg 树冠 / grass 草地 / water 水面 / facade 有窗户的外墙 */
 export function patchMaterial(material, kind = 'base') {
@@ -262,7 +274,6 @@ export function patchMaterial(material, kind = 'base') {
 
   material.onBeforeCompile = (shader) => {
     Object.assign(shader.uniforms, fx, isVeg ? vegFx : {});
-    const meadowVarying = kind === 'meadow' ? '\nvarying float vMeadowX;' : '';
     const treeVarying = kind === 'treeImpostor' ? '\nvarying float vTreeFace;\nvarying vec3 vTreeView;' : '';
     const treeVertex = kind === 'treeImpostor' ? `
       vTreeFace = aTreeFace;
@@ -272,7 +283,7 @@ export function patchMaterial(material, kind = 'base') {
       vTreeView = vec3(dot(eye, normalize(treeMatrix[0].xyz)), eye.y, dot(eye, normalize(treeMatrix[2].xyz)));
     ` : '';
     shader.vertexShader = shader.vertexShader
-      .replace('#include <common>', '#include <common>\nvarying vec3 vWorldPosFx;' + meadowVarying + treeVarying + (treeVertex ? '\nattribute float aTreeFace;' : ''))
+      .replace('#include <common>', '#include <common>\nvarying vec3 vWorldPosFx;' + treeVarying + (treeVertex ? '\nattribute float aTreeFace;' : ''))
       .replace('#include <worldpos_vertex>',
         `#include <worldpos_vertex>
         #ifdef USE_INSTANCING
@@ -280,10 +291,9 @@ export function patchMaterial(material, kind = 'base') {
         #else
           vWorldPosFx = (modelMatrix * vec4(transformed, 1.0)).xyz;
         #endif
-        ${kind === 'meadow' ? 'vMeadowX = transformed.x;' : ''}
         ${treeVertex}`);
     shader.fragmentShader = shader.fragmentShader
-      .replace('#include <common>', '#include <common>\nvarying vec3 vWorldPosFx;' + meadowVarying + treeVarying + '\n' + COMMON_GLSL)
+      .replace('#include <common>', '#include <common>\nvarying vec3 vWorldPosFx;' + treeVarying + '\n' + COMMON_GLSL)
       .replace('#include <alphatest_fragment>', `#include <alphatest_fragment>
         #ifdef IS_TREE_IMPOSTOR
           vec3 facing = abs(normalize(vTreeView));
@@ -300,7 +310,8 @@ export function patchMaterial(material, kind = 'base') {
           // 叶片两侧共享树冠法线，避免转动相机时叶冠突然变暗。
           normal *= faceDirection;
         #endif`)
-      .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\n' + APPLY_GLSL);
+      .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\n' + APPLY_GLSL)
+      .replace('#include <opaque_fragment>', NIGHT_SURFACE_GLSL + '\n#include <opaque_fragment>');
   };
   // 让 three 区分打过补丁的程序缓存（每种 kind 一份）
   material.customProgramCacheKey = () => 'fx-' + kind;

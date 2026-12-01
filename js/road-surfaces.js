@@ -50,6 +50,9 @@ export function applyRoadSurfaces(model) {
         delete material.userData.fxPatched;
         patchMaterial(material, kind && (!source.map || kind === 'plaza') && material.isMeshStandardMaterial ? kind : 'base');
       }
+      if (kind && !marking && !/墙|陶砖红棕/.test(name + source.name) && material.isMeshStandardMaterial) {
+        material.defines = { ...material.defines, IS_NIGHT_GROUND: '' };
+      }
       finishes.set(key, material);
       return material;
     };

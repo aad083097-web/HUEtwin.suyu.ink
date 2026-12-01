@@ -137,7 +137,6 @@ export function createLibraryPlanting(assets, meadowBounds, lawnBounds, meadowAt
     material.userData.libraryWind=wind;
   }
   group.userData.flowerClumps=plant(meadowBounds,meadowAt,.65,true);
-  group.userData.meadowGrass=plant(meadowBounds,meadowAt,.98,false);
   group.userData.plazaGrass=plant(lawnBounds,lawnAt,.63,false);
   return {
     group,

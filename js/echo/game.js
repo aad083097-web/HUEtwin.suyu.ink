@@ -8,6 +8,7 @@ import { createLife, lakeBank } from './life.js';
 import { createStory } from './story.js';
 import { SPEAKERS } from './story-data.js';
 import { mountInterface, pages } from './interface.js';
+import { renderPhoto, writePhoto, readPhoto, removePhoto, downloadPhoto } from './photo.js';
 import { createFreeCamera } from './free-camera.js';
 import { createServices } from './services.js';
 import { HUBS } from './service-routes.mjs';
@@ -74,6 +75,11 @@ export function startEcho(twin, { beginStory: startOnEntry = true } = {}) {
   const world=createWorld(twin);
   const actors=createActors(twin,world,{
     petData:life.data,
+    onBike(ray,player) {
+      if (paused()||inMission()||state.bike||state.utility) return false;
+      const bike=world.pickRoadside(ray,player);
+      return bike ? mount(bike) : false;
+    },
     onPet() {if(!paused()&&!inMission()&&!state.bike&&!state.utility) menus.pet();},
   });
   const minimap=createMinimap(()=>menus.open('explore'));
@@ -94,37 +100,44 @@ export function startEcho(twin, { beginStory: startOnEntry = true } = {}) {
   world.updateBoards(state.boards);
   const dialog=byId('echo-dialog');
   const interact=byId('echo-interact');
-  let actions=[],lastTick=0,noticeTimer=0,lastRefresh=0,unmounted=null;
-  function capturePhoto(camera,frame,subject) {
-    const {renderer,scene}=twin;
-    const pixels=renderer.domElement;
-    const rect=pixels.getBoundingClientRect();
-    const crop=frame||rect;
-    if (!rect.width||!rect.height||!crop.width||!crop.height) return '画面还没有准备好，请再拍一次。';
-    const width=crop.width*pixels.width/rect.width;
-    const height=crop.height*pixels.height/rect.height;
-    const exportScale=Math.min(1,1080/Math.max(width,height));
-    const image=document.createElement('canvas');
-    image.width=Math.max(1,Math.round(width*exportScale));
-    image.height=Math.max(1,Math.round(height*exportScale));
-    try {
-      renderer.render(scene,camera);
-      image.getContext('2d').drawImage(pixels,(crop.left-rect.left)*pixels.width/rect.width,
-        (crop.top-rect.top)*pixels.height/rect.height,width,height,0,0,image.width,image.height);
-      const season=twin.season.label, place=subject||state.closest.name;
-      const original=state.photos;
-      state.photos=[{name:place+' · '+season,place,
-        meta:`${season}季 · ${twin.weather.label} · ${twin.time.label}`,
-        data:image.toDataURL('image/jpeg',.82)},...original].slice(0,8);
-      if (persist()) return null;
-      state.photos=original;
-      return '相册空间不足，请先清理本机浏览器空间。';
-    } catch {
-      return '这张照片没有存下来，请再试一次。';
+  let actions=[],shownAction=null,lastTick=0,noticeTimer=0,lastRefresh=0,unmounted=null;
+  async function capturePhoto(camera,preview,landscape,subject) {
+    const position=walk.model.worldToLocal(camera.position.clone());
+    const {pick}=twin.interaction;
+    const ray=new THREE.Raycaster();
+    ray.far=225*walk.scale;
+    let framedPlace;
+    for (const y of [0,.35]) {
+      if (subject||framedPlace) break;
+      ray.setFromCamera(new THREE.Vector2(0,y),camera);
+      const hit=ray.intersectObjects(pick.meshes,false).find(item=>pick.byId.has(item.object.userData.pickId));
+      framedPlace=hit&&pick.byId.get(hit.object.userData.pickId).name;
     }
+    const place=subject||framedPlace||atlasPlaces.reduce((a,b)=>dist(position,a)<dist(position,b)?a:b).name;
+    const timeLabel=twin.time.label, season=twin.season.label, weatherLabel=twin.weather.label;
+    const filename='校园回声 · '+place+' · '+new Date().toISOString().replace(/[:.]/g,'-')+'.jpg';
+    const id=crypto.randomUUID?.()??Date.now().toString(36);
+    const result=renderPhoto(twin.renderer,twin.scene,camera,preview,landscape,place);
+    const blob=await result.original;
+    downloadPhoto(blob,filename);
+    try {
+      await writePhoto(id,blob);
+    } catch {
+      return '4K 照片已下载，原图相册暂时无法写入。';
+    }
+    const original=state.photos;
+    state.photos=[{id,filename,name:place+' · '+season,place,
+      meta:`${season}季 · ${weatherLabel} · ${timeLabel}`,data:result.preview},...original].slice(0,8);
+    if (!persist()) {
+      state.photos=original;
+      removePhoto(id).catch(()=>{});
+      return '4K 照片已下载，校园相册空间不足。';
+    }
+    for (const shot of original.slice(7)) if (shot.id) removePhoto(shot.id).catch(()=>{});
+    return null;
   }
-  const filming=createFreeCamera(twin,byId('echo-camera-hud'),capturePhoto,actors.viewCamera);
-  const paused=()=>dialog.open||walk.inputPaused||filming.active||document.hidden;
+  const filming=createFreeCamera(twin,byId('echo-camera-hud'),capturePhoto,actors);
+  const paused=()=>dialog.open||walk.inputPaused||filming.active||filming.photoActive||document.hidden;
   const clickTone=event=>{
     const button=event.target.closest?.('button, a');
     if(button&&!button.disabled&&button!==interact&&button.id!=='echo-bell') audio.cue();
@@ -191,12 +204,23 @@ export function startEcho(twin, { beginStory: startOnEntry = true } = {}) {
     say('巡检车已归还工坊');
   }
   const mount=(place)=>{
+    if (place.id.startsWith('roadside:')) {
+      const pose=walk.pose();
+      const {bearing,pitch}=pose;
+      if (!world.nearbyRoadside(pose).includes(place)||!walk.canLandAt(place)) {
+        say('请靠近自行车，在平坦处上车。');
+        return false;
+      }
+      walk.landAt({x:place.x,z:place.z,bearing,pitch});
+    }
     life.record('bike');
     unmounted=null;state.bike=place.id;walk.riding=true;walk.bikeYaw=walk.rotation.y;walk.driveSpeed=walk.bikeSpeed=0;walk.bikeReversing=false;walk.bikeSteer=walk.bikeLean=0;walk.bikeBoosting=false;walk.bikeBlockedFor=0;walk.lift=walk.velocity=0;
+    if (place.yaw!==undefined) walk.bikeYaw=place.yaw;
     world.rider(true,place.id);
     document.body.classList.add('echo-riding');
     byId('echo-speed').hidden=byId('echo-bell').hidden=false;
     say('W / ↑ 踏车 · 空格刹车 · S / ↓ 刹停后倒车 · F 下车 · B 车铃');
+    return true;
   };
   const dismount=(returnBike=false)=>{
     if(!state.bike) {if(returnBike&&unmounted){unmounted=null;world.rider(false);}return;}
@@ -204,7 +228,10 @@ export function startEcho(twin, { beginStory: startOnEntry = true } = {}) {
     if(!returnBike) {
       const p=walk.pose();
       const bearing=walk.bicycleBearing;
-      unmounted={phase:state.bike,x:p.x,z:p.z,bearing};
+      if (state.bike.startsWith('roadside:')) {
+        world.parkRoadside(p,bearing);
+        unmounted=null;
+      } else unmounted={phase:state.bike,x:p.x,z:p.z,bearing};
       const direction=THREE.MathUtils.degToRad(bearing);
       for (const sign of [1,-1]) {
         const point={x:p.x+sign*.95*Math.cos(direction),z:p.z+sign*.95*Math.sin(direction)};
@@ -424,7 +451,17 @@ export function startEcho(twin, { beginStory: startOnEntry = true } = {}) {
       else dialog.close();
     },
     canWaitForStars,waitForStars,
-    capturePhoto:()=>capturePhoto(actors.viewCamera()),
+    async downloadOriginal(shot) {
+      const blob=await readPhoto(shot.id);
+      if (!blob) throw Error('本机相册找不到这张 4K 原图。');
+      downloadPhoto(blob,shot.filename);
+    },
+    openPhoto() {
+      dialog.close();
+      walk.inputPaused=false;
+      byId('echo-photo-shortcut').focus();
+      filming.togglePhone();
+    },
     playPet:actors.playWithPet,
     renamePet(name) {life.namePet(name);actors.updatePetName();},
     canPet:actors.canPet,
@@ -476,10 +513,13 @@ export function startEcho(twin, { beginStory: startOnEntry = true } = {}) {
   }
   dialog.addEventListener('close',()=>{
     if(dialog.open) return;
-    walk.inputPaused=false;walk.actorFishing=false;
+    const takingPhoto=document.body.classList.contains('echo-camera-photo');
+    if (!takingPhoto) walk.inputPaused=false;
+    walk.actorFishing=false;
     actors.focusSpeaker(null);
     world.preview(null);world.fishingCast(false);
-    walk.canvas.focus();requestRender();
+    if (!takingPhoto) walk.canvas.focus();
+    requestRender();
     if (navigator.userActivation?.isActive) restoreConversationMouse();
     else delete dialog.dataset.relock;
   });
@@ -505,15 +545,14 @@ export function startEcho(twin, { beginStory: startOnEntry = true } = {}) {
     }
     return closest??fallback;
   }
-  function activate() {
-    if(paused()) return;
-    const current=aimedAction();
-    if(!current) return;
-    actions=[];audio.cue('interact');current.run();
+  function activate(current=aimedAction()) {
+    if(paused()||!current) return;
+    shownAction=null;interact.hidden=true;actions=[];audio.cue('interact');current.run();
     restoreConversationMouse();
   }
   function paintActions() {
     const action=aimedAction();
+    shownAction=action;
     interact.hidden=!action||paused();
     if(action) interact.querySelector('span').textContent=action.label;
   }
@@ -522,8 +561,9 @@ export function startEcho(twin, { beginStory: startOnEntry = true } = {}) {
     if(!story.state.started) beginStory();
     else openTasks();
   });
-  interact.addEventListener('click',()=>activate());
+  interact.addEventListener('click',()=>activate(shownAction));
   byId('echo-bell').addEventListener('click',ringBell);
+  byId('echo-time-control').addEventListener('click',()=>menus.open('time'));
   byId('echo-pause').addEventListener('click',()=>menus.open('pause'));
   byId('echo-profile').addEventListener('click',menus.pet);
   byId('echo-photo-shortcut').addEventListener('click',filming.togglePhone);
@@ -541,7 +581,7 @@ export function startEcho(twin, { beginStory: startOnEntry = true } = {}) {
     if(event.defaultPrevented||!walk.active||event.repeat||event.ctrlKey||event.metaKey||event.altKey||
       event.target.closest?.('input, textarea, select, [contenteditable]')) return;
     audio.unlock();
-    if(filming.active) return;
+    if(filming.active||filming.photoActive) return;
     if(dialog.open) {
       if(menus.handleDialogueKey(event.code)) {
         event.preventDefault();
@@ -600,7 +640,7 @@ export function startEcho(twin, { beginStory: startOnEntry = true } = {}) {
     filming.tick(dt);
     services.tick(dt,(paused()&&dialog.dataset.view!=='dispatch')||filming.active);
     if (state.bike) {
-      const ridingPaused=paused();
+      const ridingPaused=paused()&&!filming.photoActive;
       world.updateRide(walk.pose(),ridingPaused?0:dt);
       if (!ridingPaused) audio.bicycle(walk.bikeSpeed||0,(walk.bikeSpeed||0)>.16&&walk.axes().f>0&&!walk.keys.has('Space')&&!walk.bikeReversing,walk.bikeBoosting);
     }
@@ -685,11 +725,15 @@ export function startEcho(twin, { beginStory: startOnEntry = true } = {}) {
           offer('checkpoint',label,()=>advance(goal),goal,q?.race?20:13);
         }
       } else {
-        const storyAction=state.bike||state.utility?null:story.actionAt(current);
-        if(storyAction) offer('story',storyAction.label,storyAction.run,story.goal(),Math.min(story.goal()?.r??6,9));
+        const storySpot=actors.storySpot();
+        const storyAction=state.bike||state.utility?null:story.actionAt(current,storySpot);
+        if(storyAction) offer('story',storyAction.label,storyAction.run,storySpot??story.goal(),Math.min(story.goal()?.r??6,9));
         if(canWaitForStars(current)) offer('wait','在坡上等到晴夜',waitForStars,story.goal(),9);
         if(station&&!state.bike&&!state.utility) offer('bike','借自行车',()=>mount(station),{x:station.bike[0],z:station.bike[1]},6.5);
         if(!state.bike&&!state.utility) {
+          for (const bike of world.nearbyRoadside(current)) {
+            offer(bike.id,bike.red?'骑上小红车':'骑上小黄车',()=>mount(bike),bike,4.5);
+          }
           for(const {npc,pos} of actors.nearby(current)) offer(npc.id,'与 '+npc.name+' 交谈',()=>menus.npc(npc),pos,5.5);
           if(dist(current,lakeBank)<(goal?.step?.t==='fish'?22:19)) offer('fish','在精工湖垂钓',menus.fish,lakeBank,8);
         }

@@ -22,11 +22,13 @@ function joint(parent,x,y,z) {
   const root=new T.Group();
   root.position.set(x,y,z);parent.add(root);return root;
 }
+const PET_TRICKS={wag:2.1,spin:1.65,bow:1.8,hop:1.55};
 function puppy() {
   const root=new T.Group();
   const fur=material(0xc48a4b), underside=material(0xf3d6a4), nose=material(0x252525), collar=material(0x438882);
   const tag=material(0xe5b34e);
-  const body=joint(root,0,.34,0);
+  const pose=joint(root,0,0,0);
+  const body=joint(pose,0,.34,0);
   ball(body,fur,0,0,.034,.18,.165,.344);
   ball(body,underside,0,-.034,-.162,.144,.128,.162);
   const head=joint(body,0,.106,-.239);
@@ -50,20 +52,27 @@ function puppy() {
   ball(tail,underside,0,.283,.090,.054,.052,.087);
   const legs=[];
   for(const x of [-.119,.119]) for(const z of [-.178,.204]) {
-    const leg=joint(root,x,.309,z);
+    const leg=joint(pose,x,.309,z);
     ball(leg,fur,0,-.119,0,.054,.149,.063);
     ball(leg,underside,0,-.267,-.019,.058,.045,.072);
     legs.push(leg);
   }
-  function animate(phase,speed,dt,excited) {
-    const amplitude=Math.min(.72,speed*.39);
+  function animate(phase,speed,dt,action) {
+    const kind=action?.kind,t=action?.progress??0;
+    const ease=t*t*(3-2*t),pulse=Math.sin(Math.PI*t);
+    const bow=kind==='bow'?Math.sin(Math.PI*ease)**1.4:0;
+    const spin=kind==='spin';
+    pose.rotation.y=spin&&t<1?ease*Math.PI*2:0;
+    pose.position.y=kind==='hop'?Math.max(0,Math.sin(t*Math.PI*2))*.29*pulse:0;
+    body.rotation.x=-.46*bow;
+    const amplitude=spin?.43*pulse:Math.min(.72,speed*.39);
     legs.forEach((leg,i)=>{
       const a=i===0||i===3?phase:phase+Math.PI;
-      leg.rotation.x=T.MathUtils.damp(leg.rotation.x,Math.sin(a)*amplitude,13,dt);
+      leg.rotation.x=T.MathUtils.damp(leg.rotation.x,Math.sin(a)*amplitude+(i%2===0?.57:0)*bow,13,dt);
     });
-    body.position.y=.34+Math.abs(Math.sin(phase))*amplitude*.061;
-    tail.rotation.y=T.MathUtils.damp(tail.rotation.y,Math.sin(phase*1.4)*(.25+excited*.5),10,dt);
-    head.rotation.x=T.MathUtils.damp(head.rotation.x,excited?-.13:0,8,dt);
+    body.position.y=.34+Math.abs(Math.sin(phase))*amplitude*.061-.11*bow;
+    tail.rotation.y=T.MathUtils.damp(tail.rotation.y,Math.sin(phase*1.4)*(.25+(kind ? .52*pulse : 0)),10,dt);
+    head.rotation.x=T.MathUtils.damp(head.rotation.x,-.14*(kind?pulse:0)+bow*.28,8,dt);
   }
   return {root,animate};
 }
@@ -80,7 +89,7 @@ function castSeed(active) {
     localStorage.setItem('campus-echo-cast',String(seed));return seed;
   } catch { return active; }
 }
-export function createActors({scene,camera,walk,requestRender}, world, {onPet,petData}) {
+export function createActors({scene,camera,walk,requestRender}, world, {onPet,onBike,petData}) {
   const group=new T.Group();
   group.name='校园回声人物';
   group.position.copy(walk.model.position);group.scale.copy(walk.model.scale);
@@ -110,7 +119,7 @@ export function createActors({scene,camera,walk,requestRender}, world, {onPet,pe
       dogLabel.material.map.dispose();
       dogLabel.material.dispose();
     }
-    dogLabel=nameTag(petData.petName);
+    dogLabel=nameTag(petData.petName,{compact:true});
     dogLabel.position.y=.95;
     dogLabel.scale.multiplyScalar(.28);
     dog.root.add(dogLabel);
@@ -125,20 +134,41 @@ export function createActors({scene,camera,walk,requestRender}, world, {onPet,pe
   function placeActor(actor,p,bearing) {
     const x=group.position.x+p.x*walk.scale,z=group.position.z+p.z*walk.scale;
     const s=walk.scale;
-    const floor=walk.surfaceAt(x,z);
+    const floor=p.floor??walk.surfaceAt(x,z);
     actor.position.set(p.x,floor===undefined?.24:(floor-group.position.y)/s+.006,p.z);
     actor.rotation.y=-T.MathUtils.degToRad(bearing);
   }
+  function standingAt(point) {
+    const scale=walk.scale;
+    const x=group.position.x+point.x*scale,z=group.position.z+point.z*scale;
+    const terrain=walk.heightAt(x,z);
+    if (terrain===undefined) return;
+    const floor=walk.physics.support(x,z,terrain+7.1*scale,8*scale);
+    if (floor===undefined||floor-terrain>5.6*scale||walk.waterAt(x,z,floor)||
+        !walk.physics.clearAt(x,floor,z)) return;
+    return {...point,floor};
+  }
+  function nearbyStand(point,available=()=>true) {
+    const original=standingAt(point);
+    if (original&&available(original)) return original;
+    for (const radius of [.8,1.6,2.8,4.2,6,8,11,15]) for (let i=0;i<12;i++) {
+      const angle=i*Math.PI/6;
+      const spot=standingAt({x:point.x+Math.cos(angle)*radius,z:point.z+Math.sin(angle)*radius});
+      if (spot&&available(spot)) return spot;
+    }
+  }
   for(const npc of roster) {
     const place=PLACE[npc.place];
-    let pos=npc.anchor?{x:npc.anchor[0],z:npc.anchor[1]}:null;
+    const available=attempt=>assigned.every(actor=>distance(actor.pos,attempt)>3.2);
+    let pos=npc.anchor?nearbyStand({x:npc.anchor[0],z:npc.anchor[1]},available):null;
     for(let i=0;i<32&&!pos;i++) {
       const angle=(npc.id==='he'?1.22+cast()*.56:cast()*2)*Math.PI;
       const radius=(npc.id==='he'?4.6:6)+cast()*4;
       const attempt={x:place.x+radius*Math.cos(angle),z:place.z+radius*Math.sin(angle)};
-      if(world.canPlace(attempt.x,attempt.z)&&assigned.every(actor=>distance(actor.pos,attempt)>3.2)) pos=attempt;
+      if(available(attempt)) pos=standingAt(attempt);
     }
-    pos ||= {x:place.spot[0],z:place.spot[1]};
+    pos ||= nearbyStand({x:place.spot[0],z:place.spot[1]},available);
+    if (!pos) continue;
     const actorsWithBags=['he','lan','wen','xu'];
     const look={he:2,lin:0,zhao:3,wen:1,xu:2,lan:0,song:3,qiao:1}[npc.id];
     const actor=makePackCharacter(npcModels[npc.id]||(['an','lu','ran'].includes(npc.id)?'woman-casual':'man-casual'),{colors:npc,style:look,backpack:actorsWithBags.includes(npc.id)},requestRender);
@@ -171,9 +201,13 @@ export function createActors({scene,camera,walk,requestRender}, world, {onPet,pe
       storyActors.set(id,{actor,label,npc:{...npc,story:true}});
     }
     storyActor=storyActors.get(id);
-    const offsets=[[2,0],[0,2],[-2,0],[0,-2],[0,0],[4,0],[0,4],[-4,0],[0,-4]];
-    const positions=offsets.map(([x,z])=>({x:goal.x+x,z:goal.z+z}));
-    storyActor.pos=positions.find(p=>world.canPlace(p.x,p.z))||goal;
+    const available=pos=>assigned.every(entry=>entry.npc.id===id||distance(entry.pos,pos)>1.3);
+    storyActor.pos=nearbyStand({x:goal.x+2,z:goal.z},available)||nearbyStand(goal);
+    if (!storyActor.pos) {
+      storyActor.actor.root.visible=false;
+      storyActor=null;
+      return;
+    }
     storyActor.bearing=180;
     placeActor(storyActor.actor.root,storyActor.pos,storyActor.bearing);
     storyActor.actor.root.visible=true;
@@ -214,7 +248,7 @@ export function createActors({scene,camera,walk,requestRender}, world, {onPet,pe
   const ray=new T.Raycaster();
   ray.layers.enable(WORLD_HUD_LAYER);
   const snapshots=[];
-  let after=false,dogPos,playerLast,petPhase=0,walkPhase=0,lastPose,touched=0,recalc=0,blockedUntil=0;
+  let after=false,dogPos,playerLast,petPhase=0,walkPhase=0,lastPose,petTrick,recalc=0,blockedUntil=0;
   let input, previousPetMode;
   const petHome={x:PLACE.gate.spot[0],z:PLACE.gate.spot[1]};
   function activeChase() {return walk.active;}
@@ -349,6 +383,8 @@ export function createActors({scene,camera,walk,requestRender}, world, {onPet,pe
     } else chaseHeight=undefined;
     wasVisible=visible;
     const petMode=petData.petMode;
+    const action=petTrick&&{kind:petTrick.kind,progress:T.MathUtils.clamp((now-petTrick.start)/petTrick.duration,0,1)};
+    if (action?.progress===1||walk.flying||petMode==='hidden') petTrick=null;
     const modeChanged=petMode!==previousPetMode;
     previousPetMode=petMode;
     if (modeChanged && petMode==='follow') {
@@ -364,10 +400,9 @@ export function createActors({scene,camera,walk,requestRender}, world, {onPet,pe
         dogPos=spot;
         dog.root.visible=true;
         if (modeChanged) placeActor(dog.root,spot,p.bearing);
-        const excited=Number(now<touched);
-        petPhase+=(excited*8)*dt;
-        if (modeChanged||excited) {
-          dog.animate(petPhase,0,dt,excited);
+        petPhase+=(action?11:0)*dt;
+        if (modeChanged||action) {
+          dog.animate(petPhase,0,dt,action);
           requestRender();
         }
       }
@@ -388,17 +423,16 @@ export function createActors({scene,camera,walk,requestRender}, world, {onPet,pe
       const gap=distance(goal,dogPos);
       const velocity=Math.min(walk.riding?13:6,Math.max(0,gap-.40)*2.7);
       dog.root.visible=true;
-      const excited=Number(now<touched);
-      if((velocity>.05&&now>=blockedUntil)||!after||excited||moved) {
-        const frac=gap?Math.min(1,velocity*dt/gap):0;
+      if((velocity>.05&&now>=blockedUntil)||!after||action||moved) {
+        const frac=!action&&gap?Math.min(1,velocity*dt/gap):0;
         const next={x:T.MathUtils.lerp(dogPos.x,goal.x,frac),z:T.MathUtils.lerp(dogPos.z,goal.z,frac)};
         const direction=Math.atan2(next.x-dogPos.x,dogPos.z-next.z)*180/Math.PI;
         if(world.canPlace(next.x,next.z)) {
           dogPos=next;
           const facePlayer=Math.atan2(p.x-dogPos.x,dogPos.z-p.z)*180/Math.PI;
           placeActor(dog.root,dogPos,gap>.6?direction:speed<.6?facePlayer:p.bearing);
-          petPhase+=(velocity*3.3+excited*8)*dt;
-          dog.animate(petPhase,velocity,dt,excited);
+          petPhase+=(action?11:velocity*3.3)*dt;
+          dog.animate(petPhase,action?0:velocity,dt,action);
           requestRender();
         } else blockedUntil=now+380;
       }
@@ -455,6 +489,7 @@ export function createActors({scene,camera,walk,requestRender}, world, {onPet,pe
       const npc=contacts.find(r=>r.actor.root===root)?.npc;
       if(npc) return;
     }
+    if (!walk.riding&&onBike(ray.ray,point)) return;
     if (!walk.riding&&!walk.actorFishing&&performance.now()-punchStarted>punchSeconds*1000) {
       punchStarted=performance.now();
       requestRender();
@@ -466,7 +501,11 @@ export function createActors({scene,camera,walk,requestRender}, world, {onPet,pe
   walk.canvas.addEventListener('pointercancel',()=>{input=null;});
   walk.canvas.addEventListener('pointerdown',inspectPointer);
   walk.canvas.addEventListener('pointerup',inspectPointer);
-  const playWithPet=()=>{touched=performance.now()+3200;requestRender();};
+  const playWithPet=(kind='wag')=>{
+    if (!PET_TRICKS[kind]) return;
+    petTrick={kind,start:performance.now(),duration:PET_TRICKS[kind]*1000};
+    requestRender();
+  };
   return {tick,nearby,setStoryActor,focusSpeaker,viewCamera,cycleView,cast:assigned,pet:dog.root,
-    petSpot:()=>dogPos&&{...dogPos},canPet:()=>petData.petMode!=='hidden'&&petNearby(walk.pose()),updatePetName,playWithPet,player:player.root};
+    petSpot:()=>dogPos&&{...dogPos},canPet:()=>petData.petMode!=='hidden'&&petNearby(walk.pose()),updatePetName,playWithPet,storySpot:()=>storyActor?.pos,player:player.root};
 }

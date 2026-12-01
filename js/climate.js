@@ -62,7 +62,7 @@ export function composeClimate(s, w, hours) {
     wet: w.wet,
     snowCover: Math.max(s.groundSnow, w.snowCover),
     winterCover: s.groundSnow,
-    dormancy: s.dormancy,
+    grassCure: s.grassCure,
     bloom: s.bloom,
     ice: s.ice,
     desat: w.desat,

@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { patchMaterial } from './materialFx.js';
+import { liftTreeCanopy, TREE_CROWN_LIFT } from './tree-clearance.js';
 
 const ROOT = new URL('../assets/pure-nature/', import.meta.url);
 export const TREES = ['Pine3', 'Fir1', 'Fir3', 'Spruce1', 'Spruce3', 'Bush1', 'Bush2', 'Bush3'];
@@ -22,18 +23,25 @@ const MAP_BY_MODEL = {
   Boulder1: 'Boulders', Stone2: 'Stones',
 };
 
-function createFarGeometry(bounds) {
+function createFarGeometry(bounds, crownBase, lift) {
   const parts = [];
   const height = bounds.max.y;
   const width = Math.max(bounds.max.x - bounds.min.x, bounds.max.z - bounds.min.z) * 1.12;
   for (let face = 0; face < 3; face++) {
-    const plane = new THREE.PlaneGeometry(width, face === 2 ? width : height);
+    const plane = new THREE.PlaneGeometry(width, face === 2 ? width : height, 1, face === 2 ? 1 : 2);
+    const position = plane.attributes.position;
+    const uv = plane.attributes.uv;
+    if (face !== 2) for (let i=0; i<uv.count; i++) {
+      if (uv.getY(i)!==.5) continue;
+      position.setY(i,crownBase-height*.5);
+      uv.setY(i,crownBase/height);
+    }
     if (face === 1) plane.rotateY(Math.PI / 2);
     if (face === 2) plane.rotateX(-Math.PI / 2);
     plane.translate(0, height * .5, 0);
-    const uv = plane.attributes.uv;
+    liftTreeCanopy(plane,crownBase,lift);
     for (let i = 0; i < uv.count; i++) uv.setX(i, (face + .010 + uv.getX(i) * .980) / 3);
-    plane.setAttribute('aTreeFace', new THREE.Float32BufferAttribute(new Float32Array(4).fill(face), 1));
+    plane.setAttribute('aTreeFace', new THREE.Float32BufferAttribute(new Float32Array(uv.count).fill(face), 1));
     parts.push(plane);
   }
   const merged = mergeGeometries(parts);
@@ -79,6 +87,14 @@ function readModel(name, root, maps) {
   }
   bounds.translate(new THREE.Vector3(-x, -bounds.min.y, -z));
   const farMap = maps[name + '-far'];
+  // These trees use differently sized instances. The shared mesh is calibrated
+  // to the typical 7.4 m hillside tree before its per-instance scale is applied.
+  const crownBase = farMap ? Math.max(bounds.max.y*.14,Math.min(bounds.max.y*.43,
+    ...highest.filter(part=>part.tinted).map(part=>part.geometry.boundingBox.min.y))) : 0;
+  const lift = farMap ? bounds.max.y * TREE_CROWN_LIFT / 7.4 : 0;
+  if (lift) for (const parts of levels.values()) {
+    for (const {geometry} of parts) liftTreeCanopy(geometry,crownBase,lift);
+  }
   let far = levels.get(2) ?? highest;
   if (farMap) {
     const material = new THREE.MeshStandardMaterial({
@@ -98,7 +114,7 @@ function readModel(name, root, maps) {
       `);
     };
     material.customProgramCacheKey = () => 'pure-nature-atlas-tree';
-    far = [{ geometry: createFarGeometry(bounds), material, tinted: true }];
+    far = [{ geometry: createFarGeometry(bounds,crownBase,lift), material, tinted: true }];
   }
   return { bounds, near: highest, middle: levels.get(2) ?? highest, far };
 }

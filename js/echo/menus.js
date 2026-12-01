@@ -50,9 +50,10 @@ export function createMenus(game) {
   const action=(title,fn,cls)=>{
     const node=button(title,async()=>{
       node.disabled=true;
+      node.setAttribute('aria-busy','true');
       try {await fn(node);}
       catch(error) {convey(error.message||'操作未完成，请再试一次',true);}
-      finally {node.disabled=false;}
+      finally {node.disabled=false;node.removeAttribute('aria-busy');}
     },cls);
     return node;
   };
@@ -143,9 +144,9 @@ export function createMenus(game) {
       catch {input.focus();input.select();convey('已选中链接，按复制即可分享');}
     }));
   }
-  function environmentSettings() {
+  function environmentSettings(title=true) {
     const p=el('section');
-    p.append(subhead('环境'));
+    if (title) p.append(subhead('环境'));
     const controls=twin.environmentControls;
     const time=el('input');
     time.type='time';
@@ -185,6 +186,12 @@ export function createMenus(game) {
       })));
     return p;
   }
+  function timeMenu() {
+    const p=show('时间与环境','time');
+    if (twin.clock.sample().drill) p.append(caption('结束夜骑演练后可以调整时间、季节和天气。'));
+    else p.append(environmentSettings(false));
+    p.querySelector('input')?.focus();
+  }
   function about() {
     const p=show('关于校园回声','about');
     const externalLink=(title,url)=>{
@@ -222,7 +229,7 @@ export function createMenus(game) {
     for(const [value,label] of [['auto','自动'],['low','流畅'],['balanced','均衡'],['high','高画质']]) {
       quality.add(new Option(label,value,value===twin.performance.mode,value===twin.performance.mode));
     }
-    quality.addEventListener('change',()=>twin.performance.setMode(quality.value));
+    quality.addEventListener('change',()=>twin.changeQuality(quality.value,quality));
     const gallery=el('a','只看地图');gallery.href='?view=overview';
     const sound=button(game.audio.muted?'打开声音':'声音静音',()=>{
       sound.textContent=game.audio.toggle()?'打开声音':'声音静音';
@@ -418,6 +425,16 @@ export function createMenus(game) {
     p.append(info,names,subhead('跟随设置'),modes,
       caption('每天第一次摸摸小狗，好感度 +1，并记入校园手账。'),
       row(play,button('查看校园手账',campusLife)));
+    const tricks=row();
+    for (const [kind,label] of [['wag','摇尾巴'],['spin','转个圈'],['bow','趴低邀请玩耍'],['hop','跳一下']]) {
+      const trick=button(label,()=>{
+        dialog.close();
+        game.playPet(kind);
+      });
+      trick.disabled=!game.canPet();
+      tricks.append(trick);
+    }
+    p.append(subhead('互动动作'),tricks);
   }
   function fish() {
     if(pause()) return;
@@ -856,17 +873,17 @@ export function createMenus(game) {
   }
   function photos() {
     const p=show('拍照与相册','photos');
-    p.append(row(button('拍下眼前的校园',()=>{
-      const error=game.capturePhoto();
-      if (error) convey(error,true);
-      else photos();
-    })));
-    p.append(caption('按下快门会自动保存到当前设备的校园相册，保留最近 8 张。在校园里按 P 打开相机。「存成卡片」会合成一张带地点和天气的图，适合发朋友圈。'));
+    p.append(row(button('打开校园相机',game.openPhoto)));
+    p.append(caption('按 P 打开相机。按下快门会自动下载 4K 原图，并在本机校园相册保留最近 8 张。「存成卡片」会生成一张带地点和天气的分享图。'));
     for(const shot of state.photos) {
       const img=el('img');img.alt=shot.name;img.src=shot.data;
       const bar=el('div',undefined,'echo-list');
-      const a=el('a','下载原图');a.href=shot.data;a.download=shot.name+'.jpg';
-      bar.append(a,button('存成卡片',async()=>{
+      const a=el('a','下载照片');a.href=shot.data;a.download=shot.name+'.jpg';
+      const original=shot.id?button('下载 4K 原图',async()=>{
+        try {await game.downloadOriginal(shot);}
+        catch {convey('本机相册暂时无法读取这张 4K 原图。',true);}
+      }):a;
+      bar.append(original,button('存成卡片',async()=>{
         const data=await makePoster(shot);
         const link=el('a','保存卡片');link.href=data;link.download='校园回声 · '+shot.name+'.jpg';
         document.body.append(link);link.click();link.remove();
@@ -1070,7 +1087,9 @@ export function createMenus(game) {
       speaker.classList.toggle('is-you',line.who==='you');
       p.scrollTop=0;
     };
-    p.append(identity,text,hint,row(next,skip));
+    const footer=el('div',undefined,'echo-dialogue-footer');
+    footer.append(hint,row(skip,next));
+    p.append(identity,text,footer);
     dialogueButtons(p,[next]);
     render();
     next.focus();
@@ -1160,7 +1179,7 @@ export function createMenus(game) {
       row(button('继续留在校园',()=>dialog.close(),'echo-primary'),button('打开剧情档案',()=>storyPage())));
   }
 
-  const views={pause:pauseMenu,explore,story:storyPage,survival,create,journal,partner};
+  const views={pause:pauseMenu,time:timeMenu,explore,story:storyPage,survival,create,journal,partner};
   tabs.addEventListener('click',event=>{
     const tab=event.target.closest('[data-panel]');
     if(tab) views[tab.dataset.panel]?.();

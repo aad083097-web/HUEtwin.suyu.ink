@@ -10,7 +10,7 @@ export function createPlantGround(model) {
   const key = (x, z) => `${x}:${z}`;
 
   model.traverse((mesh) => {
-    if (!mesh.isMesh) return;
+    if (!mesh.isMesh || !mesh.visible) return;
     const name = mesh.userData.name || mesh.name;
     const base=/^(landscape__|学院湖畔连体草坡__)|树池/.test(name);
     const materials=Array.isArray(mesh.material)?mesh.material:[mesh.material];

@@ -16,7 +16,7 @@ const MODES={
   slide:{label:'平移',duration:8},
 };
 
-export function createFreeCamera(twin,hud,capturePhoto,photoView) {
+export function createFreeCamera(twin,hud,capturePhoto,actors) {
   const {walk,interaction,requestRender}=twin;
   const canvas=walk.canvas;
   const prompt=hud.querySelector('[role="status"]');
@@ -26,7 +26,16 @@ export function createFreeCamera(twin,hud,capturePhoto,photoView) {
   const phone=document.getElementById('echo-phone');
   const viewfinder=phone.querySelector('.echo-phone-view');
   const photoStatus=phone.querySelector('output');
-  let priorWalkPause;
+  const zoomControl=phone.querySelector('input');
+  const zoomLabel=phone.querySelector('.echo-photo-zoom span');
+  const freeOption=phone.querySelector('[data-phone="free"]');
+  const photoCamera=new T.PerspectiveCamera();
+  photoCamera.layers.disable(WORLD_HUD_LAYER);
+  const photoAngle=new T.Euler(0,0,0,'YXZ');
+  const photoPivot=new T.Vector3(), photoDirection=new T.Vector3();
+  const exportCamera=new T.PerspectiveCamera();
+  const shutterButton=phone.querySelector('[data-phone="shutter"]');
+  let priorFocus, photoDrag, photoMode, photoFov, photoArm, photoSession=0, saving=false;
   const modeKeys=['orbit','push','zoom','slide'];
   const input=new Set();
   const ray=new T.Raycaster(), cursor=new T.Vector2();
@@ -184,51 +193,169 @@ export function createFreeCamera(twin,hud,capturePhoto,photoView) {
     requestRender();
   },{passive:false});
 
+  function setPhotoMode(mode,source,starting=false) {
+    const preserveAim=!starting&&photoMode!=='free'&&mode!=='free';
+    photoMode=mode;
+    photoFov=mode==='free'?source.fov:57;
+    photoCamera.far=source.far;
+    photoCamera.near=.12;
+    if (!preserveAim) photoAngle.setFromQuaternion(source.quaternion,'YXZ');
+    walk.photoYaw=photoAngle.y;
+    const eye=walk.camera.position;
+    photoArm=5.7*walk.scale;
+    if (mode==='third'&&starting) {
+      photoArm=Math.min(photoArm,Math.max(2.6*walk.scale,source.position.distanceTo(eye)));
+      photoFov=source.fov;
+    }
+    for (const key of ['first','third','free']) {
+      phone.querySelector(`[data-phone="${key}"]`).setAttribute('aria-pressed',String(key===mode));
+    }
+    requestRender();
+  }
+  function setFormat(format) {
+    phone.dataset.format=format;
+    for (const key of ['portrait','landscape']) {
+      phone.querySelector(`[data-phone="${key}"]`).setAttribute('aria-pressed',String(key===format));
+    }
+    requestRender();
+  }
+  function setZoom(value) {
+    zoomControl.value=String(T.MathUtils.clamp(value,.7,3));
+    zoomLabel.textContent=Number(zoomControl.value)+'×';
+    requestRender();
+  }
+  function composePhoto() {
+    const rect=canvas.getBoundingClientRect();
+    const frame=viewfinder.getBoundingClientRect();
+    if (!rect.width||!rect.height||!frame.width||!frame.height) return;
+    if (photoMode==='third') {
+      const head=walk.camera.position;
+      photoPivot.set(head.x,head.y+.43*walk.scale,head.z);
+      photoDirection.set(0,0,1).applyEuler(photoAngle);
+      photoCamera.position.copy(photoPivot).addScaledVector(photoDirection,photoArm);
+      walk.clipCamera(photoPivot,photoCamera.position);
+      actors.player.visible=photoCamera.position.distanceToSquared(photoPivot)>(.76*walk.scale)**2;
+    } else {
+      photoCamera.position.copy(photoMode==='free'?camera.position:walk.camera.position);
+      actors.player.visible=photoMode==='free'&&walk.active;
+    }
+    photoCamera.quaternion.setFromEuler(photoAngle);
+    photoCamera.fov=photoFov;
+    photoCamera.zoom=Number(zoomControl.value)*frame.height/rect.height;
+    // Center the lens in the viewfinder even when the controls shift it off screen center.
+    photoCamera.setViewOffset(rect.width,rect.height,
+      rect.left+rect.width/2-frame.left-frame.width/2,
+      rect.top+rect.height/2-frame.top-frame.height/2,rect.width,rect.height);
+    photoCamera.updateMatrixWorld();
+    return frame;
+  }
   function togglePhone() {
     if (!phone.hidden) {hidePhone();return;}
-    if (!camera) {
-      priorWalkPause=walk.inputPaused;
-      walk.inputPaused=true;
-      walk.keys.clear();
-    }
+    priorFocus=document.activeElement;
+    photoSession++;
+    walk.keys.clear();
     stopShot();
+    input.clear();
+    press=null;
     clearPrompt();
     walk.releaseLock();
-    photoStatus.textContent='照片自动存入校园相册';
+    photoStatus.textContent=saving?'正在生成 4K 原图…':'WASD / 方向键移动 · 拖动转动视角 · Enter 拍照';
     phone.hidden=false;
+    freeOption.hidden=!camera;
+    const source=camera||actors.viewCamera();
+    setPhotoMode(camera?'free':source===walk.camera?'first':'third',source,true);
+    setFormat('portrait');
+    setZoom(1);
     document.body.classList.add('echo-camera-photo');
-    canvas.focus();
+    viewfinder.focus();
   }
   function hidePhone() {
-    phone.hidden=true;
-    if (priorWalkPause!==undefined) {
-      walk.inputPaused=priorWalkPause;
-      priorWalkPause=undefined;
-    }
-    document.body.classList.remove('echo-camera-photo');
-  }
-  function shutter() {
     if (phone.hidden) return;
-    const source=camera||photoView();
-    const frameCamera=source.clone();
-    frameCamera.layers.disable(WORLD_HUD_LAYER);
-    frameCamera.updateMatrixWorld();
-    const rect=viewfinder.getBoundingClientRect();
-    const left=rect.left+viewfinder.clientLeft,top=rect.top+viewfinder.clientTop;
-    const error=capturePhoto(frameCamera,{left,top,width:viewfinder.clientWidth,height:viewfinder.clientHeight},selected?.name);
+    phone.hidden=true;
+    photoDrag=null;
+    walk.photoYaw=undefined;
+    walk.keys.clear();
+    if (camera) actors.player.visible=walk.active;
+    else actors.viewCamera();
+    document.body.classList.remove('echo-camera-photo');
+    (priorFocus?.isConnected&&priorFocus.getClientRects().length?priorFocus:canvas).focus();
     requestRender();
-    photoStatus.textContent=error||'已自动保存到校园相册';
-    if (!error) {
-      viewfinder.classList.remove('is-flashing');
-      void viewfinder.offsetWidth;
-      viewfinder.classList.add('is-flashing');
-    }
-    canvas.focus();
   }
+  async function shutter() {
+    if (saving||phone.hidden) return;
+    const frame=composePhoto();
+    if (!frame) {photoStatus.textContent='画面还没有准备好，请再拍一次。';return;}
+    const session=photoSession;
+    const landscape=phone.dataset.format==='landscape';
+    exportCamera.copy(photoCamera);
+    exportCamera.clearViewOffset();
+    exportCamera.aspect=landscape?16/9:9/16;
+    exportCamera.zoom=Number(zoomControl.value);
+    exportCamera.updateProjectionMatrix();
+
+    saving=shutterButton.disabled=true;
+    photoStatus.textContent='正在生成 4K 原图…';
+    photoStatus.setAttribute('aria-busy','true');
+    viewfinder.classList.remove('is-flashing');
+    void viewfinder.offsetWidth;
+    viewfinder.classList.add('is-flashing');
+    viewfinder.focus();
+    try {
+      await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
+      if (phone.hidden||photoSession!==session) return;
+      const status=await capturePhoto(exportCamera,photoCamera,landscape,photoMode==='free'?selected?.name:undefined);
+      if (!phone.hidden&&photoSession===session) photoStatus.textContent=status||'4K 原图已下载，并保存到校园相册';
+    } catch (error) {
+      if (!phone.hidden&&photoSession===session) photoStatus.textContent=error.message||'照片没有存下来，请再试一次。';
+    } finally {
+      saving=shutterButton.disabled=false;
+      photoStatus.removeAttribute('aria-busy');
+      if (!phone.hidden&&photoSession!==session) photoStatus.textContent='WASD / 方向键移动 · 拖动转动视角 · Enter 拍照';
+      requestRender();
+    }
+  }
+  function turnPhoto(dx,dy) {
+    photoAngle.y-=dx*.004;
+    walk.photoYaw=photoAngle.y;
+    photoAngle.x=T.MathUtils.clamp(photoAngle.x-dy*.004,-1.43,1.43);
+    requestRender();
+  }
+  viewfinder.addEventListener('pointerdown',e=>{
+    if (!e.isPrimary||e.button!==0) return;
+    photoDrag={id:e.pointerId,x:e.clientX,y:e.clientY};
+    viewfinder.setPointerCapture(e.pointerId);
+    viewfinder.focus();
+  });
+  viewfinder.addEventListener('pointermove',e=>{
+    if (photoDrag?.id!==e.pointerId) return;
+    turnPhoto(e.clientX-photoDrag.x,e.clientY-photoDrag.y);
+    photoDrag.x=e.clientX;photoDrag.y=e.clientY;
+  });
+  viewfinder.addEventListener('lostpointercapture',()=>{photoDrag=null;});
+  for (const button of phone.querySelectorAll('[data-photo-move]')) {
+    const code=button.dataset.photoMove;
+    button.addEventListener('pointerdown',e=>{
+      e.stopPropagation();
+      e.preventDefault();
+      button.setPointerCapture(e.pointerId);
+      walk.keys.add(code);
+    });
+    button.addEventListener('lostpointercapture',()=>walk.keys.delete(code));
+  }
+  phone.addEventListener('wheel',e=>{
+    e.preventDefault();
+    if (e.deltaY) setZoom(Number(zoomControl.value)-Math.sign(e.deltaY)*.1);
+  },{passive:false});
+  zoomControl.addEventListener('input',()=>setZoom(Number(zoomControl.value)));
+  new ResizeObserver(()=>{if (!phone.hidden) requestRender();}).observe(viewfinder);
   phone.addEventListener('click',e=>{
-    const control=e.target.closest('[data-phone]');
-    if (control?.dataset.phone==='close') {hidePhone();canvas.focus();}
-    else if (control?.dataset.phone==='shutter') shutter();
+    const action=e.target.closest('[data-phone]')?.dataset.phone;
+    if (action==='close') hidePhone();
+    else if (action==='shutter') shutter();
+    else if (action==='first'||action==='third') setPhotoMode(action,walk.camera);
+    else if (action==='free'&&camera) setPhotoMode(action,camera);
+    else if (action==='portrait'||action==='landscape') setFormat(action);
+    if (action&&action!=='close'&&e.detail>0) viewfinder.focus();
   });
   const tools={
     target:()=>selectBuilding(),
@@ -242,30 +369,29 @@ export function createFreeCamera(twin,hud,capturePhoto,photoView) {
   });
   document.addEventListener('keydown',e=>{
     if (e.ctrlKey||e.altKey||e.metaKey) return;
-    if (!camera) {
-      if (phone.hidden||e.repeat||!['KeyP','Escape','Enter'].includes(e.code)) return;
-      e.preventDefault();
-      if (e.code==='Enter') shutter();
-      else {hidePhone();canvas.focus();}
+    if (!phone.hidden) {
+      if (e.code==='KeyP'||e.code==='Escape'||e.code==='KeyV'&&camera) {
+        e.preventDefault();
+        if (!e.repeat) e.code==='KeyV'?close():hidePhone();
+      } else if (e.code==='Enter'&&!e.target.closest?.('button')) {
+        e.preventDefault();
+        if (!e.repeat) shutter();
+      }
       return;
     }
+    if (!camera) return;
     if (e.code==='KeyV'&&!e.repeat) {e.preventDefault();close();return;}
     if (e.code==='Escape'&&!e.repeat) {
-      if (!locked()) {
-        e.preventDefault();
-        if (!phone.hidden) {hidePhone();canvas.focus();}
-        else close();
-      }
+      if (!locked()) {e.preventDefault();close();}
       return;
     }
     const menuKey={KeyT:'target',KeyG:'manual',KeyC:'photo',KeyP:'photo',KeyH:'hide'}[e.code];
     const shotKey=/^Digit[1-4]$/.test(e.code)?modeKeys[Number(e.code.at(-1))-1]:null;
-    if (!e.repeat&&(menuKey||shotKey||e.code==='Enter'&&!phone.hidden)) {
+    if (!e.repeat&&(menuKey||shotKey)) {
       e.preventDefault();
       if (menuKey) tools[menuKey]();
       else if (shotKey&&!selected) selectBuilding();
-      else if (shotKey&&phone.hidden) startShot(shotKey);
-      else if (!shotKey) shutter();
+      else startShot(shotKey);
       return;
     }
     if (!MOVEMENT.has(e.code) || e.target.closest?.('button') && e.code==='Space') return;
@@ -343,7 +469,7 @@ export function createFreeCamera(twin,hud,capturePhoto,photoView) {
     requestRender();
   }
   function tick(dt) {
-    if (!camera) return;
+    if (!camera||!phone.hidden) return;
     updateProjection();
     const axis=(a,b)=>Number(KEY[a].some(key=>input.has(key)))-Number(KEY[b].some(key=>input.has(key)));
     const x=axis('right','left'),y=axis('rise','sink'),z=axis('forward','back');
@@ -361,5 +487,9 @@ export function createFreeCamera(twin,hud,capturePhoto,photoView) {
       requestRender();
     }
   }
-  return {open,close,tick,togglePhone,get active(){return Boolean(camera);},get camera(){return camera;}};
+  return {open,close,tick,togglePhone,get active(){return Boolean(camera);},get photoActive(){return !phone.hidden;},get camera(){
+    if (phone.hidden) return camera;
+    composePhoto();
+    return photoCamera;
+  }};
 }

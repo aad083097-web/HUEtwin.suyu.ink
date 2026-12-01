@@ -37,17 +37,16 @@ const GROUND_SURFACE = /* glsl */ `
   float patchiness = smoothstep(.55, .91, variation) * .085;
   vec3 foliageGround = turf * vec3(1.68, 1.67, 2.3) * mix(.91, 1.11, variation);
   foliageGround = mix(foliageGround, dirt * .88, patchiness);
-  float strawLight = dot(turf, vec3(.21,.72,.07));
-  vec3 straw = vec3(.47,.31,.113) * mix(.67,1.24,clamp(strawLight * 4.2 + variation * .35,0.0,1.0));
-  foliageGround = mix(foliageGround, straw, uDormancy);
+  foliageGround = fxGrassTint(foliageGround) * fxTurfPattern(groundXZ);
   #ifdef PN_MIXED_GROUND
     foliageGround *= clamp(dot(baseGround, vec3(.21,.72,.07)) * 2.3 + .39, .50, 1.11);
   #endif
-  diffuseColor.rgb = mix(baseGround, foliageGround, pnBlend * mix(.89,1.0,uDormancy));
+  diffuseColor.rgb = mix(baseGround, foliageGround, pnBlend * mix(.89,1.0,uGrassCure));
   #ifdef PN_OUTSKIRTS
     float rockSlope = smoothstep(.11, .53, 1.0 - worldNormal.y) * (1.0 - pnBlend);
     float rockPattern = texture2D(pnRock, groundXZ * .010 + vWorldPosFx.y * .008).r;
-    diffuseColor.rgb *= 1.0 + (rockPattern - .22) * rockSlope * .56;
+    float ridge = fxNoise(groundXZ * .0038 + vWorldPosFx.y * .007);
+    diffuseColor.rgb *= 1.0 + ((rockPattern - .22) * .56 + (ridge - .5) * .19) * rockSlope;
   #endif
   float groundNear = (1.0 - smoothstep(32.0, 170.0, distance(vWorldPosFx, cameraPosition))) * pnBlend;
   vec2 relief = texture2D(pnGrassNormal, groundUV).rg * 2.0 - 1.0;
@@ -64,7 +63,7 @@ export function applyPureGround(material, maps, mixed, outskirts = false) {
   }, GROUND_COMMON, GROUND_SURFACE);
 }
 
-function makeShoreMap(mesh) {
+function makeShoreMap(mesh,roundShore) {
   const geo = mesh.geometry;
   geo.computeBoundingBox();
   const box = geo.boundingBox.clone().applyMatrix4(mesh.matrixWorld);
@@ -109,8 +108,26 @@ function makeShoreMap(mesh) {
       if (x < SHORE_SIZE - 1) dist[i] = Math.min(dist[i], dist[i + SHORE_SIZE + 1] + sd);
     }
   }
-  const tex = new THREE.DataTexture(Uint8Array.from(dist, value => Math.min(value * 255 / 18, 255)),
-    SHORE_SIZE, SHORE_SIZE, THREE.RedFormat);
+  // Feather the lake mask before thresholding to trim the sharp vertices of the original outline.
+  let outline=Float32Array.from(dist, value=>Number(value>0));
+  if (roundShore) {
+    let scratch=new Float32Array(outline.length);
+    for (let pass=0;pass<10;pass++) {
+      const horizontal=pass%2===0, stride=horizontal?1:SHORE_SIZE;
+      for (let i=0;i<outline.length;i++) {
+        const axis=horizontal?i%SHORE_SIZE:Math.floor(i/SHORE_SIZE);
+        if (axis<2||axis>=SHORE_SIZE-2) {scratch[i]=outline[i];continue;}
+        scratch[i]=(outline[i-stride*2]+4*outline[i-stride]+6*outline[i]+4*outline[i+stride]+outline[i+stride*2])/16;
+      }
+      [outline,scratch]=[scratch,outline];
+    }
+  }
+  const pixelsRG=new Uint8Array(dist.length*2);
+  for (let i=0;i<dist.length;i++) {
+    pixelsRG[i*2]=Math.min(dist[i]*255/18,255);
+    pixelsRG[i*2+1]=Math.round(outline[i]*255);
+  }
+  const tex=new THREE.DataTexture(pixelsRG,SHORE_SIZE,SHORE_SIZE,THREE.RGFormat);
   tex.minFilter = tex.magFilter = THREE.LinearFilter;
   tex.needsUpdate = true;
   return {
@@ -126,26 +143,28 @@ function makeShoreMap(mesh) {
 const WATER_COMMON = /* glsl */ `
   uniform sampler2D pnRipples, pnFoam, pnShore;
   uniform vec4 pnShoreRect;
-  uniform float pnWaterTime;
+  uniform float pnWaterTime, pnSoftLake;
 `;
 const WATER_SURFACE = /* glsl */ `
   vec2 waterXZ = vWorldPosFx.xz;
   vec2 region = (waterXZ - pnShoreRect.xy) / pnShoreRect.zw;
-  float bank = texture2D(pnShore, region).r * 18.0;
-  float towardDeep = smoothstep(.28, 12.5, bank);
+  vec2 shoreline = texture2D(pnShore,region).rg;
+  if (pnSoftLake > .5 && shoreline.g < .57) discard;
+  float bank = shoreline.r * 18.0;
+  float towardDeep = smoothstep(.28, mix(12.5,6.0,pnSoftLake), bank);
   vec2 rippleUV = waterXZ * .072;
   vec2 currentA = texture2D(pnRipples, rippleUV + pnWaterTime * vec2(.014, .010)).rg * 2.0 - 1.0;
   vec2 currentB = texture2D(pnRipples, rippleUV.yx * 2.56 + pnWaterTime * vec2(-.017, .012)).rg * 2.0 - 1.0;
   vec2 ripple = mix(currentA, currentB, .33);
   vec3 eye = normalize(cameraPosition - vWorldPosFx);
   float grazing = pow(1.0 - clamp(eye.y, 0.0, 1.0), 3.0);
-  vec3 shallow = vec3(.123, .216, .133);
+  vec3 shallow = mix(vec3(.123,.216,.133),vec3(.026,.095,.126),pnSoftLake);
   vec3 deep = vec3(.021, .087, .133);
   vec3 waterColor = mix(shallow, deep, towardDeep);
   float foamMap = texture2D(pnFoam, waterXZ * .085 + ripple * .03).r;
   float foam = (1.0 - smoothstep(.42, 1.13, bank)) * smoothstep(.55, .91, foamMap);
   float dayColor = .48 + .52 * uDay;
-  diffuseColor.rgb = mix(waterColor * dayColor, vec3(.35, .45, .40) * dayColor, foam * .26);
+  diffuseColor.rgb = mix(waterColor * dayColor, vec3(.35, .45, .40) * dayColor, foam * .26 * (1.0-pnSoftLake));
   totalEmissiveRadiance += waterColor * dayColor * (.29 + .20 * grazing) * (1.0 - uIce);
   normal = normalize(normal + mat3(viewMatrix) * vec3(ripple.x, 0.0, ripple.y) * .24 * (1.0 - uIce));
   #ifdef ENVMAP_TYPE_CUBE_UV
@@ -165,7 +184,8 @@ export function applyPureSurfaces(model, maps) {
     const name = mesh.userData.name || mesh.name;
     const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
     if (PURE_WATER.test(name) || mats.some(m => PURE_WATER.test(m.name))) {
-      const zone = makeShoreMap(mesh);
+      const softLake=name==='lake__校园湖水';
+      const zone = makeShoreMap(mesh,softLake);
       const { tex, rect } = zone;
       zones.push(zone);
       mesh.castShadow = false;
@@ -176,7 +196,7 @@ export function applyPureSurfaces(model, maps) {
       patchMaterial(mesh.material, 'water');
       withSurface(mesh.material, 'water', {
         pnRipples: { value: maps.Water01_n }, pnFoam: { value: maps.Water01_foam_mask },
-        pnShore: { value: tex }, pnShoreRect: { value: rect }, pnWaterTime: t,
+        pnShore: { value: tex }, pnShoreRect: { value: rect }, pnWaterTime: t, pnSoftLake:{value:Number(softLake)},
       }, WATER_COMMON, WATER_SURFACE);
       return;
     }

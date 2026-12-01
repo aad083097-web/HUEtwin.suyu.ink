@@ -39,9 +39,9 @@ export function mountInterface() {
         <span aria-hidden="true">· · ┊ · ·</span><output id="echo-bearing">北 · 000°</output><span aria-hidden="true">· · ┊ · ·</span>
       </div>
       <div class="echo-top-actions">
-        <div class="echo-calendar">${icon('clock')}
-          <div><small id="echo-clock-mode" hidden>夜骑演练</small><strong><span id="echo-clock">--:--</span><span id="echo-season"></span></strong></div>
-        </div>
+        <button class="echo-calendar" type="button" id="echo-time-control" aria-label="时间与环境设置">${icon('clock')}
+          <div><small id="echo-date"></small><small id="echo-clock-mode" hidden>夜骑演练</small><strong><span id="echo-clock">--:--</span><span id="echo-season"></span></strong></div>
+        </button>
         <button id="echo-profile" class="echo-icon-button echo-profile" type="button" title="我的头像 · 小狗设置" aria-label="我的头像">${icon('avatar')}</button>
         <button id="echo-pause" class="echo-icon-button" type="button" title="设置（Esc）" aria-label="设置">${icon('menu')}<span>设置</span></button>
       </div>
@@ -87,14 +87,31 @@ export function mountInterface() {
       </div>
     </aside>
     <section class="echo-phone" id="echo-phone" aria-label="校园相机" hidden>
-      <div class="echo-phone-view" aria-label="照片取景范围">
-        <div class="echo-phone-head"><span>校园相机</span><button type="button" data-phone="close" aria-label="关闭相机">×</button></div>
-        <i aria-hidden="true"></i>
-        <div class="echo-phone-bottom">
-          <button type="button" class="echo-shutter" data-phone="shutter" aria-label="按下快门"></button>
-          <span>Enter 拍照</span>
-          <output role="status">照片自动存入校园相册</output>
+      <div class="echo-phone-layout">
+        <header class="echo-phone-head"><strong>校园相机</strong><button type="button" data-phone="close" aria-label="关闭相机">×</button></header>
+        <div class="echo-phone-view" tabindex="0" aria-label="照片取景范围，拖动调整视角，方向键移动人物">
+          <i aria-hidden="true"></i><span class="echo-photo-corners" aria-hidden="true"></span>
+          <div class="echo-photo-movement" role="group" aria-label="移动人物">
+            <button type="button" data-photo-move="ArrowUp" aria-label="向前移动">↑</button>
+            <button type="button" data-photo-move="ArrowLeft" aria-label="向左移动">←</button>
+            <button type="button" data-photo-move="ArrowDown" aria-label="向后移动">↓</button>
+            <button type="button" data-photo-move="ArrowRight" aria-label="向右移动">→</button>
+          </div>
         </div>
+        <div class="echo-photo-toolbar">
+          <div class="echo-photo-group" role="group" aria-label="相机视角">
+            <button type="button" data-phone="first" aria-pressed="false">第一人称</button>
+            <button type="button" data-phone="third" aria-pressed="false">第三人称</button>
+            <button type="button" data-phone="free" aria-pressed="false" hidden>自由机位</button>
+          </div>
+          <div class="echo-photo-group" role="group" aria-label="照片方向">
+            <button type="button" data-phone="portrait" aria-pressed="true">竖屏</button>
+            <button type="button" data-phone="landscape" aria-pressed="false">横屏</button>
+          </div>
+          <label class="echo-photo-zoom">变焦 <input aria-label="变焦" type="range" min="0.7" max="3" step="0.1" value="1"><span>1×</span></label>
+          <button type="button" class="echo-shutter" data-phone="shutter" aria-label="按下快门" title="Enter 拍照"></button>
+        </div>
+        <output role="status">WASD / 方向键移动 · 拖动转动视角 · Enter 拍照</output>
       </div>
     </section>
     <p class="echo-control-tip" id="echo-control-tip">WASD 移动 · F 互动 · 右键锁定视角</p>

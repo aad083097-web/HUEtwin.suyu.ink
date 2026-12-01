@@ -3,6 +3,7 @@ import { CAMPUS_DETAIL_RANGE, treeDetailBand } from './render-range.mjs';
 import * as THREE from 'three';
 import { Tree, TreePreset, Billboard } from '../libs/ez-tree/ez-tree.es.js';
 import { patchMaterial } from './materialFx.js';
+import { liftTreeCanopy, TREE_CROWN_LIFT } from './tree-clearance.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 
 // 树形保留校园树种差异。春夏用自然绿，秋季按树种转为金黄或铜橙。
@@ -48,7 +49,7 @@ function generate(sp, seed, detail) {
 }
 
 // 把 ez-tree 生成的树拆成「枝干几何 + 叶片几何 + 叶片贴图」
-function geometryOf(t) {
+function geometryOf(t, species, referenceHeight) {
   const branches = t.branchesMesh.geometry;
   const leaves = t.leavesMesh.geometry;
   branches.computeBoundingBox();
@@ -58,10 +59,18 @@ function geometryOf(t) {
   branches.computeBoundingBox();
   leaves.computeBoundingBox();
   const bb = branches.boundingBox;
-  return {
-    branches, leaves,
-    height: bb.max.y, width: Math.max(bb.max.x - bb.min.x, bb.max.z - bb.min.z),
-  };
+  const height = bb.max.y;
+  const width = Math.max(bb.max.x - bb.min.x, bb.max.z - bb.min.z);
+  if (!species.shrub) {
+    const {sections,segments} = t.options.branch;
+    // ez-tree emits the trunk first, one ring per section plus the last ring.
+    const trunkVertices=(sections[0]+1)*(segments[0]+1);
+    const crownBase=height*.14;
+    const lift=TREE_CROWN_LIFT*(referenceHeight??height)/((species.height[0]+species.height[1])*.5);
+    liftTreeCanopy(branches,crownBase,lift,trunkVertices);
+    liftTreeCanopy(leaves,crownBase,lift,0);
+  }
+  return {branches, leaves, height, width};
 }
 
 /**
@@ -76,8 +85,8 @@ export function createTrees(data, heightAt) {
   const kinds = new Map();
   for (const name of data.species) {
     const sp = SPECIES[name];
-    const detail = geometryOf(generate(sp, 7, true));
-    const low = geometryOf(generate(sp, 7, false));
+    const detail = geometryOf(generate(sp, 7, true),sp);
+    const low = geometryOf(generate(sp, 7, false),sp,detail.height);
     kinds.set(name, { sp, detail, low });
   }
 

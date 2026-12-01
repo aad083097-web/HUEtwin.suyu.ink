@@ -1,7 +1,7 @@
 // 入口：创建渲染器/相机 → 加载模型 → 搭环境 → 接天气/季节/交互/UI → 按需渲染循环
 import * as THREE from 'three';
 import './fog.js';                      // 必须最先执行：替换 three 内置的雾着色器（朝日染色），所有材质编译前生效
-import { loadCampus, nodePath, LIBRARY_MEADOW, LIBRARY_PLAZA_LAWN } from './model.js';
+import { loadCampus, createLibraryFlagWind, nodePath, LIBRARY_MEADOW, LIBRARY_PLAZA_LAWN } from './model.js';
 import { applyRoadSurfaces } from './road-surfaces.js';
 import { createEnvironmentControls } from './environment-controls.mjs';
 import { createCampusBatches } from './campusBatches.js';
@@ -126,7 +126,7 @@ async function synchronizeClock(clock) {
 async function start() {
   const clock = createCampusClock();
   const initialTime = !mobileOnly ? synchronizeClock(clock) : null;
-  const skipNature = lowEnd || q.get('nature') === 'original';
+  const skipNature = (lowEnd && !echoMode) || q.get('nature') === 'original';
   const slowTimer = setTimeout(() => {
     document.getElementById('loading')?.classList.add('is-slow');
     const note = document.getElementById('loading-note');
@@ -146,13 +146,14 @@ async function start() {
     showFatal('校园模型没下下来', '多半是网络中断或者被浏览器拦了。检查一下网络，点「重新加载」再来一次。');
     return;
   }
-  ui.stage('正在编译场景，第一次会慢几秒');
-  ui.progress(0.95, '95%');
+  ui.stage('正在布置植被、道路和光照');
+  ui.progress(0.92, '正在准备场景');
   const { model, animations, box, pick, stats } = campus;
   console.info('[model] 修复统计', stats);
   if (libraryPreview) applyLibraryPreview(model);
   applyRoadSurfaces(model);
   scene.add(model);
+  const flagWind=createLibraryFlagWind(model);
 
   const nature = await natureLoading;
   const natureSurfaces = nature ? applyPureSurfaces(model, nature.maps) : null;
@@ -175,7 +176,7 @@ async function start() {
   const plazaLawn = createSurfaceHeight(model,mesh =>
     /(?:square__|plaza|广场).*(?:草坪|草地|种植池|绿篱底)/i.test(mesh.userData.name || mesh.name));
   const surfaceAt = createSurfaceHeight(model, (m) =>
-    !m.isInstancedMesh && !/^(terrain|site_base)/.test(m.name) &&
+    m.visible && !m.isInstancedMesh && !/^(terrain|site_base)/.test(m.name) &&
     !/屋面|屋盖|围墙|外墙/.test(m.userData.name || m.name) && !PURE_WATER.test(m.userData.name || m.name));
   // 调试用：直接查某点的草坪高度 / 最高非地形面 / 铺装高度，排查“这块地为什么不长草”
   const plantQuery = { height: plantHeight, surface: surfaceAt, plazaLawn, meadow: meadowAt };
@@ -212,7 +213,8 @@ async function start() {
           if (y === undefined || blockedAt(x,z,y) || waterAt(x,z) !== undefined) return;
           return y;
         };
-        meadowLayer=createLibraryPlanting(localPlants,meadowBounds,lawnBounds,plantingGround.bind(null,meadowAt),
+        meadowLayer=createLibraryPlanting(localPlants,meadowBounds,lawnBounds,
+          plantingGround.bind(null,(x,z)=>meadowAt(x,z)===undefined?undefined:plantHeight(x,z)),
           plantingGround.bind(null,libraryLawnAt),purePlants.wind);
         addPlants(meadowLayer);
       }
@@ -227,7 +229,7 @@ async function start() {
   }
   if (!purePlants) {
     const lakeWaterAt = createSurfaceHeight(model, mesh => (mesh.userData.name || mesh.name) === 'lake__校园湖水');
-    addPlants(createGrass((x,z)=>plazaLawn(x,z)===undefined?plantHeight(x,z):undefined, surfaceAt, meadowAt, lakeWaterAt));
+    addPlants(createGrass(plantHeight, surfaceAt, meadowAt, lakeWaterAt));
   }
 
   // 夜景：路灯、亮窗、路面光池。路灯和草坪共用模型表面高度查询。
@@ -243,7 +245,7 @@ async function start() {
     console.error('夜景加载失败', error);
   }
 
-  const env = new Environment(renderer, scene, box, { shadowMapSize: 1024, ground: model.position.y, natureMaps: nature?.maps });
+  const env = new Environment(renderer, scene, box, { shadowMapSize: 1024, ground: model.position.y, natureMaps: nature?.maps, mobile: isMobile });
   const outskirts = createCity({ mobile: isMobile });       // 校外远景：西边市区、南边村子
   scene.add(outskirts);
   console.info('[outskirts]', outskirts.userData.stats);
@@ -311,7 +313,7 @@ async function start() {
     const advanced = time.hours !== hours;
     if (advanced || force) time.set(hours);
     if (force) { weather.blend.jump(); season.blend.jump(); }
-    ui.worldTime(time.label, season.label, Boolean(current.drill));
+    ui.worldTime(time.label, season.label, Boolean(current.drill), current.day);
     if (!calendar.drill) {
       if (lastCampusSeason && lastCampusSeason !== current.season && !force) ui.seasonNotice(season.label);
       lastCampusSeason = current.season;
@@ -349,7 +351,22 @@ async function start() {
     },
   });
   qualitySelect.value = performanceSettings.mode;
-  qualitySelect.addEventListener('change', () => performanceSettings.setMode(qualitySelect.value));
+  let qualityPending=false, qualitySequence=0, qualitySource, slowFrames=0, recoveryUntil=0;
+  function changeQuality(value,source=qualitySelect) {
+    qualitySource?.removeAttribute('aria-busy');
+    qualitySource=source;
+    qualitySource.setAttribute('aria-busy','true');
+    recoveryUntil=0;
+    const sequence=++qualitySequence;
+    ui.sceneBusy('正在切换画质');
+    requestAnimationFrame(()=>requestAnimationFrame(()=>{
+      if(sequence!==qualitySequence) return;
+      performanceSettings.setMode(value);
+      qualityPending=true;
+      requestRender();
+    }));
+  }
+  qualitySelect.addEventListener('change', () => changeQuality(qualitySelect.value));
 
   ui.bindGallery({
     views,
@@ -382,6 +399,8 @@ async function start() {
 
   for (const layer of plants) layer.update?.(camera.position, performance.now());
 
+  ui.stage('正在准备画面与材质');
+  ui.progress(.97,'正在准备首帧');
   // 只预编译初始场景，避免白天页面先编译一套夜间灯光材质。
   // 显存不够时 compileAsync 会抛错，这时不该卡在「编译着色器」上，直接让首帧自己慢慢编译。
   try {
@@ -390,8 +409,7 @@ async function start() {
     console.warn('[shader] 预编译失败，改为首帧即时编译', error);
   }
   clearTimeout(slowTimer);
-  ui.hideLoading();
-  track('model_ready');
+
   const aliases = { library: '01_library', stadium: 'sports_center' };
   const viewKey = q.get('view') === 'library-preview' ? '01_library' :
     q.get('view') || (aliases[q.get('place')] || q.get('place'));
@@ -400,12 +418,13 @@ async function start() {
   if (!echoMode && q.get('pick')) interaction.select(q.get('pick'), pick.byId.get(q.get('pick'))?.root);
   const twin = { scene, camera, renderer, weather, season, time, clock:echoMode ? clock : null, audio:gameAudio, interaction, env, particles, plants, insects,
     night, walk, plant: plantQuery, nature: purePlants ? { plants: purePlants, surfaces: natureSurfaces } : null,
-    environmentControls, applyClimate, updateWorld, requestRender, performance: performanceSettings };
+    environmentControls, applyClimate, updateWorld, requestRender, performance: performanceSettings, changeQuality };
   if (isDebug) window.twin = twin;
 
   let game = null;
   if (echoMode) {
     try {
+      ui.stage('正在准备角色与校园任务');
       const { startEcho } = await import('./echo/game.js');
       game = startEcho(twin);
       twin.echo = game;
@@ -425,6 +444,7 @@ async function start() {
   const timer = new THREE.Timer();
   timer.connect(document);       // 页面隐藏时暂停计时，切回来不会一帧跳很远
   let frames = 0, callbacks = 0, fpsTime = 0, nextNatureSample = 0;
+  let firstFrame=true;
   renderer.setAnimationLoop(() => {
     timer.update();
     if (contextNotice) return;
@@ -454,7 +474,11 @@ async function start() {
     if (animating) requestRender(1);
     if (!document.hidden && natureSurfaces?.update(performance.now() / 1000, camera.position, currentQuality)) requestRender(1);
 
-    if(!document.hidden&&purePlants?.tickWind(now/1000,weather.values.rain,meadowLayer?.near((game?.viewCamera()??camera).position))) requestRender(1);
+    if (!document.hidden) {
+      const activeView=game?.viewCamera()??camera;
+      if (purePlants?.tickWind(now/1000,weather.values.rain,meadowLayer?.near(activeView.position))) requestRender(1);
+      if (flagWind?.(activeView,now,weather.values.rain)) requestRender(1);
+    }
 
     if (dirtyFrames > 0) {
       dirtyFrames--;
@@ -480,10 +504,30 @@ async function start() {
       if (insects.active) insects.update(liveCamera, performance.now());
       if (particles.active) particles.update(dt, liveCamera, interaction.controls.target, Boolean(walk?.active));
       renderer.render(scene, liveCamera);
+      if(firstFrame) {
+        firstFrame=false;
+        ui.hideLoading();
+        track('model_ready');
+      }
+      if (qualityPending) {
+        qualityPending=false;
+        qualitySource?.removeAttribute('aria-busy');
+        ui.sceneBusy();
+      } else if(!document.hidden) {
+        slowFrames=elapsed>.12?slowFrames+1:Math.max(0,slowFrames-2);
+        if (slowFrames===5) {
+          recoveryUntil=now+1800;
+          ui.sceneBusy('画面更新较慢，正在恢复');
+        }
+      }
       frames++;
     }
 
-    if (document.hidden) { frames = callbacks = fpsTime = 0; return; }
+    if(recoveryUntil&&now>recoveryUntil&&!qualityPending) {
+      recoveryUntil=0;
+      ui.sceneBusy();
+    }
+    if (document.hidden) { slowFrames=0;frames = callbacks = fpsTime = 0; return; }
     callbacks++;
     fpsTime += elapsed;
     if (fpsTime >= 1) {

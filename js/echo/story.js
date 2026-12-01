@@ -265,10 +265,10 @@ export function createStory(ctx) {
     return '';
   }
 
-  function actionAt(pose) {
+  function actionAt(pose,actorPosition) {
     if (!s.started || state.quest || state.route || isDialogOpen() || pose.flying) return null;
     const goal = currentGoal();
-    if (!goal || dist(pose, goal) > goal.r) return null;
+    if (!goal || dist(pose, actorPosition??goal) > goal.r) return null;
     if (goal.side) return sideActionAt(pose);
     if (goal.passive) return null;
     return { label: goal.label, run: () => {
