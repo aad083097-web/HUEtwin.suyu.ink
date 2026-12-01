@@ -261,6 +261,20 @@ export function createMenus(game) {
     const sound=button(game.audio.muted?'打开声音':'声音静音',()=>{
       sound.textContent=game.audio.toggle()?'打开声音':'声音静音';
     });
+    if (twin.touchMode) {
+      const look=el('input');
+      look.type='range';look.min='0.6';look.max='2.4';look.step='0.1';
+      look.value=String(twin.walk?.touchLook ?? 1.5);
+      look.setAttribute('aria-label','右手转视角灵敏度');
+      const mark=el('span',`×${Number(look.value).toFixed(1)}`,'echo-range-value');
+      look.addEventListener('input',()=>{
+        const v=twin.walk?.setTouchLook(look.value) ?? Number(look.value);
+        mark.textContent=`×${v.toFixed(1)}`;
+      });
+      const slider=el('div',undefined,'echo-range');
+      slider.append(look,mark);
+      session.append(field('右手转视角灵敏度',slider),caption('越大，同样的手指滑动转得越多，默认 ×1.5。'));
+    }
     session.append(field('画质',quality),caption('所选画质会在下次打开时沿用。'),row(sound,button('自由视角',game.film),
       twin.touchMode&&button('便携手电',game.lamp)),gallery);
     if (twin.environmentControls) {

@@ -13,6 +13,17 @@ const towards=(value,target,maxDelta)=>value+THREE.MathUtils.clamp(target-value,
 const FLY_SPEED = 16, FLY_BOOST = 35;                   // 米/秒
 const FLY_CEILING = 160;                                // 飞行高度上限（米，相对校园地面）
 const EYE_HEIGHT = 1.68;
+const TOUCH_LOOK_KEY='echo-touch-look';
+const TOUCH_LOOK_BASE=.0028;          // 触屏拖动转视角的基准系数
+const TOUCH_LOOK_DEFAULT=1.5;        // 默认再放大 1.5 倍
+function readTouchLook(){
+  try{
+    const v=Number(localStorage.getItem(TOUCH_LOOK_KEY));
+    if(Number.isFinite(v)&&v>0) return THREE.MathUtils.clamp(v,.6,2.4);
+  }catch{}
+  return TOUCH_LOOK_DEFAULT;
+}
+
 const GRAVITY = 9.81, FALL_LIMIT = 53, BIKE_EYE = 1.82;
 
 export class Walk extends THREE.EventDispatcher {
@@ -23,6 +34,7 @@ export class Walk extends THREE.EventDispatcher {
     this.coarse = matchMedia('(pointer: coarse)').matches;
     this.keys = new Set();
     this.touchAxes={f:0,r:0,sprint:false};
+    this.touchLook=readTouchLook();
     this.rotation = new THREE.Euler(0, 0, 0, 'YXZ');
     this.flying = false;
     this.grounded = false;
@@ -89,7 +101,7 @@ export class Walk extends THREE.EventDispatcher {
     });
     this.canvas.addEventListener('pointermove', e => {
       if (this.drag?.id !== e.pointerId) return;
-      this.look(e.clientX - this.drag.x, e.clientY - this.drag.y, e.pointerType === 'touch' ? .0028 : undefined);
+      this.look(e.clientX - this.drag.x, e.clientY - this.drag.y, e.pointerType === 'touch' ? TOUCH_LOOK_BASE * this.touchLook : undefined);
       this.drag.x = e.clientX;
       this.drag.y = e.clientY;
     });
@@ -215,6 +227,14 @@ export class Walk extends THREE.EventDispatcher {
     document.body.classList.remove('walking', 'flying');
     this.dispatchEvent({ type: 'stop' });
     this.onChange();
+  }
+
+  /** 触屏（右手拖动）转视角灵敏度，倍数 0.6~2.4，写入本地后下次沿用 */
+  setTouchLook(scale) {
+    const v=THREE.MathUtils.clamp(Number(scale)||TOUCH_LOOK_DEFAULT,.6,2.4);
+    this.touchLook=v;
+    try{ localStorage.setItem(TOUCH_LOOK_KEY,String(v)); }catch{}
+    return v;
   }
 
   look(dx, dy, sensitivity = .0023) {

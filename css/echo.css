@@ -137,6 +137,9 @@
 .echo-dialog textarea {min-height:78px;resize:vertical}
 .echo-field {display:grid;gap:4px;color:var(--paper);font-size:.82rem}
 .echo-check {display:flex;gap:8px;align-items:center;font-size:.83rem}
+.echo-range {display:flex;gap:10px;align-items:center}
+.echo-range input[type="range"] {flex:1;min-height:26px;padding:0;border:0;background:transparent;accent-color:var(--blue);cursor:pointer}
+.echo-range-value {min-width:44px;text-align:right;color:var(--quiet);font-variant-numeric:tabular-nums;font-size:.82rem}
 .echo-form-status {margin:10px 0 0;color:var(--blue);font-size:.83rem}
 .echo-form-status:empty {display:none}
 .echo-form-status.error {color:#a33248}
