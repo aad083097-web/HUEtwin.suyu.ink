@@ -95,11 +95,11 @@ export function createFreeCamera(twin,hud,capturePhoto,actors) {
     document.body.classList.remove('echo-camera-shot');
     orientation.setFromQuaternion(camera.quaternion,'YXZ');
   }
-  function turn(dx,dy) {
+  function turn(dx,dy,sensitivity=.0024) {
     if (!(dx||dy)) return;
     stopShot();
-    orientation.y-=dx*.0024;
-    orientation.x=T.MathUtils.clamp(orientation.x-dy*.0024,-1.54,1.54);
+    orientation.y-=dx*sensitivity;
+    orientation.x=T.MathUtils.clamp(orientation.x-dy*sensitivity,-1.54,1.54);
     orientation.z=0;
     camera.quaternion.setFromEuler(orientation);
     requestRender();
@@ -174,7 +174,7 @@ export function createFreeCamera(twin,hud,capturePhoto,actors) {
     if (!press.moved&&Math.hypot(dx,dy)<5) return;
     press.moved=true;
     press.x=e.clientX;press.y=e.clientY;
-    turn(dx,dy);
+    turn(dx,dy,e.pointerType === 'touch' ? .0029 : undefined);
   });
   canvas.addEventListener('pointerup',e=>{
     if (!camera||e.button!==0||press?.id!==e.pointerId) return;
@@ -315,10 +315,10 @@ export function createFreeCamera(twin,hud,capturePhoto,actors) {
       requestRender();
     }
   }
-  function turnPhoto(dx,dy) {
-    photoAngle.y-=dx*.004;
+  function turnPhoto(dx,dy,sensitivity=.004) {
+    photoAngle.y-=dx*sensitivity;
     walk.photoYaw=photoAngle.y;
-    photoAngle.x=T.MathUtils.clamp(photoAngle.x-dy*.004,-1.43,1.43);
+    photoAngle.x=T.MathUtils.clamp(photoAngle.x-dy*sensitivity,-1.43,1.43);
     requestRender();
   }
   viewfinder.addEventListener('pointerdown',e=>{
@@ -329,7 +329,7 @@ export function createFreeCamera(twin,hud,capturePhoto,actors) {
   });
   viewfinder.addEventListener('pointermove',e=>{
     if (photoDrag?.id!==e.pointerId) return;
-    turnPhoto(e.clientX-photoDrag.x,e.clientY-photoDrag.y);
+    turnPhoto(e.clientX-photoDrag.x,e.clientY-photoDrag.y,e.pointerType === 'touch' ? .0048 : undefined);
     photoDrag.x=e.clientX;photoDrag.y=e.clientY;
   });
   viewfinder.addEventListener('lostpointercapture',()=>{photoDrag=null;});

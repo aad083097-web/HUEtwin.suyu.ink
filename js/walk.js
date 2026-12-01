@@ -89,7 +89,7 @@ export class Walk extends THREE.EventDispatcher {
     });
     this.canvas.addEventListener('pointermove', e => {
       if (this.drag?.id !== e.pointerId) return;
-      this.look(e.clientX - this.drag.x, e.clientY - this.drag.y);
+      this.look(e.clientX - this.drag.x, e.clientY - this.drag.y, e.pointerType === 'touch' ? .0028 : undefined);
       this.drag.x = e.clientX;
       this.drag.y = e.clientY;
     });
@@ -217,9 +217,9 @@ export class Walk extends THREE.EventDispatcher {
     this.onChange();
   }
 
-  look(dx, dy) {
-    this.rotation.y -= dx * .0023;
-    this.rotation.x = THREE.MathUtils.clamp(this.rotation.x - dy * .0023, -1.54, 1.54);
+  look(dx, dy, sensitivity = .0023) {
+    this.rotation.y -= dx * sensitivity;
+    this.rotation.x = THREE.MathUtils.clamp(this.rotation.x - dy * sensitivity, -1.54, 1.54);
     this.camera.rotation.copy(this.rotation);
     this.onChange();
   }

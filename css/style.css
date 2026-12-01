@@ -165,7 +165,16 @@ label:has(select[aria-busy="true"])::after {
 .touch-campus .titlebar {left:max(16px,env(safe-area-inset-left));right:max(16px,env(safe-area-inset-right))}
 .touch-campus .landing-body {left:max(22px,env(safe-area-inset-left));bottom:max(24px,env(safe-area-inset-bottom))}
 .touch-campus .gallery-info {right:max(12px,env(safe-area-inset-right));max-height:calc(100dvh - 125px);overflow-y:auto}
-.touch-campus .gallery-dialog {max-height:calc(100dvh - 24px);overflow-y:auto}
+.touch-campus .gallery-dialog {
+  max-height:calc(100dvh - max(10px,env(safe-area-inset-top)) - max(10px,env(safe-area-inset-bottom)));
+  overflow-y:auto;border-radius:12px;
+}
+.touch-campus .gallery-dialog header {padding:6px 12px}
+.touch-campus .gallery-dialog h2 {font-size:1.1rem}
+.touch-campus .gallery-dialog>div {grid-template-columns:repeat(2,minmax(0,1fr));align-items:center;padding:8px 12px}
+.touch-campus .gallery-info {padding:9px 12px;width:min(305px,44vw)}
+.touch-campus .gallery-info h2 {padding-right:34px;font-size:1.05rem}
+.touch-campus .gallery-info #info-close {top:4px;right:4px;min-width:40px;min-height:40px}
 .landscape-gate:focus {outline:none}
 .loading-box a,.landscape-gate a {display:inline-block;color:#315783;font-weight:600}
 .landscape-gate a {margin-top:12px}
