@@ -92,6 +92,7 @@ kbd {font:600 .68rem/1.2 ui-monospace,monospace}
 #loading-text {font-variant-numeric:tabular-nums;color:var(--accent)}
 #loading-text.error {color:#a03549}
 .loading-note,.fatal-body p {color:var(--muted)}
+.loading-tip {margin:0;min-block-size:2.7em;color:#315783;font-weight:650;line-height:1.35}
 .fatal-actions {display:flex;align-items:center;gap:16px;flex-wrap:wrap}
 
 @media (max-width:740px),(pointer:coarse) and (hover:none) {
@@ -176,7 +177,7 @@ label:has(select[aria-busy="true"])::after {
 .touch-campus .gallery-info h2 {padding-right:34px;font-size:1.05rem}
 .touch-campus .gallery-info #info-close {top:4px;right:4px;min-width:40px;min-height:40px}
 .landscape-gate:focus {outline:none}
-.loading-box a,.landscape-gate a {display:inline-block;color:#315783;font-weight:600}
+.landscape-gate a {display:inline-block;color:#315783;font-weight:600}
 .landscape-gate a {margin-top:12px}
 
 .touch-campus,.touch-campus * {

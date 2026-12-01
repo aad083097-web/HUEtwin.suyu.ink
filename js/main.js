@@ -64,8 +64,7 @@ function showFatal(title, detail, temporary = false) {
     if (touchMode) clearStartupMarker();
     document.querySelectorAll('dialog[open]').forEach(dialog => dialog.close());
     if (document.pointerLockElement) document.exitPointerLock();
-    const loading = document.getElementById('loading');
-    if (loading) loading.hidden = true;
+    ui.hideLoading();
     document.getElementById('landing')?.remove();
   }
   document.body.insertAdjacentHTML('beforeend', `
@@ -628,7 +627,7 @@ function begin(mode, gesture = false) {
   }
   track('enter', echoMode ? 'play' : 'browse');
   landing.hidden = true;
-  document.getElementById('loading').hidden = false;
+  ui.showLoading();
   if (lowEnd) document.getElementById('loading-note').textContent = '正在以流畅画质载入校园。';
   start().catch(error => {
     console.error('[start]', error);

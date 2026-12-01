@@ -22,6 +22,31 @@ function joint(parent,x,y,z) {
   const root=new T.Group();
   root.position.set(x,y,z);parent.add(root);return root;
 }
+function makeStoryMarker() {
+  const canvas=document.createElement('canvas');
+  canvas.width=canvas.height=96;
+  const ink=canvas.getContext('2d');
+  ink.beginPath();
+  ink.moveTo(10,23);
+  ink.lineTo(86,23);
+  ink.lineTo(48,78);
+  ink.closePath();
+  ink.lineJoin='round';
+  ink.lineWidth=8;
+  ink.strokeStyle='#33230c';
+  ink.stroke();
+  ink.fillStyle='#ffdc55';
+  ink.fill();
+  const texture=new T.CanvasTexture(canvas);
+  texture.colorSpace=T.SRGBColorSpace;
+  const marker=new T.Sprite(new T.SpriteMaterial({map:texture,transparent:true,depthWrite:false,toneMapped:false,fog:false}));
+  marker.name='任务人物标记';
+  marker.layers.set(WORLD_HUD_LAYER);
+  marker.position.y=2.8;
+  marker.scale.setScalar(.72);
+  return marker;
+}
+
 const PET_TRICKS={wag:2.1,spin:1.65,bow:1.8,hop:1.55};
 function puppy() {
   const root=new T.Group();
@@ -164,12 +189,15 @@ export function createActors({scene,camera,walk,requestRender}, world, {onPet,on
   }
 
   const storyActors=new Map();
+  const marker=makeStoryMarker();
+  const reduceMotion=matchMedia('(prefers-reduced-motion: reduce)');
   let storyActor=null, storyLocation=null;
   const storyKey=goal=>`${goal.step.who||goal.step.npc}:${goal.x}:${goal.z}`;
   function setStoryActor(goal,id,name) {
     const next=goal?storyKey(goal):null;
     if(next===storyLocation) return;
     if(storyActor) storyActor.actor.root.visible=false;
+    marker.removeFromParent();
     for(const source of assigned) source.actor.root.visible=true;
     storyActor=null;
     storyLocation=next;
@@ -197,6 +225,7 @@ export function createActors({scene,camera,walk,requestRender}, world, {onPet,on
     storyActor.bearing=goal.bearing??home?.bearing??180;
     placeActor(storyActor.actor.root,storyActor.pos,storyActor.bearing);
     storyActor.actor.root.visible=true;
+    storyActor.actor.root.add(marker);
     for(const source of assigned) if(source.npc.id===id) source.actor.root.visible=false;
     requestRender();
   }
@@ -429,6 +458,20 @@ export function createActors({scene,camera,walk,requestRender}, world, {onPet,on
       for(const {actor,pos} of assigned) {
         if(distance(p,pos)<24&&actor.animate(0,0,dt)) {
           actor.groundFeet(walk.physics,true);
+          requestRender(1);
+        }
+      }
+    }
+    if(storyActor) {
+      const range=distance(p,storyActor.pos);
+      const show=range<80&&!walk.flying;
+      if(marker.visible!==show) {marker.visible=show;requestRender(1);}
+      if(show) {
+        const size=T.MathUtils.clamp(range*.045,.72,2.8);
+        const height=2.58+.38*size+(reduceMotion.matches?0:Math.sin(now*.005)*.19);
+        if(marker.position.y!==height||marker.scale.x!==size) {
+          marker.position.y=height;
+          marker.scale.setScalar(size);
           requestRender(1);
         }
       }

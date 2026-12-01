@@ -3,7 +3,41 @@ import { WORLD_EPOCH } from './campus-clock.mjs';
 const dateFormat = new Intl.DateTimeFormat('zh-CN', { year:'numeric',month:'long',day:'numeric',timeZone:'Asia/Shanghai' });
 const $ = id => document.getElementById(id);
 
+const loadingTips = [
+  '跟着黄色标记走，就能找到当前的任务人物。',
+  '小地图下方的「快速跳转」可以带你到当前目的地附近。',
+  '想去别处逛逛？打开地图，点选地点就能导航。',
+  '手机横屏时，左半屏拖动走路，右半屏拖动转视角。',
+  '摇杆往任意方向拖出外圈，都能冲刺。',
+  '想快一点穿过校园，可以借一辆共享单车。',
+  '累了就到站台等一辆接驳车，坐着看看沿途风景。',
+  '白天走进树林，偶尔能听见几声鸟鸣。',
+  '夏夜靠近草地，也许能听见一两声蟋蟀叫。',
+  '傍晚的精工湖，适合停下来拍一张倒影。',
+  '带麦芽一起逛校园，或者从头像里叫它转个圈。',
+  '想换个时间看校园？点右上角的时钟就能调整。',
+];
+
 export class UI {
+  showLoading() {
+    const tip = $('loading-tip');
+    let remaining = [], previous;
+    const nextTip = () => {
+      if (!remaining.length) {
+        remaining = [...loadingTips];
+        const lastIndex = remaining.indexOf(previous);
+        if (lastIndex !== -1) remaining.push(...remaining.splice(lastIndex, 1));
+      }
+      const choices = remaining.length - (remaining.at(-1) === previous ? 1 : 0);
+      const index = Math.floor(Math.random() * choices);
+      [previous] = remaining.splice(index, 1);
+      tip.textContent = previous;
+    };
+    nextTip();
+    $('loading').hidden = false;
+    clearInterval(this.loadingTipTimer);
+    this.loadingTipTimer = setInterval(nextTip, 3000);
+  }
   stage(text) { $('loading-sub').textContent = text; }
   sceneBusy(text) {
     const status=$('scene-busy');
@@ -19,7 +53,10 @@ export class UI {
     $('loading-text').textContent = msg;
     $('loading-text').classList.add('error');
   }
-  hideLoading() { $('loading').hidden = true; }
+  hideLoading() {
+    clearInterval(this.loadingTipTimer);
+    $('loading').hidden = true;
+  }
 
   bindGallery({ views, onView, onFocus }) {
     const preset = $('gallery-preset');

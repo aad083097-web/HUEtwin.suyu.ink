@@ -108,7 +108,7 @@ export function startEcho(twin, { beginStory: startOnEntry = true } = {}) {
     },
     onPet() {if(!paused()&&!inMission()&&!state.bike&&!state.utility) menus.pet();},
   });
-  const minimap=createMinimap(()=>menus.open('explore'),byId('echo-mobile-left'));
+  const minimap=createMinimap(()=>menus.open('explore'),quickJump,byId('echo-mobile-left'));
   const atlasPlaces=mapPlaces(twin);
   let destination=null;
   function mapLanding(place) {
@@ -329,7 +329,7 @@ export function startEcho(twin, { beginStory: startOnEntry = true } = {}) {
       byId('echo-track').textContent=hud.steps&&hud.tracking!=='side'?(hud.step+1)+' / '+hud.steps:'';
       byId('echo-resources').textContent=hud.started?'已完成 '+hud.percent+'%':'';
       taskButton.querySelector('span').textContent=hud.started?'查看任务':'开始报到';
-      world.target(tracked&&{...tracked,...actors.storySpot(tracked)});
+      world.target(actors.storySpot(tracked)?null:tracked);
       return;
     }
     const goal=target();
@@ -400,6 +400,50 @@ export function startEcho(twin, { beginStory: startOnEntry = true } = {}) {
     if(storyGoal) return {...storyGoal,...actors.storySpot(storyGoal),objective:story.hud().objective};
     return null;
   }
+  function quickJump() {
+    if(inMission()||services.passenger) {
+      say('请结束当前挑战或到站下车后再快速跳转。');
+      return;
+    }
+    const goal=destination||target();
+    if(!goal) {menus.open('explore');return;}
+    const actor=destination?null:actors.storySpot(story.goal());
+    const subject=destination?.mapPoint||goal;
+    const landing=actor?nearSpeaker(actor):destination?.mapPoint&&walk.canLandAt(goal)?goal:mapLanding(goal);
+    if(!landing) {say('目标附近没有可站立的位置。');return;}
+    const bearing=dist(landing,subject)>.1
+      ? Math.atan2(subject.x-landing.x,landing.z-subject.z)*180/Math.PI
+      : goal.bearing??walk.pose().bearing;
+    go({...landing,bearing,pitch:0});
+    missionDisplay();
+    savePosition();
+    const name=actor?SPEAKERS[goal.step.who||goal.step.npc]:goal.name||PLACE[goal.place]?.name;
+    say(name?'已跳转到 '+name+' 附近':'已跳转到任务地点');
+  }
+
+  function nearSpeaker(actor) {
+    const {scale,model}=walk;
+    const current=walk.pose();
+    const angle=Math.atan2(current.z-actor.z,current.x-actor.x);
+    const floorAt=(x,z)=>walk.walkableGround(model.position.x+x*scale,model.position.z+z*scale);
+    const floor=floorAt(actor.x,actor.z);
+    if(floor===undefined) return null;
+    for(const radius of [4.2, 2.8, 1.8]) {
+      for(const turn of [0, 1, -1, 2, -2, 3, -3, 4]) {
+        const direction=angle+turn*Math.PI/4;
+        const dx=Math.cos(direction)*radius, dz=Math.sin(direction)*radius;
+        let previous=floor, clear=true;
+        for(let part=1;part<=4;part++) {
+          const next=floorAt(actor.x+dx*part/4,actor.z+dz*part/4);
+          if(next===undefined||Math.abs(next-previous)>.3*scale) {clear=false;break;}
+          previous=next;
+        }
+        if(clear) return {x:actor.x+dx,z:actor.z+dz};
+      }
+    }
+    return null;
+  }
+
   function advance(arrived) {
     const q=state.quest;
     if(!q && state.route) {
@@ -460,7 +504,7 @@ export function startEcho(twin, { beginStory: startOnEntry = true } = {}) {
       if (!target) return '标点附近没有可站立的地面，请在道路或广场上另选位置。';
       if (jump) {go(target);say('已跳转到 '+place.name+' 附近');}
       else {
-        destination=target;
+        destination={...target,mapPoint:place};
         dialog.close();
         missionDisplay();
         say('已规划前往 '+place.name);
@@ -505,7 +549,7 @@ export function startEcho(twin, { beginStory: startOnEntry = true } = {}) {
       return true;
     },
     navigate(place) {
-      destination=place?.approach?{...place,x:place.approach[0],z:place.approach[1]}:place||null;
+      destination=place?.approach?{...place,x:place.approach[0],z:place.approach[1],mapPoint:place}:place||null;
       if(place) {dialog.close();say('已规划前往 '+place.name);}
       else say('已结束自由导航');
     },

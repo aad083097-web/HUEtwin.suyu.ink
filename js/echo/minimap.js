@@ -11,36 +11,26 @@ const originalBounds=[-900,-700,1800,1400];
 function pathData(points) {
   return points?.length?'M'+points.map(p=>p.join(',')).join(' '):'';
 }
-export function createMinimap(onOpen, host) {
+export function createMinimap(onOpen, onJump, host) {
   const section=document.createElement('aside');
   section.className='echo-minimap';
   section.setAttribute('aria-label','校园小地图');
   const button=document.createElement('button');
   button.className='echo-map-button';button.type='button';button.setAttribute('aria-label','打开校园全图');
   button.addEventListener('click',onOpen);
-  const rotate=document.createElement('button');
-  rotate.className='echo-map-rotate';rotate.type='button';rotate.setAttribute('aria-label','切换地图朝向');
-  rotate.title='切换朝向';
-  const meter=document.createElement('output');
-  meter.className='echo-map-meter';
-  meter.setAttribute('aria-live','off');
-  const footer=document.createElement('span');
-  footer.className='echo-map-footer';
-  const openHint=document.createElement('span');
-  openHint.textContent='↗';
-  openHint.setAttribute('aria-hidden','true');
-  footer.append(meter,openHint);
-  button.append(footer);
-  section.append(button,rotate);
+  const jump=document.createElement('button');
+  jump.className='echo-map-jump';
+  jump.type='button';
+  jump.textContent='快速跳转';
+  jump.addEventListener('click',onJump);
+  section.append(button,jump);
   if (host) host.prepend(section);
   else document.body.append(section);
 
   let layers=null,bounds=originalBounds,pose=null,goal=null,route=null;
   let pattern='',series=0,sent=0,since=0,origin,pending=false;
-  let heading=false;
-  try {heading=localStorage.getItem('campus-echo-map-rotation')==='follow';} catch { /* fixed north is the default */ }
   const views=[];
-  let worker, grid, status='loading';
+  let worker, grid;
   function attach(host,overview=false) {
     const map=toSvg('svg',{viewBox:bounds.join(' '),'aria-hidden':'true',class:overview?'echo-vector-full':'echo-vector-map',preserveAspectRatio:overview?'xMidYMid meet':'xMidYMid slice'});
     const plane=toSvg('g');
@@ -54,7 +44,7 @@ export function createMinimap(onOpen, host) {
     const mark=toSvg('circle',{class:'echo-map-selection',r:12,visibility:'hidden','vector-effect':'non-scaling-stroke'});
     plane.append(land,lineBack,line,target,pointer,mark);map.append(plane);
     host.prepend(map);
-    const view={map,plane,land,lineBack,line,target,pointer,mark,overview};
+    const view={map,land,lineBack,line,target,pointer,mark,overview};
     if(layers) paint(view);
     views.push(view);
     draw(view);
@@ -67,12 +57,9 @@ export function createMinimap(onOpen, host) {
     const world=pose||{x:0,z:550,bearing:0};
     if(v.overview) {
       v.map.setAttribute('viewBox',bounds.join(' '));
-      v.plane.removeAttribute('transform');
     } else {
       const range=260,ratio=1.35;
       v.map.setAttribute('viewBox',[world.x-range/2,world.z-range/ratio/2,range,range/ratio].join(' '));
-      if(heading) v.plane.setAttribute('transform',`rotate(${-world.bearing} ${world.x} ${world.z})`);
-      else v.plane.removeAttribute('transform');
     }
     const line=pathData(route?.points);
     v.line.setAttribute('d',line);v.lineBack.setAttribute('d',line);
@@ -87,18 +74,8 @@ export function createMinimap(onOpen, host) {
       if(!view.map.isConnected&&view.overview) views.splice(i,1);
       else draw(view);
     }
-    rotate.textContent=heading?'↑':'北';
-    rotate.setAttribute('aria-pressed',String(heading));
-    meter.textContent=goal
-      ? (route?route.distance+' 米':status==='crashed'?'导航不可用':pending||status==='loading'?'正在规划':'未找到通路')
-      : (status==='crashed'?'小地图暂不可用':'校园地图');
   }
   attach(button);
-  rotate.addEventListener('click',()=>{
-    heading=!heading;
-    try {localStorage.setItem('campus-echo-map-rotation',heading?'follow':'north');} catch { /* active only */ }
-    render();
-  });
   Promise.all([
     fetch(new URL('../../assets/echo-campus-vector.svg?v=light-atlas-2',import.meta.url)).then(r=>{if(!r.ok)throw Error();return r.text();}),
     fetch(new URL('../../assets/echo-navigation.json',import.meta.url)).then(r=>{if(!r.ok)throw Error();return r.json();}),
@@ -116,9 +93,9 @@ export function createMinimap(onOpen, host) {
       pending=false;route=data.route;
       render();
     };
-    worker.onerror=()=>{worker.terminate();worker=null;status='crashed';pending=false;render();};
-    status='ready';render();
-  }).catch(()=>{status='crashed';render();});
+    worker.onerror=()=>{worker.terminate();worker=null;pending=false;render();};
+    render();
+  }).catch(()=>{render();});
 
   function update(current,target,cycling,now) {
     const next=target?`${target.x},${target.z},${cycling}`:'';
