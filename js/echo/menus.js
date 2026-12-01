@@ -235,7 +235,7 @@ export function createMenus(game) {
     const controls=el('section');
     const guide=el('dl',undefined,'echo-controls');
     const guideItems=twin.touchMode?[
-      ['左半屏拖动','移动；向上拖出摇杆即可冲刺'],
+      ['左半屏拖动','移动；向任意方向拖出摇杆外圈即可冲刺'],
       ['右半屏拖动','转动视角'],
       ['跳跃 / 刹车','步行时跳跃，骑车时按住刹车'],
       ['骑行加速','骑车时按住右侧加速按钮'],

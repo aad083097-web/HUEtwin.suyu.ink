@@ -18,7 +18,7 @@ export function bindTouchControls(walk,filming,cycleView) {
     const magnitude=length>radius*.14?1:0;
     axes.r=dx/scale*magnitude;
     axes.f=-dy/scale*magnitude;
-    axes.sprint=!filming.active&&!walk.riding&&!walk.passenger&&-dy>=gesture.size*.5&&-dy>=Math.abs(dx);
+    axes.sprint=!filming.active&&!walk.riding&&!walk.passenger&&length>=gesture.size*.5;
     knob.style.transform=`translate(${axes.r*radius}px,${-axes.f*radius}px)`;
     stick.classList.toggle('is-sprinting',axes.sprint);
   }
