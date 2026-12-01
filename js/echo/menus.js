@@ -1,5 +1,6 @@
 import { PLACES, PLACE, KINDS } from './world.mjs';
 import { activities, fishingRound, lakeBank } from './life.js';
+import { SPEAKERS } from './story-data.js';
 
 const el=(tag,value,cls)=>{
   const node=document.createElement(tag);
@@ -36,7 +37,7 @@ const searchKey=value=>value.normalize('NFKC').toLowerCase().replace(/\s+/g,'');
 const date=(value)=>new Intl.DateTimeFormat('zh-CN',{month:'long',day:'numeric',timeZone:'Asia/Shanghai'}).format(value);
 
 export function createMenus(game) {
-  const {state,dialog,world,api,sync,resync,say,go,selectMode,startMission,startRoute,stopMission,persist,updateClimate,twin,life}=game;
+  const {state,dialog,world,api,sync,resync,say,go,selectMode,startMission,startRoute,stopMission,persist,updateClimate,twin,life,story}=game;
   const contents=document.getElementById('echo-content');
   const close=document.getElementById('echo-close');
   const note=el('p','','echo-form-status');note.setAttribute('role','status');
@@ -68,6 +69,7 @@ export function createMenus(game) {
     contents.replaceChildren(pane,note);
     document.getElementById('echo-dialog-title').textContent=title;
     dialog.dataset.view=kind;
+    close.hidden=kind==='choice';
     document.getElementById('campus-map').close();
     twin.explore.setEnvironment(false);
     twin.walk.releaseLock();twin.walk.keys.clear();twin.walk.inputPaused=true;
@@ -78,11 +80,13 @@ export function createMenus(game) {
     world.fishingCast(false);
     if(!dialog.open) dialog.showModal();
     contents.scrollTop=0;
-    close.focus();
+    if(close.hidden) setTimeout(()=>dialog.querySelector('.echo-choice')?.focus(),30);
+    else close.focus();
     return pane;
   }
   const ready=async()=>{if(!state.visitor) await sync();};
   close.addEventListener('click',()=>dialog.close());
+  dialog.addEventListener('cancel',event=>{if(dialog.dataset.view==='choice') event.preventDefault();});
   function placeMenu(selected=state.closest.id) {
     const node=el('select');
     for(const p of PLACES) node.add(new Option(p.name,p.id,p.id===selected,p.id===selected));
@@ -108,10 +112,16 @@ export function createMenus(game) {
   }
   function welcome() {
     const p=show('校园回声','welcome');
-    p.append(el('p','河北工程大学 · 开放校园','echo-kicker'),el('h3','今天去校园里走走。','echo-title'),
-      caption('带麦芽去湖边，找同学聊天，或者从南门借辆车送件。'),
+    p.append(el('p','河北工程大学 · 开放校园','echo-kicker'),el('h3','先报到，再逛校园。','echo-title'),
+      caption('序章从南门开始：一台坏掉的随身听，一段没播完的广播。跟着老周和赵知夏，把十三年前的声音接上。'),
       caption(twin.walk.coarse?'用方向键移动，拖动画面看四周。靠近物件后点交互按钮。':'WASD 移动，鼠标或拖动画面转向。靠近物件后按 Q 交互。'),
-      button('进入校园',()=>dialog.close(),'echo-primary'),
+      caption('左上角是当前目标；T 打开剧情页接支线、看成就；不想推主线就随便逛，开始报到后随机事件会自己找上来。'),
+      row(button(story.hud().finished?'剧情档案':(story.state.started?'继续剧情':'开始报到'),()=>{
+        dialog.close();
+        if(story.hud().finished) storyPage();
+        else if(story.state.started) story.resume();
+        else story.start();
+      },'echo-primary'),button('随便逛逛',()=>dialog.close())),
       row(button('试试雨夜送件',()=>startMission('rain')),button('玩法地图',()=>explore())));
     const privacy=el('a','隐私说明');privacy.href='./privacy.html';
     const browse=el('a','只想看建筑');browse.href='?view=overview';
@@ -221,7 +231,11 @@ export function createMenus(game) {
     const action=button('抛竿',()=>{},'echo-primary');
     p.append(status,meter,row(action,progress),button('查看观察记录',campusLife));
     fishingRound({panel:p,dialog,action,status,meter,marker,band,score:progress,
-      castEffect:world.fishingCast,catchFish:()=>life.catchFish(twin.time.hours)});
+      castEffect:world.fishingCast,catchFish:()=>{
+        const caught=life.catchFish(twin.time.hours);
+        story?.notify('fish',caught);
+        return caught;
+      }});
   }
   function survival() {
     const p=show('挑战','survival');
@@ -612,6 +626,177 @@ export function createMenus(game) {
       at&&button('在这里放块留言板',()=>editBoard(undefined,at.id)),
       unpublished&&button('返回编辑并发布',editRoute)));
   }
-  const pages={welcome,explore,survival,create,journal,partner};
-  return {open:kind=>pages[kind]?.(),completed,fork,route,board,npc,pet,fish,placeDetails,toggleLamp:game.lamp};
+  // ---------------- 剧情 ----------------
+  const statBar=(label,value,max=100)=>{
+    const bar=el('div',undefined,'echo-stat');
+    const fill=el('i');fill.style.width=Math.round(clampPercent(value,max))+'%';
+    bar.append(el('span',label),fill,el('b',max===100?String(Math.round(value)):value+' / '+max));
+    return bar;
+  };
+  const clampPercent=(v,max)=>Math.max(0,Math.min(100,(v/max)*100));
+  const countdown=ms=>{
+    const left=Math.max(0,Math.ceil(ms/1000));
+    return String(Math.floor(left/60)).padStart(2,'0')+':'+String(left%60).padStart(2,'0');
+  };
+  function storyPage() {
+    const p=show('剧情','story');
+    const d=story.page();
+    p.append(el('p',d.chapter.no+' · '+d.chapter.title,'echo-kicker'),
+      el('h3',d.finished?'主线已通关':(d.quest?.title||'还站在校门口'),'echo-title'),
+      caption(d.finished?'故事讲完了，校园还在。可以继续接支线、刷成就。':(d.quest?.summary||'跟着老周，从南门开始。')));
+
+    const stats=el('div',undefined,'echo-stats');
+    stats.append(statBar('体力',d.stats.stamina),statBar('心情',d.stats.mood),statBar('声望',d.stats.rep));
+    const extra=el('div',undefined,'echo-stats-note');
+    const completed=d.progress.reduce((n,c)=>n+c.done,0);
+    extra.textContent=`回声碎片 ${d.stats.echoes} / 12 · 学分 ${d.stats.credits} · 主线 ${completed} / ${d.mainTotal}`;
+    p.append(stats,extra);
+
+    if(!d.quest&&!d.finished) {
+      p.append(caption('序章会带你认识门卫老周、校史社的赵知夏，还有那台还能响的旧随身听。'),
+        button('开始报到',()=>{dialog.close();story.start();},'echo-primary'));
+    }
+    if(d.quest) {
+      p.append(subhead('当前任务'));
+      const list=el('ol',undefined,'echo-steps');
+      d.quest.steps.forEach((step,index)=>{
+        const item=el('li',step.text);
+        if(index<d.stepIndex) item.classList.add('done');
+        if(index===d.stepIndex) item.classList.add('now');
+        list.append(item);
+      });
+      p.append(list,button('关掉面板，继续走',()=>dialog.close(),'echo-primary'));
+    }
+    if(d.eventTasks.length) {
+      p.append(subhead('临时任务'));
+      for(const t of d.eventTasks) p.append(el('p',`${t.title} · 剩 ${countdown(t.until-Date.now())}`, 'echo-caption'));
+    }
+
+    p.append(subhead('回声与称号'));
+    const badges=el('div',undefined,'echo-badges');
+    if(!d.badges.length) badges.append(el('span','还没有称号','echo-tag locked'));
+    for(const b of d.badges) badges.append(el('span',b,'echo-badge'));
+    p.append(badges);
+    if(d.ending) p.append(subhead('结局 · '+d.ending.title),caption(d.ending.text));
+    const shelf=el('div',undefined,'echo-achievements');
+    for(const a of d.achievements) {
+      const chip=el('span',a.title,'echo-ach'+(a.got?' got':''));
+      chip.title=a.note;
+      shelf.append(chip);
+    }
+    p.append(shelf);
+
+    const side=el('div',undefined,'echo-story-side');
+    p.append(subhead('支线'));
+    const visible=d.side.filter(item=>item.state!=='locked');
+    const locked=d.side.length-visible.length;
+    for(const item of (visible.length?visible:d.side.slice(0,2))) {
+      const card=el('section',undefined,'echo-story-card');
+      card.append(el('strong',item.title,''),caption(`${item.giver} · ${item.summary}`));
+      if(item.state==='done') card.append(el('span','已完成','echo-tag done'));
+      else if(item.state==='doing') {
+        const step=item.steps[item.step];
+        card.append(el('span','进行中','echo-tag'),caption(step?.text||''));
+        if(step?.t==='mission') card.append(button('去挑战',()=>{dialog.close();startMission(step.kind);}));
+        if(step?.t==='fish') card.append(button('去湖边',()=>{dialog.close();fish();}));
+      } else if(item.state==='open') {
+        card.append(button('接下这条支线',()=>{
+          if(!story.acceptSide(item.id)) { convey('先完成手头这条支线，再接新的。'); return; }
+          storyPage();
+        }));
+      } else {
+        card.append(el('span','后续章节开放','echo-tag locked'));
+      }
+      side.append(card);
+    }
+    p.append(side);
+    if(locked) p.append(caption(visible.length?`还有 ${locked} 条支线，随章节推进解锁。`:`共 ${d.side.length} 条支线，随章节推进解锁。`));
+
+    p.append(subhead('章节进度'));
+    const line=el('div',undefined,'echo-timeline');
+    for(const c of d.progress) {
+      const row=el('div',undefined,'echo-timeline-row'+(c.state==='current'?' now':'')+(c.state==='done'?' done':''));
+      row.append(el('span',c.no,'echo-timeline-no'),el('strong',c.title),el('b',c.done+' / '+c.total,'echo-timeline-count'));
+      line.append(row);
+    }
+    p.append(line);
+
+    if(d.log.length) {
+      p.append(subhead('最近发生'));
+      const log=el('ul',undefined,'echo-log');
+      for(const item of d.log.slice(0,6)) log.append(el('li',item.text));
+      p.append(log);
+    }
+
+    p.append(subhead('存档'));
+    p.append(row(button('关闭',()=>dialog.close()),button('重走主线',()=>{
+      if(window.confirm('清掉剧情进度，从报到日重新开始？')) story.reset();
+    })));
+    p.append(caption('故事、人物与事件均为虚构，用于校园导览互动，不影射真实院系、师生或事件。'));
+  }
+
+  function storyScene(title,lines,onDone) {
+    const p=show('对话','scene');
+    p.classList.add('echo-scene');
+    let index=0,fired=false;
+    const done=()=>{
+      if(fired) return;
+      fired=true;
+      if(dialog.open) dialog.close();
+      onDone?.();
+    };
+    dialog.addEventListener('close',done,{once:true});
+    const speaker=el('p','','echo-scene-speaker');
+    const text=el('p','','echo-scene-text');
+    const hint=el('p','','echo-scene-hint');
+    const next=button('继续',()=>{
+      index++;
+      if(index>=lines.length) return done();
+      render();
+    },'echo-primary');
+    const skip=button('跳过',done);
+    const render=()=>{
+      const line=lines[index]||{who:'sys',text:'……'};
+      speaker.textContent=SPEAKERS[line.who]||line.who||title;
+      text.textContent=line.text||'';
+      hint.textContent=(index+1)+' / '+lines.length;
+      next.textContent=index+1>=lines.length?'结束':'继续';
+      speaker.classList.toggle('is-you',line.who==='you');
+      p.scrollTop=0;
+    };
+    p.append(speaker,text,hint,row(next,skip));
+    render();
+  }
+
+  function storyChoice(prompt,options,onPick) {
+    const list=options?.length?options:[{key:'ok',label:'知道了',note:''}];
+    const p=show('选择','choice');
+    p.classList.add('echo-scene');
+    let picked=false;
+    const pick=option=>{
+      if(picked) return;
+      picked=true;
+      dialog.close();
+      onPick?.(option);
+    };
+    dialog.addEventListener('close',()=>{if(!picked) pick(list[0]);},{once:true});
+    p.append(el('p',prompt,'echo-story'));
+    for(const option of list) {
+      const node=button(option.label,()=>pick(option),'echo-choice');
+      if(option.note) node.append(el('small',option.note));
+      p.append(node);
+    }
+    p.append(caption('选定之后，故事才会继续。'));
+  }
+
+  function storyEnding(ending) {
+    const p=show(ending.title,'ending');
+    p.append(el('p','结局','echo-kicker'),el('h3',ending.title,'echo-title'),
+      el('p',ending.text,'echo-story'),
+      el('p','称号 · '+ending.badge,'echo-badge'),
+      row(button('继续留在校园',()=>dialog.close(),'echo-primary'),button('打开剧情档案',()=>storyPage())));
+  }
+
+  const pages={welcome,explore,story:storyPage,survival,create,journal,partner};
+  return {open:kind=>pages[kind]?.(),completed,fork,route,board,npc,pet,fish,placeDetails,toggleLamp:game.lamp,storyScene,storyChoice,storyEnding};
 }

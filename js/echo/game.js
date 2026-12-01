@@ -5,6 +5,7 @@ import { createActors } from './actors.js';
 import { createMinimap } from './minimap.js';
 import { createMenus } from './menus.js';
 import { createLife, lakeBank } from './life.js';
+import { createStory } from './story.js';
 
 const labels={explore:'自由探索',survival:'轻生存',create:'创造'};
 const dist=(a,b)=>Math.hypot(a.x-b.x,a.z-b.z);
@@ -44,7 +45,7 @@ export function startEcho(twin, ui, previewPose = null) {
     <button type="button" id="echo-bell" aria-label="响车铃" hidden>车铃</button>
   </div>
   <nav class="echo-dock" aria-label="游戏菜单">
-    <button type="button" data-tab="explore">探索</button><button type="button" data-tab="survival">挑战</button>
+    <button type="button" data-tab="explore">探索</button><button type="button" data-tab="story">剧情</button>
     <button type="button" data-tab="create">创造</button><button type="button" data-tab="journal">日记</button>
     <button type="button" data-tab="partner">搭档</button>
   </nav>
@@ -80,6 +81,7 @@ export function startEcho(twin, ui, previewPose = null) {
   const dialog=byId('echo-dialog');
   const interact=byId('echo-interact');
   let action=null,lastTick=0,noticeTimer=0,lastRefresh=0,unmounted=null;
+  let storyPrev=null,lastHud=0;
   const say=(note)=>{
     const el=byId('echo-toast');el.textContent=note;el.hidden=false;
     clearTimeout(noticeTimer);noticeTimer=setTimeout(()=>{el.hidden=true;},3300);
@@ -147,6 +149,13 @@ export function startEcho(twin, ui, previewPose = null) {
     walk.landAt({x:place.x,z:place.z,bearing:place.bearing||0,pitch:place.pitch||0});
     dialog.close();requestRender();
   };
+  // 剧情引擎：主线、支线、随机事件、属性都归它管
+  const story=createStory({
+    state, twin, say, go, persist, lakeBank,
+    isDialogOpen:()=>dialog.open,
+    setWeather:(key)=>updateClimate({weather:key}),
+  });
+
   const selectMode=mode=>{
     state.mode=mode;
     byId('echo-current-mode').textContent=labels[mode];
@@ -161,15 +170,27 @@ export function startEcho(twin, ui, previewPose = null) {
     document.body.classList.toggle('echo-timed',Boolean(q||state.route));
     missionDisplay();
   };
+  const statsText=(stats)=>`体力 ${Math.round(stats.stamina)} · 心情 ${Math.round(stats.mood)} · 声望 ${stats.rep} · 回声 ${stats.echoes}`;
   const missionDisplay=()=>{
     const panel=byId('echo-mission');
-    const game=state.quest||state.route;
-    panel.hidden=!game;
-    if(!game) {world.target(null);return;}
+    const timed=state.quest||state.route;
+    const hud=story.hud();
+    panel.hidden=!(timed||hud.started);
+    if(!timed&&!hud.started) {world.target(null);return;}
+    if(!timed) {
+      byId('echo-mission-title').textContent=hud.chapterNo+' · '+(hud.finished?(hud.chapterTitle||'回声之后'):(hud.questTitle||'自由探索'));
+      byId('echo-objective').textContent=hud.objective;
+      byId('echo-track').textContent=hud.steps?Math.min(hud.step+1,hud.steps)+' / '+hud.steps:'';
+      byId('echo-resources').textContent=statsText(hud.stats);
+      const storyGoal=story.goal();
+      world.target(storyGoal?{x:storyGoal.x,z:storyGoal.z}:null);
+      return;
+    }
     const goal=target();
     byId('echo-mission-title').textContent=state.quest?.name||state.route.title;
     byId('echo-objective').textContent=goal?.objective||'已到达终点';
-    byId('echo-track').textContent=state.quest?.race?(game.index+1)+' / 3':state.quest?(game.index+1)+' / 4':(game.index+1)+' / 3';
+    byId('echo-track').textContent=state.quest?.race?(timed.index+1)+' / 3':state.quest?(timed.index+1)+' / 4':(timed.index+1)+' / 3';
+    byId('echo-resources').textContent=statsText(story.hud().stats);
     world.target(!state.route||state.route.hint?goal:null);
   };
   function startMission(kind) {
@@ -216,6 +237,8 @@ export function startEcho(twin, ui, previewPose = null) {
       const g=state.route;
       return {...PLACE[g.stops[g.index]],objective:g.clues[g.index]};
     }
+    const storyGoal=story.goal();
+    if(storyGoal) return {...storyGoal,objective:(storyGoal.side?'支线：':'')+(storyGoal.text||storyGoal.label||'继续剧情')};
     return null;
   }
   function advance(arrived) {
@@ -242,6 +265,7 @@ export function startEcho(twin, ui, previewPose = null) {
       if(q.race&&(!state.best||used<state.best)) state.best=used;
       state.resources.wood+=1;state.resources.parts+=1;
       persist();stopMission();menus.completed(q.race?'骑行完成':'送件成功',`用时 ${timed(used)}。获得木料和零件各一份。`,arrived);
+      story.notify('mission',q.race?'race':'rain');
       return;
     }
     if(q.index===3&&!q.race) say('已取件，下一站去图书馆交付。');
@@ -262,7 +286,7 @@ export function startEcho(twin, ui, previewPose = null) {
     } catch { say('叮铃'); }
   }
   const menus=createMenus({
-    state,dialog,world,api,sync,resync,say,reportError,go,selectMode,startMission,startRoute,stopMission,updateClimate,persist,twin,minimap,life,
+    state,dialog,world,api,sync,resync,say,reportError,go,selectMode,startMission,startRoute,stopMission,updateClimate,persist,twin,minimap,life,story,
     overview:actors.overview,
     changeOverview() {
       actors.setOverview(!actors.overview());
@@ -287,6 +311,8 @@ export function startEcho(twin, ui, previewPose = null) {
       requestRender();
     }
   });
+  story.attach(menus);
+  if(story.state.started) story.restore();
   const flashlight=new THREE.SpotLight(0xffe7ba,29,36,.49,.78,1.25);
   const nightFill=new THREE.HemisphereLight(0xbed0f3,0x655646,.56);
   nightFill.visible=false;scene.add(nightFill);
@@ -303,7 +329,7 @@ export function startEcho(twin, ui, previewPose = null) {
   byId('echo-env').addEventListener('click',()=>byId('walk-env').click());
   byId('echo-map').addEventListener('click',()=>menus.open('explore'));
   byId('echo-bell').addEventListener('click',ringBell);
-  byId('echo-quest-menu').addEventListener('click',()=>menus.open(state.quest?'survival':'explore'));
+  byId('echo-quest-menu').addEventListener('click',()=>menus.open(state.quest?'survival':'story'));
   document.querySelectorAll('.echo-dock [data-tab]').forEach(b=>b.addEventListener('click',()=>menus.open(b.dataset.tab)));
 
   // ---------- 快捷键 ----------
@@ -330,9 +356,9 @@ export function startEcho(twin, ui, previewPose = null) {
     ['O','俯视漫游'],
     ['M','校园地图'],
     ['E','环境、天气与画质'],
-    ['T','当前任务详情'],
-    ['1 – 5','探索 / 挑战 / 创造 / 日记 / 搭档'],
-    ['Q','交互：借车 · 对话 · 查看 · 打卡 · 交付'],
+    ['T','任务详情 / 剧情档案'],
+    ['1 – 5','探索 / 剧情 / 创造 / 日记 / 搭档'],
+    ['Q','交互：剧情对话 · 借车 · 查看 · 打卡'],
     ['B','车铃（骑车时）'],
     ['L','手电（夜间任务）'],
     ['X','下车'],
@@ -362,7 +388,7 @@ export function startEcho(twin, ui, previewPose = null) {
     if(e.code==='KeyV') {e.preventDefault();toggleView();}
     if(e.code==='KeyO') {e.preventDefault();toggleOverview();}
     if(e.code==='KeyE') {e.preventDefault();byId('walk-env').click();}
-    if(e.code==='KeyT') {e.preventDefault();menus.open(state.quest?'survival':'explore');}
+    if(e.code==='KeyT') {e.preventDefault();menus.open(state.quest?'survival':'story');}
     if(/^Digit[1-5]$/.test(e.code)) {
       const tab=TABS[Number(e.code.slice(5))-1];
       if(tab) {e.preventDefault();menus.open(tab);}
@@ -421,6 +447,8 @@ export function startEcho(twin, ui, previewPose = null) {
     lastTick=now+100;
     if(!document.hidden&&now-lastRefresh>60000) {lastRefresh=now;sync().catch(()=>{});}
     const current=walk.pose();
+    const speed=storyPrev?Math.hypot(current.x-storyPrev.x,current.z-storyPrev.z)/Math.max(dt,1e-3):0;
+    storyPrev={x:current.x,z:current.z};
     const nearest=PLACES.reduce((a,b)=>dist(current,a)<dist(current,b)?a:b);
     state.closest=nearest;
     if(dist(current,nearest)<35&&!state.visited.has(nearest.id)) {
@@ -428,8 +456,9 @@ export function startEcho(twin, ui, previewPose = null) {
     }
     byId('echo-place').textContent=nearest.name;
     world.detail(current);
+    story.tick(dt,now,current,{hours:time.hours,weather:weather.key,placeId:nearest.id,speed,riding:Boolean(state.bike),visited:state.visited.size});
     if(q) byId('echo-resources').textContent=q.race?timed(q.seconds):`${timed(q.seconds)} · 电量 ${Math.ceil(q.battery)}% · 体力 ${Math.ceil(q.energy)}%`;
-    else byId('echo-resources').textContent='';
+    else if(story.hud().started&&now-lastHud>400) {lastHud=now;missionDisplay();}
     if(state.bike) byId('echo-speed').textContent=Math.round((walk.bikeSpeed||0)*3.6)+' km/h';
     const goal=target();
     if(destination&&!goal&&dist(current,destination)<11) {
@@ -449,9 +478,11 @@ export function startEcho(twin, ui, previewPose = null) {
     const npc=actors.nearest(current);
     const nearby=state.boards.filter(b=>dist(current,b)<9).sort((a,b)=>dist(current,a)-dist(current,b))[0];
     if(!current.flying) {
-      if(q?.index===0&&station?.id==='gate') {
+      const storyAction=story.actionAt(current)||story.sideActionAt(current);
+      if(storyAction) {label=storyAction.label;next=storyAction.run;}
+      else if(q?.index===0&&station?.id==='gate') {
         label='借车出发';next=()=>{mount(station);advance(station);};
-      } else if(goal&&dist(current,goal)<(q?.race?20:13)&&(!q?.race||state.bike)) {
+      } else if(goal&&(q||state.route)&&dist(current,goal)<(q?.race?20:13)&&(!q?.race||state.bike)) {
         label=q?.race?'打卡':state.route?'找到了':q.index===1?'看留言和路况':q.index===3?'交付包裹':q.checkpoint?'拾取包裹':'通过检查点';
         next=()=>advance(goal);
       } else if(station) {
@@ -472,5 +503,5 @@ export function startEcho(twin, ui, previewPose = null) {
     action=next;interact.hidden=!next||dialog.open;
     if(label) interact.textContent=label+(walk.coarse?'':'  Q');
   }
-  return {tick,state,viewCamera:actors.viewCamera,actors,minimap};
+  return {tick,state,viewCamera:actors.viewCamera,actors,minimap,story};
 }

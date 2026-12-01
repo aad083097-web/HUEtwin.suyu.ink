@@ -65,7 +65,9 @@
 .echo-mission h2 {font-size:.98rem;margin:0 26px .22rem 0}
 .echo-mission p {font-size:.83rem;margin:.18rem 0 .45rem;color:#edf3e3}
 .echo-quest-menu {position:absolute;right:5px;top:5px;min-width:31px;min-height:31px}
-.echo-progress {display:flex;align-items:center;justify-content:space-between;gap:12px;font-size:.76rem;color:#dae9b6;font-variant-numeric:tabular-nums}
+.echo-progress {display:flex;align-items:center;justify-content:space-between;gap:10px;font-size:.76rem;color:#dae9b6;font-variant-numeric:tabular-nums}
+#echo-track {white-space:nowrap}
+#echo-resources {text-align:right;line-height:1.35}
 .echo-toast {
   position:fixed;z-index:5;left:50%;top:calc(70px + var(--echo-safe-top));
   transform:translateX(-50%);width:max-content;max-width:calc(100% - 28px);padding:.5rem .75rem;margin:0;
@@ -118,6 +120,7 @@
 }
 .echo-dialog button:hover,.echo-dialog a:hover {background:#eaf0df;border-color:#688374}
 .echo-dialog button:disabled {opacity:.56;cursor:default}
+.echo-dialog button[hidden] {display:none}
 .echo-dialog .echo-primary {background:#244e3c;color:#fffbed;border-color:#244e3c}
 .echo-dialog .echo-primary:hover {background:#33664f}
 .echo-dialog :is(input:not([type="checkbox"]),textarea,select) {min-width:0;width:100%;padding:.46rem .54rem;border:1px solid #9aafa2;border-radius:6px;
@@ -235,4 +238,81 @@ body:has(.echo-dialog[open][data-view="quiz"]) .echo-mark small {visibility:hidd
 .echo-reel-score {color:#466859;font-size:.81rem;font-variant-numeric:tabular-nums;align-self:center}
 @media (min-width:721px) and (pointer:fine) {
   .echo-dialog[data-view="fish"] {inset:auto 22px 23px auto;margin:0;width:min(435px,48vw)}
+}
+
+/* ---------------- 剧情：章节卡 / 属性 / 任务 / 演出 ---------------- */
+.echo-chapter-card {
+  position:fixed;inset:0;z-index:9;display:grid;place-content:center;gap:.28rem;padding:2rem;
+  text-align:center;color:#f7f3df;background:#0d1a15e6;opacity:0;transition:opacity .45s ease;
+  cursor:pointer;
+}
+.echo-chapter-card.in {opacity:1}
+.echo-chapter-card .no {margin:0;font-size:.82rem;letter-spacing:.34em;color:var(--echo-lime)}
+.echo-chapter-card h2 {margin:.1rem 0 .2rem;font-size:clamp(2rem,7vw,3.4rem);line-height:1.1;letter-spacing:-.03em}
+.echo-chapter-card .sub {margin:0;max-width:22rem;justify-self:center;font-size:.9rem;line-height:1.7;color:#c9d7c6}
+
+.echo-stats {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:.32rem}
+.echo-stat {
+  display:grid;grid-template-columns:1fr auto;grid-template-areas:"label num" "bar bar";
+  gap:.12rem .3rem;padding:.34rem .45rem;border:1px solid #ccd6c6;border-radius:6px;background:#edf0e2;
+  font-size:.73rem;color:#3c5548;
+}
+.echo-stat span {grid-area:label;font-weight:650}
+.echo-stat b {grid-area:num;font-variant-numeric:tabular-nums}
+.echo-stat i {grid-area:bar;height:5px;min-width:2px;border-radius:3px;background:linear-gradient(90deg,#7fa25f,#41704f);transition:width .3s ease}
+.echo-stats-note {font-size:.76rem;color:var(--echo-muted);font-variant-numeric:tabular-nums}
+
+.echo-steps {margin:.1rem 0 0;padding-left:1.25rem;display:grid;gap:.26rem;font-size:.9rem}
+.echo-steps li {color:var(--echo-muted);line-height:1.5}
+.echo-steps li.done {text-decoration:line-through;opacity:.62}
+.echo-steps li.now {color:var(--echo-ink);font-weight:650;border-left:3px solid #6c9450;padding-left:.45rem;margin-left:-.6rem}
+
+.echo-story-side {display:grid;gap:.5rem}
+.echo-story-card {display:grid;gap:.22rem;padding:.55rem .62rem;border:1px solid #cbd5c4;border-radius:7px;background:#f2f3e8}
+.echo-story-card strong {font-size:.93rem}
+.echo-story-card .echo-caption {font-size:.8rem;line-height:1.5}
+.echo-story-card button {justify-self:start;margin-top:.18rem}
+.echo-tag {justify-self:start;display:inline-flex;align-items:center;padding:.1rem .42rem;border-radius:99px;
+  font-size:.7rem;font-weight:650;background:#dfe8cf;color:#2f5539}
+.echo-tag.done {background:#c6ddb4}
+.echo-tag.locked {background:#e3e3d8;color:#7a7f6e}
+
+.echo-timeline {display:grid;gap:.1rem;margin-top:.1rem}
+.echo-timeline-row {display:grid;grid-template-columns:3.1rem 1fr auto;align-items:center;gap:.45rem;
+  padding:.4rem .1rem;border-bottom:1px solid #dde2d2;font-size:.86rem;color:#6d7c6b}
+.echo-timeline-row:last-child {border-bottom:0}
+.echo-timeline-row.now {color:var(--echo-ink);font-weight:650}
+.echo-timeline-row.done {color:#3f6347}
+.echo-timeline-no {font-size:.72rem;letter-spacing:.06em}
+.echo-timeline-count {font-size:.74rem;font-variant-numeric:tabular-nums}
+.echo-timeline-row.done .echo-timeline-count::after {content:" ✓";color:#4d7a45}
+
+.echo-badges,.echo-achievements {display:flex;flex-wrap:wrap;gap:.3rem}
+.echo-badge {display:inline-flex;align-items:center;padding:.2rem .55rem;border-radius:99px;
+  background:#244e3c;color:#f3f7e2;font-size:.76rem;font-weight:650}
+.echo-ach {padding:.2rem .5rem;border-radius:5px;border:1px dashed #bcc8b6;color:#8b9284;font-size:.73rem}
+.echo-ach.got {border-style:solid;border-color:#728f5c;background:#e6eed6;color:#2f5539;font-weight:650}
+.echo-log {margin:0;padding-left:1.1rem;display:grid;gap:.14rem;font-size:.79rem;color:var(--echo-muted)}
+
+.echo-dialog[data-view="scene"],.echo-dialog[data-view="choice"] {width:min(600px,calc(100% - 20px));margin:auto}
+.echo-dialog[data-view="choice"] .echo-pane {min-height:0;justify-content:flex-start}
+.echo-dialog[data-view="ending"] {width:min(560px,calc(100% - 20px))}
+.echo-scene {gap:.5rem;min-height:min(30dvh,230px);justify-content:flex-end}
+.echo-pane .echo-badge {align-self:flex-start}
+.echo-scene-speaker {margin:0;font-size:.8rem;font-weight:700;letter-spacing:.12em;color:#4c7257}
+.echo-scene-speaker.is-you {color:#8a6a35}
+.echo-scene-text {margin:0;font-size:1.08rem;line-height:1.85;color:#1c3327;min-height:5.4em}
+.echo-scene-hint {margin:0;text-align:right;font-size:.72rem;color:#8b968a;font-variant-numeric:tabular-nums}
+.echo-choice {flex-direction:column;align-items:flex-start!important;gap:.15rem;text-align:left;white-space:normal}
+.echo-choice small {font-size:.77rem;font-weight:400;color:#687a68;line-height:1.45}
+.echo-dialog[data-view="choice"] .echo-choice {width:100%}
+
+@media(max-width:480px) {
+  .echo-stats {grid-template-columns:1fr;gap:.24rem}
+  .echo-scene-text {font-size:1rem;line-height:1.75}
+  .echo-chapter-card h2 {font-size:2.1rem}
+}
+@media(prefers-reduced-motion:reduce) {
+  .echo-chapter-card {transition:none}
+  .echo-stat i {transition:none}
 }
