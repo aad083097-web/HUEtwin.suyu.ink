@@ -583,6 +583,11 @@ function syncOrientation() {
 }
 if (touchMode) {
   document.body.classList.add('touch-campus');
+  for (const type of ['contextmenu', 'selectstart']) {
+    document.addEventListener(type, event => {
+      if (!event.target.closest?.('input, textarea, [contenteditable]')) event.preventDefault();
+    });
+  }
   portrait.addEventListener('change',syncOrientation);
 }
 function begin(mode, gesture = false) {

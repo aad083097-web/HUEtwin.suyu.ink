@@ -169,3 +169,15 @@ label:has(select[aria-busy="true"])::after {
 .landscape-gate:focus {outline:none}
 .loading-box a,.landscape-gate a {display:inline-block;color:#315783;font-weight:600}
 .landscape-gate a {margin-top:12px}
+
+.touch-campus,.touch-campus * {
+  -webkit-touch-callout:none;
+  -webkit-user-select:none;
+  user-select:none;
+}
+.touch-campus,.touch-campus :is(dialog,.echo-content,.echo-map-viewport,.gallery-info) {touch-action:manipulation}
+.touch-campus :is(input,textarea,[contenteditable],[contenteditable] *) {
+  -webkit-touch-callout:default;
+  -webkit-user-select:text;
+  user-select:text;
+}

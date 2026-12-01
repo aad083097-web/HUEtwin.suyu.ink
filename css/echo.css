@@ -426,6 +426,7 @@
   left:var(--safe-left);top:calc(var(--safe-top) + 49px);width:clamp(130px,26vw,225px);
   padding:6px 8px;border-radius:8px;
 }
+.touch-campus .echo-mission {pointer-events:none}
 .touch-campus .echo-mission h2 {font-size:.9rem;margin:3px 0}
 .touch-campus .echo-mission p {font-size:.68rem;line-height:1.3}
 .touch-campus .echo-tracker-head,.touch-campus .echo-progress {font-size:.63rem}
@@ -458,6 +459,13 @@
   width:var(--stick-size);aspect-ratio:1;border:1px solid #fff8;border-radius:50%;
   background:#25394b60;touch-action:none;user-select:none;
 }
+/* Keep the floating indicator in view without shifting the gesture origin. */
+.echo-touch-stick.is-floating {
+  left:clamp(var(--safe-left),calc(var(--stick-x) - var(--stick-size) / 2),calc(100vw - var(--safe-right) - var(--stick-size)));
+  top:clamp(var(--safe-top),calc(var(--stick-y) - var(--stick-size) / 2),calc(100dvh - var(--safe-bottom) - var(--stick-size)));
+  bottom:auto;pointer-events:none;
+}
+.echo-touch-stick.is-sprinting {border-color:#f5cf83;background:#62471c9e}
 .echo-touch-stick i {
   width:42%;aspect-ratio:1;border:1px solid #fff9;border-radius:50%;
   background:#fffdf8de;pointer-events:none;

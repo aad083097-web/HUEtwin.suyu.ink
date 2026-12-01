@@ -574,7 +574,7 @@ export function startEcho(twin, { beginStory: startOnEntry = true } = {}) {
     button.addEventListener('click',()=>menus.open(button.dataset.tab));
   });
   const hint=byId('echo-control-tip');
-  const controlHint=locked=>twin.touchMode?'左侧摇杆移动 · 拖动场景转视角':locked?'WASD 移动 · F 互动 · 右键释放鼠标':'WASD 移动 · F 互动 · 右键锁定视角';
+  const controlHint=locked=>twin.touchMode?'左侧拖动移动 · 向上拖出摇杆冲刺 · 右侧转视角':locked?'WASD 移动 · F 互动 · 右键释放鼠标':'WASD 移动 · F 互动 · 右键锁定视角';
   walk.addEventListener('lock',event=>{
     hint.textContent=controlHint(event.locked);
   });
@@ -708,7 +708,7 @@ export function startEcho(twin, { beginStory: startOnEntry = true } = {}) {
     const offer=(id,label,run,target=null,reach=5.8)=>actions.push({id,label,run,target,reach});
     if(services.passenger&&!isPaused) {
       services.check(current,offer);
-      byId('echo-control-tip').textContent=services.info()+(twin.touchMode?' · 摇杆左右移动':' · A / D 左右移动 · 鼠标转视角 · F 下车');
+      byId('echo-control-tip').textContent=services.info()+(twin.touchMode?' · 左半屏可左右拖动':' · A / D 左右移动 · 鼠标转视角 · F 下车');
     } else if(!current.flying&&!isPaused) {
       byId('echo-control-tip').textContent=controlHint(walk.locked);
       const station=PLACES.find(p=>p.bike&&Math.hypot(p.bike[0]-current.x,p.bike[1]-current.z)<6.5);

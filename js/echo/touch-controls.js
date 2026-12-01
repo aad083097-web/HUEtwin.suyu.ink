@@ -6,34 +6,53 @@ export function bindTouchControls(walk,filming,cycleView) {
   const jump=document.getElementById('echo-touch-jump');
   const view=document.getElementById('echo-touch-view');
   const axes=walk.touchAxes;
-  let pointer=null, previousMode;
+  let gesture, previousMode;
 
-  function steer(e) {
-    const box=stick.getBoundingClientRect(), radius=box.width*.34;
-    const dx=e.clientX-box.left-box.width*.5, dy=e.clientY-box.top-box.height*.5;
+  function steer(event) {
+    const dx=event.clientX-gesture.x, dy=event.clientY-gesture.y;
+    const radius=gesture.size*.34;
     const length=Math.hypot(dx,dy);
     const scale=Math.max(radius,length);
     const magnitude=length>radius*.14?1:0;
     axes.r=dx/scale*magnitude;
     axes.f=-dy/scale*magnitude;
+    axes.sprint=!filming.active&&!walk.riding&&!walk.passenger&&-dy>=gesture.size*.5&&-dy>=Math.abs(dx);
     knob.style.transform=`translate(${axes.r*radius}px,${-axes.f*radius}px)`;
+    stick.classList.toggle('is-sprinting',axes.sprint);
   }
   function center() {
-    const active=pointer;
-    pointer=null;
-    if (active!==null&&stick.hasPointerCapture(active)) stick.releasePointerCapture(active);
+    const active=gesture;
+    gesture=null;
+    if (active&&stick.hasPointerCapture(active.id)) stick.releasePointerCapture(active.id);
     axes.r=axes.f=0;
+    axes.sprint=false;
     knob.style.transform='';
+    stick.style.removeProperty('--stick-x');
+    stick.style.removeProperty('--stick-y');
+    stick.classList.remove('is-floating','is-sprinting');
   }
-  stick.addEventListener('pointerdown',e=>{
-    if (pointer!==null||e.button!==0) return;
-    e.preventDefault();
-    pointer=e.pointerId;
-    stick.setPointerCapture(pointer);
-    steer(e);
-  });
-  stick.addEventListener('pointermove',e=>{if(e.pointerId===pointer) steer(e);});
-  stick.addEventListener('lostpointercapture',e=>{if(e.pointerId===pointer) center();});
+  function start(event) {
+    if (event.button!==0||walk.inputPaused||document.querySelector('dialog[open]')) return;
+    if (event.currentTarget===walk.canvas) {
+      if (event.pointerType!=='touch'||filming.active||filming.photoActive||event.clientX>=innerWidth/2) return;
+      // Reserve left-side scene gestures before the camera can capture them.
+      event.stopImmediatePropagation();
+    }
+    event.preventDefault();
+    if (gesture) return;
+    const size=stick.getBoundingClientRect().width;
+    gesture={id:event.pointerId,x:event.clientX,y:event.clientY,size};
+    stick.style.setProperty('--stick-x',`${event.clientX}px`);
+    stick.style.setProperty('--stick-y',`${event.clientY}px`);
+    stick.classList.add('is-floating');
+    stick.setPointerCapture(event.pointerId);
+  }
+  walk.canvas.addEventListener('pointerdown',start,true);
+  stick.addEventListener('pointerdown',start);
+  stick.addEventListener('pointermove',event=>{if(event.pointerId===gesture?.id) steer(event);});
+  for (const type of ['pointerup','pointercancel','lostpointercapture']) {
+    stick.addEventListener(type,event=>{if(event.pointerId===gesture?.id) center();});
+  }
 
   for (const [button,code] of [[boost,'ShiftLeft'],[jump,'Space']]) {
     button.addEventListener('pointerdown',e=>{
