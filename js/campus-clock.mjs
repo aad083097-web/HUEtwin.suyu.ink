@@ -7,6 +7,21 @@ export const DAYS_PER_SEASON = 10;
 const MINUTES_PER_DAY = 1440;
 const FIRST_NIGHT = 21 * 60 + 30;
 const SEASONS = ['autumn', 'winter', 'spring', 'summer'];
+export const SEASON_LABELS = { autumn: '秋', winter: '冬', spring: '春', summer: '夏' };
+/** 第 day 天所处的季节、本季已过天数与距离下一季还有几天（0 = 今天是本季最后一天） */
+export function seasonProgress(day) {
+  const index = Math.floor((day - 1) / DAYS_PER_SEASON) % SEASONS.length;
+  const elapsed = ((day - 1) % DAYS_PER_SEASON) + 1;
+  return {
+    key: SEASONS[index],
+    label: SEASON_LABELS[SEASONS[index]],
+    dayInSeason: elapsed,
+    daysLeft: DAYS_PER_SEASON - elapsed,
+    nextKey: SEASONS[(index + 1) % SEASONS.length],
+    nextLabel: SEASON_LABELS[SEASONS[(index + 1) % SEASONS.length]],
+  };
+}
+
 const WARM_WEATHER = ['sunny', 'sunny', 'sunny', 'sunny', 'sunny', 'clear', 'clear', 'clouds', 'cloudy', 'rainy'];
 const WINTER_WEATHER = ['sunny', 'sunny', 'sunny', 'sunny', 'clear', 'clouds', 'cloudy', 'snowy', 'snowy', 'rainy'];
 const CLEAR_SKIES = new Set(['sunny', 'clear']);

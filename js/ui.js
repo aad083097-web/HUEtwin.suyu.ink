@@ -1,6 +1,6 @@
-import { WORLD_EPOCH } from './campus-clock.mjs';
+import { WORLD_EPOCH, seasonProgress } from './campus-clock.mjs';
 
-const dateFormat = new Intl.DateTimeFormat('zh-CN', { year:'numeric',month:'long',day:'numeric',timeZone:'Asia/Shanghai' });
+const yearFormat = new Intl.DateTimeFormat('zh-CN', { year:'numeric', timeZone:'Asia/Shanghai' });
 const $ = id => document.getElementById(id);
 
 const loadingTips = [
@@ -89,10 +89,16 @@ export class UI {
     this.lastClock = snapshot;
     clock.textContent = label;
     if (this.lastWorldDay !== day) {
-      $('echo-date').textContent = dateFormat.format(WORLD_EPOCH+(day-1)*86400000);
+      const year = yearFormat.format(WORLD_EPOCH+(day-1)*86400000);
+      const progress = seasonProgress(day);
+      const { daysLeft, nextLabel } = progress;
+      const shown = season && season !== progress.label ? season : progress.label;   // 手动改季时以画面为准
+      $('echo-date').textContent = `${year}${shown}季`;
+      $('echo-season').textContent = daysLeft === 0 ? `今夜入${nextLabel}`
+        : daysLeft === 1 ? `明天入${nextLabel}` : `${daysLeft}天后入${nextLabel}`;
+      $('echo-season').title = `本季第 ${progress.dayInSeason} 天，每季 10 天`;
       this.lastWorldDay = day;
     }
-    $('echo-season').textContent = season + '季';
     $('echo-clock-mode').hidden = !drill;
   }
 
