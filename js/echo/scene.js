@@ -364,10 +364,25 @@ export function createWorld({scene, camera, walk, requestRender}) {
     roadside.writeBike(ridingRoadside,true,true);
   }
   const waypoint=new T.Group();
-  const ring=new T.Mesh(new T.TorusGeometry(.82,.075,8,28),signal);
-  ring.rotation.x=-Math.PI/2;ring.position.y=.23;waypoint.add(ring);
-  const pole=new T.Mesh(new T.CylinderGeometry(.06,.06,2.35,8),signal);
-  pole.position.y=1.15;waypoint.add(pole);
+  waypoint.name='任务地标';
+  const pinCanvas=document.createElement('canvas');
+  pinCanvas.width=pinCanvas.height=128;
+  const pinInk=pinCanvas.getContext('2d');
+  pinInk.beginPath();
+  pinInk.moveTo(64,8);pinInk.lineTo(116,56);pinInk.lineTo(64,117);pinInk.lineTo(12,56);
+  pinInk.closePath();
+  pinInk.fillStyle='#ffe29a';pinInk.fill();
+  pinInk.strokeStyle='#3b301e';pinInk.lineWidth=7;pinInk.lineJoin='round';pinInk.stroke();
+  pinInk.beginPath();pinInk.moveTo(45,51);pinInk.lineTo(64,69);pinInk.lineTo(83,51);
+  pinInk.lineWidth=8;pinInk.lineCap='round';pinInk.stroke();
+  const pinTexture=new T.CanvasTexture(pinCanvas);
+  pinTexture.colorSpace=T.SRGBColorSpace;
+  const pin=new T.Sprite(new T.SpriteMaterial({map:pinTexture,toneMapped:false,depthWrite:false,fog:false}));
+  pin.scale.set(.74,.74,1);pin.position.y=1.13;
+  waypoint.add(pin);
+  const landing=new T.Mesh(new T.CircleGeometry(.37,4),
+    new T.MeshBasicMaterial({color:0xffdf91,side:T.DoubleSide,transparent:true,opacity:.72,depthWrite:false,toneMapped:false}));
+  landing.rotation.x=-Math.PI/2;landing.position.y=.055;waypoint.add(landing);
   waypoint.traverse(node=>node.layers.set(WORLD_HUD_LAYER));
   waypoint.visible=false;group.add(waypoint);
   const float=new T.Group();

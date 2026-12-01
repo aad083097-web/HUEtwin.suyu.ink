@@ -465,8 +465,13 @@
   font-size:.9rem;font-weight:750;font-variant-numeric:tabular-nums;white-space:nowrap;
 }
 .touch-campus .echo-control-tip {
-  display:block;bottom:calc(var(--safe-bottom) + 2px);font-size:.67rem;
+  display:block;bottom:calc(var(--safe-bottom) + 2px);max-width:min(48vw,460px);
+  padding:5px 10px;border-radius:7px;background:#152231e8;
+  font-size:clamp(.74rem,1.65vw,.92rem);line-height:1.35;text-align:center;text-shadow:none;
+  white-space:normal;overflow-wrap:anywhere;
 }
+.touch-campus .echo-control-tip[hidden],.touch-campus .echo-control-tip:empty {display:none}
+.touch-campus .echo-control-tip mark {background:none;color:#ffdb78;font-weight:800}
 .touch-campus .echo-touch-controls {
   display:block;position:fixed;inset:0;z-index:4;pointer-events:none;
 }
@@ -499,10 +504,11 @@
   font:inherit;font-size:.78rem;touch-action:none;user-select:none;
 }
 .touch-campus #echo-touch-jump:has(svg:not([hidden])) {
-  width:58px;height:58px;border-radius:50%;
-  color:#263e55;background:#fffdf8eb;box-shadow:0 2px 12px #17233145;
+  width:60px;height:60px;border-radius:50%;transform:translateY(-10px);
+  color:#263e55;background:#fffdf8eb;box-shadow:0 2px 8px #17233145;
+  place-content:center;gap:2px;font-weight:750;line-height:1;
 }
-.touch-campus #echo-touch-jump svg {width:26px;height:26px}
+.touch-campus #echo-touch-jump svg {width:25px;height:25px}
 .echo-touch-actions button:active {background:#f7dadd}
 .echo-touch-actions button:disabled {opacity:.55}
 .echo-touch-actions svg {width:20px;height:20px}
@@ -527,6 +533,32 @@
 .touch-campus .echo-tabs svg {width:15px;height:15px}
 .touch-campus .echo-content {padding:9px 12px}
 .touch-campus .echo-pane {gap:9px}
+.touch-campus .echo-content:has(> :is(.echo-page-columns,.echo-mobile-atlas)) {
+  display:flex;flex:1;flex-direction:column;scrollbar-gutter:auto;overflow:hidden;
+}
+.touch-campus .echo-page-columns {
+  flex:1;min-height:0;align-items:stretch;
+  grid-template-columns:minmax(0,1.1fr) minmax(0,1fr);gap:0;
+}
+.touch-campus .echo-page-column {
+  min-width:0;min-height:0;display:grid;align-content:start;justify-items:start;gap:8px;
+  overflow:auto;overscroll-behavior:contain;padding:3px 10px 8px 0;
+}
+.touch-campus .echo-page-column + .echo-page-column {
+  border-inline-start:1px solid var(--rule);padding-inline:10px 0;
+}
+.touch-campus .echo-page-column > :is(.echo-row,.echo-field,.echo-chat,.echo-story-side,.echo-task-card,.echo-stats,.echo-timeline,.echo-challenge-card) {
+  width:100%;min-width:0;
+}
+.touch-campus .echo-page-column .echo-row {gap:5px}
+.touch-campus .echo-page-column .echo-task-card,.touch-campus .echo-page-column .echo-challenge-card {padding:8px 10px}
+.touch-campus .echo-page-column .echo-task-card h3,.touch-campus .echo-page-column .echo-challenge-card h3 {margin:0}
+.touch-campus .echo-page-column .echo-story-side {grid-template-columns:minmax(0,1fr)}
+.touch-campus .echo-dialog:has(.echo-page-columns) {height:var(--dialog-height)}
+.touch-campus .echo-dialog[data-view="placement"]:has(.echo-page-columns) {
+  inset:var(--safe-top) var(--safe-right) var(--safe-bottom) var(--safe-left);
+  width:min(770px,calc(100% - var(--safe-left) - var(--safe-right)));max-height:var(--dialog-height);margin:auto;
+}
 .touch-campus .echo-pane .echo-title {font-size:clamp(1.18rem,3vw,1.58rem)}
 .touch-campus .echo-pane h3 {font-size:.98rem}
 .touch-campus .echo-content :is(button,a):not(.echo-building-pin) {min-height:42px;padding:5px 10px}
@@ -552,7 +584,11 @@
   --atlas-width:calc(var(--map-height) * 9 / 7 - 6px);
   height:var(--map-height);max-height:none;padding:2px;
 }
-.touch-campus .echo-location-list {gap:7px}
+.touch-campus .echo-mobile-atlas {flex:1;min-height:0;overflow:hidden}
+.touch-campus .echo-mobile-atlas .echo-map-layout {height:100%;align-items:stretch}
+.touch-campus .echo-location-list {
+  min-height:0;overflow-y:auto;overscroll-behavior-y:contain;gap:7px;padding-inline-end:3px;
+}
 .touch-campus .echo-map-destination {padding:8px;gap:5px}
 .touch-campus .echo-map-legend {gap:4px 8px;padding:2px 0}
 .touch-campus .echo-dialog .echo-building-pin {width:22px;height:22px}
@@ -614,9 +650,6 @@
 .touch-campus .echo-photo-movement [data-photo-move="ArrowLeft"] {grid-area:2 / 1}
 .touch-campus .echo-photo-movement [data-photo-move="ArrowDown"] {grid-area:2 / 2}
 .touch-campus .echo-photo-movement [data-photo-move="ArrowRight"] {grid-area:2 / 3}
-@media(max-width:700px) {
-  .touch-campus .echo-control-tip {display:none}
-}
 @media(max-height:340px) {
   .touch-campus .echo-phone-layout {--finder-height:calc(100dvh - var(--safe-top) - var(--safe-bottom) - 74px)}
   .touch-campus .echo-photo-toolbar {gap:4px;padding:5px}
@@ -632,6 +665,9 @@
 .touch-campus .echo-chapter-card .sub {font-size:.68rem}
 
 .touch-campus .echo-dialog[data-view="photo-preview"] .echo-photo-preview {
-  object-fit:contain;max-height:calc(var(--dialog-height) - 145px);
+  object-fit:contain;max-height:calc(var(--dialog-height) - 78px);
   -webkit-touch-callout:default;
 }
+.touch-campus .echo-album-shot {width:100%;display:grid;gap:6px;margin:0}
+.touch-campus .echo-album-shot img,.touch-campus .echo-photo-preview {display:block;width:100%;border-radius:5px}
+.touch-campus .echo-album-shot figcaption {font-size:.8rem;color:var(--quiet)}

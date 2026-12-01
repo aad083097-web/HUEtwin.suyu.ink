@@ -66,7 +66,7 @@ export function mountInterface(touchMode) {
       <div class="echo-touch-actions">
         <button type="button" id="echo-touch-view" aria-label="切换视角">${icon('eye')}</button>
         <button type="button" id="echo-touch-boost" hidden>加速</button>
-        <button type="button" id="echo-touch-jump" aria-label="跳跃">${icon('jump')}<span hidden></span></button>
+        <button type="button" id="echo-touch-jump" aria-label="跳跃">${icon('jump')}<span>跳跃</span></button>
       </div>
     </div>
     <div class="echo-drive" aria-label="骑行工具"><output id="echo-speed" hidden></output>
@@ -128,7 +128,7 @@ export function mountInterface(touchMode) {
         <output role="status">WASD / 方向键移动 · 拖动转动视角 · Enter 拍照</output>
       </div>
     </section>
-    <p class="echo-control-tip" id="echo-control-tip">WASD 移动 · F 互动 · 右键锁定视角</p>
+    <p class="echo-control-tip" id="echo-control-tip">${touchMode?'':'WASD 移动 · F 互动 · 右键锁定视角'}</p>
     <p class="echo-season-note" id="echo-season-note" role="status" hidden></p>
     <p class="echo-toast" id="echo-toast" role="status" hidden></p>
     <dialog class="echo-dialog" id="echo-dialog" aria-labelledby="echo-dialog-title">

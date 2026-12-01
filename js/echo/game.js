@@ -603,9 +603,28 @@ export function startEcho(twin, { beginStory: startOnEntry = true } = {}) {
     button.addEventListener('click',()=>menus.open(button.dataset.tab));
   });
   const hint=byId('echo-control-tip');
-  const controlHint=locked=>twin.touchMode?'左侧拖动移动 · 向上拖出摇杆冲刺 · 右侧转视角':locked?'WASD 移动 · F 互动 · 右键释放鼠标':'WASD 移动 · F 互动 · 右键锁定视角';
+  const controlHint=locked=>locked?'WASD 移动 · F 互动 · 右键释放鼠标':'WASD 移动 · F 互动 · 右键锁定视角';
+  let lastTaskHint;
+  function showTaskHint(guidance, selectedDestination) {
+    const text=selectedDestination
+      ? '前往 '+(selectedDestination.name||selectedDestination.label)
+      : guidance?.objective || '';
+    if (text===lastTaskHint) return;
+    lastTaskHint=text;
+    hint.hidden=!text;
+    if (!text) return;
+    const step=guidance?.step;
+    const focus=[selectedDestination?.name, selectedDestination?.label,
+      SPEAKERS[step?.who||step?.npc], step?.item, step?.label,
+      PLACE[guidance?.place]?.name, guidance?.name, '门卫室', '图书馆', '精工湖', 'J01', '南门']
+      .find(word=>typeof word==='string'&&word&&text.includes(word))||text;
+    const start=text.indexOf(focus);
+    const emphasis=document.createElement('mark');
+    emphasis.textContent=focus;
+    hint.replaceChildren(text.slice(0,start),emphasis,text.slice(start+focus.length));
+  }
   walk.addEventListener('lock',event=>{
-    hint.textContent=controlHint(event.locked);
+    if (!twin.touchMode) hint.textContent=controlHint(event.locked);
   });
   walk.addEventListener('lockfailed',()=>say('暂时无法锁定鼠标。请在场景里再点一次右键，或用左键拖动视角。'));
   walk.addEventListener('notice',event=>say(event.text));
@@ -738,13 +757,14 @@ export function startEcho(twin, { beginStory: startOnEntry = true } = {}) {
       byId('echo-objective').textContent=guidance.objective+(!state.route||state.route.hint
         ?atGoal?' · 已到附近':` · ${arrow} ${range} m`:'');
     }
+    if (twin.touchMode) showTaskHint(guidance,!inMission()?destination:null);
     actions=[];
     const offer=(id,label,run,target=null,reach=5.8)=>actions.push({id,label,run,target,reach});
     if(services.passenger&&!isPaused) {
       services.check(current,offer);
-      byId('echo-control-tip').textContent=services.info()+(twin.touchMode?' · 左半屏可左右拖动':' · A / D 左右移动 · 鼠标转视角 · F 下车');
+      if (!twin.touchMode) hint.textContent=services.info()+' · A / D 左右移动 · 鼠标转视角 · F 下车';
     } else if(!current.flying&&!isPaused) {
-      byId('echo-control-tip').textContent=controlHint(walk.locked);
+      if (!twin.touchMode) hint.textContent=controlHint(walk.locked);
       const station=PLACES.find(p=>p.bike&&Math.hypot(p.bike[0]-current.x,p.bike[1]-current.z)<6.5);
       if (state.bike) {
         const returning=!q&&station?.id===state.bike;

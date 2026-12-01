@@ -93,7 +93,6 @@ export function bindTouchControls(walk,filming,cycleView) {
       if (boost.hidden===flightOrRide) {
         boost.hidden=!flightOrRide;
         jumpIcon.toggleAttribute('hidden',flightOrRide);
-        jumpLabel.hidden=!flightOrRide;
       }
       const blocked=Boolean(walk.passenger||filming.photoActive);
       if (boost.disabled!==blocked) jump.disabled=boost.disabled=blocked;
