@@ -48,9 +48,9 @@ export function createPerformance({ mobile, mode, apply }) {
   return { sample, setMode, get level() { return level; }, get mode() { return manual; }, get resolution() { return resolution; } };
 }
 
-export function resizeRenderer(renderer, level, resolution = 1) {
+export function resizeRenderer(renderer, level, resolution = 1, mobile = false) {
   // 保留至少 90% 的 CSS 像素分辨率。高分屏只限制超采样倍率。
-  const maxRatio = [1, 1.12, 1.65][level];
+  const maxRatio = (mobile ? [1.14, 1.35, 1.65] : [1, 1.12, 1.65])[level];
   const scale = Math.min(devicePixelRatio, maxRatio) * resolution;
   const current = renderer.getSize(new Vector2());
   if (renderer.getPixelRatio() === scale && current.x === innerWidth && current.y === innerHeight) return;

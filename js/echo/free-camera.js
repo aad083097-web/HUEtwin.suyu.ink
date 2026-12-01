@@ -305,7 +305,12 @@ export function createFreeCamera(twin,hud,capturePhoto,actors) {
       await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
       if (phone.hidden||photoSession!==session) return;
       const status=await capturePhoto(exportCamera,photoCamera,landscape,photoMode==='free'?selected?.name:undefined);
-      if (!phone.hidden&&photoSession===session) photoStatus.textContent=status||'4K 原图已下载，并保存到校园相册';
+      if (!phone.hidden&&photoSession===session) {
+        if (status?.review) {
+          hidePhone();
+          status.review();
+        } else photoStatus.textContent=status||'4K 原图已下载，并保存到校园相册';
+      }
     } catch (error) {
       if (!phone.hidden&&photoSession===session) photoStatus.textContent=error.message||'照片没有存下来，请再试一次。';
     } finally {

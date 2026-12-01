@@ -473,7 +473,9 @@
 .touch-campus.echo-camera-photo .echo-touch-controls,.touch-campus:has(.echo-dialog[open]) .echo-touch-controls {display:none}
 .echo-touch-stick,.echo-touch-actions {position:absolute;pointer-events:auto;touch-action:none}
 .echo-touch-stick {
-  display:grid;place-items:center;left:var(--safe-left);bottom:var(--safe-bottom);
+  display:grid;place-items:center;
+  left:calc(var(--safe-left) + clamp(12px,3vw,28px));
+  bottom:calc(var(--safe-bottom) + clamp(10px,4dvh,22px));
   width:var(--stick-size);aspect-ratio:1;border:1px solid #fff8;border-radius:50%;
   background:#25394b60;touch-action:none;user-select:none;
 }
@@ -628,3 +630,8 @@
 .touch-campus .echo-chapter-card {width:min(310px,48vw);padding:8px 12px;top:calc(var(--safe-top) + 43px)}
 .touch-campus .echo-chapter-card h2 {font-size:1.2rem}
 .touch-campus .echo-chapter-card .sub {font-size:.68rem}
+
+.touch-campus .echo-dialog[data-view="photo-preview"] .echo-photo-preview {
+  object-fit:contain;max-height:calc(var(--dialog-height) - 145px);
+  -webkit-touch-callout:default;
+}

@@ -25,7 +25,50 @@ function tuftGeometry() {
   return g;
 }
 
-export function createGrass(heightAt, surfaceAt, meadowAt, waterAt) {
+function flowerGeometry() {
+  const positions=[], colors=[];
+  const leaf=new THREE.Color('#879b51'), petal=new THREE.Color('#fff8df'), center=new THREE.Color('#e7ad46');
+  function triangle(a,b,c,color) {
+    positions.push(...a,...b,...c);
+    for(let i=0;i<3;i++) colors.push(color.r,color.g,color.b);
+  }
+  triangle([-.017,0,0],[.017,0,0],[0,.36,0],leaf);
+  triangle([0,0,-.017],[0,0,.017],[0,.36,0],leaf);
+  triangle([0,.13,0],[-.105,.24,.025],[0,.185,.012],leaf);
+  triangle([0,.20,0],[0,.24,0],[.095,.28,-.04],leaf);
+  const hub=[0,.355,0];
+  for(let i=0;i<5;i++) {
+    const a=i*Math.PI*.4;
+    const point=(offset,rise,r)=>[Math.cos(a+offset)*r,rise,Math.sin(a+offset)*r];
+    triangle(hub,point(-.37,.36,.07),point(0,.4,.095),petal);
+    triangle(hub,point(0,.4,.095),point(.37,.36,.07),petal);
+    triangle([0,.365,0],point(-.63,.365,.03),point(.63,.365,.03),center);
+  }
+  const g=new THREE.BufferGeometry();
+  g.setAttribute('position',new THREE.Float32BufferAttribute(positions,3));
+  g.setAttribute('color',new THREE.Float32BufferAttribute(colors,3));
+  g.computeVertexNormals();
+  return g;
+}
+
+function addPlantSway(material, clock) {
+  const compile=material.onBeforeCompile;
+  material.onBeforeCompile=(shader,renderer)=>{
+    compile(shader,renderer);
+    shader.uniforms.uLawnWind=clock;
+    shader.vertexShader=shader.vertexShader
+      .replace('#include <common>','#include <common>\nuniform float uLawnWind;')
+      .replace('#include <begin_vertex>',`#include <begin_vertex>
+        vec2 plantOrigin = instanceMatrix[3].xz;
+        float breeze = sin(uLawnWind * 1.8 + dot(plantOrigin, vec2(.38,.22)));
+        transformed.xz += vec2(breeze, breeze * .52) * transformed.y * transformed.y * .54;
+      `);
+  };
+  const key=material.customProgramCacheKey();
+  material.customProgramCacheKey=()=>key+'-lawn-wind';
+}
+
+export function createGrass(heightAt, surfaceAt, meadowAt, waterAt, { mobile = false } = {}) {
   const group = new THREE.Group();
   group.name = 'lawn-blades';
   const STEP=.65, NEAR=34, FAR=92*CAMPUS_DETAIL_RANGE, COARSE=5;
@@ -34,12 +77,42 @@ export function createGrass(heightAt, surfaceAt, meadowAt, waterAt) {
     + (Math.ceil(2 * FAR / (STEP * COARSE)) + 2) ** 2;
   const mat = new THREE.MeshStandardMaterial({ color: '#6c983b', roughness: .97, side: THREE.DoubleSide });
   patchMaterial(mat, 'grass');
+  const wind={value:0};
+  if (mobile) addPlantSway(mat,wind);
   const mesh = new THREE.InstancedMesh(tuftGeometry(), mat, capacity);
   mesh.frustumCulled = false;
   mesh.receiveShadow = true;
   mesh.count = 0;
   mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
   group.add(mesh);
+  let flowers;
+  const flowering={value:0};
+  const flowerColors=['#fff8e9','#f1b6ce','#d4cbff','#ffe7a6'].map(color=>new THREE.Color(color));
+  if (mobile) {
+    const petals=new THREE.MeshStandardMaterial({vertexColors:true,roughness:.94,side:THREE.DoubleSide});
+    patchMaterial(petals);
+    addPlantSway(petals,wind);
+    const compile=petals.onBeforeCompile;
+    petals.onBeforeCompile=(shader,renderer)=>{
+      compile(shader,renderer);
+      shader.uniforms.uLawnFlowering=flowering;
+      shader.vertexShader=shader.vertexShader
+        .replace('#include <common>','#include <common>\nuniform float uLawnFlowering;')
+        .replace('#include <begin_vertex>',`#include <begin_vertex>
+          float individual = fract(sin(dot(instanceMatrix[3].xz, vec2(41.7, 77.3))) * 43758.5);
+          transformed *= smoothstep(individual * .85, individual * .85 + .15, uLawnFlowering);
+        `);
+    };
+    petals.customProgramCacheKey=()=> 'lawn-flower-wind';
+    flowers=new THREE.InstancedMesh(flowerGeometry(),petals,Math.ceil(capacity*.45));
+    flowers.name='手机草地野花';
+    flowers.frustumCulled=false;
+    flowers.count=0;
+    flowers.visible=false;
+    flowers.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    group.add(flowers);
+  }
+
 
   const p = new THREE.Vector3(), inverse = new THREE.Matrix4();
   const matrix = new THREE.Matrix4();
@@ -52,19 +125,21 @@ export function createGrass(heightAt, surfaceAt, meadowAt, waterAt) {
     lastX = Infinity;
   }
 
-  function update(camPos) {
+  function update(camPos, now = 0) {
+    wind.value=now/1000;
     p.copy(camPos).applyMatrix4(inverse);
     // 俯瞰时细草叶不足一个像素，草坪底纹继续显示。
     if (p.y > (heightAt(p.x, p.z) ?? 2) + 43*CAMPUS_DETAIL_RANGE) {
       mesh.count = 0;
+      if (flowers) flowers.count=0;
       lastX = Infinity;
       return;
     }
     if ((p.x - lastX) ** 2 + (p.z - lastZ) ** 2 < 6 ** 2) return;
     lastX = p.x; lastZ = p.z;
-    let count = 0;
+    let count = 0, flowerCount = 0;
 
-    function place(x, z, hash) {
+    function place(x, z, hash, near) {
       const y = heightAt(x, z);
       if (y === undefined || (surfaceAt(x, z) ?? y) - y > .10) return;
       const water = waterAt?.(x, z);
@@ -72,9 +147,14 @@ export function createGrass(heightAt, surfaceAt, meadowAt, waterAt) {
       const angle = ((hash >>> 16) & 255) / 255 * Math.PI * 2;
       const height = .65 + .35 * ((hash >>> 24) & 255) / 255;
       matrix.makeRotationY(angle);
-      matrix.elements[5] = height;
+      matrix.elements[5] = height * (mobile ? 1.62 : 1);
       matrix.setPosition(x, y - .006, z);
       mesh.setMatrixAt(count++, matrix);
+      if (flowers && flowerCount < flowers.instanceMatrix.count && near && (hash >>> 6 & 255) < (meadowAt?.(x,z)===undefined ? 33 : 157)) {
+        matrix.elements[5]=height+.38;
+        flowers.setMatrixAt(flowerCount,matrix);
+        flowers.setColorAt(flowerCount++,flowerColors[hash >>> 12 & 3]);
+      }
     }
 
     function fill(radius, stride, innerRadius) {
@@ -86,10 +166,10 @@ export function createGrass(heightAt, surfaceAt, meadowAt, waterAt) {
           const z = (j * stride + (((hash >>> 8) & 255) / 255 - .5) * .8) * STEP;
           const distance = (p.x - x) ** 2 + (p.z - z) ** 2;
           if (distance >= radius ** 2 || distance < innerRadius ** 2) continue;
-          place(x, z, hash);
+          place(x, z, hash, stride <= 2);
           if (stride === 1 && x > -156 && x < -103 && z > 210 && z < 413) {
             const px = x + .32, pz = z + .27;
-            if (meadowAt?.(px, pz) !== undefined) place(px, pz, ~hash);
+            if (meadowAt?.(px, pz) !== undefined) place(px, pz, ~hash, true);
           }
         }
       }
@@ -100,6 +180,11 @@ export function createGrass(heightAt, surfaceAt, meadowAt, waterAt) {
     fill(farRadius,COARSE,nearRadius*CAMPUS_DETAIL_RANGE);
     mesh.count = count;
     mesh.instanceMatrix.needsUpdate = true;
+    if (flowers) {
+      flowers.count=flowerCount;
+      flowers.instanceMatrix.needsUpdate=true;
+      if (flowers.instanceColor) flowers.instanceColor.needsUpdate=true;
+    }
   }
 
   function attach(model) {
@@ -110,7 +195,16 @@ export function createGrass(heightAt, surfaceAt, meadowAt, waterAt) {
     lastX = lastZ = Infinity;
   }
 
-  return { group, update, attach, setQuality, get count() { return mesh.count; } };
+  function setSeason(key,dormancy,moving,dt,bloom) {
+    if (!flowers) return false;
+    flowering.value=key==='autumn'?Math.max(bloom,.19):bloom;
+    const visible=flowering.value>.006;
+    if (flowers.visible===visible) return false;
+    flowers.visible=visible;
+    return true;
+  }
+
+  return { group, update, attach, setQuality, setSeason, get count() { return mesh.count; } };
 }
 
 function mulberry(a) {

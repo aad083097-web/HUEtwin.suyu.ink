@@ -90,6 +90,7 @@ export function renderPhoto(renderer,scene,camera,preview,landscape,place) {
   return {
     preview:thumb.toDataURL('image/jpeg',.82),
     original:new Promise((resolve,reject)=>image.toBlob(blob=>{
+      image.width=image.height=1;
       if (blob) resolve(blob);
       else reject(Error('照片编码失败，请再拍一次。'));
     },'image/jpeg',.96)),

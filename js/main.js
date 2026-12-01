@@ -106,7 +106,7 @@ canvas.addEventListener('webglcontextrestored', () => {
   requestRender();
 });
 canvas.addEventListener('pointerdown', () => track('first_interact'), { once: true });
-resizeRenderer(renderer, isMobile ? 0 : 1);
+resizeRenderer(renderer, isMobile ? 0 : 1, 1, isMobile);
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
 renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFShadowMap;
@@ -243,7 +243,7 @@ async function start() {
   }
   if (!purePlants) {
     const lakeWaterAt = createSurfaceHeight(model, mesh => (mesh.userData.name || mesh.name) === 'lake__校园湖水');
-    addPlants(createGrass(plantHeight, surfaceAt, meadowAt, lakeWaterAt));
+    addPlants(createGrass(plantHeight, surfaceAt, meadowAt, lakeWaterAt, { mobile: touchMode }));
   }
 
   // 夜景：路灯、亮窗、路面光池。路灯和草坪共用模型表面高度查询。
@@ -351,8 +351,11 @@ async function start() {
   }
   const qualitySelect = document.getElementById('quality-mode');
   let currentQuality;
+  const qualityKey='campus-render-quality-v1';
+  let savedQuality;
+  try { savedQuality=localStorage.getItem(qualityKey); } catch {}
   performanceSettings = createPerformance({
-    mobile: isMobile, mode: q.get('quality') || (lowEnd ? 'low' : undefined),
+    mobile: isMobile, mode: q.get('quality') || savedQuality || (lowEnd ? 'low' : undefined),
     apply: (level, resolution) => {
       requestResize();
       if (currentQuality !== level) {
@@ -376,6 +379,8 @@ async function start() {
     requestAnimationFrame(()=>requestAnimationFrame(()=>{
       if(sequence!==qualitySequence) return;
       performanceSettings.setMode(value);
+      qualitySelect.value=performanceSettings.mode;
+      try { localStorage.setItem(qualityKey,performanceSettings.mode); } catch {}
       qualityPending=true;
       requestRender();
     }));
@@ -499,7 +504,7 @@ async function start() {
       // 改画布尺寸会清空上一帧，必须和下一次绘制放在同一帧。
       if (resizePending) {
         resizePending = false;
-        resizeRenderer(renderer, performanceSettings.level, performanceSettings.resolution);
+        resizeRenderer(renderer, performanceSettings.level, performanceSettings.resolution, isMobile);
       }
       if (env.tick(dt)) requestRender(1);
       if (walk?.active) {
@@ -583,7 +588,7 @@ if (touchMode) {
   document.body.classList.add('touch-campus');
   for (const type of ['contextmenu', 'selectstart']) {
     document.addEventListener(type, event => {
-      if (!event.target.closest?.('input, textarea, [contenteditable]')) event.preventDefault();
+      if (!event.target.closest?.('input, textarea, [contenteditable], .echo-photo-preview')) event.preventDefault();
     });
   }
   portrait.addEventListener('change',syncOrientation);

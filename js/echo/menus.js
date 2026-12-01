@@ -41,7 +41,13 @@ export function createMenus(game) {
   let pane;
   let view=0;
   let closeKey=null, dialogueKey=null;
-  let atlasSelection=null;
+  let atlasSelection=null, photoUrl;
+  function clearPhotoUrl() {
+    if (!photoUrl) return;
+    URL.revokeObjectURL(photoUrl);
+    photoUrl=undefined;
+  }
+  dialog.addEventListener('close',()=>{if(!dialog.open) clearPhotoUrl();});
   const npcHistory=new Map();
   const convey=(text,isError=false)=>{
     if(!dialog.open) {say(text);return;}
@@ -63,6 +69,7 @@ export function createMenus(game) {
   const subhead=(s)=>el('h3',s);
   const caption=(s)=>el('p',s,'echo-caption');
   function show(title,kind='') {
+    clearPhotoUrl();
     view++;
     note.textContent='';
     dialogueKey=null;
@@ -241,7 +248,7 @@ export function createMenus(game) {
     const sound=button(game.audio.muted?'打开声音':'声音静音',()=>{
       sound.textContent=game.audio.toggle()?'打开声音':'声音静音';
     });
-    session.append(field('画质',quality),row(sound,button('自由视角',game.film),
+    session.append(field('画质',quality),caption('所选画质会在下次打开时沿用。'),row(sound,button('自由视角',game.film),
       twin.touchMode&&button('便携手电',game.lamp)),gallery);
     if (twin.environmentControls) {
       if (twin.clock.sample().drill) {
@@ -880,21 +887,59 @@ export function createMenus(game) {
       img.src = shot.data;
     });
   }
+  function photoPreview(blob,filename,{back,message}={}) {
+    const p=show('校园照片','photo-preview');
+    photoUrl=URL.createObjectURL(blob);
+    const image=el('img',undefined,'echo-photo-preview');
+    image.src=photoUrl;image.alt='校园照片预览';
+    let share;
+    const file=new File([blob],filename,{type:blob.type});
+    const data={files:[file]};
+    if (navigator.share&&navigator.canShare?.(data)) {
+      share=button('分享照片',async()=>{
+        game.savePosition();
+        try {
+          await navigator.share(data);
+          if (dialog.open&&p.isConnected) convey('已回到照片预览。');
+        } catch(error) {
+          if (dialog.open&&p.isConnected&&error.name!=='AbortError') convey('也可以长按图片保存或分享。');
+        }
+      });
+    }
+    p.append(row(button('返回游戏',()=>dialog.close(),'echo-primary'),
+      back&&button('返回相册',back),share),
+      caption([message,'也可以长按图片保存。'].filter(Boolean).join(' ')),image);
+  }
   function photos() {
     const p=show('拍照与相册','photos');
     p.append(row(button('打开校园相机',game.openPhoto)));
-    p.append(caption((twin.touchMode?'点按拍照打开相机。':'按 P 打开相机。')+'按下快门会自动下载 4K 原图，并在本机校园相册保留最近 8 张。「存成卡片」会生成一张带地点和天气的分享图。'));
+    p.append(caption(twin.touchMode
+      ?'照片自动保存到本机校园相册，可在游戏内预览和分享。'
+      :'按 P 打开相机。按下快门会下载 4K 原图，并在本机校园相册保留最近 8 张。'));
     for(const shot of state.photos) {
       const img=el('img');img.alt=shot.name;img.src=shot.data;
       const bar=el('div',undefined,'echo-list');
       const a=el('a','下载照片');a.href=shot.data;a.download=shot.name+'.jpg';
-      const original=shot.id?button('下载 4K 原图',async()=>{
+      const original=twin.touchMode?button('查看 / 分享',async()=>{
+        try {
+          const blob=shot.id?await game.readOriginal(shot).catch(()=>null):null;
+          const image=blob??await fetch(shot.data).then(response=>response.blob());
+          if(dialog.open&&p.isConnected) photoPreview(image,shot.filename||shot.name+'.jpg',{back:photos});
+        } catch {if(dialog.open&&p.isConnected) convey('本机相册暂时无法读取这张照片。',true);}
+      }):shot.id?button('下载 4K 原图',async()=>{
         try {await game.downloadOriginal(shot);}
         catch {convey('本机相册暂时无法读取这张 4K 原图。',true);}
       }):a;
       bar.append(original,button('存成卡片',async()=>{
         const data=await makePoster(shot);
-        const link=el('a','保存卡片');link.href=data;link.download='校园回声 · '+shot.name+'.jpg';
+        if(!dialog.open||!p.isConnected) return;
+        const filename='校园回声 · '+shot.name+'.jpg';
+        if(twin.touchMode) {
+          const blob=await fetch(data).then(response=>response.blob());
+          if(dialog.open&&p.isConnected) photoPreview(blob,filename,{back:photos});
+          return;
+        }
+        const link=el('a','保存卡片');link.href=data;link.download=filename;
         document.body.append(link);link.click();link.remove();
         convey('已生成分享卡片');
       }));
@@ -1193,5 +1238,5 @@ export function createMenus(game) {
     const tab=event.target.closest('[data-panel]');
     if(tab) views[tab.dataset.panel]?.();
   });
-  return {open:kind=>views[kind]?.(),handleDialogueKey:code=>dialogueKey?.(code),closeKey:()=>closeKey,setCloseKey:key=>{closeKey=key;},dispatch,completed,fork,route,board,npc,pet,fish,placeDetails,toggleLamp:game.lamp,storyScene,storyChoice,storyPuzzle,storyBroadcast,storyEnding,challengeEnd};
+  return {open:kind=>views[kind]?.(),handleDialogueKey:code=>dialogueKey?.(code),closeKey:()=>closeKey,setCloseKey:key=>{closeKey=key;},dispatch,completed,fork,route,board,npc,pet,fish,placeDetails,photoPreview,toggleLamp:game.lamp,storyScene,storyChoice,storyPuzzle,storyBroadcast,storyEnding,challengeEnd};
 }

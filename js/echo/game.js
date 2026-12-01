@@ -19,6 +19,7 @@ const directions=['北','东北','东','东南','南','西南','西','西北'];
 const dist=(a,b)=>Math.hypot(a.x-b.x,a.z-b.z);
 const timed=(seconds)=>[Math.floor(seconds/60),Math.floor(seconds%60)].map(n=>String(n).padStart(2,'0')).join(':');
 const installed=(new URL(location.href)).searchParams;
+const POSITION_KEY='campus-echo-position-v1';
 const seed={id:'intro',place:'lake',kind:'clue',x:-37,z:-35,angle:0,title:'试游路标',text:'找见倒映在水里的那一小片天空。下一站去有红砖步桥的教学楼。',author:'校园回声 · 试玩',type:'board'};
 const byId=id=>document.getElementById(id);
 const mapCategories=new Set(['图书馆','教学科研','学生宿舍','综合服务','食堂','浴室','校门']);
@@ -72,6 +73,30 @@ export function startEcho(twin, { beginStory: startOnEntry = true } = {}) {
     try {localStorage.setItem('campus-echo-play',JSON.stringify({collected:[...state.collected],visited:[...state.visited],
       resources:state.resources,best:state.best,challengeRecords:state.challengeRecords,photos:state.photos,routeDraft:state.routeDraft,life:state.life,fieldwork:state.fieldwork}));return true;} catch {return false;}
   };
+  let lastPosition;
+  function savePosition() {
+    if (!walk.active||!walk.grounded||walk.flying||walk.riding||walk.passenger||state.quest||state.route) return;
+    const {x,z,bearing,pitch}=walk.pose();
+    if (![x,z,bearing,pitch].every(Number.isFinite)) return;
+    const position=JSON.stringify({x,z,bearing,pitch});
+    if (position===lastPosition) return;
+    try {
+      localStorage.setItem(POSITION_KEY,position);
+      lastPosition=position;
+    } catch { /* Browser storage can be unavailable. */ }
+  }
+  function restorePosition() {
+    if (!story.state.started||['board','trail','place','pose'].some(key=>installed.has(key))) return false;
+    try {
+      const position=JSON.parse(localStorage.getItem(POSITION_KEY));
+      if (!position||!['x','z','bearing','pitch'].every(key=>Number.isFinite(position[key]))||!walk.canLandAt(position)) return false;
+      walk.landAt(position);
+      lastPosition=JSON.stringify(position);
+      return true;
+    } catch { return false; }
+  }
+  addEventListener('pagehide',savePosition);
+  document.addEventListener('visibilitychange',()=>{if (document.hidden) savePosition();});
   const life=createLife(state.life,persist);
   const world=createWorld(twin);
   const actors=createActors(twin,world,{
@@ -103,6 +128,7 @@ export function startEcho(twin, { beginStory: startOnEntry = true } = {}) {
   const interact=byId('echo-interact');
   let actions=[],shownAction=null,lastTick=0,noticeTimer=0,lastRefresh=0,unmounted=null;
   async function capturePhoto(camera,preview,landscape,subject) {
+    savePosition();
     const position=walk.model.worldToLocal(camera.position.clone());
     const {pick}=twin.interaction;
     const ray=new THREE.Raycaster();
@@ -120,11 +146,12 @@ export function startEcho(twin, { beginStory: startOnEntry = true } = {}) {
     const id=crypto.randomUUID?.()??Date.now().toString(36);
     const result=renderPhoto(twin.renderer,twin.scene,camera,preview,landscape,place);
     const blob=await result.original;
-    downloadPhoto(blob,filename);
+    if (!twin.touchMode) downloadPhoto(blob,filename);
+    const mobileReview=message=>({review:()=>menus.photoPreview(blob,filename,{message})});
     try {
       await writePhoto(id,blob);
     } catch {
-      return '4K 照片已下载，原图相册暂时无法写入。';
+      return twin.touchMode?mobileReview('本机相册暂时无法写入，请在此页分享或保存。'):'4K 照片已下载，原图相册暂时无法写入。';
     }
     const original=state.photos;
     state.photos=[{id,filename,name:place+' · '+season,place,
@@ -132,10 +159,10 @@ export function startEcho(twin, { beginStory: startOnEntry = true } = {}) {
     if (!persist()) {
       state.photos=original;
       removePhoto(id).catch(()=>{});
-      return '4K 照片已下载，校园相册空间不足。';
+      return twin.touchMode?mobileReview('本机相册空间不足，请在此页分享或保存。'):'4K 照片已下载，校园相册空间不足。';
     }
     for (const shot of original.slice(7)) if (shot.id) removePhoto(shot.id).catch(()=>{});
-    return null;
+    return twin.touchMode?mobileReview('已保存到校园相册。'):null;
   }
   const filming=createFreeCamera(twin,byId('echo-camera-hud'),capturePhoto,actors);
   const paused=()=>dialog.open||walk.inputPaused||filming.active||filming.photoActive||document.hidden||twin.orientationBlocked();
@@ -454,6 +481,8 @@ export function startEcho(twin, { beginStory: startOnEntry = true } = {}) {
       else dialog.close();
     },
     canWaitForStars,waitForStars,
+    savePosition,
+    readOriginal:shot=>readPhoto(shot.id),
     async downloadOriginal(shot) {
       const blob=await readPhoto(shot.id);
       if (!blob) throw Error('本机相册找不到这张 4K 原图。');
@@ -619,7 +648,7 @@ export function startEcho(twin, { beginStory: startOnEntry = true } = {}) {
   walk.flightDisabled=true;
   walk.start({lock:false});
   go(PLACE.gate);
-  if(story.state.started&&!story.hud().finished) {
+  if(!restorePosition()&&story.state.started&&!story.hud().finished) {
     const savedPlace=PLACE[story.goal()?.place];
     if(savedPlace) go(savedPlace);
   }
@@ -639,6 +668,7 @@ export function startEcho(twin, { beginStory: startOnEntry = true } = {}) {
     menus.placeDetails(sharedPlace);
   } else if(!shared && !story.state.started && startOnEntry) beginStory();
 
+  let nextPositionSave=0;
   function tick(now,dt) {
     filming.tick(dt);
     touch?.update();
@@ -666,6 +696,10 @@ export function startEcho(twin, { beginStory: startOnEntry = true } = {}) {
     if(flashlight.visible!==light) {flashlight.visible=light;requestRender();}
     if(now<lastTick) return;
     lastTick=now+100;
+    if (now>=nextPositionSave) {
+      nextPositionSave=now+3000;
+      savePosition();
+    }
     if(!document.hidden&&now-lastRefresh>60000) {lastRefresh=now;sync().catch(()=>{});}
     audio.setWeather(weather.key);
     const current=walk.pose();

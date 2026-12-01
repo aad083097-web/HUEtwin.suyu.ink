@@ -5,8 +5,8 @@ import { BICYCLE_STEP_HEIGHT } from './ride-tuning.mjs';
 
 const WATER = /湖水$|湿地水$|景观池塘灰绿水$/;
 const SURFACE = /墙|幕墙|玻璃|屋[面顶盖]|地[面砖形毯]|铺装|台阶|踏步|楼梯|基座|侧石|栏杆|护栏|扶手|围网|雨棚|过梁|道路|路网|步道|草[坪地坡面]|栈道|桥|停车|球场|硬化|石材|护岸|岸坡|围栏|石台|立柱|柱身|构件|门扇|车库|landscape|site_base|road|paving|boardwalk/i;
-const DECAL = /车位标线|车道黄|道路黄色虚线|斑马线|接缝|压缝|窗框|窗扇|窗台板|百叶|盲道凸|过街标线|踏步鼻口|球场线|雪|灯泡|草叶|国旗|校旗|校名字符|标牌文字/;
-const CENTER = .88, EYE = 1.68, SKIN = .025;
+const DECAL = /车位标线|车道黄|道路黄色虚线|斑马线|接缝|压缝|窗框|窗扇|窗台板|宿舍浅灰窗台|百叶|盲道凸|过街标线|踏步鼻口|球场线|雪|灯泡|草叶|国旗|校旗|校名字符|标牌文字/;
+const CENTER = .88, EYE = 1.68, SKIN = .025, WALK_STEP_HEIGHT = .32;
 const IDENTITY = {x: 0, y: 0, z: 0, w: 1};
 
 export async function createCampusPhysics(campus, treeRows = [], groundAt) {
@@ -18,7 +18,7 @@ export async function createCampusPhysics(campus, treeRows = [], groundAt) {
   const scale = campus.scale;
   const inv = model.matrixWorld.clone().invert();
   const matrix = new THREE.Matrix4(), point = new THREE.Vector3();
-  const floors = new Set(), water = new Set(), roads = new Set();
+  const floors = new Set(), lawns = new Set(), water = new Set(), roads = new Set();
   let colliders = 0, triangles = 0;
   function addMesh(mesh, isWater, isRoad = false) {
     const a = mesh.geometry.attributes.position, idx = mesh.geometry.index;
@@ -33,6 +33,7 @@ export async function createCampusPhysics(campus, treeRows = [], groundAt) {
     const collider = world.createCollider(desc);
     if (isWater) water.add(collider.handle);
     if (isRoad) roads.add(collider.handle);
+    if (/^landscape__.*草[地坪]/.test(mesh.userData.name || mesh.name)) lawns.add(collider.handle);
     if (/^(landscape__|site_base|学院湖畔连体草坡__)/.test(mesh.userData.name || mesh.name)) floors.add(collider.handle);
     triangles += indices.length / 3;
     colliders++;
@@ -71,6 +72,7 @@ export async function createCampusPhysics(campus, treeRows = [], groundAt) {
   const solid = c => !water.has(c.handle);
   const isWater = c => water.has(c.handle);
   const blocksBike = c => solid(c) && !roads.has(c.handle) && !floors.has(c.handle);
+  const blocksOnLawn = c => solid(c) && !roads.has(c.handle) && !lawns.has(c.handle);
   const excludeSensors = RAPIER.QueryFilterFlags.EXCLUDE_SENSORS;
 
   function rayY(x, z, y, depth, filter, walkable = false) {
@@ -129,21 +131,21 @@ export async function createCampusPhysics(campus, treeRows = [], groundAt) {
     return {...motion,y:lift};
   }
 
-  function followBikeSurface(eyePosition, eye, center, wanted) {
+  function followGroundSurface(eyePosition, eye, center, wanted, onLawn = false) {
     const distance = Math.hypot(wanted.x, wanted.z);
     if (distance < .001) return;
     const foot = eyePosition.y - eye * scale - SKIN * scale;
-    const top = foot + (BICYCLE_STEP_HEIGHT + .015) * scale;
+    const step = onLawn ? WALK_STEP_HEIGHT : BICYCLE_STEP_HEIGHT;
+    const top = foot + (step + .015) * scale;
     const nextX = eyePosition.x + wanted.x * scale;
     const nextZ = eyePosition.z + wanted.z * scale;
-    const support = rayY(nextX, nextZ, top, (BICYCLE_STEP_HEIGHT + .22) * scale, solid, true);
+    const support = rayY(nextX, nextZ, top, (step + .22) * scale, solid, true);
     if (support === undefined) return;
     const rise = (support - foot) / scale;
-    if (rise < -.19 || rise > BICYCLE_STEP_HEIGHT) return;
-    // The floor probe supports the bike over overlapping terrain and road triangles.
-    // Sweep the rider against the remaining solids so a curb can be crossed while walls still block.
+    if (rise < -.19 || rise > step) return;
+    // 用脚下高度跨过铺装或草地接缝，同时扫掠胶囊，保留墙体和其他障碍物。
     const cast = (from, motion) => world.castShape(from, IDENTITY, motion, player.shape,
-      SKIN * .4, 1, true, excludeSensors, undefined, player, undefined, blocksBike);
+      SKIN * .4, 1, true, excludeSensors, undefined, player, undefined, onLawn ? blocksOnLawn : blocksBike);
     const raised = { ...center, y: center.y + Math.max(0, rise) };
     if (rise > .001 && cast(center, { x: 0, y: rise, z: 0 })) return;
     if (cast(raised, { x: wanted.x, y: 0, z: wanted.z })) return;
@@ -168,7 +170,7 @@ export async function createCampusPhysics(campus, treeRows = [], groundAt) {
           controller.disableAutostep();
           controller.disableSnapToGround();
         } else {
-          const step=mode==='ride'?BICYCLE_STEP_HEIGHT:mode==='cart'?.18:.32;
+          const step=mode==='ride'?BICYCLE_STEP_HEIGHT:mode==='cart'?.18:WALK_STEP_HEIGHT;
           const width=mode==='cart'?.26:.18;
           controller.enableAutostep(step,width,false);
           controller.enableSnapToGround(mode==='ride'?.27:mode==='cart'?.12:.19);
@@ -179,7 +181,7 @@ export async function createCampusPhysics(campus, treeRows = [], groundAt) {
       const wanted = {x: dx / scale, y: dy / scale, z: dz / scale};
       player.setTranslation(center);
       if (mode === 'ride' && wasGrounded && dy <= 0) {
-        const support = followBikeSurface(eyePosition, eye, center, wanted);
+        const support = followGroundSurface(eyePosition, eye, center, wanted);
         if (support) return { x: dx, y: support.y * scale, z: dz, grounded: true, ceiling: false };
       }
       controller.computeColliderMovement(player, wanted, excludeSensors);
@@ -187,6 +189,17 @@ export async function createCampusPhysics(campus, treeRows = [], groundAt) {
       let grounded = controller.computedGrounded();
       const distanceSq = wanted.x ** 2 + wanted.z ** 2;
       const progress = result.x * wanted.x + result.z * wanted.z;
+      if (mode === 'walk' && (grounded || wasGrounded) && dy <= 0 && distanceSq > .000025 &&
+          progress < distanceSq * .8) {
+        for (let i = 0; i < controller.numComputedCollisions(); i++) {
+          const contact = controller.computedCollision(i);
+          if (!lawns.has(contact.collider?.handle)) continue;
+          // 草地边缘的侧面可能卡住胶囊，确认有落脚点再跨过接缝。
+          const support = followGroundSurface(eyePosition, eye, center, wanted, true);
+          if (support) { result = support; grounded = true; }
+          break;
+        }
+      }
       if (mode === 'ride' && (grounded||wasGrounded) && dy <= 0 && distanceSq > .000025 &&
           progress < distanceSq * .8 && onlyFloorContacts()) {
         // 接触法线全朝上时，接缝的微小误差也可能清掉一整步的水平位移。
