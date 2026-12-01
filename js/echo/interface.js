@@ -53,6 +53,7 @@ export function mountInterface(touchMode) {
     <aside id="echo-mission" class="echo-mission" aria-label="当前任务" hidden>
       <div class="echo-tracker-head">${icon('target')}<span id="echo-current-mode">主线追踪</span></div>
       <h2 id="echo-mission-title"></h2><p id="echo-objective"></p>
+      <button type="button" id="echo-task-jump" hidden>快速跳转</button>
       <button type="button" id="echo-task-action" hidden><kbd>J</kbd><span>任务详情</span></button>
       <div class="echo-progress"><span id="echo-track"></span><output id="echo-resources"></output></div>
     </aside>

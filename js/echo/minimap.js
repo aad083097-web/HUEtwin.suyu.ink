@@ -11,19 +11,14 @@ const originalBounds=[-900,-700,1800,1400];
 function pathData(points) {
   return points?.length?'M'+points.map(p=>p.join(',')).join(' '):'';
 }
-export function createMinimap(onOpen, onJump, host) {
+export function createMinimap(onOpen, host) {
   const section=document.createElement('aside');
   section.className='echo-minimap';
   section.setAttribute('aria-label','校园小地图');
   const button=document.createElement('button');
   button.className='echo-map-button';button.type='button';button.setAttribute('aria-label','打开校园全图');
   button.addEventListener('click',onOpen);
-  const jump=document.createElement('button');
-  jump.className='echo-map-jump';
-  jump.type='button';
-  jump.textContent='快速跳转';
-  jump.addEventListener('click',onJump);
-  section.append(button,jump);
+  section.append(button);
   if (host) host.prepend(section);
   else document.body.append(section);
 
@@ -58,8 +53,8 @@ export function createMinimap(onOpen, onJump, host) {
     if(v.overview) {
       v.map.setAttribute('viewBox',bounds.join(' '));
     } else {
-      const range=260,ratio=1.35;
-      v.map.setAttribute('viewBox',[world.x-range/2,world.z-range/ratio/2,range,range/ratio].join(' '));
+      const range=260;
+      v.map.setAttribute('viewBox',[world.x-range/2,world.z-range/2,range,range].join(' '));
     }
     const line=pathData(route?.points);
     v.line.setAttribute('d',line);v.lineBack.setAttribute('d',line);

@@ -108,7 +108,7 @@ export function startEcho(twin, { beginStory: startOnEntry = true } = {}) {
     },
     onPet() {if(!paused()&&!inMission()&&!state.bike&&!state.utility) menus.pet();},
   });
-  const minimap=createMinimap(()=>menus.open('explore'),quickJump,byId('echo-mobile-left'));
+  const minimap=createMinimap(()=>menus.open('explore'),byId('echo-mobile-left'));
   const atlasPlaces=mapPlaces(twin);
   let destination=null;
   function mapLanding(place) {
@@ -301,6 +301,8 @@ export function startEcho(twin, { beginStory: startOnEntry = true } = {}) {
     missionDisplay();
   };
   const taskButton=byId('echo-task-action');
+  const jumpLink=byId('echo-task-jump');
+  jumpLink.addEventListener('click',quickJump);
   const missionDisplay=()=>{
     const q=state.quest, route=state.route, hud=story.hud();
     const tracked=story.goal();
@@ -311,6 +313,7 @@ export function startEcho(twin, { beginStory: startOnEntry = true } = {}) {
     const panel=byId('echo-mission');
     panel.hidden=Boolean(hud.finished&&!tracked&&!inProgress&&!destination);
     taskButton.hidden=Boolean(inProgress);
+    jumpLink.hidden=Boolean(inProgress)||!(tracked||destination);
     if(!inProgress&&destination) {
       byId('echo-current-mode').textContent='地点导航';
       byId('echo-mission-title').textContent=destination.label||destination.name;
