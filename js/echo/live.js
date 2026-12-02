@@ -387,11 +387,12 @@ export function createLive({ scene, walk, requestRender, onNotice = toast, onApp
   style.textContent = `
     .live-toast{position:fixed;left:50%;bottom:112px;transform:translateX(-50%);z-index:61;background:rgba(18,26,34,.82);color:#eef3f6;font:13px/1.4 system-ui,sans-serif;padding:8px 14px;border-radius:999px;pointer-events:none;transition:opacity .5s,transform .5s;max-width:min(86vw,440px);text-align:center}
     .live-toast.out{opacity:0;transform:translate(-50%,8px)}
-    #live-ui{position:fixed;right:14px;bottom:calc(14px + env(safe-area-inset-bottom));z-index:60;font:13px/1.4 system-ui,sans-serif;display:flex;flex-direction:column;align-items:flex-end;gap:8px}
+    #live-ui{position:fixed;right:14px;bottom:calc(14px + env(safe-area-inset-bottom));z-index:60;font:13px/1.4 system-ui,sans-serif;display:flex;flex-direction:row;align-items:center;gap:8px}
     #live-toggle{border:1px solid rgba(255,255,255,.35);background:rgba(18,26,34,.72);color:#eef3f6;border-radius:999px;padding:7px 14px;backdrop-filter:blur(6px);cursor:pointer;max-width:100%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-    #live-bar{display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end;max-width:min(92vw,520px);background:rgba(18,26,34,.72);border:1px solid rgba(255,255,255,.16);border-radius:14px;padding:8px;backdrop-filter:blur(6px)}
+    #live-bar{display:flex;gap:6px;flex-wrap:nowrap;justify-content:flex-end;max-width:min(92vw,700px);overflow-x:auto;overflow-y:hidden;scrollbar-width:none;background:rgba(18,26,34,.72);border:1px solid rgba(255,255,255,.16);border-radius:14px;padding:8px;backdrop-filter:blur(6px);-webkit-mask-image:linear-gradient(90deg,#000 0,#000 calc(100% - 14px),transparent);mask-image:linear-gradient(90deg,#000 0,#000 calc(100% - 14px),transparent)}
     #live-bar[hidden]{display:none}
-    #live-bar button{border:0;background:rgba(255,255,255,.12);color:#eef3f6;border-radius:9px;padding:6px 9px;cursor:pointer}
+    #live-bar::-webkit-scrollbar{display:none}
+    #live-bar button{flex:none;border:0;background:rgba(255,255,255,.12);color:#eef3f6;border-radius:9px;padding:6px 9px;cursor:pointer}
     #live-bar button:active{transform:scale(.95)}
     .live-sep{width:1px;background:rgba(255,255,255,.18);margin:2px 2px}
     /* 触屏：压成底部一条窄条，左侧让出摇杆、右侧让出视角与跳跃键，单行横滑不再折行 */

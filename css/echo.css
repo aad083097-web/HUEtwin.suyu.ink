@@ -468,6 +468,10 @@
 }
 .touch-campus .echo-control-tip[hidden],.touch-campus .echo-control-tip:empty {display:none}
 .touch-campus .echo-control-tip mark {background:none;color:#ffdb78;font-weight:800}
+/* 桌面：操作提示靠左下，避免被右下互动条压住 */
+@media (pointer:fine) {
+  .echo-control-tip {bottom:calc(var(--margin) + 118px)}
+}
 .touch-campus .echo-touch-controls {
   display:block;position:fixed;inset:0;z-index:4;pointer-events:none;
 }
