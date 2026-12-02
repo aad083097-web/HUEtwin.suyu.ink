@@ -295,8 +295,8 @@ export async function startEcho(twin, { beginStory: startOnEntry = true } = {}) 
   const paused=()=>entryProfilePending||dialog.open||walk.inputPaused||filming.active||filming.photoActive||document.hidden||twin.orientationBlocked();
   const touch=twin.touchMode?bindTouchControls(walk,filming,()=>say(actors.cycleView()),actors.inspectTap):null;
   const clickTone=event=>{
-    const button=event.target.closest?.('button, a');
-    if(button&&!button.disabled&&button!==interact&&button.id!=='echo-bell') audio.cue();
+    const button=event.target.closest?.('button, a, [role="button"], summary');
+    if(button&&!button.disabled&&button.getAttribute('aria-disabled')!=='true'&&button!==interact&&button.id!=='echo-bell') audio.cue();
     else if(event.target===walk.canvas) audio.unlock();
   };
   document.addEventListener('click',clickTone,true);
