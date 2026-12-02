@@ -2,7 +2,7 @@
 <html lang="zh-CN">
 <head>
   <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, maximum-scale=1, user-scalable=no" />
   <title>校园回声 · 河北工程大学</title>
   <meta name="description" content="在河北工程大学的 3D 校园里，循着旧磁带找线索。可以骑车穿过教学区、到精工湖钓鱼，也能和路边的猫狗打招呼。" />
   <meta name="theme-color" content="#f7f3ea" />
@@ -28,15 +28,13 @@
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 16 16%22%3E%3Ccircle cx=%228%22 cy=%228%22 r=%226%22 fill=%22%234fc3ff%22/%3E%3C/svg%3E" />
   <link rel="preload" as="image" href="./assets/campus-echo-cover-v2.jpg" fetchpriority="high" />
   <link rel="stylesheet" href="./css/style.css?v=20261202r" />
-  <link rel="stylesheet" href="./css/echo.css?v=20261202s" />
+  <link rel="stylesheet" href="./css/echo.css?v=20261202t" />
   <script>
     const mobileControls = /Android|iPhone|iPad|iPod/i.test(navigator.userAgent) ||
       (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1) ||
       matchMedia('(any-pointer: coarse) and (any-hover: none)').matches;
     if (mobileControls) {
       document.documentElement.classList.add('touch-campus-page');
-      const viewport = document.querySelector('meta[name="viewport"]');
-      viewport.content += ', maximum-scale=1, user-scalable=no';
       // WebKit can dispatch native scaling gestures even with a fixed viewport.
       const stopZoom = event => event.preventDefault();
       for (const type of ['gesturestart', 'gesturechange']) {
@@ -152,7 +150,7 @@
         portrait.addEventListener('change',()=>{if(!portrait.matches&&guide.open) guide.close();});
         window.parent.postMessage('campus-rotation-guide-visible',location.origin);
       }
-      import('./js/main.js?v=20261202s').catch(error => {
+      import('./js/main.js?v=20261202t').catch(error => {
         console.error('[校园入口]', error);
         if(document.querySelector('.fatal')) return;
         if(guide.open) guide.close();

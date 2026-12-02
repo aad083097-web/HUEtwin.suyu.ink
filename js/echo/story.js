@@ -16,50 +16,56 @@ export function createStory(ctx) {
   let menus = null;
   const attach = m => { menus = m; };
 
-  const save = load();
   let waitStep = null, waitTime = 0, sideWaitStep = null, sideWaitTime = 0;
   let lastSave = 0, nextEvent = 90, playTime = 0;
   const lastEvent = {};
-  const s = {
-    started: false, mainIndex: 0, step: 0, stepDone: 0, flags: {}, ending: null,
-    stats: { stamina: 100, mood: 60, rep: 0, echoes: 0, credits: 0 },
-    inventory: {}, side: {}, done: {}, achievements: [], log: [], hours: 12, weather: 'clear',
-    day: 1, timeline: [], appt: {}, apptDone: {}, apptBaseDay: null,
-    sideDone: 0, visited: 0, seenChapters: [], eventTasks: [], puzzles: [], activeSide: null, tracking: 'main',
-    fragments: [],
-    ...save,
-  };
-  s.stats = { stamina: 100, mood: 60, rep: 0, echoes: 0, credits: 0, ...(save.stats || {}) };
-  // 回声从「计数」改成「12 段真实的录音」。老存档按数量补齐，避免读档后档案是空的。
-  s.fragments = Array.isArray(save.fragments) ? save.fragments.filter(id => ECHO_FRAGMENTS.some(f => f.id === id)) :
-    ECHO_FRAGMENTS.slice(0, Math.max(0, Math.min(ECHO_FRAGMENTS.length, s.stats.echoes || 0))).map(f => f.id);
-  s.stats.echoes = s.fragments.length;
-  s.timeline = Array.isArray(save.timeline) ? save.timeline : [];
-  s.appt = save.appt && typeof save.appt === 'object' ? save.appt : {};
-  s.apptDone = save.apptDone && typeof save.apptDone === 'object' ? save.apptDone : {};
-  s.day = Number.isFinite(save.day) ? save.day : 1;
-  s.flags = save.flags || {};
-  s.inventory = save.inventory || {};
-  s.side = save.side || {};
-  s.done = save.done || {};
-  s.achievements = save.achievements || [];
-  s.log = save.log || [];
-  s.eventTasks = Array.isArray(save.eventTasks) ? save.eventTasks : [];
-  s.puzzles = Array.isArray(save.puzzles) ? save.puzzles : [];
-  s.activeSide = Object.hasOwn(save, 'activeSide') ? save.activeSide :
-    Object.keys(s.side).find(id => SIDE[id] && !s.side[id].done) || null;
-  // The starwatch quest formerly began with the weather check.
-  if (save.version !== 2) {
-    if (s.side.s8 && !s.side.s8.done) s.side.s8.step = 0;
-    if (s.side.s4 && !s.side.s4.done) s.side.s4.stepDone = Math.min(s.side.s4.stepDone || 0, SIDE.s4.steps[0].repeat - 1);
-  }
-  for (let i = 0; i <= Math.min(s.mainIndex, MAIN.length - 1); i++) {
-    const steps = QUESTS[MAIN[i]].steps;
-    const completed = i < s.mainIndex ? steps.length : s.step;
-    for (const st of steps.slice(0, completed)) {
-      if (st.t === 'puzzle' && !s.puzzles.includes(st.id)) s.puzzles.push(st.id);
+  const s = {};
+  function reload() {
+    const save = load();
+    Object.assign(s, {
+      started: false, mainIndex: 0, step: 0, stepDone: 0, flags: {}, ending: null,
+      stats: { stamina: 100, mood: 60, rep: 0, echoes: 0, credits: 0 },
+      inventory: {}, side: {}, done: {}, achievements: [], log: [], hours: 12, weather: 'clear',
+      day: 1, timeline: [], appt: {}, apptDone: {}, apptBaseDay: null,
+      sideDone: 0, visited: 0, seenChapters: [], eventTasks: [], puzzles: [], activeSide: null, tracking: 'main',
+      fragments: [],
+      ...save,
+    });
+    s.stats = { stamina: 100, mood: 60, rep: 0, echoes: 0, credits: 0, ...(save.stats || {}) };
+    // 回声从「计数」改成「12 段真实的录音」。老存档按数量补齐，避免读档后档案是空的。
+    s.fragments = Array.isArray(save.fragments) ? save.fragments.filter(id => ECHO_FRAGMENTS.some(f => f.id === id)) :
+      ECHO_FRAGMENTS.slice(0, Math.max(0, Math.min(ECHO_FRAGMENTS.length, s.stats.echoes || 0))).map(f => f.id);
+    s.stats.echoes = s.fragments.length;
+    s.timeline = Array.isArray(save.timeline) ? save.timeline : [];
+    s.appt = save.appt && typeof save.appt === 'object' ? save.appt : {};
+    s.apptDone = save.apptDone && typeof save.apptDone === 'object' ? save.apptDone : {};
+    s.day = Number.isFinite(save.day) ? save.day : 1;
+    s.flags = save.flags || {};
+    s.inventory = save.inventory || {};
+    s.side = save.side || {};
+    s.done = save.done || {};
+    s.achievements = save.achievements || [];
+    s.log = save.log || [];
+    s.eventTasks = Array.isArray(save.eventTasks) ? save.eventTasks : [];
+    s.puzzles = Array.isArray(save.puzzles) ? save.puzzles : [];
+    s.activeSide = Object.hasOwn(save, 'activeSide') ? save.activeSide :
+      Object.keys(s.side).find(id => SIDE[id] && !s.side[id].done) || null;
+    // The starwatch quest formerly began with the weather check.
+    if (save.version !== 2) {
+      if (s.side.s8 && !s.side.s8.done) s.side.s8.step = 0;
+      if (s.side.s4 && !s.side.s4.done) s.side.s4.stepDone = Math.min(s.side.s4.stepDone || 0, SIDE.s4.steps[0].repeat - 1);
     }
+    for (let i = 0; i <= Math.min(s.mainIndex, MAIN.length - 1); i++) {
+      const steps = QUESTS[MAIN[i]].steps;
+      const completed = i < s.mainIndex ? steps.length : s.step;
+      for (const st of steps.slice(0, completed)) {
+        if (st.t === 'puzzle' && !s.puzzles.includes(st.id)) s.puzzles.push(st.id);
+      }
+    }
+    waitStep = sideWaitStep = null;
+    waitTime = sideWaitTime = 0;
   }
+  reload();
 
   const saveNow = () => {
     const snapshot={
@@ -762,7 +768,7 @@ export function createStory(ctx) {
   }
 
   return {
-    attach, start, resume, restore, reset, tick, notify, skip, eventNow,
+    attach, start, resume, restore, reload, reset, tick, notify, skip, eventNow,
     goal: currentGoal, actionAt, interact, sideActionAt,
     hud, page, acceptSide, track, save: saveNow,
     now, pinnedNpc, timeline,

@@ -3,8 +3,9 @@ const esc = value => String(value ?? '').replace(/[&<>"']/g, char => ({'&':'&amp
 export function accountPage(prefix,user,{desktop=false}={}) {
   const url=path=>esc(prefix+'/'+path);
   return `<!doctype html>
-<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,maximum-scale=1,user-scalable=no">
 <title>我的校园 · 校园回声</title><link rel="stylesheet" href="${url('css/account.css')}">
+<style>html{touch-action:pan-x pan-y}</style><script src="${url('js/disable-zoom.js')}"></script>
 <script type="module" src="${url('js/account-home.js')}"></script></head>
 <body><main class="account">
   <header class="mast"><span>校园回声</span><span class="session-mark">微信已登录</span></header>

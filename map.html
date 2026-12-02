@@ -2,7 +2,7 @@
 <html lang="zh-CN">
 <head>
   <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, maximum-scale=1, user-scalable=no" />
   <title>校园平面图 · 校园回声</title>
   <meta name="theme-color" content="#f7f3ea" />
   <style>
@@ -21,6 +21,8 @@
     .legend .water { --swatch: #9ed5ea; --edge: #609fba; }
     img { display: block; width: 100%; height: auto; border: 1px solid #bcc9d6; border-radius: .75rem; }
   </style>
+  <style>html {touch-action:pan-x pan-y}</style>
+  <script src="./js/disable-zoom.js"></script>
 </head>
 <body>
   <main>

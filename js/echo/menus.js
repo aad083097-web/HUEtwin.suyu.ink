@@ -1569,8 +1569,8 @@ export function createMenus(game) {
 
   function shareMenu() {
     const p=show('分享校园回声','share');
-    const url='https://twin.suyu.ink/model-v2/';
-    p.append(copyLink(url,'校园回声正式版链接'));
+    const url='https://twin.suyu.ink/rotate-preview/';
+    p.append(copyLink(url,'校园回声链接'));
     if(navigator.share) p.append(button('系统分享',async()=>{
       try {await navigator.share({title:'校园回声 · 河北工程大学',url});}
       catch(error) {if(error.name!=='AbortError') convey('可以复制链接分享');}

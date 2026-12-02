@@ -110,6 +110,7 @@ export function createAccountProgress(request,onConflict) {
 
   return {
     open,flush,
+    resumeWrites(){frozen=false;},
     get uid(){return uid;},
     get updatedAt(){return updatedAt;},
     get message(){return message;},

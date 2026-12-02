@@ -94,27 +94,45 @@ export async function startEcho(twin, { beginStory: startOnEntry = true } = {}) 
   const firstUser=await auth.refresh();
   await progress.open(firstUser);
   let adopting;
-  function adoptAccount(user,restore) {
+  function adoptAccount(user) {
     if(adopting) return adopting;
     if(!user||user.uid===progress.uid) return Promise.resolve(true);
     adopting=progress.open(user,{inGame:true}).then(reload=>{
-      if(reload) restoreAccount(restore);
-      return !reload;
+      if(reload) applyAccountSave();
+      return true;
     }).catch(error=>{say(error.message);return false;}).finally(()=>{adopting=undefined;});
     return adopting;
   }
   const state={visitor:null,boards:[seed],routes:[],journal:[],quest:null,route:null,ai:false,
     bike:null,closest:PLACE.gate,resources:{wood:0,parts:0},collected:new Set(),visited:new Set(),
     best:0,challengeRecords:{},photos:[],routeDraft:null,conversation:[],life:{},fieldwork:{},utility:false};
-  try {
+  function loadPlay() {
     const saved=progress.get('play')||{};
     state.collected=new Set(saved.collected||[]);state.visited=new Set(saved.visited||[]);
     state.best=saved.best||0;
     state.challengeRecords=saved.challengeRecords||{};
     if(state.best>0&&!state.challengeRecords.race?.course) state.challengeRecords.race={course:state.best};
-    state.resources={...state.resources,...saved.resources};
-    state.fieldwork=saved.fieldwork||{};state.photos=progress.photos;state.routeDraft=saved.routeDraft||null;state.life=saved.life||{};
-  } catch { /* Sandbox storage may be unavailable. */ }
+    state.resources={wood:0,parts:0,...saved.resources};
+    state.fieldwork=saved.fieldwork||{};state.photos=progress.photos;state.routeDraft=saved.routeDraft||null;return saved.life||{};
+  }
+  state.life=loadPlay();
+  function applyAccountSave() {
+    const savedLife=loadPlay();
+    const nextLife=createLife({...savedLife}).data;
+    const nextVitals=createCampusVitals(nextLife).data;
+    for(const key of Object.keys(state.life)) delete state.life[key];
+    Object.assign(state.life,nextLife,{vitals:vitals.data});
+    Object.assign(vitals.data,nextVitals);
+    stopMission();
+    dismount(true);
+    returnCart();
+    destination=null;
+    story.reload();
+    restorePosition();
+    story.restore();
+    progress.resumeWrites();
+    requestRender();
+  }
   const persist=()=>{
     progress.setPhotos(state.photos);
     return progress.set('play',{collected:[...state.collected],visited:[...state.visited],
@@ -947,7 +965,7 @@ export async function startEcho(twin, { beginStory: startOnEntry = true } = {}) 
   } else if(!onlineEntry) {
     entryProfilePending=true;
     walk.inputPaused=true;
-    const setup=firstUser&&!firstUser.profileDone
+    const setup=firstUser&&!firstUser.profileDone&&installed.get('panel')!=='mine'
       ? auth.openProfile(firstUser,{required:true})
       : ensureProfile({onSave:profile=>{actors.setAppearance(profile.model);live.setProfile(profile);}});
     void setup.then(()=>{

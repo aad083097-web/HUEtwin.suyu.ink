@@ -1,5 +1,5 @@
 [Unit]
-Description=Campus Echo mobile rotation preview
+Description=Campus Echo alternate entry
 After=network.target
 
 [Service]
@@ -7,6 +7,7 @@ Type=simple
 DynamicUser=yes
 StateDirectory=campus-rotate-preview
 WorkingDirectory=/opt/campus-rotate-preview/app
+EnvironmentFile=/etc/campus-echo/alternate-wx.env
 Environment=ECHO_EMBED_PREVIEW=1
 Environment=ECHO_PREFIX=/rotate-preview/
 Environment=ECHO_WEB=/opt/campus-rotate-preview/site
