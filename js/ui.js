@@ -1,4 +1,5 @@
 import { WORLD_EPOCH, seasonProgress } from './campus-clock.mjs';
+import { startOpeningTips, stopOpeningTips } from './opening.js';
 
 const yearFormat = new Intl.DateTimeFormat('zh-CN', { year:'numeric', timeZone:'Asia/Shanghai' });
 const $ = id => document.getElementById(id);
@@ -9,6 +10,7 @@ export class UI {
   showLoading(mode) {
     const loading=$('loading');
     loading.hidden=false;
+    startOpeningTips();
     if (mode) loading.querySelector('li:last-child [data-step-label]').textContent=mode==='play'?'角色、任务与首帧':'地图与首帧';
   }
   stage(index, parallelRow) {
@@ -37,8 +39,6 @@ export class UI {
     this.stage(openingStatus.length);
     loading.dataset.ready='';
     $('loading-sub').textContent='校园已就绪';
-    $('loading-note').textContent='';
-    $('loading-retry').hidden=true;
     if(matchMedia('(prefers-reduced-motion: reduce)').matches) {this.hideLoading();return;}
     setTimeout(()=>{
       loading.dataset.leaving='';
@@ -52,6 +52,7 @@ export class UI {
     status.hidden=!text;
   }
   hideLoading() {
+    stopOpeningTips();
     $('loading').hidden=true;
   }
 

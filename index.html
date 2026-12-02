@@ -132,10 +132,9 @@
         <p class="opening-orientation" id="opening-rotate" hidden>
           <span class="landscape-device" aria-hidden="true"></span>请把手机横拿，画面将自动切换。
         </p>
-        <p class="opening-note" id="loading-note"></p>
+        <p class="opening-note" id="loading-note">想去别处逛逛？打开地图，点选地点就能导航。</p>
         <div class="opening-controls">
           <button id="opening-sound" type="button" aria-pressed="false" hidden>开启声音</button>
-          <button id="loading-retry" type="button" hidden onclick="location.reload()">重新加载</button>
         </div>
       </div>
     </div>
@@ -162,14 +161,17 @@
   </noscript>
 
   <script type="module">
-    import { openingAudio, showOpeningError } from './js/opening.js';
+    import { openingAudio, showOpeningError, startOpeningTips } from './js/opening.js';
     if (!document.documentElement.hasAttribute('data-mobile-entry')) {
       const announce=message=>{if(window.parent!==window) window.parent.postMessage(message,location.origin);};
       const portrait=matchMedia('(orientation: portrait)');
       const landscape=mobileControls&&portrait.matches;
       const play=params.get('echo')==='1'||(!params.has('echo')&&(params.has('board')||params.has('trail')));
       const entry=['board','trail','place','pose','pick','view','echo'].some(key=>params.has(key));
-      if(entry||landscape) document.getElementById('loading').hidden=false;
+      if(entry||landscape) {
+        document.getElementById('loading').hidden=false;
+        startOpeningTips();
+      }
       document.getElementById('opening-rotate').hidden=!landscape;
       if(play) openingAudio();
       announce(landscape?'campus-rotation-guide-visible':'campus-entry-visible');

@@ -31,7 +31,6 @@
     #screen-edge {position:absolute;visibility:hidden;pointer-events:none;padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left)}
     #screen-loading {position:absolute;inset:0;z-index:1;display:grid;place-content:center;text-align:center;background:#f7f8f3;color:#213746;font:16px/1.6 system-ui,sans-serif;padding:20px}
     #screen-loading[hidden] {display:none}
-    #screen-retry {color:inherit}
     noscript {display:block;padding:20px;color:#213746;font:16px system-ui,sans-serif}
   </style>
   <style>html {touch-action:pan-x pan-y}</style>
@@ -39,7 +38,7 @@
 </head>
 <body>
   <main id="screen">
-    <div id="screen-loading" role="status"><p id="screen-message">正在打开校园…</p><a id="screen-retry" href="" hidden>重新加载</a><noscript>请开启 JavaScript 后重新加载。</noscript></div>
+    <div id="screen-loading" role="status"><p id="screen-message">正在打开校园…</p><noscript>请启用 JavaScript 打开校园。</noscript></div>
     <iframe id="game" title="校园回声游戏" allow="autoplay; fullscreen; web-share; clipboard-write" allowfullscreen></iframe>
     <div id="screen-edge" aria-hidden="true"></div>
   </main>
@@ -48,8 +47,7 @@
     const gameFrame=document.getElementById('game');
     const loading=document.getElementById('screen-loading');
     const waitForGame=setTimeout(()=>{
-      document.getElementById('screen-message').textContent='校园启动较慢，请稍等或重新加载。';
-      document.getElementById('screen-retry').hidden=false;
+      document.getElementById('screen-message').textContent='校园入口暂时还没打开，请稍候。';
     },12000);
     const screenEdge=document.getElementById('screen-edge');
     const portrait=matchMedia('(orientation: portrait)');
