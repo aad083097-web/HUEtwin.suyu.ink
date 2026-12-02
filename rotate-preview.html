@@ -9,51 +9,82 @@
     :root {color-scheme:dark;background:#172331}
     html,body {width:100%;height:100%;margin:0;overflow:hidden;overscroll-behavior:none}
     #screen {
-      --screen-width:calc(100vw - env(safe-area-inset-left) - env(safe-area-inset-right));
-      --screen-height:calc(100vh - env(safe-area-inset-top) - env(safe-area-inset-bottom));
-      position:fixed;inset:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
-      overflow:hidden;isolation:isolate;
+      --screen-width:100vw;--screen-height:100vh;
+      position:fixed;inset:0;overflow:hidden;isolation:isolate;
     }
-    @supports (height:100dvh) {
-      #screen {
-        --screen-width:calc(100dvw - env(safe-area-inset-left) - env(safe-area-inset-right));
-        --screen-height:calc(100dvh - env(safe-area-inset-top) - env(safe-area-inset-bottom));
-      }
+    #screen :is(#game,.orientation-tools) {
+      position:absolute;left:0;top:0;width:100%;height:100%;border:0;display:block;
     }
-    #game {position:absolute;left:0;top:0;width:100%;height:100%;border:0;display:block}
-    #screen[data-rotated] #game {
+    #screen[data-rotated] :is(#game,.orientation-tools) {
       width:var(--screen-height);height:var(--screen-width);
-      top:var(--screen-height);transform-origin:0 0;transform:rotate(-90deg);
+      transform-origin:0 0;
     }
-    .environment-label {
-      pointer-events:none;position:absolute;right:12px;bottom:7px;padding:3px 6px;border-radius:4px;
-      background:#172331cf;color:#fcf7e9;font:600 10px/1.3 system-ui,sans-serif;
+    #screen[data-rotated="clockwise"] :is(#game,.orientation-tools) {
+      left:var(--screen-width);transform:rotate(90deg);
     }
-    #screen[data-rotated] .environment-label {
-      right:auto;left:6px;bottom:9px;writing-mode:vertical-rl;transform:rotate(180deg);
+    #screen[data-rotated="counterclockwise"] :is(#game,.orientation-tools) {
+      top:var(--screen-height);transform:rotate(-90deg);
     }
+    .orientation-tools {pointer-events:none}
+    #rotate-side {
+      display:none;position:absolute;left:50%;top:max(7px,var(--game-safe-top,0px));transform:translateX(-50%);
+      min-height:30px;padding:4px 9px;border:1px solid #c6d2df;border-radius:8px;pointer-events:auto;
+      background:#fffdf7ed;color:#263644;font:650 12px/1.2 system-ui,sans-serif;cursor:pointer;
+    }
+    #screen[data-rotated] #rotate-side {display:block}
+    #screen-edge {position:absolute;visibility:hidden;pointer-events:none;padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left)}
     noscript {display:block;padding:20px;color:white;font:16px system-ui,sans-serif}
   </style>
 </head>
 <body>
   <main id="screen">
     <iframe id="game" title="校园回声游戏" allow="autoplay; fullscreen" allowfullscreen></iframe>
-    <span class="environment-label">横屏测试</span>
+    <div class="orientation-tools">
+      <button id="rotate-side" type="button" aria-label="切换横拿方向">换边</button>
+    </div>
+    <div id="screen-edge" aria-hidden="true"></div>
     <noscript>打开 JavaScript 后才能运行校园回声。</noscript>
   </main>
   <script>
     const screenStage = document.getElementById('screen');
     const gameFrame = document.getElementById('game');
+    const screenEdge = document.getElementById('screen-edge');
+    const rotateSide = document.getElementById('rotate-side');
     const portrait = matchMedia('(orientation: portrait)');
     const mobile = navigator.maxTouchPoints > 0 || matchMedia('(pointer: coarse)').matches;
+    const preferenceKey='campus-rotate-preview:screen-direction';
+    let direction='clockwise';
+    try {
+      if(localStorage.getItem(preferenceKey)==='counterclockwise') direction='counterclockwise';
+    } catch { /* Optional browser preference. */ }
+    function fitHud(rotation) {
+      const {paddingTop,paddingRight,paddingBottom,paddingLeft}=getComputedStyle(screenEdge);
+      const insets=rotation==='clockwise'?[paddingRight,paddingBottom,paddingLeft,paddingTop]:
+        rotation==='counterclockwise'?[paddingLeft,paddingTop,paddingRight,paddingBottom]:
+        [paddingTop,paddingRight,paddingBottom,paddingLeft];
+      screenStage.style.setProperty('--game-safe-top',insets[0]);
+      const style=gameFrame.contentDocument?.documentElement?.style;
+      ['top','right','bottom','left'].forEach((edge,i)=>style?.setProperty('--preview-safe-'+edge,insets[i]));
+    }
     function fitStage() {
-      const rotated=mobile && portrait.matches;
-      if(rotated===screenStage.hasAttribute('data-rotated')) return;
-      screenStage.toggleAttribute('data-rotated',rotated);
-      gameFrame.contentWindow?.postMessage('campus-preview-viewport-change',location.origin);
+      const rotation=mobile&&portrait.matches?direction:'';
+      const previous=screenStage.dataset.rotated||'';
+      screenStage.style.setProperty('--screen-width',screenStage.clientWidth+'px');
+      screenStage.style.setProperty('--screen-height',screenStage.clientHeight+'px');
+      if(rotation) screenStage.dataset.rotated=rotation;
+      else delete screenStage.dataset.rotated;
+      fitHud(rotation);
+      if(rotation!==previous) gameFrame.contentWindow?.postMessage('campus-preview-viewport-change',location.origin);
     }
     fitStage();
     portrait.addEventListener('change',fitStage);
+    new ResizeObserver(fitStage).observe(screenStage);
+    gameFrame.addEventListener('load',fitStage);
+    rotateSide.addEventListener('click',()=>{
+      direction=direction==='clockwise'?'counterclockwise':'clockwise';
+      try {localStorage.setItem(preferenceKey,direction);} catch { /* Optional browser preference. */ }
+      fitStage();
+    });
     const gameUrl=new URL('./index-game.html',location.href);
     gameUrl.search=location.search;
     gameUrl.searchParams.set('echo','1');

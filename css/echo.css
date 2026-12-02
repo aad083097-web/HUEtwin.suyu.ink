@@ -465,10 +465,10 @@
 
 .echo-touch-controls,.echo-film-tools [data-film="close"] {display:none}
 .touch-campus.echo-play {
-  --safe-left:max(12px,env(safe-area-inset-left));
-  --safe-right:max(12px,env(safe-area-inset-right));
-  --safe-top:max(9px,env(safe-area-inset-top));
-  --safe-bottom:max(9px,env(safe-area-inset-bottom));
+  --safe-left:max(12px,env(safe-area-inset-left),var(--preview-safe-left,0px));
+  --safe-right:max(12px,env(safe-area-inset-right),var(--preview-safe-right,0px));
+  --safe-top:max(9px,env(safe-area-inset-top),var(--preview-safe-top,0px));
+  --safe-bottom:max(9px,env(safe-area-inset-bottom),var(--preview-safe-bottom,0px));
   --stick-size:clamp(70px,24dvh,98px);
   --margin:12px;
 }
