@@ -51,11 +51,10 @@ export function createSocial({
   root.dataset.world = 'personal';
   root.innerHTML = `
     <section class="social-chat" data-open="1" aria-label="聊天">
-      <header>
-        <strong>聊天</strong>
+      <button type="button" class="social-fold" data-act="fold" aria-controls="social-chat-body">
+        <strong>聊天</strong><span class="social-fold-arrow" aria-hidden="true">▾</span>
         <span class="social-online"><i></i><b data-online>0</b> 人在线</span>
-        <button type="button" class="social-fold" data-act="fold" aria-controls="social-chat-body">▾</button>
-      </header>
+      </button>
       <button type="button" class="social-mobile-fold" data-act="fold" aria-controls="social-chat-body">
         <span class="social-mobile-icon">${icon('chat')}</span><span>聊天</span><em class="social-chat-dot" data-badge="summary" aria-hidden="true" hidden></em>
         <span class="social-chat-preview" aria-hidden="true">
@@ -102,7 +101,8 @@ export function createSocial({
     if (!chip) return;
     const p = profile();
     const you = state.you || {};
-    chip.innerHTML = `<i>${esc((p.name || '?').slice(0, 1))}</i>
+    const portrait=p.name&&p.name!=='路过的'?esc(p.name.slice(0,1)):icon('avatar');
+    chip.innerHTML = `<i aria-hidden="true">${portrait}</i>
       <span><b>${esc(p.name || '路过的')}</b><small>${esc(p.college || '未填写')} · ${esc(p.major || '未填写')}</small></span>`;
     chip.dataset.no = you.no || '';
   }
@@ -113,7 +113,11 @@ export function createSocial({
   const say = $('[data-say]');
   const input = say.querySelector('input');
   const chat = $('.social-chat');
+  const desktopFold = $('.social-fold');
   const mobileFold = $('.social-mobile-fold');
+  desktopFold.addEventListener('keydown', event => {
+    if (event.code === 'Space') event.stopPropagation();
+  });
   let chatTimer;
   let previewChannel;
 
@@ -126,9 +130,8 @@ export function createSocial({
   function setChatOpen(open) {
     hideChatPreview();
     chat.dataset.open = open ? '1' : '0';
-    const desktopFold = $('.social-fold');
     const label = open ? '收起聊天' : '展开聊天';
-    desktopFold.textContent = open ? '▾' : '▴';
+    desktopFold.querySelector('.social-fold-arrow').textContent = open ? '▾' : '▴';
     desktopFold.title = label;
     for (const button of [desktopFold, mobileFold]) {
       button.setAttribute('aria-expanded', String(open));

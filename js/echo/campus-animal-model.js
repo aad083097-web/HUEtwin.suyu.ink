@@ -37,6 +37,15 @@ const actions={
   low:{idle:'Base',walk:'Walk_F',run:'Run_F',feed:'Eat_D',treat:'Eat_D',fish:'Eat_D',
     pet:'Pet',greet:'Look',sit:'Sit_Idle',wash:'Licking_sit',sleep:'Sleep_idle',play:'Stretching',call:'Yaw',fight:'Paw_R',jump:'InPlace'},
 };
+// Standing gestures use the idle pose for the torso and paws.
+const headTracks=/^cu_cat_(?:neck2?|head|jaw|tongue\d*|nose|[LR]_(?:ear|eye_\w+|muzzle|mouth|blow))_joint\./;
+const tailTracks=/^cu_cat_tail\d*_joint\./;
+const companionGestures={
+  restStand:{clip:'A_idle',moves:/^cu_cat_[LR]_(?:eye_\w+|ear)_joint\./},
+  restSniff:{clip:'A_smell',moves:headTracks},
+  restWag:{clip:'B_play',moves:tailTracks},
+  restCall:{clip:'A_cry',moves:headTracks},
+};
 const motionLabels={
   A_idle:'站立', A_walk:'走路', A_run:'跑步', A_eat:'进食', A_smell:'嗅闻', A_cry:'叫声',
   A_dig:'刨地', A_jump_start:'起跳', A_jump_loop:'腾空', A_jump_end:'落地', A_jump_down:'往下跳',
@@ -101,6 +110,15 @@ export function makeCampusAnimal(kind,coat,{companion=false,requestRender=()=>{}
   function compiledClip(key,clipData) {
     if(compiled.has(key)) return compiled.get(key);
     const clip=T.AnimationClip.parse(clipData);
+    // The exported clips omit UUIDs. Without one, the mixer reuses the first action for every clip.
+    clip.uuid=T.MathUtils.generateUUID();
+    const gesture=companion?companionGestures[key]:null;
+    if(gesture) {
+      const animated=new Map(clip.tracks.filter(track=>gesture.moves.test(track.name)).map(track=>[track.name,track]));
+      const stance=T.AnimationClip.parse(source.A_idle);
+      clip.tracks=stance.tracks.map(track=>animated.get(track.name)||
+        new track.constructor(track.name,[0],track.values.slice(0,track.getValueSize())));
+    }
     clip.tracks=clip.tracks.filter(track=>T.PropertyBinding.findNode(actor,T.PropertyBinding.parseTrackName(track.name).nodeName));
     // 校园移动由可走地面驱动，去掉动画自带的水平根节点位移，保留上下起伏。
     for(const track of clip.tracks) if(/^(?:Cat|Root|cu_cat_spine_joint)\.position$/.test(track.name)) {
@@ -117,19 +135,29 @@ export function makeCampusAnimal(kind,coat,{companion=false,requestRender=()=>{}
     if(!mixer) {void prepare();return;}
     const gait=speed>1.8?'run':speed>.12?'walk':'idle';
     const activeDemo=demo&&now<demo.until;
-    const requested=activeDemo?demo.key:(dog&&dogActions[action])||actions[rig][action];
+    const settledAction=companion&&speed<=.12&&(
+      action==='call'?'restCall':action==='idle'?'restStand':action
+    );
+    const gesture=settledAction&&companionGestures[settledAction];
+    const requested=activeDemo?demo.key:gesture?settledAction:(dog&&dogActions[action])||actions[rig][action];
     if(dog&&requested==='A_jump_start'&&!extra&&!loadingExtra) {
       loadingExtra=motion(rig,'extra').then(clips=>{extra=clips;requestRender();},()=>{}).finally(()=>{loadingExtra=null;});
     }
-    const wanted=activeDemo||source[requested]||extra?.[requested]?requested:actions[rig][gait];
-    const data=activeDemo?demo.data:source[wanted]||extra?.[wanted];
+    const wanted=activeDemo||gesture||source[requested]||extra?.[requested]
+      ?requested:companion&&gait==='idle'?'restStand':actions[rig][gait];
+    const data=activeDemo?demo.data:source[companionGestures[wanted]?.clip||wanted]||extra?.[wanted];
     if(data&&wanted!==playing?.key) {
       const clip=compiledClip(wanted,data);
       const next=mixer.clipAction(clip).reset();
       next.enabled=true;
       next.setEffectiveWeight(1).setEffectiveTimeScale(1);
-      if(playing) playing.action.fadeOut(.16);
-      next.fadeIn(.16).play();
+      const stopping=companion&&!activeDemo&&speed<=.12&&(playing?.key==='A_walk'||playing?.key==='A_run');
+      const fade=stopping?.12:.16;
+      if(playing) {
+        if(stopping) playing.action.setEffectiveTimeScale(0);
+        playing.action.fadeOut(fade);
+      }
+      next.fadeIn(fade).play();
       playing={key:wanted,action:next};
     }
     if(dog&&playing) {

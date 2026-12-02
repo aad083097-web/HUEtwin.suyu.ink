@@ -124,12 +124,23 @@ async function synchronizeClock(clock) {
 }
 
 let campusLoading;
+let environmentLoading;
 let modelProgress;
+async function loadEnvironmentData(file) {
+  try {
+    const response = await fetch(new URL('./data/'+file+'.json', import.meta.url));
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    return { data: await response.json() };
+  } catch (error) {
+    return { error };
+  }
+}
 const rotateProgress = document.getElementById('landscape-progress');
 const rotateStatus = document.getElementById('landscape-status');
 function prepareCampus() {
   if (campusLoading) return campusLoading;
-  ui.stage(1);
+  ui.stage(1,2);
+  environmentLoading ??= { trees: loadEnvironmentData('trees'), night: loadEnvironmentData('night') };
   rotateStatus.textContent = '正在加载校园模型…';
   rotateProgress.removeAttribute('value');
   campusLoading = loadCampus((fraction, meta) => {
@@ -262,9 +273,8 @@ async function start() {
   }
   let purePlants = null, treeRows = [], forestAudibility, meadowLayer;
   try {
-    const response = await fetch(new URL('./data/trees.json', import.meta.url));
-    if (!response.ok) throw new Error(`HTTP ${response.status}`);
-    const data = await response.json();
+    const { data, error } = await environmentLoading.trees;
+    if (error) throw error;
     data.trees = data.trees.filter(treeOnLand);
     treeRows = data.trees;
     if (nature) {
@@ -299,9 +309,9 @@ async function start() {
   // 夜景：路灯、亮窗、路面光池。路灯和草坪共用模型表面高度查询。
   let night = null;
   try {
-    const response = await fetch(new URL('./data/night.json', import.meta.url));
-    if (!response.ok) throw new Error(`HTTP ${response.status}`);
-    night = createNight(await response.json(), surfaceAt, { mobile: isMobile });
+    const { data, error } = await environmentLoading.night;
+    if (error) throw error;
+    night = createNight(data, surfaceAt, { mobile: isMobile });
     night.attach(model);
     scene.add(night.group);
     console.info('[night]', night.stats);
@@ -377,7 +387,7 @@ async function start() {
     const advanced = time.hours !== hours;
     if (advanced || force) time.set(hours);
     if (force) { weather.blend.jump(); season.blend.jump(); }
-    ui.worldTime(time.label, season.label, Boolean(current.drill), current.day);
+    ui.worldTime(time.label, season.label, weather.label, Boolean(current.drill), current.day);
     if (!calendar.drill) {
       if (lastCampusSeason && lastCampusSeason !== current.season && !force) ui.seasonNotice(season.label);
       lastCampusSeason = current.season;
@@ -468,7 +478,8 @@ async function start() {
 
   for (const layer of plants) layer.update?.(camera.position, performance.now());
 
-  ui.stage(3);
+  ui.stage(3,echoMode?4:undefined);
+  const gameModule = echoMode ? import('./echo/game.js').catch(error=>({error})) : null;
   // 只预编译初始场景，避免白天页面先编译一套夜间灯光材质。
   // 显存不够时 compileAsync 会抛错，这时不该卡在「编译着色器」上，直接让首帧自己慢慢编译。
   try {
@@ -494,7 +505,8 @@ async function start() {
   ui.stage(4);
   if (echoMode) {
     try {
-      const { startEcho } = await import('./echo/game.js');
+      const { startEcho, error } = await gameModule;
+      if (error) throw error;
       game = await startEcho(twin);
       twin.echo = game;
       updateWorld();

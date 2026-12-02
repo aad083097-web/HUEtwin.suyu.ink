@@ -3,8 +3,15 @@
 import { localStore } from '../preview-storage.js';
 const HINT_KEY = 'echo-wechat-hint';
 
+function isWeChat() {
+  return /MicroMessenger/i.test(navigator.userAgent || '');
+}
+
+export const POINTER_LOCK_FAILURE =
+  '暂时无法锁定鼠标。微信内置浏览器不支持此操作，请点右上角「···」，选择「在浏览器打开」，用默认浏览器进入。也可按住左键拖动视角。';
+
 export function installWeChatHint() {
-  if (!/MicroMessenger/i.test(navigator.userAgent || '')) return;
+  if (!isWeChat()) return;
   let last = 0;
   try { last = Number(localStore.getItem(HINT_KEY) || 0); } catch { /* storage may be blocked */ }
   if (Number.isFinite(last) && Date.now() - last < 7 * 864e5) return;

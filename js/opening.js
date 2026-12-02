@@ -35,11 +35,11 @@ export function openingError(title, detail) {
   document.getElementById('opening-sound').hidden = true;
   document.getElementById('loading-sub').textContent = title;
   document.getElementById('loading-note').textContent = detail;
-  const active = loading.querySelector('[data-state="active"]');
-  if(active) {
-    active.dataset.state='failed';
-    active.removeAttribute('aria-current');
-    active.querySelector('[data-step-status]').textContent='，加载失败';
+  for(const item of loading.querySelectorAll('[data-state="active"]')) {
+    const failed=item.hasAttribute('aria-current');
+    item.dataset.state=failed?'failed':'pending';
+    item.removeAttribute('aria-current');
+    item.querySelector('[data-step-status]').textContent=failed?'，加载失败':'，待加载';
   }
   document.getElementById('loading-retry').hidden = false;
 }

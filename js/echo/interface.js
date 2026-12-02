@@ -19,8 +19,10 @@ const paths = {
   world: '<circle cx="12" cy="12" r="9"/><ellipse cx="12" cy="12" rx="4" ry="9"/><path d="M3 12h18"/>',
   swap: '<path d="M4 8h15l-3-3m4 11H5l3 3"/>',
   share: '<path d="M12 15V3m-4 4 4-4 4 4M7 11H4v9h16v-9h-3"/>',
-  attack: '<path d="m4 20 5-5m-3-3 6 6m-4-4L18 4l2 2-10 10"/>',
   fish: '<path d="M17 5v10a4 4 0 1 1-4-4m-3 3 3-3 3 3m1-9V3"/>',
+  bag: '<rect x="4" y="8" width="16" height="13" rx="2"/><path d="M8 8V6a4 4 0 0 1 8 0v2M4 13h16m-10 0v3h4v-3"/>',
+  status: '<path d="M3 12h4l3-6 4 12 3-6h4"/><rect x="2" y="3" width="20" height="18" rx="3"/>',
+  phone: '<rect x="6" y="2" width="12" height="20" rx="2"/><path d="M10 18h4"/>',
   fishShape: '<path d="M3 12s4-5 9-5c3 0 5 3 5 5s-2 5-5 5c-5 0-9-5-9-5Zm14 0 4-4v8zM7 11h.1"/>',
   mouse: '<rect x="6" y="3" width="12" height="18" rx="6"/><path d="M12 3v7M6 10h12"/><path d="M8.5 6.5h1" stroke-width="2.5"/>',
 };
@@ -36,6 +38,17 @@ export const pages = [
   ['create', '工坊', 'build', '4'],
   ['journal', '手记', 'journal', '5'],
   ['partner', 'AI 搭档', 'chat', '6'],
+  ['bag', '背包', 'bag', 'K'],
+  ['status', '状态', 'status', 'O'],
+];
+
+export const menuShortcuts = [
+  ...pages.slice(0,4),
+  pages[6],
+  ['phone','手机','phone','P'],
+  pages[5],
+  pages[7],
+  ['hide','隐藏 UI','eye','U'],
 ];
 
 export function mountInterface(touchMode) {
@@ -52,9 +65,13 @@ export function mountInterface(touchMode) {
           <span><small id="echo-date"></small><small id="echo-clock-mode" hidden>夜骑演练</small><strong><span id="echo-clock">--:--</span><span id="echo-season"></span></strong></span>
         </button>
         ${touchMode?`<button id="echo-profile" class="echo-icon-button echo-profile" type="button" title="我的头像 · 小狗设置" aria-label="我的头像">${icon('avatar')}</button>`:''}
-        <button id="echo-pause" class="echo-icon-button" type="button" title="设置（Esc）" aria-label="设置">${icon(touchMode?'settings':'menu')}<span>设置</span></button>
+        <button id="echo-mobile-menu" class="echo-icon-button" type="button" aria-expanded="false" aria-controls="echo-menu" aria-label="菜单">${icon('menu')}${touchMode?'':'<span>菜单</span>'}</button>
         <button id="echo-share" class="echo-icon-button" type="button" title="分享" aria-label="分享">${icon('share')}<span>分享</span></button>
-        ${touchMode?`<button id="echo-mobile-menu" class="echo-icon-button" type="button" aria-label="快捷菜单" aria-expanded="false" aria-controls="echo-shortcuts">${icon('menu')}</button>`:''}
+        <nav class="echo-menu" id="echo-menu" aria-label="游戏菜单" hidden>
+          ${menuShortcuts.map(([id,label,symbol,key])=>`<button type="button" data-tab="${id}" aria-keyshortcuts="${key}">${icon(symbol)}<span>${label}</span><kbd>${key}</kbd></button>`).join('')}
+          <button id="echo-pause" type="button" data-tab="pause">${icon('settings')}<span>设置</span></button>
+          ${touchMode?`<button type="button" data-tab="time">${icon('clock')}<span>时间环境</span></button>`:''}
+        </nav>
       </div>
     </header>
     ${touchMode?'<div id="echo-mobile-left">':''}
@@ -75,7 +92,6 @@ export function mountInterface(touchMode) {
       <div class="echo-touch-stick" id="echo-touch-stick" aria-label="移动摇杆"><i aria-hidden="true"></i></div>
       <div class="echo-touch-actions">
         <button type="button" id="echo-touch-fish" hidden>${icon('fish')}<span>钓鱼</span></button>
-        ${touchMode?`<button type="button" id="echo-attack">${icon('attack')}<span>攻击</span></button>`:''}
         <button type="button" id="echo-touch-view" aria-label="切换视角">${icon('eye')}</button>
         <button type="button" id="echo-touch-boost" hidden>加速</button>
         <button type="button" id="echo-touch-jump" aria-label="跳跃">${icon('jump')}<span>跳跃</span></button>
@@ -84,13 +100,11 @@ export function mountInterface(touchMode) {
     <div class="echo-drive" aria-label="骑行工具"><output id="echo-speed" hidden></output>
       <button type="button" id="echo-bell" aria-label="响车铃" hidden><kbd>B</kbd> 车铃</button>
     </div>
-    <nav class="echo-dock" id="echo-shortcuts" aria-label="游戏快捷入口">
-      ${touchMode?`<button type="button" data-tab="story" aria-label="任务" title="任务">${icon('log')}<span>任务</span><kbd>J</kbd></button>
-      <button type="button" data-tab="mine" aria-label="我的">${icon('avatar')}<span>我的</span></button>`:''}
-      <button type="button" id="echo-photo-shortcut" aria-label="拍照" title="拍照">${icon('camera')}<span>拍照</span><kbd>P</kbd></button>
-      ${touchMode?'':`<button type="button" id="echo-film-shortcut">${icon('eye')}<span>自由运镜</span><kbd>I</kbd></button>`}
-      ${touchMode?`<button type="button" data-tab="time">${icon('clock')}<span>时间环境</span></button>`:''}
-    </nav>
+    ${touchMode?'':`<nav class="echo-dock" aria-label="游戏快捷入口">
+      <button type="button" id="echo-photo-shortcut">${icon('camera')}<span>拍照</span><kbd>P</kbd></button>
+      <button type="button" id="echo-film-shortcut">${icon('eye')}<span>自由运镜</span><kbd>I</kbd></button>
+    </nav>`}
+    <button type="button" class="echo-icon-button" id="echo-hud-restore" hidden>恢复界面 <kbd>U</kbd></button>
     <section class="echo-camera-hud" id="echo-camera-hud" aria-label="自由视角" hidden>
       <p role="status"></p>
       <div class="echo-row" data-shots hidden>
@@ -144,7 +158,9 @@ export function mountInterface(touchMode) {
     </section>
     <p class="echo-control-tip" id="echo-control-tip"></p>
     <p class="echo-season-note" id="echo-season-note" role="status" hidden></p>
-    <p class="echo-toast" id="echo-toast" role="status" hidden></p>
+    <div class="echo-notice-stack" id="echo-notice-stack">
+      <p class="echo-toast" id="echo-toast" role="status" hidden></p>
+    </div>
     <dialog class="echo-dialog" id="echo-dialog" aria-labelledby="echo-dialog-title">
       <header><div><p class="echo-dialog-label">校园回声</p><h2 id="echo-dialog-title"></h2></div>
         <button type="button" id="echo-close" aria-label="关闭">${icon('close')}<kbd>Esc</kbd></button>
@@ -154,32 +170,32 @@ export function mountInterface(touchMode) {
       </nav>
       <div class="echo-content" id="echo-content"></div>
     </dialog>`);
+  const toggle=document.getElementById('echo-mobile-menu');
+  const shortcuts=document.getElementById('echo-menu');
   if (touchMode) {
-    const toggle=document.getElementById('echo-mobile-menu');
-    const shortcuts=document.getElementById('echo-shortcuts');
     const view=document.getElementById('echo-touch-view');
     const profile=document.getElementById('echo-profile');
     view.title='切换视角';
     view.insertAdjacentHTML('beforeend','<span>切换视角</span>');
     profile.insertAdjacentHTML('beforeend','<span>小狗</span>');
-    shortcuts.append(view,profile,document.getElementById('echo-pause'),document.getElementById('echo-share'));
+    shortcuts.append(view,profile,document.getElementById('echo-share'));
     toggle.parentElement.prepend(document.getElementById('echo-speed'));
-    toggle.after(shortcuts);
-    shortcuts.hidden=true;
-    function setMenu(open) {
-      shortcuts.hidden=!open;
-      toggle.setAttribute('aria-expanded',String(open));
-    }
-    toggle.addEventListener('click',()=>setMenu(shortcuts.hidden));
-    document.addEventListener('click',event=>{
-      if (!shortcuts.hidden&&!toggle.contains(event.target)) setMenu(false);
-    });
-    document.addEventListener('keydown',event=>{
-      if (event.key!=='Escape'||shortcuts.hidden) return;
-      event.stopImmediatePropagation();
-      setMenu(false);
-      toggle.focus();
-    },true);
   }
-
+  function setMenu(open,focus=false) {
+    shortcuts.hidden=!open;
+    toggle.setAttribute('aria-expanded',String(open));
+    if(focus) (open?shortcuts.querySelector('button'):toggle).focus();
+  }
+  toggle.addEventListener('click',()=>setMenu(shortcuts.hidden,true));
+  document.addEventListener('click',event=>{
+    if (!shortcuts.hidden&&!toggle.contains(event.target)) setMenu(false);
+  });
+  document.addEventListener('keydown',event=>{
+    if (shortcuts.hidden) return;
+    if (event.key==='Escape') {
+      event.stopImmediatePropagation();
+      setMenu(false,true);
+    }
+  },true);
+  return {closeMenu:()=>setMenu(false)};
 }
