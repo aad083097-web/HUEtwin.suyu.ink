@@ -9,6 +9,7 @@ import { PRESETS, loadProfile, saveProfile, openChooser, isPreset } from './appe
 const FRIEND_KEY = 'campus-live-friends';
 const TOKEN_KEY = 'campus-live-token';
 const DEFAULT_MODEL = 'man-casual';
+const PEER_NAME_RANGE = 24;
 export const WORDS = ['一起走？', '这边', '谢谢', '等一下', '看上面', '再见'];
 export const EMOTES = [
   { id: 'wave', label: '挥手', icon: '🙋' },
@@ -65,6 +66,8 @@ function bubble(text, big = false) {
 export function createLive({ scene, walk, requestRender, onNotice = toast, onAppearance = null, beforeOnline = null, worldHost = document.body }) {
   const group = new T.Group();
   group.name = '在线玩家';
+  group.position.copy(walk.model.position);
+  group.scale.copy(walk.model.scale);
   scene.add(group);
 
   let profile = loadProfile();
@@ -120,8 +123,7 @@ export function createLive({ scene, walk, requestRender, onNotice = toast, onApp
     avatar.root.name = `在线-${peer.name || peer.id}`;
     avatar.root.userData.peerId = peer.id;
     avatar.root.traverse(node => { if (node.isMesh) node.castShadow = false; });
-    const label = nameTag(peer.name || '路过的', { compact: true });
-    label.position.y = 1.95;
+    const label = peerLabel(peer.name);
     avatar.root.add(label);
     const record = {
       root: avatar.root, animate: avatar.animate, label,
@@ -135,11 +137,26 @@ export function createLive({ scene, walk, requestRender, onNotice = toast, onApp
     return record;
   }
 
+  function peerLabel(name) {
+    const label=nameTag(name||'路过的同学',{compact:true,textOnly:true});
+    label.position.y=2.02;
+    label.visible=false;
+    return label;
+  }
+
+  function removeSprite(sprite) {
+    if(!sprite) return;
+    sprite.removeFromParent();
+    sprite.material.map.dispose();
+    sprite.material.dispose();
+  }
+
   function remove(id, { keepPeer = false } = {}) {
     const record = characters.get(id);
     if (record) {
       record.root.removeFromParent();
-      record.bubble?.removeFromParent();
+      removeSprite(record.label);
+      removeSprite(record.bubble);
       characters.delete(id);
     }
     if (!keepPeer) state.peers.delete(id);
@@ -147,7 +164,7 @@ export function createLive({ scene, walk, requestRender, onNotice = toast, onApp
   }
 
   function bubbleFor(record, text, big = false) {
-    record.bubble?.removeFromParent();
+    removeSprite(record.bubble);
     const sprite = bubble(text, big);
     record.root.add(sprite);
     record.bubble = sprite;
@@ -246,7 +263,7 @@ export function createLive({ scene, walk, requestRender, onNotice = toast, onApp
       const record = characters.get(msg.id);
       if (record) {
         record.emote = msg.e; record.emoteUntil = performance.now() + 1800;
-        bubbleFor(record, EMOTE_ICON[msg.e] || '·', true);
+        if(EMOTE_ICON[msg.e]) bubbleFor(record, EMOTE_ICON[msg.e], true);
       }
     } else if (msg.t === 's') {
       const record = characters.get(msg.id);
@@ -260,11 +277,9 @@ export function createLive({ scene, walk, requestRender, onNotice = toast, onApp
           remove(msg.id, { keepPeer: true });
           spawn(peer);
         } else {
-          record.label?.removeFromParent();
-          const label = nameTag(msg.name || '路过的', { compact: true });
-          label.position.y = 1.95;
-          record.root.add(label);
-          record.label = label;
+          removeSprite(record.label);
+          record.label=peerLabel(msg.name);
+          record.root.add(record.label);
         }
         requestRender();
       }
@@ -278,8 +293,8 @@ export function createLive({ scene, walk, requestRender, onNotice = toast, onApp
 
   // ---------- 每帧 ----------
   function tick(now, dt) {
+    const pose=walk.pose();
     if (state.on && state.socket?.readyState === 1) {
-      const pose = walk.pose();
       const moving = Math.abs(pose.x - (state.lastPose?.x ?? 0)) + Math.abs(pose.z - (state.lastPose?.z ?? 0)) > .04;
       if (now - state.lastSend > (moving ? 120 : 900)) {
         state.lastSend = now;
@@ -305,8 +320,14 @@ export function createLive({ scene, walk, requestRender, onNotice = toast, onApp
       record.z += (record.tz - record.z) * k;
       const delta = ((record.tb - record.b + 540) % 360) - 180;
       record.b += delta * k;
-      const ground = walk.surfaceAt(record.x, record.z);
-      record.root.position.set(record.x, Number.isFinite(ground) ? ground : .24, record.z);
+      const worldX=group.position.x+record.x*walk.scale;
+      const worldZ=group.position.z+record.z*walk.scale;
+      const ground=walk.surfaceAt(worldX,worldZ);
+      const localY=Number.isFinite(ground)?(ground-group.position.y)/walk.scale:.24;
+      record.root.position.set(record.x,localY,record.z);
+      const near=Math.hypot(record.x-pose.x,record.z-pose.z)<=PEER_NAME_RANGE;
+      record.label.visible=near;
+      if(record.bubble) record.bubble.visible=near;
       record.root.rotation.y = -T.MathUtils.degToRad(record.b);
       record.root.rotation.x = 0;
       record.root.rotation.z = 0;
@@ -314,7 +335,7 @@ export function createLive({ scene, walk, requestRender, onNotice = toast, onApp
       record.phase += (speed * 1.9 + .6) * dt;
       record.animate(record.phase, speed, dt);
       applyEmote(record, now);
-      if (record.bubble && now > record.bubbleUntil) { record.bubble.removeFromParent(); record.bubble = null; }
+      if (record.bubble && now > record.bubbleUntil) { removeSprite(record.bubble); record.bubble = null; }
       painted = true;
     }
     if (painted) requestRender();

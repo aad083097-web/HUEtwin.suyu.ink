@@ -104,7 +104,7 @@ function puppy() {
   return {root,animate};
 }
 const distance=(a,b)=>Math.hypot(a.x-b.x,a.z-b.z);
-export function createActors({scene,camera,walk,requestRender}, world, {onPet,onBike,onPeer,petData}) {
+export function createActors({scene,camera,walk,requestRender}, world, {onPet,onBike,onPeer,petData,showPet=()=>true}) {
   const group=new T.Group();
   group.name='校园回声人物';
   group.position.copy(walk.model.position);group.scale.copy(walk.model.scale);
@@ -451,7 +451,7 @@ export function createActors({scene,camera,walk,requestRender}, world, {onPet,on
       }
     } else chaseHeight=undefined;
     wasVisible=visible;
-    const petMode=petData.petMode;
+    const petMode=showPet()?petData.petMode:'hidden';
     const action=petTrick&&{kind:petTrick.kind,progress:T.MathUtils.clamp((now-petTrick.start)/petTrick.duration,0,1)};
     if (action?.progress===1||walk.flying||petMode==='hidden') petTrick=null;
     const modeChanged=petMode!==previousPetMode;

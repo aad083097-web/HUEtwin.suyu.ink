@@ -25,7 +25,8 @@ export function planShuttleRoutes(grid) {
     return {points:legs.flatMap(leg=>leg.points),distance:legs.reduce((sum,leg)=>sum+leg.distance,0)};
   });
 }
-const STOP_SECONDS = 7;
+const STOP_SECONDS = 1;
+const TRANSIT_SPEED_SCALE = 1.5;
 export const HUBS = {
   dispatch:{ place:'gate', label:'接驳站牌', x:0, z:419, bearing:180 },
   archive:{ place:'library', label:'声音档案桌', x:-12, z:279, bearing:180, marker:'archive' },
@@ -122,7 +123,8 @@ export function createTransit(routes,grid,{firstLeg=0,paths=prepareTracks(routes
     const turn=angleDelta(position.bearing,desired);
     steering=Math.max(-.5,Math.min(.5,turn*.025));
     const corner=distance(peek,settled)>.05?Math.abs(angleDelta(desired,heading(peek,settled))):0;
-    const target=Math.max(.5,Math.min(8/(1+corner*.019),Math.sqrt(5*remaining),8/(1+Math.abs(turn)*.038)));
+    const cruise=8*TRANSIT_SPEED_SCALE;
+    const target=Math.max(.5,Math.min(cruise/(1+corner*.019),Math.sqrt(5*remaining),cruise/(1+Math.abs(turn)*.038)));
     speed+=Math.max(-4*dt,Math.min(2.3*dt,target-speed));
     position.bearing+=Math.max(-62*dt,Math.min(62*dt,turn*(1-Math.exp(-dt*5.5))));
     progress=Math.min(path.total,progress+Math.max(0,speed)*dt);
@@ -212,7 +214,8 @@ export function createLoopTransit(route='main',{offset=0,direction=1}={}) {
     const corner=Math.abs(angleDelta(desired,heading(ahead,far)));
     const next=nextStopAhead(progress);
     const brake=next?Math.min(1,Math.max(.12,(next.gap-7)/28)):1;
-    const target=Math.max(.5,Math.min(9/(1+corner*.02),9*brake,9/(1+Math.abs(turn)*.04)));
+    const cruise=9*TRANSIT_SPEED_SCALE;
+    const target=Math.max(.5,Math.min(cruise/(1+corner*.02),cruise*brake,cruise/(1+Math.abs(turn)*.04)));
     speed+=Math.max(-5*dt,Math.min(2.6*dt,target-speed));
     position.bearing+=Math.max(-70*dt,Math.min(70*dt,turn*(1-Math.exp(-dt*6))));
     const moved=Math.max(0,speed)*dt;

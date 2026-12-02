@@ -115,6 +115,7 @@ export function startEcho(twin, { beginStory: startOnEntry = true } = {}) {
   refreshPostcards().catch(()=>{});
   const actors=createActors(twin,world,{
     petData:life.data,
+    showPet:()=>!live.state.on,
     onBike(ray,player) {
       if (paused()||inMission()||state.bike||state.utility) return false;
       const bike=world.pickRoadside(ray,player);

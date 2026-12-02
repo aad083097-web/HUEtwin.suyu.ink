@@ -4,7 +4,7 @@ import { BIKE_WHEELBASE, REAR_AXLE_Z } from './ride-tuning.mjs';
 
 const KEYS = new Set(['KeyW', 'KeyA', 'KeyS', 'KeyD', 'KeyC', 'ArrowUp', 'ArrowLeft', 'ArrowDown', 'ArrowRight', 'ShiftLeft', 'ShiftRight', 'Space']);
 
-const WALK_SPEED = 4.7, RUN_SPEED = 9.2;
+const WALK_SPEED = 4.7, RUN_SPEED = 9.2 * .8;
 const BIKE_SPEED = 9.5;
 const BIKE_COAST_DECEL = BIKE_SPEED ** 2 / (2 * 25);
 const BIKE_BRAKE_DECEL = 8.5;
@@ -409,14 +409,18 @@ export class Walk extends THREE.EventDispatcher {
     const braking=this.keys.has('Space');
     let next;
     if (this.vehicleSpeed) {
-      next=THREE.MathUtils.damp(prior,f>0?this.vehicleSpeed:0,f<0?13:f?2.2:1.9,dt);
-      if (next<.10&&!f) next=0;
+      const driving=f>0&&!braking;
+      const limit=this.vehicleSpeed*(sprint?1.5:1);
+      next=THREE.MathUtils.damp(prior,driving?limit:0,braking||f<0?13:driving?2.2:1.9,dt);
+      if(next<.10&&!driving) next=0;
     } else if (braking) {
       next=towards(prior,0,BIKE_BRAKE_DECEL*dt);
     } else if (f>0) {
       const boost=sprint&&!this.bikeBoostDisabled;
-      const limit=BIKE_SPEED*(boost?1.25:1);
-      next=towards(prior,limit,(prior<0?3.8:boost?4.6:3.1)*dt);
+      const limit=BIKE_SPEED*(boost?2:1);
+      const launch=prior>=0&&prior<3;
+      const acceleration=prior<0?3.8:(boost?4.6:3.1)*(launch?2:1);
+      next=towards(prior,limit,acceleration*dt);
     } else if (f<0) {
       next=prior>0?towards(prior,0,BIKE_BRAKE_DECEL*dt):towards(prior,-BIKE_REVERSE_SPEED,2.1*dt);
     } else {
