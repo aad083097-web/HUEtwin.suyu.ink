@@ -62,7 +62,10 @@ export function mountInterface(touchMode) {
       </div>
       <div class="echo-top-actions">
         <button id="echo-calendar" class="echo-calendar" type="button" aria-label="打开时间与环境">${icon('clock')}
-          <span><small id="echo-date"></small><small id="echo-clock-mode" hidden>夜骑演练</small><strong><span id="echo-clock">--:--</span><span id="echo-season"></span></strong></span>
+          <span class="echo-calendar-readout">
+            <strong><span id="echo-clock">--:--</span><span id="echo-season"></span></strong>
+            <span class="echo-calendar-meta"><small id="echo-date"></small><small id="echo-clock-mode" hidden>夜骑演练</small></span>
+          </span>
         </button>
         ${touchMode?`<button id="echo-profile" class="echo-icon-button echo-profile" type="button" title="我的头像 · 小狗设置" aria-label="我的头像">${icon('avatar')}</button>`:''}
         <button id="echo-mobile-menu" class="echo-icon-button" type="button" aria-expanded="false" aria-controls="echo-menu" aria-label="菜单">${icon('menu')}${touchMode?'':'<span>菜单</span>'}</button>

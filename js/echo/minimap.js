@@ -9,7 +9,21 @@ const toSvg=(name,attrs={})=>{
 const distance=(a,b)=>Math.hypot(a.x-b.x,a.z-b.z);
 const originalBounds=[-900,-700,1800,1400];
 function pathData(points) {
-  return points?.length?'M'+points.map(p=>p.join(',')).join(' '):'';
+  if(!points?.length) return '';
+  const path=['M'+points[0].join(',')];
+  for(let i=1;i<points.length-1;i++) {
+    const corner=points[i];
+    const before=points[i-1],after=points[i+1];
+    const legIn=Math.hypot(before[0]-corner[0],before[1]-corner[1]);
+    const legOut=Math.hypot(after[0]-corner[0],after[1]-corner[1]);
+    const radius=Math.min(6,legIn/3,legOut/3);
+    if(!radius) {path.push('L'+corner.join(','));continue;}
+    const toward=(point,length)=>corner.map((value,axis)=>
+      Math.round((value+(point[axis]-value)*radius/length)*100)/100).join(',');
+    path.push('L'+toward(before,legIn),'Q'+corner.join(',')+' '+toward(after,legOut));
+  }
+  if(points.length>1) path.push('L'+points.at(-1).join(','));
+  return path.join(' ');
 }
 export function createMinimap(onOpen, host) {
   const section=document.createElement('aside');
@@ -23,7 +37,7 @@ export function createMinimap(onOpen, host) {
   else document.body.append(section);
 
   let layers=null,bounds=originalBounds,pose=null,goal=null,route=null;
-  let pattern='',series=0,sent=0,since=0,origin,pending=false;
+  let pattern='',series=0,sent=0,since=0,origin,pending=false,routeLine='';
   const views=[];
   let storyPoints=[];
   let worker, grid;
@@ -36,7 +50,7 @@ export function createMinimap(onOpen, host) {
     const target=toSvg('g',{visibility:'hidden'});
     target.append(toSvg('path',{class:'echo-map-goal',d:'M0,-5 5,0 0,5 -5,0Z','vector-effect':'non-scaling-stroke'}));
     const pointer=toSvg('g',{visibility:'hidden'});
-    pointer.append(toSvg('circle',{class:'echo-map-radar',r:7}),toSvg('path',{class:'echo-map-player',d:'M0,-6 4.3,4 0,2 -4.3,4Z','vector-effect':'non-scaling-stroke'}));
+    pointer.append(toSvg('circle',{class:'echo-map-radar',r:7}),toSvg('path',{class:'echo-map-player',d:overview?'M0,-6 4.3,4 0,2 -4.3,4Z':'M0,-10 7,6 0,3 -7,6Z','vector-effect':'non-scaling-stroke'}));
     const mark=toSvg('circle',{class:'echo-map-selection',r:12,visibility:'hidden','vector-effect':'non-scaling-stroke'});
     const stories=toSvg('g',{'pointer-events':'none'});
     plane.append(land,lineBack,line,stories,target,pointer,mark);map.append(plane);
@@ -69,8 +83,7 @@ export function createMinimap(onOpen, host) {
       const range=260;
       v.map.setAttribute('viewBox',[world.x-range/2,world.z-range/2,range,range].join(' '));
     }
-    const line=pathData(route?.points);
-    v.line.setAttribute('d',line);v.lineBack.setAttribute('d',line);
+    v.line.setAttribute('d',routeLine);v.lineBack.setAttribute('d',routeLine);
     v.pointer.setAttribute('visibility',pose?'visible':'hidden');
     v.pointer.setAttribute('transform',`translate(${world.x} ${world.z}) rotate(${world.bearing}) scale(${v.overview?2.9:1})`);
     v.target.setAttribute('visibility',goal?'visible':'hidden');
@@ -98,7 +111,7 @@ export function createMinimap(onOpen, host) {
     worker.postMessage({type:'grid',config:data});
     worker.onmessage=({data})=>{
       if(data.id!==sent) return;
-      pending=false;route=data.route;
+      pending=false;route=data.route;routeLine=pathData(route?.points);
       render();
     };
     worker.onerror=()=>{worker.terminate();worker=null;pending=false;render();};
@@ -113,7 +126,7 @@ export function createMinimap(onOpen, host) {
     if(shifted) pose={...current};
     goal=target;
     if(changed) {
-      pattern=next;series++;sent=series;route=null;origin=null;pending=false;
+      pattern=next;series++;sent=series;route=null;routeLine='';origin=null;pending=false;
     }
     if(goal&&worker&&!pending&&(!origin||(now-since>1200&&distance(pose,origin)>7))) {
       since=now;origin=pose;
