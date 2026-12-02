@@ -143,14 +143,18 @@
 
   <script type="module">
     if (!document.documentElement.hasAttribute('data-mobile-entry')) {
+      const announce=message=>{if(window.parent!==window) window.parent.postMessage(message,location.origin);};
       const guide=document.getElementById('landscape-gate');
       const portrait=matchMedia('(orientation: portrait)');
       if(mobileControls&&portrait.matches&&window.parent!==window) {
         guide.showModal();
-        portrait.addEventListener('change',()=>{if(!portrait.matches&&guide.open) guide.close();});
-        window.parent.postMessage('campus-rotation-guide-visible',location.origin);
+        const syncGuide=()=>{if(!portrait.matches&&guide.open) guide.close();};
+        if(portrait.addEventListener) portrait.addEventListener('change',syncGuide);
+        else portrait.addListener(syncGuide);
+        announce('campus-rotation-guide-visible');
       }
-      import('./js/main.js?v=20261202t').catch(error => {
+      import('./js/main.js?v=20261202u').then(()=>announce('campus-entry-visible')).catch(error => {
+        announce('campus-entry-visible');
         console.error('[校园入口]', error);
         if(document.querySelector('.fatal')) return;
         if(guide.open) guide.close();
