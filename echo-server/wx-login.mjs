@@ -71,10 +71,10 @@ function makeTicket(extra = {}) {
   return ticket;
 }
 
-export function startTicket() {
+export function startTicket(extra) {
   cleanup();
   if (!APPID()) throw new Error('服务器还没配置 WX_APPID');
-  const ticket = makeTicket();
+  const ticket = makeTicket(extra);
   if (DEV()) return { ok: true, ticket, url: '', dev: true };
   return { ok: true, ticket, url: authorizeUrl(ticket), dev: false };
 }
@@ -143,14 +143,14 @@ async function completeTicket(ticket, code) {
   return { record, user, session };
 }
 
-function page({ title, body, tone = 'ok', returnToGame = false }) {
+function page({ title, body, tone = 'ok', returnToGame = false, inGame=false, gameUrl='' }) {
   const color = tone === 'ok' ? '#0f7b4f' : '#b42318';
   const bg = tone === 'ok' ? '#e8f6ee' : '#fdecea';
   return `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,maximum-scale=1,user-scalable=no">
 <title>${esc(title)} · 校园回声</title>
 <style>
-  :root{color-scheme:light}
+  :root{color-scheme:light;touch-action:pan-x pan-y}
   *{box-sizing:border-box}
   body{margin:0;min-height:100vh;display:grid;place-items:center;background:#f2f5f9;font:16px/1.7 -apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif;color:#1b2430;padding:24px}
   .card{width:min(100%,420px);background:#fff;border:1px solid #e3e8ef;border-radius:18px;padding:28px 20px;text-align:center;box-shadow:0 18px 44px rgba(23,38,58,.08)}
@@ -158,9 +158,10 @@ function page({ title, body, tone = 'ok', returnToGame = false }) {
   h1{font-size:19px;margin:0 0 8px}
   p{margin:0;color:#5b6777;font-size:14px}
   a{display:inline-block;margin-top:22px;background:#1f5fbf;color:#fff;text-decoration:none;padding:11px 22px;border-radius:10px;font-size:15px}
-</style></head><body><div class="card">
+</style><script src="${esc(PREFIX()+'/js/disable-zoom.js')}"></script></head><body><div class="card">
 <div class="dot">${tone === 'ok' ? '✓' : '!'}</div><h1>${esc(title)}</h1><p>${body}</p>
-${returnToGame?'<a href="'+esc(PREFIX()+'/?echo=1&panel=mine')+'">返回游戏</a>':''}
+${returnToGame||inGame?'<a href="'+esc(gameUrl||PREFIX()+'/?echo=1&panel=mine')+'">返回游戏</a>':''}
+${inGame?'<script>window.close()</script>':''}
 </div></body></html>`;
 }
 
@@ -244,7 +245,8 @@ export async function handleWx(req, res, url, accountSaves) {
 
     if (path === '/start' && req.method === 'GET') {
       if (!status().enabled && !status().dev) return json(200, { ok: false, error: '服务器还没配置 WX_APPID / WX_SECRET' });
-      const data = startTicket();
+      const inGame=url.searchParams.get('in-game')==='1';
+      const data = startTicket(inGame?{inGame,redirect:safeNext(url.searchParams.get('next'))}:undefined);
       return json(200, data);
     }
 
@@ -287,6 +289,10 @@ export async function handleWx(req, res, url, accountSaves) {
         const {record,session}=await completeTicket(hit[1],url.searchParams.get('code'));
         setSessionCookie(res,session);
         const next = safeNext(record.redirect);
+        if(record.inGame) {
+          res.setHeader('referrer-policy','no-referrer');
+          return html(200,page({title:'微信登录成功',body:'已登录，可以继续游戏。',inGame:true,gameUrl:next}));
+        }
         const target = next
           ? next + (next.includes('?') ? '&' : '?') + 'wx_session=' + encodeURIComponent(session)
           : routesPrefix()+'/home'+(!record.redirect?'?source=scan':'');

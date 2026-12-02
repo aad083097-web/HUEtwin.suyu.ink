@@ -132,8 +132,9 @@ export function openLogin({online=false, resumePublic=false, panel}={}) {
   pending = new Promise(resolve => {
     let alive = true;
     let ticket = '';
+    let authorizationWindow;
     const wechat = /MicroMessenger/i.test(navigator.userAgent);
-    const entry=new URL(window.parent===window?'./':'./landscape.html',location.href);
+    const entry=new URL(window.parent===window||location.pathname.startsWith('/rotate-preview/')?'./':'./landscape.html',location.href);
     for(const key of ['debug','quality']) {
       const value=new URLSearchParams(location.search).get(key);
       if(value) entry.searchParams.set(key,value);
@@ -142,7 +143,8 @@ export function openLogin({online=false, resumePublic=false, panel}={}) {
     if(online) entry.searchParams.set('online','1');
     else if(resumePublic) entry.searchParams.set('resume-public','1');
     if(panel==='mine') entry.searchParams.set('panel','mine');
-    const oauthUrl=API+'oauth?next='+encodeURIComponent(entry.pathname+entry.search);
+    const next=encodeURIComponent(entry.pathname+entry.search);
+    const oauthUrl=API+'oauth?next='+next;
     const box = mount(`
       <div class="wx-card" role="dialog" aria-modal="true" aria-label="微信登录">
         <button type="button" class="wx-x" aria-label="关闭">×</button>
@@ -183,19 +185,21 @@ export function openLogin({online=false, resumePublic=false, panel}={}) {
       write(SESSION_KEY, session);
       write(LOGOUT_KEY,'');
       alive = false;
+      authorizationWindow?.close();
       close();
       await onLogin(user,undefined,{panel});
       resolve(true);
     };
 
-    async function poll() {
-      if (!alive) return;
+    async function poll(expected=ticket) {
+      if (!alive||expected!==ticket) return;
       try {
-        const data = await api(`poll?ticket=${encodeURIComponent(ticket)}`);
+        const data = await api(`poll?ticket=${encodeURIComponent(expected)}`);
+        if(!alive||expected!==ticket) return;
         if (data.status === 'ok' && data.session) return done(data);
         if (data.status === 'expired') { fail('二维码过期了，点下面刷新'); return; }
       } catch { /* 抖动继续 */ }
-      setTimeout(poll, 1600);
+      setTimeout(()=>poll(expected), wechat?850:1600);
     }
 
     async function start() {
@@ -222,13 +226,34 @@ export function openLogin({online=false, resumePublic=false, panel}={}) {
       }
     }
 
-    box.querySelector('.wx-x').addEventListener('click', () => { alive = false; close(); resolve(false); });
+    box.querySelector('.wx-x').addEventListener('click', () => { alive = false; authorizationWindow?.close(); close(); resolve(false); });
     box.querySelector('.wx-refresh').addEventListener('click', start);
     if (wechat) {
       const link=box.querySelector('.wx-wechat');
       link.href=oauthUrl;
-      try {window.top.location.assign(oauthUrl);}
-      catch {link.focus();}
+      let authorizing=false;
+      const authorize=async()=>{
+        if(authorizing||authorizationWindow&&!authorizationWindow.closed) return;
+        authorizing=true;
+        authorizationWindow=window.open('about:blank','_blank');
+        if(!authorizationWindow) {window.top.location.assign(oauthUrl);return;}
+        authorizationWindow.opener=null;
+        stateNode.textContent='正在微信授权…';
+        try {
+          const data=await api('start?in-game=1&next='+next,{signal:AbortSignal.timeout(8000)});
+          if(!alive) return;
+          if(!data.ok||!data.url) throw Error(data.error||'微信授权暂不可用，请重试');
+          ticket=data.ticket;
+          authorizationWindow.location.replace(data.url);
+          await poll();
+        } catch(error) {
+          authorizationWindow?.close();
+          if(alive) fail(error.message||'微信授权暂不可用，请重试');
+        } finally {authorizing=false;}
+      };
+      link.addEventListener('click',event=>{event.preventDefault();void authorize();});
+      if(navigator.userActivation?.isActive) void authorize();
+      else link.focus();
       return;
     }
     devButton.addEventListener('click', async () => {
@@ -314,13 +339,13 @@ export async function ensure(options) {
   if (session) {
     const me = user || await refresh();
     if (me) {
-      if (!me.profileDone&&!await openProfile(me,{required:true})) return false;
+      if (!options?.panel&&!me.profileDone&&!await openProfile(me,{required:true})) return false;
       return true;
     }
   }
   const ok = await openLogin(options);
   if (!ok) return false;
-  if (user && !user.profileDone) {
+  if (!options?.panel && user && !user.profileDone) {
     const saved = await openProfile(user,{required:true});
     if (!saved) return false;
   }
