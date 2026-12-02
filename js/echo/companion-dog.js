@@ -1,10 +1,11 @@
 import * as T from 'three';
 
 const TRICKS={wag:2.1,spin:1.65,bow:1.8,hop:1.15};
-const REST=[
-  ['idle',2,4], ['greet',2,3], ['sit',3,6], ['lie',4,8], ['sleep',6,12],
-  ['wash',2,4], ['wag',2,3],
-];
+const REST_ACTIONS=['restSniff','sit','lie','restWag'];
+const REST_INTERVAL=3000;
+const REST_DURATION=1150;
+const FOLLOW_STOP_DISTANCE=1.9;
+const FOLLOW_START_DISTANCE=2.35;
 const distance=(a,b)=>Math.hypot(a.x-b.x,a.z-b.z);
 const bearing=(a,b)=>Math.atan2(b.x-a.x,a.z-b.z);
 const pointAt=(p,angle,radius)=>({x:p.x+Math.sin(angle)*radius,z:p.z-Math.cos(angle)*radius});
@@ -14,8 +15,8 @@ export function createCompanionDog(dog,{walk,world,group,placeActor,audio,reques
   const projected=new T.Vector3();
   const cameraSpace=new T.Vector3();
   const trail=[];
-  let spot,mode,heading=0,blockedUntil=0,nextCatchup=0;
-  let restSince,restUntil=0,restAction,roamGoal,voiceAt=0,trick;
+  let spot,mode,approaching=false,heading=0,blockedUntil=0,nextCatchup=0;
+  let restAt,restUntil=0,restAction,previousRest,voiceAt=0,trick;
 
   function outsideCamera(point,camera) {
     const {scale}=walk;
@@ -39,32 +40,18 @@ export function createCompanionDog(dog,{walk,world,group,placeActor,audio,reques
     }
   }
 
-  function chooseRoam(p) {
-    const start=Math.random()*Math.PI*2;
-    for(let i=0;i<6;i++) {
-      const target=pointAt(p,start+i*Math.PI/3,1.5+Math.random()*1.35);
-      if(distance(target,spot)>.9&&world.canPlace(target.x,target.z)) return target;
-    }
-  }
-
-  function idle(now,p) {
-    if(now>=voiceAt&&!walk.inputPaused&&distance(spot,p)<7) {
+  function chooseRest(now,p) {
+    const gap=distance(spot,p);
+    if(now>=voiceAt&&!walk.inputPaused&&gap<7) {
       const kind=Math.random()<.37?'bark':'whine';
       const angle=T.MathUtils.degToRad(p.bearing);
       const right=(spot.x-p.x)*Math.cos(angle)+(spot.z-p.z)*Math.sin(angle);
-      const gap=distance(spot,p);
       audio.dogVoice(kind,gap,T.MathUtils.clamp(right/Math.max(3,gap),-.85,.85));
       voiceAt=now+26000+Math.random()*38000;
-      roamGoal=null;
-      restAction='call';
-      restUntil=now+1450;
+      return 'call';
     }
-    if(now>=restUntil&&(!roamGoal||distance(spot,roamGoal)<.35)) {
-      roamGoal=Math.random()<.48?chooseRoam(p):null;
-      const [action,min,max]=REST[Math.floor(Math.random()*REST.length)];
-      restAction=roamGoal?'idle':action;
-      restUntil=now+(roamGoal?3500:1000*(min+Math.random()*(max-min)));
-    }
+    const choices=REST_ACTIONS.filter(action=>action!==previousRest);
+    return choices[Math.floor(Math.random()*choices.length)];
   }
 
   function tick(now,dt,p,playerSpeed,nextMode,stayAt,viewCamera) {
@@ -80,16 +67,20 @@ export function createCompanionDog(dog,{walk,world,group,placeActor,audio,reques
     const follow=mode==='follow';
     if(changed) {
       trail.length=0;
-      restSince=undefined;
+      approaching=false;
+      restAt=undefined;
       restUntil=blockedUntil=nextCatchup=0;
-      restAction=roamGoal=undefined;
+      restAction=previousRest=undefined;
       voiceAt=now+7500+Math.random()*7500;
       spot=follow?(spawnBehind(p)||{x:p.x,z:p.z}):mode==='stay'?stayAt:home;
       heading=T.MathUtils.degToRad(p.bearing);
     }
     if(!spot) return;
     root.visible=true;
-    if(follow&&distance(p,spot)>23&&now>=nextCatchup) {
+    const active=trick&&now<trick.until?trick:null;
+    if(!active) trick=undefined;
+    const resting=!active&&now<restUntil;
+    if(follow&&!active&&!resting&&distance(p,spot)>23&&now>=nextCatchup) {
       nextCatchup=now+320;
       const camera=viewCamera();
       camera.updateMatrixWorld();
@@ -98,37 +89,30 @@ export function createCompanionDog(dog,{walk,world,group,placeActor,audio,reques
         spot=recovered;
         heading=bearing(spot,p);
         trail.length=0;
-        restSince=undefined;
+        approaching=false;
+        restAt=undefined;
         blockedUntil=0;
       }
     }
 
-    const active=trick&&now<trick.until?trick:null;
-    if(!active) trick=undefined;
-    let speed=0,action=active?.kind||'idle';
-    if(follow&&!active) {
+    let speed=0,action=active?.kind||(resting?restAction:'idle');
+    if(follow&&!active&&!resting) {
       if(!trail.length||distance(p,trail.at(-1))>1.15) {
         if(trail.length&&distance(p,trail.at(-1))>13) trail.length=0;
         trail.push({x:p.x,z:p.z});
         if(trail.length>6) trail.shift();
       }
-      if(playerSpeed>.45||distance(p,spot)>3.4) {
-        restSince=undefined;
-        roamGoal=undefined;
-        restUntil=0;
-      } else restSince??=now;
 
-      let target=playerSpeed>.6&&trail.length>=3?trail.at(walk.riding?-Math.min(5,trail.length):-3):p;
-      let cap=walk.riding?9:6.8,stop=1.8;
-      if(restSince!==undefined&&now-restSince>1400) {
-        idle(now,p);
-        target=roamGoal||spot;
-        stop=.23;
-        cap=1.3;
-        action=restAction;
-      }
+      const waypoint=playerSpeed>.6&&trail.length>=3?trail.at(walk.riding?-Math.min(5,trail.length):-3):null;
+      const target=waypoint||p;
+      // Trail points already lag behind the player, so use a smaller stopping radius for them.
+      const stopDistance=waypoint ? .55 : FOLLOW_STOP_DISTANCE;
+      const startDistance=waypoint?1:FOLLOW_START_DISTANCE;
       const gap=distance(spot,target);
-      const step=gap>stop?Math.min(gap-stop,cap*dt,(gap-stop)*dt*3):0;
+      approaching=gap>(approaching?stopDistance:startDistance);
+      const remaining=gap-stopDistance;
+      const approachSpeed=T.MathUtils.clamp(remaining*3,.9,walk.riding?9:6.8);
+      const step=approaching?Math.min(remaining,approachSpeed*dt):0;
       if(step>.001&&now>=blockedUntil) {
         const next=pointAt(spot,bearing(spot,target),step);
         if(world.canPlace(next.x,next.z)) {
@@ -136,13 +120,18 @@ export function createCompanionDog(dog,{walk,world,group,placeActor,audio,reques
           spot=next;
           speed=step/Math.max(.002,dt);
           action=undefined;
-        } else {
-          roamGoal=null;
-          restUntil=0;
-          blockedUntil=now+230;
-        }
+        } else blockedUntil=now+230;
       }
-    } else if(!active) action='lie';
+    }
+    if(active||speed>0||(follow&&playerSpeed>.45)) restAt=undefined;
+    else if(!resting) {
+      restAt??=now+REST_INTERVAL;
+      if(now>=restAt) {
+        action=restAction=previousRest=chooseRest(now,p);
+        restUntil=now+REST_DURATION;
+        restAt=now+REST_INTERVAL;
+      }
+    }
 
     const progress=active?T.MathUtils.clamp((now-active.start)/(active.until-active.start),0,1):0;
     const turn=active?.kind==='spin'?progress*2*Math.PI:0;

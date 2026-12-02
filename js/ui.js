@@ -11,17 +11,18 @@ export class UI {
     loading.hidden=false;
     if (mode) loading.querySelector('li:last-child [data-step-label]').textContent=mode==='play'?'角色、任务与首帧':'地图与首帧';
   }
-  stage(index) {
+  stage(index, parallelRow) {
     const loading=$('loading');
     if (Number(loading.dataset.stage??0)>index) return;
     loading.dataset.stage=index;
     $('loading-text').textContent=openingStatus[index]||'加载完成';
     [...loading.querySelectorAll('.opening-checklist li')].forEach((item,row)=>{
-      const state=row<index?'done':row===index?'active':'pending';
+      const active=row===index||row===parallelRow;
+      const state=row<index?'done':active?'active':'pending';
+      if(row===index) item.setAttribute('aria-current','step');
+      else item.removeAttribute('aria-current');
       if(item.dataset.state===state) return;
       item.dataset.state=state;
-      if(state==='active') item.setAttribute('aria-current','step');
-      else item.removeAttribute('aria-current');
       item.querySelector('[data-step-status]').textContent=state==='done'?'，已完成':state==='active'?'，加载中':'，待加载';
     });
   }
@@ -75,23 +76,23 @@ export class UI {
     });
   }
 
-  worldTime(label, season, drill, day) {
+  worldTime(label, season, weather, drill, day) {
     const clock = $('echo-clock');
     if (!clock) return;
-    const snapshot = `${label}|${season}|${drill}|${day}`;
+    const snapshot = `${label}|${season}|${weather}|${drill}|${day}`;
     if (snapshot === this.lastClock) return;
     this.lastClock = snapshot;
     clock.textContent = label;
-    if (this.lastWorldDay !== day) {
+    const calendarLabel = `${day}|${season}|${weather}`;
+    if (this.lastCalendarLabel !== calendarLabel) {
       const year = yearFormat.format(WORLD_EPOCH+(day-1)*86400000);
       const progress = seasonProgress(day);
       const { daysLeft, nextLabel } = progress;
-      const shown = season && season !== progress.label ? season : progress.label;   // 手动改季时以画面为准
-      $('echo-date').textContent = `${year}${shown}季`;
+      $('echo-date').textContent = `${year}${season || progress.label} · ${weather}`;
       $('echo-season').textContent = daysLeft === 0 ? `今夜入${nextLabel}`
         : daysLeft === 1 ? `明天入${nextLabel}` : `${daysLeft}天后入${nextLabel}`;
       $('echo-season').title = `本季第 ${progress.dayInSeason} 天，每季 10 天`;
-      this.lastWorldDay = day;
+      this.lastCalendarLabel = calendarLabel;
     }
     $('echo-clock-mode').hidden = !drill;
   }

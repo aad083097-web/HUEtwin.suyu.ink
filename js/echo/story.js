@@ -169,7 +169,7 @@ export function createStory(ctx) {
     card.querySelector('.no').textContent = ch.no;
     card.querySelector('h2').textContent = ch.title;
     card.querySelector('.sub').textContent = ch.sub;
-    document.body.append(card);
+    document.getElementById('echo-notice-stack').append(card);
     requestAnimationFrame(() => card.classList.add('in'));
     const close = () => { card.classList.remove('in'); setTimeout(() => card.remove(), 500); };
     setTimeout(close, 2500);

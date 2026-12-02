@@ -37,7 +37,7 @@ const PROJECT_GITHUB='https://github.com/aad083097-web/HUEtwin.suyu.ink';
 const date=(value)=>new Intl.DateTimeFormat('zh-CN',{month:'long',day:'numeric',timeZone:'Asia/Shanghai'}).format(value);
 
 export function createMenus(game) {
-  const {state,dialog,world,api,sync,resync,say,go,startMission,startRoute,stopMission,persist,twin,life,story,postcards,refreshPostcards}=game;
+  const {state,dialog,world,api,sync,resync,say,go,startMission,startRoute,stopMission,persist,twin,life,story}=game;
   const contents=document.getElementById('echo-content');
   const close=document.getElementById('echo-close');
   const tabs=dialog.querySelector('.echo-tabs');
@@ -94,7 +94,7 @@ export function createMenus(game) {
     const tabKey=menuPages.find(([id])=>id===kind)?.[3];
     closeKey=tabKey?(/^[0-9]$/.test(tabKey)?'Digit':'Key')+tabKey
       : ({place:'KeyM'})[kind]||null;
-    tabs.hidden=!dialog.classList.contains('echo-dialog-pages')||(twin.touchMode&&kind==='partner');
+    tabs.hidden=!dialog.classList.contains('echo-dialog-pages');
     for(const tab of tabs.querySelectorAll('button')) {
       if(tab.dataset.panel===kind) tab.setAttribute('aria-current','page');
       else tab.removeAttribute('aria-current');
@@ -102,14 +102,15 @@ export function createMenus(game) {
     twin.walk.releaseLock();twin.walk.keys.clear();twin.walk.inputPaused=true;
     game.suspendInteraction();
     twin.walk.actorFishing=false;
-    twin.walk.actorReading=['wall','board','postcard-view','place','journal'].includes(kind);
+    twin.walk.actorReading=['board','place','journal'].includes(kind);
     game.focusSpeaker(kind==='scene'&&!twin.touchMode?true:null);
     twin.requestRender();
     world.preview(null);
     world.fishingCast(false);
     if(!dialog.open) dialog.showModal();
     contents.scrollTop=0;
-    close.focus();
+    tabs.querySelector('[aria-current]')?.scrollIntoView({block:'nearest',inline:'nearest'});
+    close.focus({preventScroll:true});
     return pane;
   }
   function columns(p, leftLabel, rightLabel) {
@@ -379,7 +380,6 @@ export function createMenus(game) {
   }
   function pauseMenu() {
     const p=show('设置','pause');
-    p.append(row(twin.touchMode&&button('我的',mine,'echo-primary'),button('分享',shareMenu)));
     const layout=el('div',undefined,'echo-pause-layout');
     const controls=el('section');
     const guide=el('dl',undefined,'echo-controls');
@@ -392,7 +392,7 @@ export function createMenus(game) {
     ]:[
       ['WASD / 方向键','走路移动 / 骑行踩踏、倒车与转向'], ['Shift / 空格','步行冲刺 / 跳跃，骑行时空格刹车'], ['F / J','互动、继续对话 / 切换对话选项'],
       ['右键','锁定 / 释放视角'], ['I','进入或退出自由运镜'], ['M / J','打开或关闭地图 / 任务'], ['V','切换远距、近距与第一人称视角'],
-      ['F / B','单车上下车 / 车铃'], ['H','湖岸垂钓'], ['L','便携手电'], ['P / Enter','打开或关闭相机 / 按下快门'], ['Esc','暂停 / 释放鼠标或关闭窗口'],
+      ['F / B','单车上下车 / 车铃'], ['H','湖岸垂钓'], ['L','便携手电'], ['P / Enter','打开或关闭手机相机 / 按下快门'], ['Esc','菜单 / 释放鼠标或关闭窗口'],
     ];
     for(const [key,text] of guideItems) {
       const dt=el('dt'),dd=el('dd',text);
@@ -410,7 +410,10 @@ export function createMenus(game) {
     const sound=button(game.audio.muted?'打开声音':'声音静音',()=>{
       sound.textContent=game.audio.toggle()?'打开声音':'声音静音';
     });
+    const fields=el('div',undefined,'echo-pause-fields');
+    fields.append(field('画质',quality));
     if (twin.touchMode) {
+      quality.title='画质设置会自动保存。';
       const look=el('input');
       look.type='range';look.min='0.5';look.max='2';look.step='0.05';
       look.value=String(twin.walk?.touchLook ?? 1);
@@ -423,15 +426,21 @@ export function createMenus(game) {
       });
       const slider=el('div',undefined,'echo-range');
       slider.append(look,mark);
-      session.append(field('右手转视角灵敏度',slider),caption('默认 1.0×，可调范围 0.5×–2.0×。'));
+      look.setAttribute('aria-description','默认 1.0×');
+      fields.append(field('转视角灵敏度',slider));
     }
-    session.append(field('画质',quality),caption('所选画质会在下次打开时沿用。'),row(sound,button('自由运镜',game.film),
-      twin.touchMode&&button('便携手电',game.lamp)),gallery);
-    if(twin.environmentControls) session.append(button('时间与环境',timeMenu));
-    const other=el('div',undefined,'echo-settings-other');
-    other.append(session,controls);
-    layout.append(other);
-    p.append(layout,row(button('返回校园',()=>dialog.close(),'echo-primary'),button('关于',about)));
+    session.append(fields);
+    if(!twin.touchMode) session.append(caption('画质设置会自动保存。'));
+    const actions=row(sound,button('自由运镜',game.film),
+      twin.touchMode&&button('便携手电',game.lamp),
+      twin.environmentControls&&button('时间与环境',timeMenu),gallery,
+      button('分享',shareMenu),twin.touchMode&&button('我的',mine));
+    actions.classList.add('echo-pause-actions');
+    session.append(actions);
+    layout.append(session,controls);
+    const footer=row(button('返回校园',()=>dialog.close(),'echo-primary'),button('关于',about));
+    footer.classList.add('echo-pause-footer');
+    p.append(layout,footer);
   }
   function dispatch() {
     const p=show('接驳站台','dispatch');
@@ -512,7 +521,6 @@ export function createMenus(game) {
     selected.append(subhead('选择目的地'),caption(twin.touchMode?'点建筑或地图空白处标点。':'点建筑标记，或在图上右键标点。'));
     locations.append(selected,status,row(zoomOut,scale,zoomIn),
       caption('共 '+game.atlasPlaces.length+' 处标记 · 放大可看密集楼名'));
-    if(!twin.touchMode) locations.prepend(nowCard());
     const atlas=el('section',undefined,'echo-atlas');
     const legend=el('ul',undefined,'echo-map-legend');
     legend.setAttribute('aria-label','地图图例');
@@ -525,7 +533,11 @@ export function createMenus(game) {
     map.append(north);
     atlas.append(viewport);
     (twin.touchMode?locations:atlas).append(legend);
-    layout.append(atlas,locations);p.append(layout);
+    const mapColumn=el('div',undefined,'echo-map-column');
+    const {here,away,plans}=mapSchedule();
+    mapColumn.append(atlas,here,away);
+    if(!twin.touchMode&&plans) locations.append(plans);
+    layout.append(mapColumn,locations);p.append(layout);
     game.minimap.placePins(map,game.atlasPlaces,pickDestination,atlasSelection);
     const routeControls=twin.touchMode?locations:p;
     if(!pause()&&game.destination()) routeControls.append(button('结束导航',()=>{game.navigate(null);explore();}));
@@ -581,7 +593,7 @@ export function createMenus(game) {
     return card;
   }
   function fishBag() {
-    const p=show('背包','fish-bag');
+    const p=show('背包','bag');
     const stock=fishTypes.filter(fish=>life.data.fish[fish.id]?.count>0);
     p.append(row(button('鱼类图鉴',fishDex),button('返回我的',mine)));
     p.append(subhead('渔获 · '+stock.reduce((total,fish)=>total+life.data.fish[fish.id].count,0)+' 条'));
@@ -754,22 +766,49 @@ export function createMenus(game) {
     lock?.();
     twin.requestRender();
   }
-  function wallet() {
-    const p=show('校园钱包','wallet');
+  function statusPage() {
+    const p=show('状态','status');
     const {data}=game.vitals;
-    p.append(subhead(data.coins+' 校园币'),caption('生命 '+Math.ceil(data.health)+' / 100 · 饱腹 '+Math.ceil(data.hunger)+' / 100'));
-    const status=caption('');
-    status.setAttribute('role','status');
-    p.append(button('买份简餐 · 6 校园币',()=>{
-      if(data.hunger>=95) {status.textContent='现在还很饱。';return;}
-      if(!game.vitals.eat()) {status.textContent='校园币不足。';return;}
-      wallet();
-    },'echo-primary'),status);
-    if(data.history.length) {
-      const list=el('ul',undefined,'echo-wallet-history');
-      for(const entry of data.history) list.append(el('li',entry.label+' · '+(entry.amount>0?'+':'')+entry.amount+' 校园币'));
-      p.append(subhead('最近收支'),list);
+    const layout=el('div',undefined,'echo-status-layout');
+    const condition=el('section',undefined,'echo-status-card');
+    const wallet=el('section',undefined,'echo-status-card');
+    const meters=[['health','生命'],['hunger','饱腹']].map(([key,label])=>{
+      const line=el('div',undefined,'echo-status-meter');
+      const bar=el('progress');
+      bar.max=100;
+      bar.dataset.vital=key;
+      bar.setAttribute('aria-label',label);
+      const value=el('span');
+      line.append(el('span',label),bar,value);
+      return {key,line,bar,value};
+    });
+    condition.append(...meters.map(meter=>meter.line));
+    wallet.append(subhead('钱包'));
+    const balance=el('p',undefined,'echo-wallet-balance');
+    const feedback=caption('');
+    feedback.setAttribute('role','status');
+    const historyHeading=subhead('最近收支');
+    const history=el('ul',undefined,'echo-wallet-history');
+    function refresh() {
+      for(const {key,bar,value} of meters) {
+        bar.value=Math.ceil(data[key]);
+        value.textContent=bar.value+' / 100';
+      }
+      balance.textContent=data.coins+' 校园币';
+      history.replaceChildren(...data.history.map(entry=>
+        el('li',entry.label+' · '+(entry.amount>0?'+':'')+entry.amount+' 校园币')));
+      historyHeading.hidden=history.hidden=!data.history.length;
     }
+    const eat=button('买份简餐 · 6 校园币',()=>{
+      if(data.hunger>=95) {feedback.textContent='现在还很饱。';return;}
+      if(!game.vitals.eat()) {feedback.textContent='校园币不足。';return;}
+      refresh();
+      feedback.textContent='已吃完简餐。';
+    },'echo-primary');
+    wallet.append(balance,eat,feedback,historyHeading,history);
+    layout.append(condition,wallet);
+    p.append(layout);
+    refresh();
   }
   function animal(creature) {
     const isCat=creature.kind==='cat';
@@ -968,7 +1007,7 @@ export function createMenus(game) {
       button('挑战档案',survival),button('回到校园',()=>dialog.close())));
   }
   function create() {
-    const p=show('创造','create');
+    const p=show('工坊','create');
     const [left,right]=columns(p,'创造道具和路线','材料和公开作品');
     left.append(caption('把道具放进校园，或做一条可以分享的寻宝路线。'),
       button('摆放留言板或道具',()=>editBoard(),'echo-primary'),
@@ -1376,7 +1415,7 @@ export function createMenus(game) {
         try {await game.downloadOriginal(shot);}
         catch {convey('本机相册暂时无法读取这张 4K 原图。',true);}
       }):a;
-      bar.append(original,button('做成明信片',()=>postcardEditor(shot)),button('存成卡片',async()=>{
+      bar.append(original,button('存成卡片',async()=>{
         const data=await makePoster(shot);
         if(!dialog.open||!p.isConnected) return;
         const filename='校园回声 · '+shot.name+'.jpg';
@@ -1396,81 +1435,16 @@ export function createMenus(game) {
       } else right.append(img,bar);
     }
   }
-  // ---- 明信片墙 ----
   const clockText=hours=>{
     if (!Number.isFinite(hours)) return '';
     const wrapped=((hours%24)+24)%24, h=Math.floor(wrapped), m=Math.floor((wrapped-h)*60/5)*5;
     return String(h).padStart(2,'0')+':'+String(m).padStart(2,'0');
   };
   const placeIdOf=name=>PLACES.find(p=>p.name===name)?.id||state.closest.id;
-  function postcardEditor(shot) {
-    const p=show('做成明信片','postcard');
-    const [left,right]=columns(p,'一句话和位置','照片');
-    const place=placeMenu(placeIdOf(shot.place));
-    const text=entry('input',24);
-    text.placeholder='写给这面墙的一句话';
-    const image=el('img',undefined,'echo-photo-preview');
-    image.src=shot.data;image.alt='明信片预览';
-    left.append(field('地点',place),field('一句话',text),
-      caption('明信片只保存在这台设备，按时间挂在墙上的格子里。同一机位拍的不同季节会自动归成一条序列。'),
-      row(action('挂上墙',async()=>{
-        const record=await postcards.add(shot,{
-          text:text.value.trim(),place:place.value,
-          season:shot.meta||shot.name,weather:'',clock:'',
-          day:shot.day,pose:shot.pose||{},
-        });
-        await refreshPostcards();
-        wall(record.place);
-        convey('已经挂上 '+PLACE[record.place].name+' 的明信片墙');
-      },'echo-primary'),button('先不挂',()=>dialog.close())));
-    right.append(image);
-  }
-  function postcardView(item) {
-    const p=show('一张明信片','postcard-view');
-    const [left,right]=columns(p,'文字与存档','画面');
-    const image=el('img',undefined,'echo-photo-preview');
-    image.src=postcards.url(item.id)||'';image.alt=item.text||'明信片';
-    left.append(caption(item.text||'（没写话）'),caption([item.season,item.clock?'第 '+item.day+' 天 '+item.clock:''].filter(Boolean).join(' · ')),
-      row(button('返回墙',()=>wall(item.place)),action('撤回这张',async()=>{
-        if(!confirm('撤回这张明信片？墙上的格子会空出来。')) return;
-        await postcards.remove(item.id);
-        await refreshPostcards();
-        wall(item.place);
-      })));
-    right.append(image);
-  }
-  function wall(placeId) {
-    const place=PLACE[placeId]||state.closest;
-    const p=show(place.name+' · 明信片墙','wall');
-    const [left]=columns(p,'墙上的明信片','');
-    const items=postcards.list(placeId);
-    if(!items.length) {
-      left.append(caption('这面墙还空着。拍一张，把它留在这里。'),
-        button('打开校园相机',game.openPhoto,'echo-primary'));
-    } else {
-      const grid=el('div',undefined,'echo-postcard-grid');
-      for(const item of items) {
-        const figure=el('figure',undefined,'echo-postcard');
-        const image=el('img');image.alt=item.text||'明信片';image.src=postcards.url(item.id)||'';
-        figure.append(image);
-        figure.append(el('figcaption',item.text||clockText(item.clock)));
-        figure.addEventListener('click',()=>postcardView(item));
-        grid.append(figure);
-      }
-      left.append(grid,caption(`共 ${items.length} / 8 张 · 按时间排列`));
-    }
-    const groups=postcards.series(placeId);
-    if(groups.length) {
-      left.append(subhead('同一机位'));
-      for(const group of groups) {
-        left.append(caption(`${group.items.length} 张 · ${group.items[0].season||''} → ${group.items.at(-1).season||''}`));
-      }
-    }
-  }
-  function nowCard() {
+  function mapSchedule() {
     const info=story.now();
-    const card=el('section',undefined,'echo-now');
-    card.append(subhead('此刻'),el('p',`${info.clock} · ${info.shift} · 第 ${info.day} 天`,'echo-now-clock'));
+    const here=el('details',undefined,'echo-now');
+    here.append(el('summary','此刻'),el('p',`${info.clock} · ${info.shift} · 第 ${info.day} 天`,'echo-now-clock'));
     const byPlace=new Map();
     for(const person of info.people) {
       if(!byPlace.has(person.place)) byPlace.set(person.place,[]);
@@ -1480,36 +1454,38 @@ export function createMenus(game) {
       const list=el('ul',undefined,'echo-now-list');
       for(const [place,people] of byPlace) {
         const item=el('li');
-        item.append(el('strong',PLACE[place].name),el('span',people.map(p=>p.name+(p.doing.startsWith('在')?p.doing:'在'+p.doing)).join('，')));
-        item.addEventListener('click',()=>game.mapAction(PLACE[place],false));
+        const link=button('',()=>game.mapAction(PLACE[place],false));
+        link.append(el('strong',PLACE[place].name),el('span',people.map(p=>p.name+(p.doing.startsWith('在')?p.doing:'在'+p.doing)).join('，')));
+        item.append(link);
         list.append(item);
       }
-      card.append(list);
-    } else card.append(caption('这个点，校园里几乎没有人。'));
-    const away=(info.away||[]).slice(0,6);
-    if(away.length) {
-      card.append(subhead('不在场'));
+      here.append(list);
+    } else here.append(caption('这个点，校园里几乎没有人。'));
+    const away=el('details',undefined,'echo-now');
+    away.append(el('summary','不在场'));
+    const absent=(info.away||[]).slice(0,6);
+    if(absent.length) {
       const list=el('ul',undefined,'echo-now-list echo-now-away');
-      for(const person of away) {
+      for(const person of absent) {
         const item=el('li');
         item.append(el('strong',person.name),el('span',`${person.shiftName} · ${person.placeName}`));
         list.append(item);
       }
-      card.append(list);
-    }
-    const plans=info.plans.filter(plan=>!plan.done);
-    if(plans.length) {
-      card.append(subhead('今天的约定'));
-      for(const plan of plans) {
-        const line=el('div',undefined,'echo-plan');
-        line.append(el('strong',`${clockText(plan.from)} · ${plan.title}`),
-          caption(plan.placeName));
-        line.addEventListener('click',()=>game.mapAction(PLACE[plan.place],false));
-        card.append(line);
+      away.append(list);
+    } else away.append(caption('当前没有不在场的人。'));
+
+    const upcoming=info.plans.filter(plan=>!plan.done);
+    const plans=upcoming.length?el('section',undefined,'echo-now echo-map-plans'):null;
+    if(plans) {
+      plans.append(subhead('今天的约定'));
+      for(const plan of upcoming) {
+        const line=button('',()=>game.mapAction(PLACE[plan.place],false),'echo-plan');
+        line.append(el('strong',`${clockText(plan.from)} · ${plan.title}`),el('span',plan.placeName,'echo-caption'));
+        plans.append(line);
       }
-      if(info.conflict) card.append(el('p','两件事撞在一起了，只能去一个。','echo-now-warn'));
+      if(info.conflict) plans.append(el('p','两件事撞在一起了，只能去一个。','echo-now-warn'));
     }
-    return card;
+    return {here,away,plans};
   }
   function quiz() {
     const answer=PLACES[Math.floor(Math.random()*PLACES.length)];
@@ -1827,10 +1803,10 @@ export function createMenus(game) {
     },'echo-primary'));
     if(/MicroMessenger/i.test(navigator.userAgent)) p.append(caption('也可以点微信右上角的「···」转发。'));
   }
-  const views={pause:pauseMenu,share:shareMenu,mine,time:timeMenu,explore,story:storyPage,survival,create,journal,partner};
+  const views={bag:fishBag,status:statusPage,pause:pauseMenu,share:shareMenu,mine,time:timeMenu,explore,story:storyPage,survival,create,journal,partner};
   tabs.addEventListener('click',event=>{
     const tab=event.target.closest('[data-panel]');
     if(tab) views[tab.dataset.panel]?.();
   });
-  return {open:kind=>views[kind]?.(),handleDialogueKey:code=>dialogueKey?.(code),closeKey:()=>closeKey,setCloseKey:key=>{closeKey=key;},dispatch,completed,fork,route,board,npc,pet,fish,endFishing:()=>exitFishing?.(),wallet,animal,placeDetails,photoPreview,toggleLamp:game.lamp,storyScene,storyChoice,storyPuzzle,storyBroadcast,storyEnding,challengeEnd,wall,postcardEditor};
+  return {open:kind=>views[kind]?.(),handleDialogueKey:code=>dialogueKey?.(code),closeKey:()=>closeKey,setCloseKey:key=>{closeKey=key;},dispatch,completed,fork,route,board,npc,pet,fish,endFishing:()=>exitFishing?.(),animal,placeDetails,photoPreview,toggleLamp:game.lamp,storyScene,storyChoice,storyPuzzle,storyBroadcast,storyEnding,challengeEnd};
 }

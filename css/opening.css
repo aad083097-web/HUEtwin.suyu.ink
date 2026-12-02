@@ -93,14 +93,14 @@
 @keyframes opening-spin {to {transform:rotate(360deg)}}
 #loading:is([data-ready],[data-error]) .opening-spinner::before,
 #loading:is([data-ready],[data-error]) .opening-spinner::after {animation-play-state:paused}
-.opening-checklist {list-style:none;margin:0;padding:0;border-block:1px solid var(--opening-line)}
+.opening-checklist {display:grid;grid-template-columns:minmax(0,.85fr) minmax(0,1.15fr);column-gap:12px;list-style:none;margin:0;padding:0;border-block-end:1px solid var(--opening-line)}
 .opening-checklist li {
-  display:flex;align-items:center;gap:10px;
-  padding:clamp(5px,1.17vh,13px) 1px;
+  display:flex;align-items:center;gap:clamp(4px,.8vw,10px);
+  padding:clamp(5px,1.17vh,13px) 1px;border-block-start:1px solid var(--opening-line);
   font:600 clamp(.8rem,1.4vw,1.02rem)/1.25 system-ui;
   color:var(--opening-sub);
 }
-.opening-checklist li+li {border-top:1px solid var(--opening-line)}
+.opening-checklist li:first-child {grid-column:1 / -1}
 .opening-checklist li[data-state="active"] {color:var(--opening-ink);font-weight:800}
 .opening-checklist li[data-state="done"] {color:var(--opening-ink)}
 .opening-checklist li[data-state="failed"] {font-weight:800}

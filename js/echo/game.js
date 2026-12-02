@@ -10,10 +10,10 @@ import { createCampusVitals } from './campus-vitals.js';
 import { createCampusAnimals } from './campus-animals.js';
 import { createStory } from './story.js';
 import { SPEAKERS } from './story-data.js';
-import { mountInterface, pages } from './interface.js';
+import { mountInterface, menuShortcuts, pages } from './interface.js';
 import { renderPhoto, writePhoto, readPhoto, removePhoto, downloadPhoto } from './photo.js';
-import { createPostcards } from './postcard.js';
 import { createStoryPoints } from './story-points.js';
+import { POINTER_LOCK_FAILURE } from './wechat.js';
 import { createFreeCamera } from './free-camera.js';
 import { bindTouchControls } from './touch-controls.js';
 import { createServices } from './services.js';
@@ -24,6 +24,7 @@ import * as auth from './wxlogin.js';
 import { HUBS } from './service-routes.mjs';
 import { BIKE_POWER, CHALLENGES, FORKS, challengeResult, crossFork, runChallenge } from './challenge.mjs';
 
+const navigationArrows=['↑','↗','→','↘','↓','↙','←','↖'];
 const directions=['北','东北','东','东南','南','西南','西','西北'];
 const dist=(a,b)=>Math.hypot(a.x-b.x,a.z-b.z);
 const timed=(seconds)=>[Math.floor(seconds/60),Math.floor(seconds%60)].map(n=>String(n).padStart(2,'0')).join(':');
@@ -67,7 +68,7 @@ export async function startEcho(twin, { beginStory: startOnEntry = true } = {}) 
   const {walk,camera,scene,weather,time,clock,audio,updateWorld,requestRender}=twin;
   document.body.classList.add('echo-play');
   document.title='校园回声 · 河北工程大学';
-  mountInterface(twin.touchMode);
+  const {closeMenu}=mountInterface(twin.touchMode);
   let onlineIntent=false;
   let publicFlight;
   let isPublicWorld=()=>false;
@@ -176,14 +177,7 @@ export async function startEcho(twin, { beginStory: startOnEntry = true } = {}) 
     const item={pet:['照料麦芽',3],fish:['精工湖垂钓',5],bike:['校园骑行',2]}[action];
     if(item) reward(...item,'daily:'+day+':'+action);
   });
-  const postcards=createPostcards();
   const world=createWorld(twin);
-  async function refreshPostcards() {
-    const cards=[];
-    for (const wall of world.postcardWalls) cards.push(...await postcards.warm(wall.place));
-    world.updatePostcards(cards);
-  }
-  refreshPostcards().catch(()=>{});
   const actors=createActors(twin,world,{
     petData:life.data,
     showPet:()=>!live.state.on,
@@ -731,7 +725,7 @@ export async function startEcho(twin, { beginStory: startOnEntry = true } = {}) 
   }
   const menus=createMenus({
     state,dialog,world,api,sync,resync,say,reportError,go,startMission,startRoute,stopMission,persist,twin,minimap,life,story,
-    postcards,refreshPostcards,progress,vitals,isPublicWorld,
+    progress,vitals,isPublicWorld,
     async editGuestProfile() {
       entryProfilePending=true;
       walk.inputPaused=true;
@@ -898,21 +892,34 @@ export async function startEcho(twin, { beginStory: startOnEntry = true } = {}) 
   interact.addEventListener('click',()=>activate(shownAction));
   byId('echo-bell').addEventListener('click',ringBell);
   const walletButton=byId('echo-wallet');
-  walletButton.addEventListener('click',()=>menus.wallet());
-  const attackButton=byId('echo-attack');
+  walletButton.addEventListener('click',()=>menus.open('status'));
   const fishButton=byId('echo-touch-fish');
   const canFish=()=>!paused()&&!inMission()&&!walk.riding&&!walk.passenger&&walk.grounded&&Boolean(world.fishingTarget());
   const startFishing=()=>{if(canFish()) menus.fish();};
-  attackButton?.addEventListener('click',()=>{if(!paused()&&!filming.active) actors.attack();});
   fishButton.addEventListener('click',startFishing);
-  byId('echo-pause').addEventListener('click',()=>menus.open('pause'));
   byId('echo-share').addEventListener('click',()=>menus.open('share'));
   byId('echo-calendar').addEventListener('click',()=>{if(!paused()) menus.open('time');});
   byId('echo-profile')?.addEventListener('click',menus.pet);
   byId('echo-film-shortcut')?.addEventListener('click',toggleFilm);
-  byId('echo-photo-shortcut').addEventListener('click',()=>{touch?.reset();filming.togglePhone();});
-  document.querySelectorAll('.echo-dock [data-tab]').forEach(button=>{
-    button.addEventListener('click',()=>menus.open(button.dataset.tab));
+  const restoreHud=byId('echo-hud-restore');
+  const toggleHud=()=>{
+    const hidden=document.body.classList.toggle('echo-hud-hidden');
+    restoreHud.hidden=!hidden;
+    touch?.reset();
+    (hidden?restoreHud:byId('echo-mobile-menu')).focus();
+  };
+  restoreHud.addEventListener('click',toggleHud);
+  const openPhone=()=>{touch?.reset();filming.togglePhone();};
+  const menuActions={story:openTasks,phone:openPhone,hide:toggleHud};
+  const openMenuItem=id=>{
+    closeMenu();
+    if(menuActions[id]) menuActions[id]();
+    else menus.open(id);
+  };
+  const menuKeys=new Map(menuShortcuts.map(([id,,,key])=>[/^\d$/.test(key)?'Digit'+key:'Key'+key,id]));
+  byId('echo-photo-shortcut')?.addEventListener('click',openPhone);
+  byId('echo-menu').querySelectorAll('[data-tab]').forEach(button=>{
+    button.addEventListener('click',()=>openMenuItem(button.dataset.tab));
   });
   const hint=byId('echo-control-tip');
   const controlHint=locked=>locked?'WASD 移动 · F 操作 · E 交流 · 右键释放鼠标':'WASD 移动 · F 操作 · E 交流 · 右键锁定视角';
@@ -943,7 +950,7 @@ export async function startEcho(twin, { beginStory: startOnEntry = true } = {}) 
     controlHintTimer=setTimeout(()=>hint.classList.remove('is-visible'),2180);
   });
   walk.addEventListener('lockfailed',()=>{
-    if(!walk.actorFishing) say('暂时无法锁定鼠标。请在场景里再点一次右键，或用左键拖动视角。');
+    if(!walk.actorFishing) say(POINTER_LOCK_FAILURE,6500);
   });
   walk.addEventListener('notice',event=>say(event.text));
   document.addEventListener('keydown',event=>{
@@ -967,9 +974,13 @@ export async function startEcho(twin, { beginStory: startOnEntry = true } = {}) 
       if(tab) {event.preventDefault();menus.open(tab[0]);}
       return;
     }
+    if(document.body.classList.contains('echo-hud-hidden')) {
+      if(event.code==='KeyU'||event.code==='Escape') {event.preventDefault();toggleHud();}
+      return;
+    }
     const handlers={
-      Escape:()=>{if(!walk.locked) menus.open('pause');},
-      KeyP:filming.togglePhone,KeyI:toggleFilm,KeyV:()=>say(actors.cycleView()),
+      Escape:()=>{if(!walk.locked) byId('echo-mobile-menu').click();},
+      KeyI:toggleFilm,KeyV:()=>say(actors.cycleView()),
       KeyF:()=>{
         const action=aimedAction(walk.pose(),actions.filter(item=>item.id!=='fish'));
         if(action) activate(action);
@@ -981,11 +992,11 @@ export async function startEcho(twin, { beginStory: startOnEntry = true } = {}) 
         const conversation=aimedAction(walk.pose(),actions.filter(action=>action.conversation));
         if(conversation) activate(conversation);
       },
-      KeyM:()=>menus.open('explore'),KeyJ:openTasks,
       KeyL:menus.toggleLamp,
     };
     const page=pages[Number(event.code.at(-1))-1];
-    const handler=handlers[event.code]||(/^Digit[1-6]$/.test(event.code)&&page?()=>menus.open(page[0]):null);
+    const id=menuKeys.get(event.code);
+    const handler=handlers[event.code]||(id?()=>openMenuItem(id):null)||(/^Digit[1-6]$/.test(event.code)&&page?()=>menus.open(page[0]):null);
     if(handler) {
       event.preventDefault();
       handler();
@@ -1115,7 +1126,6 @@ export async function startEcho(twin, { beginStory: startOnEntry = true } = {}) 
     const current=walk.pose();
     const fishingAvailable=canFish();
     fishButton.hidden=!twin.touchMode||!fishingAvailable;
-    if(attackButton) attackButton.hidden=walk.swimming||walk.riding||walk.passenger||filming.active;
     const nearest=PLACES.reduce((a,b)=>dist(current,a)<dist(current,b)?a:b);
     state.closest=nearest;
     if(dist(current,nearest)<35&&!state.visited.has(nearest.id)) {
@@ -1145,11 +1155,13 @@ export async function startEcho(twin, { beginStory: startOnEntry = true } = {}) 
       const following=guidance===goal?navigation===goal:Boolean(destination);
       const hop=following?(minimap.turn(current)||guidance):guidance;
       const range=(following?minimap.routeDistance():null)??Math.round(dist(current,guidance));
-      const heading=(Math.atan2(hop.x-current.x,current.z-hop.z)*180/Math.PI-current.bearing+360)%360;
-      const arrow=['↑','↗','→','↘','↓','↙','←','↖'][Math.round(heading/45)%8];
+      const heading=Math.atan2(hop.x-current.x,current.z-hop.z)*180/Math.PI-current.bearing;
+      const sector=Math.round(heading/45);
+      const arrow=navigationArrows[(sector%8+8)%8];
       const atGoal=dist(current,guidance)<=(guidance.r??(q?.race?20:13));
-      byId('echo-objective').textContent=guidance.objective+(!state.route||state.route.hint
-        ?atGoal?' · 已到附近':` · ${arrow} ${range} m`:'');
+      const distanceLabel=[arrow,Number.isFinite(range)?`${range} m`:null].filter(Boolean).join(' ');
+      const hintLabel=atGoal?'已到附近':distanceLabel;
+      byId('echo-objective').textContent=guidance.objective+((!state.route||state.route.hint)&&hintLabel?` · ${hintLabel}`:'');
     }
     if (twin.touchMode) showTaskHint(guidance,!inMission()?destination:null);
     else hint.classList.toggle('is-ride-hint',Boolean(services.passenger&&!isPaused));
@@ -1201,13 +1213,10 @@ export async function startEcho(twin, { beginStory: startOnEntry = true } = {}) 
           const name=(point.label||point.title||'一张照片').slice(0,10);
           offer('story-'+point.id,'读「'+name+'」',()=>storyPoints.open(point),point,Math.max(7,point.gap+2));
         }
-        for(const wall of world.postcardWalls) {
-          if(dist(current,wall)<6.5) offer('wall-'+wall.id,'查看'+wall.label,()=>menus.wall(wall.id),wall,6.5);
-        }
       }
     }
     paintActions();
   }
   missionDisplay();
-  return {tick,paused,state,viewCamera:()=>publicFlight?.camera||filming.camera||actors.viewCamera(),actors,minimap,story,services,audio,postcards,refreshPostcards,storyPoints,animals};
+  return {tick,paused,state,viewCamera:()=>publicFlight?.camera||filming.camera||actors.viewCamera(),actors,minimap,story,services,audio,storyPoints,animals};
 }

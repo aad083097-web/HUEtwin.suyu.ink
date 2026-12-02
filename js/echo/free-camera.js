@@ -1,4 +1,5 @@
 import * as T from 'three';
+import { POINTER_LOCK_FAILURE } from './wechat.js';
 import { WORLD_HUD_LAYER } from './scene.js';
 
 const KEY = {
@@ -135,7 +136,7 @@ export function createFreeCamera(twin,hud,capturePhoto,actors) {
     const failed=()=>{
       if (!lockPending) return;
       lockPending=false;
-      if (camera) hint('鼠标暂时无法锁定。可以用左键拖动视角。',{duration:4200});
+      if (camera) hint(POINTER_LOCK_FAILURE,{duration:6500});
     };
     if (!canvas.requestPointerLock) {failed();return;}
     try {canvas.requestPointerLock()?.catch?.(failed);}
@@ -151,7 +152,7 @@ export function createFreeCamera(twin,hud,capturePhoto,actors) {
   document.addEventListener('pointerlockerror',()=>{
     if (!camera||!lockPending) return;
     lockPending=false;
-    hint('鼠标暂时无法锁定。可以用左键拖动视角。',{duration:4200});
+    hint(POINTER_LOCK_FAILURE,{duration:6500});
   });
   document.addEventListener('mousemove',e=>{
     if (camera&&locked()) turn(e.movementX,e.movementY);
