@@ -4,6 +4,8 @@ import { randomBytes, createHash } from 'node:crypto';
 import { createReadStream, mkdirSync, readFileSync, statSync, unlinkSync } from 'node:fs';
 import { dirname, extname, resolve, sep } from 'node:path';
 import { PLACE, PLACES, KINDS, NPC } from './world.mjs';
+import { attachLive } from './live.mjs';
+import { handleWx } from './wx-login.mjs';
 
 const dbPath = process.env.ECHO_DB || './state/echo.sqlite';
 mkdirSync(dirname(dbPath), {recursive:true, mode:0o700});
@@ -459,6 +461,7 @@ const server=createServer(async(req,res)=>{
     if(req.headers['x-forwarded-proto']==='https') res.setHeader('strict-transport-security','max-age=31536000');
     if(site && !pathname.startsWith(prefix)) throw fail(404,'页面不存在');
     const local=pathname.startsWith(prefix)?'/'+pathname.slice(prefix.length):pathname;
+    if(local.startsWith('/echo-api/wx/')) return await handleWx(req,res,url);
     if(local.startsWith('/echo-api/')) {
       res.setHeader('content-type','application/json; charset=utf-8');
       res.setHeader('cache-control','private, no-store');
@@ -481,4 +484,5 @@ const server=createServer(async(req,res)=>{
     res.end(JSON.stringify({error:error.status?error.message:'校园服务暂时不可用'}));
   }
 });
+attachLive(server);
 server.listen(port,'127.0.0.1',()=>console.log('Campus Echo listening on '+port));
