@@ -218,6 +218,12 @@ export function openLogin() {
     // 微信一键登录：带上来路，授权完直接回游戏页，不绕「欢迎回到校园」
     // 回跳地址只带同源的相对路径：既不会被当成开放重定向，换域名也不用改
     const goOauth = () => {
+      // 跳去微信授权是「主动离开」，不是 3D 加载崩了：先拆掉启动中断标记，
+      // 否则授权回来会被兜底逻辑当成上次没加载完，一脚踹到校园平面图。
+      try {
+        sessionStorage.removeItem('campus-mobile-start');
+        sessionStorage.setItem('wx-oauth-leaving', '1');
+      } catch { /* 无痕模式拿不到 storage */ }
       const next = location.pathname + location.search;
       location.href = API + 'oauth?next=' + encodeURIComponent(next);
     };

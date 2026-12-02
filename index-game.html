@@ -49,7 +49,12 @@
     if (params.has('debug')) document.documentElement.classList.add('debug');
     try {
       const key = 'campus-mobile-start';
-      if (params.get('retry') === '1') {
+      // 从微信授权回来（带 wx_session）或者刚点过「一键登录」跳出去，都属于主动离开，
+      // 不能当成「上次 3D 没加载完」踢去校园平面图。
+      let backFromLogin = params.has('wx_session');
+      try { backFromLogin = backFromLogin || sessionStorage.getItem('wx-oauth-leaving') === '1'; } catch { /* ignore */ }
+      if (backFromLogin) { try { sessionStorage.removeItem('wx-oauth-leaving'); } catch { /* ignore */ } }
+      if (params.get('retry') === '1' || backFromLogin) {
         sessionStorage.removeItem(key);
         params.delete('retry');
         history.replaceState(history.state, '', '?' + params + location.hash);
