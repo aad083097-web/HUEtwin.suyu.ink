@@ -119,6 +119,7 @@ export function bindTouchControls(walk,filming,cycleView,inspectTap) {
       }
       const blocked=Boolean(walk.passenger||filming.photoActive);
       if (boost.disabled!==blocked) jump.disabled=boost.disabled=blocked;
+      jump.hidden=!flying&&Boolean(walk.waterMotion);
       if (view.hidden!==flying) view.hidden=flying;
     },
   };

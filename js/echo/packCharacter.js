@@ -2,6 +2,7 @@ import * as T from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { clone } from 'three/addons/utils/SkeletonUtils.js';
 import { makeCharacter } from './character.js';
+import { aimFishingRod } from './fishing-gear.js';
 import {
   BIKE_SEAT_Z, BIKE_SEAT_TOP, CRANK_Y, CRANK_Z, PEDAL_RADIUS, PEDAL_SIDE, PEDAL_THICKNESS,
   STEER_PIVOT_Z, GRIP_SIDE, GRIP_Y, GRIP_Z,
@@ -20,6 +21,7 @@ export function makePackCharacter(model, {colors,style,backpack,bike=false}, req
   let idleTime=0,idleWeight=0,idleOverlay=false,idleBones;
   let rideIdle=0, rideIdleBlend=0, reversePhase=0, reverseWalk=0;
   const punchTarget=new T.Vector3();
+  const rodAim=new T.Vector3();
   const playing=new Map();
   const contact=new T.Vector3(), scale=new T.Vector3();
   load().then(({scene,animations})=>{
@@ -364,36 +366,66 @@ export function makePackCharacter(model, {colors,style,backpack,bike=false}, req
     reach(arm,punchTarget,direction.set(.55,-1,.20));
   }
 
-  function activityPose(pose,phase) {
+  function activityPose(pose) {
     for(const {bone,rotation} of idleBones) rotation.copy(bone.quaternion);
     idleOverlay=true;
     root.updateWorldMatrix(true,true);
     root.getWorldQuaternion(facing);
-    if(pose.swimming) {
-      arms.forEach(([shoulder,elbow],i)=>{
-        const stroke=phase+i*Math.PI;
-        rotateFromRider(shoulder,directionX,Math.sin(stroke)*.95-.3);
-        rotateFromRider(elbow,directionX,Math.cos(stroke)*.32);
+    if(pose.swim?.blend>0) {
+      poseSwimming(arms,pose.swim);
+      legs.forEach(([hip,knee],i)=>{
+        const kick=Math.sin(pose.swim.phase*1.8+i*Math.PI);
+        rotateFromRider(hip,directionX,kick*.29*pose.swim.blend);
+        rotateFromRider(knee,directionX,-Math.max(0,kick)*.38*pose.swim.blend);
       });
-      legs.forEach(([hip],i)=>rotateFromRider(hip,directionX,Math.sin(phase*1.8+i*Math.PI)*.27));
       return;
     }
-    const {phase:action,elapsed}=pose.fishing;
+    poseFishing(arms,pose.fishing);
+  }
+
+  function poseSwimming(rig,{blend,phase}) {
+    rig.forEach((arm,i)=>{
+      const wrist=arm[2];
+      if(!wrist) return;
+      const side=i===0?-1:1;
+      const stroke=phase+i*Math.PI;
+      const reachLength=Math.cos(stroke), recovery=Math.sin(stroke);
+      visual.localToWorld(punchTarget.set(side*(.22+.15*Math.abs(recovery)),1.35+reachLength*.47,.03+recovery*.26));
+      punchTarget.lerp(wrist.getWorldPosition(local),1-blend);
+      reach(arm,punchTarget,direction.set(side*.85,.1,-.35));
+    });
+  }
+
+  function poseFishing(rig,{phase:action,elapsed,target:water}) {
     const motion=action==='cast'?Math.sin(Math.min(1,elapsed/.64)*Math.PI):
       action==='reel'||action==='catch'?1-T.MathUtils.smoothstep(elapsed,0,.85):0;
-    punchTarget.set(.29,1.12+motion*.42,-.43+motion*.14);
+    punchTarget.set(.08,1.10+motion*.35,-.34+motion*.12);
     root.localToWorld(punchTarget);
-    reach(arms[1],punchTarget,direction.set(.55,-1,.20));
+    reach(rig[1],punchTarget,direction.set(.55,-1,.20));
+    if(rig[1][2]) rig[1][2].getWorldPosition(punchTarget);
+    aimFishingRod(rodAim,punchTarget,water,action,elapsed);
+    punchTarget.addScaledVector(rodAim,.19*root.getWorldScale(scale).y);
+    reach(rig[0],punchTarget,direction.set(-.55,-1,.20));
   }
 
   function handPosition(out) {
-    if(arms?.[1]?.[2]) return arms[1][2].getWorldPosition(out);
-    return root.localToWorld(out.set(.29,1.12,-.43));
+    const hand=arms?.[1]?.[2]??fallback?.fishingArms[1][2];
+    return hand?.getWorldPosition(out)??root.localToWorld(out.set(.08,1.10,-.34));
   }
 
   function animate(phase,speed,dt,pose={}) {
-    visual.rotation.x=pose.swimming?-Math.PI*.44:0;
-    if (!mixer) {fallback?.animate(phase,speed,dt,pose);return false;}
+    const swimming=pose.swim?.blend||0;
+    visual.rotation.x=T.MathUtils.damp(visual.rotation.x,-1.34*swimming,11,dt);
+    visual.rotation.z=T.MathUtils.damp(visual.rotation.z,swimming*.09*Math.sin(pose.swim?.phase||0),10,dt);
+    if (!mixer) {
+      fallback?.animate(phase,speed,dt,pose);
+      if(fallback&&(pose.fishing||swimming)) {
+        root.getWorldQuaternion(facing);
+        if(swimming) poseSwimming(fallback.fishingArms,pose.swim);
+        else poseFishing(fallback.fishingArms,pose.fishing);
+      }
+      return false;
+    }
     restoreIdle();
     if (rideBase&&Number.isFinite(pose.bike)) {
       if (!riding) {
@@ -434,7 +466,7 @@ export function makePackCharacter(model, {colors,style,backpack,bike=false}, req
     const previouslyMoving=current==='walk'||current==='run';
     const moving=pace>(previouslyMoving?.22:.43);
     const running=pace>(current==='run'?5.9:6.7);
-    const name=pose.swimming||pose.fishing?'idle':pose.airborne?'jump':moving?(running?'run':'walk'):'idle';
+    const name=swimming>.35||pose.fishing?'idle':pose.airborne?'jump':moving?(running?'run':'walk'):'idle';
     if (!playing.has(name)) {
       const action=mixer.clipAction(clips[name]);
       action.reset();
@@ -460,7 +492,7 @@ export function makePackCharacter(model, {colors,style,backpack,bike=false}, req
       if (key==='walk'||key==='run') entry.action.setEffectiveTimeScale(T.MathUtils.clamp(pace/(key==='run'?6:3.3),.55,1.65));
     }
     mixer.update(dt);
-    if (pose.swimming||pose.fishing) activityPose(pose,phase);
+    if (swimming||pose.fishing) activityPose(pose);
     else if (pose.seated) seatedPose(pose.steering);
     else {
       idleMotion(Boolean(pose.idle)&&name==='idle'&&pose.punch===undefined,dt,pose.reading);

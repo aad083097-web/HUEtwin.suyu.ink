@@ -19,7 +19,7 @@ export async function createCampusPhysics(campus, treeRows = [], groundAt) {
   const inv = model.matrixWorld.clone().invert();
   const matrix = new THREE.Matrix4(), point = new THREE.Vector3();
   const floors = new Set(), lawns = new Set(), water = new Set(), roads = new Set();
-  let colliders = 0, triangles = 0;
+  let colliders = 0, triangles = 0, campusLake;
   function addMesh(mesh, isWater, isRoad = false) {
     const a = mesh.geometry.attributes.position, idx = mesh.geometry.index;
     if (a.count < 3) return;
@@ -31,10 +31,13 @@ export async function createCampusPhysics(campus, treeRows = [], groundAt) {
     const desc = RAPIER.ColliderDesc.trimesh(vertices, indices, RAPIER.TriMeshFlags.FIX_INTERNAL_EDGES_TWO_SIDED);
     if (isWater) desc.setSensor(true);
     const collider = world.createCollider(desc);
-    if (isWater) water.add(collider.handle);
+    if (isWater) {
+      water.add(collider.handle);
+      if ((mesh.userData.name || mesh.name) === 'lake__校园湖水') campusLake=collider.handle;
+    }
     if (isRoad) roads.add(collider.handle);
     if (/^landscape__.*草[地坪]/.test(mesh.userData.name || mesh.name)) lawns.add(collider.handle);
-    if (/^(landscape__|site_base|学院湖畔连体草坡__)/.test(mesh.userData.name || mesh.name)) floors.add(collider.handle);
+    if (/^(landscape__|site_base|学院湖畔连体草坡__|lake_natural_bank__)/.test(mesh.userData.name || mesh.name)) floors.add(collider.handle);
     triangles += indices.length / 3;
     colliders++;
   }
@@ -159,6 +162,7 @@ export async function createCampusPhysics(campus, treeRows = [], groundAt) {
     terrain(x, z, top) { return rayY(x, z, top, top - origin.y + 60 * scale, c => floors.has(c.handle)); },
     support(x, z, top, depth = 240 * scale) { return rayY(x, z, top, depth, solid, true); },
     water(x, z, top, depth) { return rayY(x, z, top, depth, isWater); },
+    lakeWater(x,z,top,depth) { return rayY(x,z,top,depth,c=>c.handle===campusLake); },
     clearAt(x, floor, z) {
       const center = {x: toX(x), y: toY(floor) + CENTER + SKIN * 2, z: toZ(z)};
       return !world.intersectionWithShape(center, IDENTITY, player.shape, undefined, undefined, player, undefined, solid);

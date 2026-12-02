@@ -1,5 +1,13 @@
 import * as T from 'three';
 
+export function aimFishingRod(aim,hand,target,phase,elapsed) {
+  aim.subVectors(target,hand);
+  aim.y=Math.hypot(aim.x,aim.z)*.35;
+  if(phase==='cast') aim.y+=Math.sin(Math.min(1,elapsed/.62)*Math.PI)*aim.length();
+  if(phase==='reel'||phase==='catch') aim.y+=aim.length()*.75*(1-Math.min(1,elapsed/1.3));
+  return aim.normalize();
+}
+
 export function createFishingGear(scene,scale) {
   const gear=new T.Group();
   gear.name='垂钓鱼竿与鱼';
@@ -12,7 +20,7 @@ export function createFishingGear(scene,scale) {
   const shaft=mesh(new T.CylinderGeometry(.010,.025,2.2,8),0x382e24);
   shaft.position.y=1.1;
   const handle=mesh(new T.CylinderGeometry(.041,.041,.32,8),0xb48552);
-  handle.position.y=.15;
+  handle.position.y=.12;
   const reel=mesh(new T.CylinderGeometry(.095,.095,.06,12),0x414a50);
   reel.rotation.z=Math.PI/2;reel.position.set(.09,.25,0);
   rod.add(shaft,handle,reel);
@@ -44,11 +52,8 @@ export function createFishingGear(scene,scale) {
     gear.visible=Boolean(hand&&target);
     if(!gear.visible) return;
     rod.position.copy(hand);
-    aim.subVectors(target,hand);
-    aim.y=Math.hypot(aim.x,aim.z)*.35;
-    if(phase==='cast') aim.y+=Math.sin(Math.min(1,elapsed/.62)*Math.PI)*aim.length();
-    if(phase==='reel'||phase==='catch') aim.y+=aim.length()*.75*(1-Math.min(1,elapsed/1.3));
-    rod.quaternion.setFromUnitVectors(up,aim.normalize());
+    aimFishingRod(aim,hand,target,phase,elapsed);
+    rod.quaternion.setFromUnitVectors(up,aim);
     tip.copy(aim).multiplyScalar(2.2*scale).add(hand);
     hook.copy(target);
     const raised=phase==='catch'&&elapsed<1.8;
@@ -59,7 +64,7 @@ export function createFishingGear(scene,scale) {
       fish.position.copy(hook);
       fish.rotation.set(.25*Math.sin(now*.015),.65*Math.sin(now*.013),.35);
       tail.rotation.y=Math.sin(now*.038)*.77;
-      body.material.color.setHex(({carp:0xf88b43,crucian:0xb8a16c,perch:0x7d9981})[species]||0xb1c2be);
+      body.material.color.setHex(({carp:0xf88b43,crucian:0xb8a16c,perch:0x7d9981})[species?.id]??species?.color??0xb1c2be);
     }
     fish.visible=raised;
     line.visible=active||raised;
