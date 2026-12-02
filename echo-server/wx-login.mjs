@@ -1,3 +1,5 @@
+import { accountPage } from './account-page.mjs';
+import { ACCOUNT_SAVE_LIMIT } from './account-save.mjs';
 // 校园回声 · 微信登录（公众号网页授权 · 兔子管家回调转发）
 // 依赖环境变量：WX_APPID、WX_SECRET、PUBLIC_ORIGIN；可选 WX_RELAY（默认 https://open.yhuio.cn）、WX_DEV=1
 // 流程：二维码里放的是授权页地址 -> 手机微信扫码打开 -> 授权 -> 回调带 code -> 服务端换 openid -> 电脑轮询拿 session
@@ -14,6 +16,9 @@ const PREFIX = () => (process.env.ECHO_PREFIX || '/model-v2/').replace(/\/$/, ''
 const BASE = () => `${PUBLIC_ORIGIN()}${PREFIX()}/echo-api/wx`;
 
 const tickets = new Map();   // ticket -> { at, status, openid, session, redirect }
+const handoffs = new Map();
+const HANDOFF_TTL=5*60_000;
+const SESSION_COOKIE='campus_account';
 const SESSION_TTL = 1000 * 60 * 60 * 24 * 30;
 
 const esc = value => String(value ?? '').replace(/[&<>"']/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
@@ -43,7 +48,7 @@ export function publicUser(user) {
   return {
     uid: user.uid, no: user.no, name: user.name, model: user.model,
     college: user.college || '', major: user.major || '', quote: user.quote || '',
-    title: user.title || '', profileDone: !!user.profileDone
+    title: user.title || '', dorm: user.dorm || '', profileDone: !!user.profileDone
   };
 }
 
@@ -123,7 +128,7 @@ async function exchangeCode(code) {
 
 async function completeTicket(ticket, code) {
   const record = tickets.get(String(ticket || ''));
-  if (!record) throw new Error('登录信息过期了，回电脑刷新二维码');
+  if (!record || record.status!=='wait' || Date.now()-record.at>6*60_000) throw new Error('登录信息已过期，请重新扫码');
   if (!code) throw new Error('没有拿到微信授权码，再扫一次');
   const user = await exchangeCode(code);
   const session = issueSession(user.uid);
@@ -186,7 +191,8 @@ export function saveProfile(session, patch) {
   const major = String(patch.major || '').replace(/[\u0000-\u001f<>]/g, '').trim().slice(0, 14) || '未填写';
   const quote = String(patch.quote || '').replace(/[\u0000-\u001f<>]/g, '').trim().slice(0, 24);
   const model = /^(man|woman)-[a-z-]+$/.test(String(patch.model || '')) ? patch.model : user.model;
-  Object.assign(user, { name, college, major, quote, model, profileDone: true });
+  const dorm=typeof patch.dorm==='string'?patch.dorm.replace(/[\u0000-\u001f<>]/g,'').trim().slice(0,32):user.dorm||'';
+  Object.assign(user, { name, college, major, quote, model, dorm, profileDone: true });
   saveUser(user);
   return { ok: true, user: publicUser(user) };
 }
@@ -198,7 +204,17 @@ export function status() {
 export function routesPrefix() { return `${PREFIX()}/echo-api/wx`; }
 
 // ---------- HTTP 路由（由 echo-server.mjs 调用） ----------
-export async function handleWx(req, res, url) {
+function sessionFrom(req) {
+  const authorization=req.headers.authorization;
+  if(authorization) return /^Bearer ([^ ]+)$/.exec(authorization)?.[1]||'';
+  return new RegExp('(?:^|; *)'+SESSION_COOKIE+'=([^;]+)').exec(req.headers.cookie||'')?.[1]||'';
+}
+function setSessionCookie(res,session) {
+  const secure=new URL(PUBLIC_ORIGIN()).protocol==='https:'?'; Secure':'';
+  res.setHeader('set-cookie',SESSION_COOKIE+'='+session+'; Path='+routesPrefix()+'; HttpOnly; SameSite=Lax; Max-Age='+Math.floor(SESSION_TTL/1000)+secure);
+}
+
+export async function handleWx(req, res, url, accountSaves) {
   const path = url.pathname.slice(routesPrefix().length) || '/';
   const json = (code, body) => {
     res.writeHead(code, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' });
@@ -209,6 +225,12 @@ export async function handleWx(req, res, url) {
     res.end(body);
   };
   try {
+    if(['POST','PUT'].includes(req.method) && !['/callback','/dev/scan'].includes(path)) {
+      const origin=req.headers.origin;
+      if(origin && origin!==PUBLIC_ORIGIN() && !(DEV() && new URL(origin).host===req.headers.host))
+        return json(403,{error:'请从校园页面操作'});
+      if(!req.headers['content-type']?.startsWith('application/json')) return json(415,{error:'需要 JSON 请求'});
+    }
     if (path === '/status' && req.method === 'GET') return json(200, status());
 
     if (path === '/start' && req.method === 'GET') {
@@ -246,33 +268,68 @@ export async function handleWx(req, res, url) {
 
     if (path === '/oauth' && req.method === 'GET') {
       if (!status().enabled) return json(400, { ok: false, error: '没配置微信参数' });
-      const redirect = url.searchParams.get('redirect') || `${PUBLIC_ORIGIN()}${PREFIX()}/?echo=1&online=1`;
-      res.writeHead(302, { location: oauthStart(redirect) });
+      res.writeHead(302, { location: oauthStart('direct') });
       return res.end();
     }
 
     const hit = path.match(/^\/oauth\/cb\/([A-Za-z0-9_-]+)$/);
     if (hit && req.method === 'GET') {
       try {
-        const { record, session, user } = await completeTicket(hit[1], url.searchParams.get('code'));
-        if (record.redirect) {
-          const target = new URL(record.redirect);
-          target.searchParams.set('wx_session', session);
-          res.writeHead(302, { location: target.toString() });
-          return res.end();
-        }
-        return html(200, page({
-          title: '登录成功',
-          body: `欢迎，${esc(user.name)}。这扇门已经开了，回到电脑上继续。<br><a href="${esc(`${PUBLIC_ORIGIN()}${PREFIX()}/online.html`)}">回到入口页</a>`
-        }));
+        const {record,session}=await completeTicket(hit[1],url.searchParams.get('code'));
+        setSessionCookie(res,session);
+        res.writeHead(303,{location:routesPrefix()+'/home'+(!record.redirect?'?source=scan':''),'cache-control':'no-store','referrer-policy':'no-referrer'});
+        return res.end();
       } catch (error) {
         return html(400, page({ title: '没登上', body: esc(error.message || '再扫一次试试'), tone: 'bad' }));
       }
     }
 
+    const session=sessionFrom(req);
+    const account=verifySession(session);
+    if(path==='/home'&&req.method==='GET') {
+      res.setHeader('referrer-policy','no-referrer');
+      return account?.openid?html(200,accountPage(PREFIX(),publicUser(account),{desktop:url.searchParams.get('source')==='scan'})):
+        html(401,page({title:'请先登录',tone:'bad',body:'请回游戏完成微信登录。 <a href="'+esc(PREFIX()+'/?echo=1&online=1')+'">进入校园</a>'}));
+    }
+    if(path==='/session'&&req.method==='GET') {
+      return json(200,account?.openid?{ok:true,session,user:publicUser(account)}:{ok:false});
+    }
+    if(path==='/session'&&req.method==='DELETE') {
+      res.setHeader('set-cookie',SESSION_COOKIE+'=; Path='+routesPrefix()+'; HttpOnly; SameSite=Lax; Max-Age=0');
+      return json(200,{ok:true});
+    }
+    if(path==='/progress'&&['GET','PUT'].includes(req.method)) {
+      if(!account?.openid) return json(401,{error:'请先登录微信账号'});
+      const input=req.method==='PUT'?JSON.parse((await readBody(req,ACCOUNT_SAVE_LIMIT+1024))||'{}'):null;
+      if(!input) return json(200,{current:accountSaves.read(account.uid)});
+      const {status,...result}=accountSaves.write(account.uid,input.revision,input.save);
+      return json(status,result);
+    }
+    if(path==='/handoff'&&req.method==='POST') {
+      if(!account?.openid) return json(401,{error:'请先登录微信账号'});
+      for(const [key,value] of handoffs) {
+        if(value.until<=Date.now()||value.uid===account.uid) handoffs.delete(key);
+      }
+      if(handoffs.size>=512) return json(503,{error:'请稍后再试'});
+      const code=randomBytes(24).toString('base64url');
+      handoffs.set(code,{uid:account.uid,until:Date.now()+HANDOFF_TTL});
+      return json(200,{url:PUBLIC_ORIGIN()+PREFIX()+'/account-open.html#handoff='+code});
+    }
+    if(path==='/handoff/redeem'&&req.method==='POST') {
+      const input=JSON.parse((await readBody(req,512))||'{}');
+      const record=handoffs.get(input.code);
+      if(!record||record.until<=Date.now()) return json(400,{error:'继续链接已使用或已过期'});
+      handoffs.delete(input.code);
+      const user=getUser(record.uid);
+      if(!user?.openid) return json(401,{error:'账号已退出'});
+      const issued=issueSession(user.uid);
+      setSessionCookie(res,issued);
+      return json(200,{ok:true,session:issued,user:publicUser(user)});
+    }
+
     if (path === '/profile' && req.method === 'POST') {
       const body = JSON.parse((await readBody(req, 4096)) || '{}');
-      return json(200, saveProfile(body.session, body));
+      return json(200, saveProfile(body.session||session, body));
     }
 
     if (path === '/me' && req.method === 'GET') {

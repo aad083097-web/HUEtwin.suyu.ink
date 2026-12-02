@@ -1,3 +1,4 @@
+import * as auth from './wxlogin.js';
 import { SEASONS, WEATHERS } from '../data/presets.js';
 import { PLACES, PLACE, KINDS } from './world.mjs';
 import { activities, fishingRound, lakeBank } from './life.js';
@@ -279,8 +280,53 @@ export function createMenus(game) {
       row(externalLink('GitHub 仓库',PROJECT_GITHUB),externalLink('反馈与建议',PROJECT_GITHUB+'/issues')),
       row(button('返回设置',pauseMenu,'echo-primary')));
   }
+  function mine() {
+    const p=show('我的校园','mine');
+    const user=auth.getUser();
+    const profile=el('section',undefined,'echo-mine-profile');
+    const info=story.page();
+    const completed=info.progress.reduce((sum,chapter)=>sum+chapter.done,0);
+    const total=info.progress.reduce((sum,chapter)=>sum+chapter.total,0);
+    const earned=info.achievements.filter(item=>item.got);
+    profile.append(subhead(user?.name||'游客'),
+      caption(user?.no?'校园号 '+user.no:'登录后在不同设备继续游玩'),
+      caption('我的宿舍 · '+(user?.dorm||'未设置')));
+    const dormPoint=user?.dorm&&game.atlasPlaces.find(item=>item.category==='学生宿舍'&&item.name===user.dorm);
+    const edit=button(user?'编辑资料与宿舍':'微信登录',async()=>{
+      dialog.close();
+      if(user) await auth.openProfile(user);
+      else await auth.openLogin();
+      mine();
+    },'echo-primary');
+    const dorm=dormPoint&&button('导航到宿舍',()=>{
+      const error=game.mapAction(dormPoint,false);
+      if(error) convey(error,true);
+    });
+    profile.append(row(edit,dorm));
+    const records=el('section',undefined,'echo-mine-records');
+    records.append(subhead('游戏进度'),caption('主线 '+completed+' / '+total+' · 成就 '+earned.length+' / '+info.achievements.length));
+    if(earned.length) {
+      const list=el('ul',undefined,'echo-mine-achievements');
+      for(const item of earned) list.append(el('li',item.title));
+      records.append(list);
+    }
+    records.append(row(button('查看任务与成就',storyPage),button('游戏设置',pauseMenu)));
+    const status=caption(game.progress.message);
+    status.setAttribute('role','status');
+    records.append(status);
+    if(game.progress.uid) records.append(row(action('立即同步',async()=>{
+      await game.saveProgress();
+      status.textContent=game.progress.message;
+    }),action('退出登录',async()=>{
+      await game.saveProgress();
+      await auth.logout();
+      location.replace(new URL('./?echo=1',location.href));
+    })));
+    p.append(profile,records);
+  }
   function pauseMenu() {
     const p=show('设置','pause');
+    p.append(row(button('我的',mine,'echo-primary')));
     const layout=el('div',undefined,'echo-pause-layout');
     const controls=el('section');
     const guide=el('dl',undefined,'echo-controls');
@@ -1487,7 +1533,7 @@ export function createMenus(game) {
       row(button('继续留在校园',()=>dialog.close(),'echo-primary'),button('打开剧情档案',()=>storyPage())));
   }
 
-  const views={pause:pauseMenu,time:timeMenu,explore,story:storyPage,survival,create,journal,partner};
+  const views={pause:pauseMenu,mine,time:timeMenu,explore,story:storyPage,survival,create,journal,partner};
   tabs.addEventListener('click',event=>{
     const tab=event.target.closest('[data-panel]');
     if(tab) views[tab.dataset.panel]?.();

@@ -479,7 +479,7 @@ async function start() {
     try {
       ui.stage('正在准备角色与校园任务');
       const { startEcho } = await import('./echo/game.js');
-      game = startEcho(twin);
+      game = await startEcho(twin);
       twin.echo = game;
       updateWorld();
       document.addEventListener('visibilitychange', () => {

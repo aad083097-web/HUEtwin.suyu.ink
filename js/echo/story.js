@@ -61,21 +61,23 @@ export function createStory(ctx) {
   }
 
   const saveNow = () => {
-    try {
-      localStorage.setItem(SAVE_KEY, JSON.stringify({
+    const snapshot={
         version: 2, started: s.started, mainIndex: s.mainIndex, step: s.step, stepDone: s.stepDone,
         flags: s.flags, ending: s.ending, stats: s.stats, inventory: s.inventory,
         side: s.side, done: s.done, achievements: s.achievements, log: s.log.slice(0, 30),
         sideDone: s.sideDone, seenChapters: s.seenChapters, eventTasks: s.eventTasks,
         activeSide: s.activeSide, tracking: s.tracking, puzzles: s.puzzles, fragments: s.fragments, savedAt: Date.now(),
         day: s.day, timeline: s.timeline.slice(0, 60), appt: s.appt, apptDone: s.apptDone,
-      }));
+    };
+    try {
+      if(ctx.progress) ctx.progress.set('story',snapshot);
+      else localStorage.setItem(SAVE_KEY,JSON.stringify(snapshot));
     } catch { /* 无痕模式下就只在内存里走 */ }
     persist?.();
   };
   function load() {
     try {
-      const value = JSON.parse(localStorage.getItem(SAVE_KEY) || '{}');
+      const value=ctx.progress?ctx.progress.get('story'):JSON.parse(localStorage.getItem(SAVE_KEY)||'{}');
       return value && typeof value === 'object' && !Array.isArray(value) ? value : {};
     } catch { return {}; }
   }
@@ -722,8 +724,13 @@ export function createStory(ctx) {
     enterStep();
     return true;
   }
-  function reset() {
-    try { localStorage.removeItem(SAVE_KEY); } catch { /* ignore */ }
+  async function reset() {
+    if(ctx.progress) {
+      ctx.progress.set('story',null);
+      await ctx.progress.flush();
+    } else {
+      try { localStorage.removeItem(SAVE_KEY); } catch { /* ignore */ }
+    }
     location.reload();
   }
   function notify(kind, payload) {

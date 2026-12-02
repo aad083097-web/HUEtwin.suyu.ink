@@ -1,7 +1,9 @@
+import { fillDormOptions } from './account-profile.js';
 // 校园回声 · 微信登录（只挡在线功能，不影响单机）
 import { PRESETS, loadProfile, saveProfile, createPreview } from './appearance.js';
 
 const SESSION_KEY = 'campus-wx-session';
+const LOGOUT_KEY = 'campus-wx-logged-out';
 const API = new URL('echo-api/wx/', location.href).toString();
 const esc = value => String(value ?? '').replace(/[&<>"']/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
 const sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -40,17 +42,23 @@ let pending = null;
 let ui = null;
 let onLogin = () => {};
 let liveRef = null;
+let handoff='';
+let usePortalSession=false;
+let refreshing;
+let handoffMessage='';
 
 // 从微信授权回跳的地址里接住 session
 (function capture() {
   try {
     const url = new URL(location.href);
-    const value = url.searchParams.get('wx_session');
-    if (!value) return;
-    session = value;
-    write(SESSION_KEY, value);
+    handoff=new URLSearchParams(url.hash.slice(1)).get('handoff')||'';
+    usePortalSession=url.searchParams.get('account')==='1';
+    const value=url.searchParams.get('wx_session');
+    if(value) {session=value;write(SESSION_KEY,value);}
+    if(handoff) url.hash='';
+    url.searchParams.delete('account');
     url.searchParams.delete('wx_session');
-    history.replaceState(null, '', url.toString());
+    if(url.href!==location.href) history.replaceState(null,'',url.href);
   } catch { /* ignore */ }
 })();
 
@@ -61,16 +69,46 @@ async function api(path, options = {}) {
 
 export function getSession() { return session; }
 export function getUser() { return user; }
+export function getHandoffMessage() { return handoffMessage; }
 export function isLogged() { return !!session && !!user; }
 
-export async function refresh() {
-  if (!session) return null;
+export function refresh() {
+  return refreshing??=(loadSession().finally(()=>{refreshing=undefined;}));
+}
+async function loadSession() {
   try {
-    const data = await api(`me?session=${encodeURIComponent(session)}`);
-    if (data.ok) { user = data.user; return user; }
-  } catch { /* 网络不好先当作没登录 */ }
-  session = ''; user = null; write(SESSION_KEY, '');
-  return null;
+    if(handoff) {
+      const code=handoff;
+      handoff='';
+      const grant=await api('handoff/redeem',{
+        method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({code}),
+      });
+      if(grant.ok) {session=grant.session;write(SESSION_KEY,session);write(LOGOUT_KEY,'');user=grant.user;return user;}
+      handoffMessage=grant.error||'继续链接已失效，请重新登录';
+      if(!session) return null;
+    }
+    if(!session&&!usePortalSession&&read(LOGOUT_KEY)) return null;
+    const data=await api('session',{
+      signal:AbortSignal.timeout(4500),
+      headers:session&&!usePortalSession?{authorization:'Bearer '+session}:{},
+    });
+    usePortalSession=false;
+    if(data.ok) {session=data.session;write(SESSION_KEY,session);write(LOGOUT_KEY,'');user=data.user;return user;}
+    session='';user=null;write(SESSION_KEY,'');
+  } catch { /* Keep the verified session in memory during a network interruption. */ }
+  return user;
+}
+
+export async function accountProgress(payload,keepalive=false) {
+  const response=await fetch(API+'progress',{
+    cache:'no-store',keepalive,
+    headers:{authorization:'Bearer '+session,...(payload?{'content-type':'application/json'}:{})},
+    ...(payload?{method:'PUT',body:JSON.stringify(payload)}:{}),
+    ...(!keepalive?{signal:AbortSignal.timeout(4500)}:{}),
+  });
+  const data=await response.json();
+  if(!response.ok&&response.status!==409) throw Error(data.error||'云存档连接失败');
+  return {...data,conflict:response.status===409};
 }
 
 function close() {
@@ -128,13 +166,15 @@ export function openLogin() {
     const devButton = box.querySelector('.wx-dev');
 
     const fail = text => { stateNode.textContent = text; stateNode.dataset.tone = 'bad'; };
-    const done = data => {
+    const done = async data => {
+      if(!alive) return;
       session = data.session;
       user = data.user;
       write(SESSION_KEY, session);
+      write(LOGOUT_KEY,'');
       alive = false;
       close();
-      onLogin(user);
+      await onLogin(user);
       resolve(true);
     };
 
@@ -176,7 +216,7 @@ export function openLogin() {
     box.querySelector('.wx-refresh').addEventListener('click', start);
     box.querySelector('.wx-wechat')?.addEventListener('click', event => {
       event.preventDefault();
-      location.href = `${API}oauth?redirect=${encodeURIComponent(location.href)}`;
+      location.href = API+'oauth';
     });
     devButton.addEventListener('click', async () => {
       const data = await api('dev/scan', {
@@ -198,7 +238,7 @@ export function openProfile(initial = {}) {
     const box = mount(`
       <div class="wx-card wx-profile" role="dialog" aria-modal="true" aria-label="完善资料">
         <button type="button" class="wx-x" aria-label="关闭">×</button>
-        <header class="wx-head"><b>新生报到</b><span>第一次进在线模式，给自己做张学生证</span></header>
+        <header class="wx-head"><b>我的资料</b><span>昵称、游戏形象与宿舍</span></header>
         <div class="wx-form-body">
           <div class="wx-avatar">
             <canvas></canvas>
@@ -209,18 +249,21 @@ export function openProfile(initial = {}) {
             <label>学院<input name="college" maxlength="12" value="${esc(base.college || '水利水电学院')}"></label>
             <label>专业<input name="major" maxlength="14" value="${esc(base.major || '智慧水利')}"></label>
             <label>签名<input name="quote" maxlength="24" value="${esc(base.quote || '今天也要加油')}"></label>
+            <label>我的宿舍<select name="dorm"></select></label>
           </div>
         </div>
         <div class="wx-models" role="radiogroup" aria-label="选择形象">
           ${PRESETS.map(p => `<button type="button" class="wx-model${p.id === model ? ' on' : ''}" data-model="${p.id}">${esc(p.label || p.id)}</button>`).join('')}
         </div>
         <p class="wx-state" role="status">昵称和学院会显示在别人点开的学生证上</p>
-        <div class="wx-actions"><button type="button" class="wx-primary" data-act="save">进入校园</button></div>
+        <div class="wx-actions"><button type="button" class="wx-primary" data-act="save">保存资料</button></div>
       </div>`);
 
+    fillDormOptions(box.querySelector('select[name=dorm]'),base.dorm||'');
     const preview = createPreview(box.querySelector('canvas'));
     preview.show(model);
     const stateNode = box.querySelector('.wx-state');
+    box.querySelector('.wx-x').addEventListener('click',()=>{preview.dispose();close();resolve(false);});
 
     box.querySelectorAll('.wx-model').forEach(button => button.addEventListener('click', () => {
       model = button.dataset.model;
@@ -229,21 +272,21 @@ export function openProfile(initial = {}) {
     }));
 
     box.querySelector('[data-act="save"]').addEventListener('click', async () => {
-      const field = name => box.querySelector(`input[name="${name}"]`).value.trim();
+      const field = name => box.querySelector(`[name="${name}"]`).value.trim();
       const name = field('name');
       if (!name) { stateNode.textContent = '昵称不能为空'; stateNode.dataset.tone = 'bad'; return; }
       stateNode.textContent = '保存中…';
       try {
         const data = await api('profile', {
           method: 'POST', headers: { 'content-type': 'application/json' },
-          body: JSON.stringify({ session, name, college: field('college'), major: field('major'), quote: field('quote'), model })
+          body: JSON.stringify({ session, name, college: field('college'), major: field('major'), quote: field('quote'), dorm: field('dorm'), model })
         });
         if (!data.ok) { stateNode.textContent = data.error || '保存失败'; stateNode.dataset.tone = 'bad'; return; }
         const saved = saveProfile({ name, college: field('college'), major: field('major'), quote: field('quote'), model });
         user = data.user;
         preview.dispose();
         close();
-        onLogin(user, saved);
+        await onLogin(user, saved);
         resolve(saved);
       } catch {
         stateNode.textContent = '连不上服务器，再试一次';
@@ -258,7 +301,7 @@ export async function ensure() {
   if (session) {
     const me = user || await refresh();
     if (me) {
-      if (!me.profileDone) await openProfile(me);
+      if (!me.profileDone&&!await openProfile(me)) return false;
       return true;
     }
   }
@@ -271,25 +314,24 @@ export async function ensure() {
   return true;
 }
 
-export function logout() {
+export async function logout() {
   session = ''; user = null; write(SESSION_KEY, '');
+  write(LOGOUT_KEY,'1');
   liveRef?.setSession?.('');
+  await fetch(API+'session',{method:'DELETE',keepalive:true,signal:AbortSignal.timeout(2500)}).catch(()=>{});
 }
 
 // 登录成功后把身份递给联机层，并把资料写进本地
-export function attach(live, applyAppearance = () => {}) {
+export function attach(live, applyAppearance = () => {}, onAccount = () => {}) {
   liveRef = live;
   live.setSession?.(session);
-  onLogin = (next, saved) => {
+  onLogin = async (next, saved) => {
     user = next || user;
     live.setSession?.(session);
     const profile = saved || { name: next.name, model: next.model, college: next.college, major: next.major, quote: next.quote };
     saveProfile(profile);
     applyAppearance(profile.model);
     live.setProfile?.(profile);
-    // 第一次登录还没填资料：先别连，等“新生报到”保存后再进在线
-    if (!saved && next && !next.profileDone) return;
-    live.connect?.();
+    await onAccount(user);
   };
-  refresh();
 }

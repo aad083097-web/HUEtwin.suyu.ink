@@ -954,7 +954,7 @@
 
 /* 世界切换与场景人物交流 */
 #live-toggle {
-  display:flex;align-items:center;gap:6px;width:100%;min-height:34px;margin-top:5px;
+  display:flex;align-items:center;justify-content:center;gap:5px;width:max-content;min-width:48px;min-height:34px;margin-top:5px;
   padding:0 8px;border:1px solid var(--rule);border-radius:9px;
   background:var(--hud);color:var(--paper);font:700 .75rem/1 var(--display);
   cursor:pointer;white-space:nowrap;pointer-events:auto;
@@ -962,10 +962,8 @@
 #live-toggle[aria-pressed="true"] {background:#eaf3fa;color:#254f74;border-color:#a8c1d5}
 #live-toggle:disabled {opacity:.65;cursor:wait}
 #live-toggle svg {display:block;width:15px;height:15px}
-.live-world-swap {margin-left:auto;color:var(--quiet)}
 .touch-campus #live-toggle {justify-content:center;gap:3px;padding:0 4px;font-size:.68rem}
 .touch-campus #live-toggle svg {width:12px;height:12px}
-.touch-campus .live-world-swap {display:none}
 .live-toast {
   position:fixed;left:50%;bottom:112px;transform:translateX(-50%);z-index:61;
   background:#121a22d1;color:#eef3f6;font:13px/1.4 system-ui,sans-serif;
@@ -1129,3 +1127,8 @@
 .echo-play :is(.echo-dialog:not([data-view="explore"]),.social-card) button:not(.echo-primary,.primary,[aria-current],[aria-pressed="true"]) {
   background-color:color-mix(in srgb,var(--panel) 55%,transparent);
 }
+
+.echo-mine-profile,.echo-mine-records {display:grid;gap:7px}
+.echo-mine-records {border-top:1px solid var(--rule);padding-top:8px}
+.echo-mine-achievements {padding-inline-start:18px;margin:0;color:var(--quiet);font-size:.82rem}
+.wx-fields select {width:100%;min-height:38px;border:1px solid var(--rule);border-radius:7px;background:#fff;color:var(--paper);font:inherit;padding:5px 8px}

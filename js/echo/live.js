@@ -231,6 +231,7 @@ export function createLive({ scene, walk, requestRender, onNotice = toast, onApp
     if (msg.t === 'w') {
       state.you = msg.you || null;
       state.online = msg.online || 0;
+      updateOnlineCount(state.online);
       for (const peer of msg.peers || []) {
         state.peers.set(peer.id, peer);
         spawn(peer);
@@ -238,11 +239,14 @@ export function createLive({ scene, walk, requestRender, onNotice = toast, onApp
       }
       requestRender();
     } else if (msg.t === 'j') {
+      updateOnlineCount(++state.online);
       state.peers.set(msg.p.id, msg.p);
       spawn(msg.p);
       if (state.friends.has(msg.p.id)) onNotice(`${msg.p.name} 来了`);
       requestRender();
     } else if (msg.t === 'l') {
+      state.online=Math.max(0,(state.online||0)-1);
+      updateOnlineCount(state.online);
       state.peers.delete(msg.id);
       remove(msg.id);
     } else if (msg.t === 'p') {
@@ -293,6 +297,7 @@ export function createLive({ scene, walk, requestRender, onNotice = toast, onApp
 
   // ---------- 每帧 ----------
   function tick(now, dt) {
+    refreshOnlineCount(now);
     const pose=walk.pose();
     if (state.on && state.socket?.readyState === 1) {
       const moving = Math.abs(pose.x - (state.lastPose?.x ?? 0)) + Math.abs(pose.z - (state.lastPose?.z ?? 0)) > .04;
@@ -387,16 +392,34 @@ export function createLive({ scene, walk, requestRender, onNotice = toast, onApp
   const toggle=document.createElement('button');
   toggle.id='live-toggle';
   toggle.type='button';
-  toggle.innerHTML=`<span class="live-world-icon">${icon('world')}</span><span data-world-label></span><span class="live-world-swap">${icon('swap')}</span>`;
+  toggle.innerHTML=`<span class="live-world-icon">${icon('world')}</span><span data-world-label>—</span>`;
   worldHost.append(toggle);
+  let onlineCount=null,lastCountFetch=-Infinity;
   const worldLabel=toggle.querySelector('[data-world-label]');
   function setStatus(status) {
     toggle.dataset.status=status;
-    worldLabel.textContent=({public:'公共世界',connecting:'连接中…',reconnecting:'重连中…'})[status]||'个人世界';
+    updateOnlineCount();
     toggle.setAttribute('aria-pressed',String(state.on));
-    toggle.setAttribute('aria-label',state.on?'切换到个人世界':'切换到公共世界');
     toggle.title=toggle.getAttribute('aria-label');
     for(const listener of listeners) listener({t:'world-status',connected:status==='public'});
+  }
+  function updateOnlineCount(next=onlineCount) {
+    onlineCount=next;
+    const label=next===null?'在线人数暂未知':next+' 人在线';
+    const action=state.on?'切换到个人世界':'进入公共世界';
+    const waiting=toggle.dataset.status==='connecting'||toggle.dataset.status==='reconnecting';
+    worldLabel.textContent=waiting?'…':next===null?'—':String(next);
+    toggle.setAttribute('aria-label',label+'，'+action);
+    toggle.title=toggle.getAttribute('aria-label');
+  }
+  function refreshOnlineCount(now) {
+    if(document.hidden||now-lastCountFetch<30000||state.socket?.readyState===1) return;
+    lastCountFetch=now;
+    fetch(new URL('echo-api/online',location.href),{cache:'no-store',signal:AbortSignal.timeout(4000)})
+      .then(response=>response.ok?response.json():null)
+      .then(result=>{
+        if(state.socket?.readyState!==1&&Number.isInteger(result?.count)) updateOnlineCount(result.count);
+      }).catch(()=>{});
   }
   setStatus('offline');
   toggle.addEventListener('click',async()=>{

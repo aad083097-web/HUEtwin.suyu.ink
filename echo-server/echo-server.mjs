@@ -6,6 +6,7 @@ import { dirname, extname, resolve, sep } from 'node:path';
 import { PLACE, PLACES, KINDS, NPC } from './world.mjs';
 import { attachLive } from './live.mjs';
 import { handleWx } from './wx-login.mjs';
+import { createAccountSaves } from './account-save.mjs';
 
 const dbPath = process.env.ECHO_DB || './state/echo.sqlite';
 mkdirSync(dirname(dbPath), {recursive:true, mode:0o700});
@@ -23,6 +24,7 @@ CREATE TABLE IF NOT EXISTS transfers (code TEXT PRIMARY KEY, owner TEXT NOT NULL
 CREATE TABLE IF NOT EXISTS events (id INTEGER PRIMARY KEY AUTOINCREMENT, kind TEXT NOT NULL, date INTEGER NOT NULL, meta TEXT);
 CREATE INDEX IF NOT EXISTS events_kind ON events(kind,date);
 `);
+const accountSaves=createAccountSaves(db);
 const port = Number(process.env.ECHO_PORT || 9420);
 const providerFile=process.env.ECHO_AI_CONFIG;
 let providerData={};
@@ -285,6 +287,7 @@ async function ai(input,who) {
 
 async function api(req,res,path,url) {
   const method=req.method;
+  if(method==='GET' && path==='online') return {count:liveServer.clients.size};
   if(method==='GET' && path==='health') return {ok:true,ai:!!aiBase,model:aiBase?aiModel:null,provider:aiBase?aiProvider:null};
   const remote=clientIp(req);
   rate('ip:'+remote,600,60000);
@@ -461,7 +464,7 @@ const server=createServer(async(req,res)=>{
     if(req.headers['x-forwarded-proto']==='https') res.setHeader('strict-transport-security','max-age=31536000');
     if(site && !pathname.startsWith(prefix)) throw fail(404,'页面不存在');
     const local=pathname.startsWith(prefix)?'/'+pathname.slice(prefix.length):pathname;
-    if(local.startsWith('/echo-api/wx/')) return await handleWx(req,res,url);
+    if(local.startsWith('/echo-api/wx/')) return await handleWx(req,res,url,accountSaves);
     if(local.startsWith('/echo-api/')) {
       res.setHeader('content-type','application/json; charset=utf-8');
       res.setHeader('cache-control','private, no-store');
@@ -484,5 +487,5 @@ const server=createServer(async(req,res)=>{
     res.end(JSON.stringify({error:error.status?error.message:'校园服务暂时不可用'}));
   }
 });
-attachLive(server);
+const liveServer=attachLive(server);
 server.listen(port,'127.0.0.1',()=>console.log('Campus Echo listening on '+port));

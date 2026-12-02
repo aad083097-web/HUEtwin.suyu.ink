@@ -1,3 +1,4 @@
+import { createAccountProgress } from './account-progress.js';
 import * as THREE from 'three';
 import { PLACES, PLACE, KINDS, CHALLENGE, STORY_SITES } from './world.mjs';
 import { createWorld } from './scene.js';
@@ -26,7 +27,6 @@ const timed=(seconds)=>[Math.floor(seconds/60),Math.floor(seconds%60)].map(n=>St
 const installed=(new URL(location.href)).searchParams;
 const onlineEntry=installed.has('online');
 const onlineGate=onlineEntry?auth.ensure():null;
-const POSITION_KEY='campus-echo-position-v1';
 const seed={id:'intro',place:'lake',kind:'clue',...STORY_SITES.lakeBoard,angle:180,title:'试游路标',text:'找见倒映在水里的那一小片天空。下一站去有红砖步桥的教学楼。',author:'校园回声 · 试玩',type:'board'};
 const byId=id=>document.getElementById(id);
 const mapCategories=new Set(['图书馆','教学科研','学生宿舍','综合服务','食堂','浴室','校门']);
@@ -59,51 +59,72 @@ export async function api(path,options={}) {
   }
   return response.json();
 }
-export function startEcho(twin, { beginStory: startOnEntry = true } = {}) {
+export async function startEcho(twin, { beginStory: startOnEntry = true } = {}) {
   const {walk,camera,scene,weather,time,clock,audio,updateWorld,requestRender}=twin;
   document.body.classList.add('echo-play');
   document.title='校园回声 · 河北工程大学';
   mountInterface(twin.touchMode);
+  let onlineIntent=false;
+  function restoreAccount() {
+    if(onlineIntent) {
+      const url=new URL(location.href);
+      url.searchParams.set('online','1');
+      location.replace(url.href);
+    } else location.reload();
+  }
+  const progress=createAccountProgress(auth.accountProgress,restoreAccount);
+  const firstUser=await auth.refresh();
+  await progress.open(firstUser);
+  let adopting;
+  function adoptAccount(user) {
+    if(adopting) return adopting;
+    if(!user||user.uid===progress.uid) return Promise.resolve(true);
+    adopting=progress.open(user,{inGame:true}).then(reload=>{
+      if(reload) restoreAccount();
+      return !reload;
+    }).catch(error=>{say(error.message);return false;}).finally(()=>{adopting=undefined;});
+    return adopting;
+  }
   const state={visitor:null,boards:[seed],routes:[],journal:[],quest:null,route:null,ai:false,
     bike:null,closest:PLACE.gate,resources:{wood:0,parts:0},collected:new Set(),visited:new Set(),
     best:0,challengeRecords:{},photos:[],routeDraft:null,conversation:[],life:{},fieldwork:{},utility:false};
   try {
-    const saved=JSON.parse(localStorage.getItem('campus-echo-play')||'{}');
+    const saved=progress.get('play')||{};
     state.collected=new Set(saved.collected||[]);state.visited=new Set(saved.visited||[]);
     state.best=saved.best||0;
     state.challengeRecords=saved.challengeRecords||{};
     if(state.best>0&&!state.challengeRecords.race?.course) state.challengeRecords.race={course:state.best};
     state.resources={...state.resources,...saved.resources};
-    state.fieldwork=saved.fieldwork||{};state.photos=saved.photos||[];state.routeDraft=saved.routeDraft||null;state.life=saved.life||{};
+    state.fieldwork=saved.fieldwork||{};state.photos=progress.photos;state.routeDraft=saved.routeDraft||null;state.life=saved.life||{};
   } catch { /* Sandbox storage may be unavailable. */ }
   const persist=()=>{
-    try {localStorage.setItem('campus-echo-play',JSON.stringify({collected:[...state.collected],visited:[...state.visited],
-      resources:state.resources,best:state.best,challengeRecords:state.challengeRecords,photos:state.photos,routeDraft:state.routeDraft,life:state.life,fieldwork:state.fieldwork}));return true;} catch {return false;}
+    progress.setPhotos(state.photos);
+    return progress.set('play',{collected:[...state.collected],visited:[...state.visited],
+      resources:state.resources,best:state.best,challengeRecords:state.challengeRecords,
+      routeDraft:state.routeDraft,life:state.life,fieldwork:state.fieldwork});
   };
-  let lastPosition;
   function savePosition() {
-    if (!walk.active||!walk.grounded||walk.flying||walk.riding||walk.passenger||state.quest||state.route) return;
+    if(!walk.active||walk.flying||state.quest||state.route) return;
     const {x,z,bearing,pitch}=walk.pose();
-    if (![x,z,bearing,pitch].every(Number.isFinite)) return;
-    const position=JSON.stringify({x,z,bearing,pitch});
-    if (position===lastPosition) return;
-    try {
-      localStorage.setItem(POSITION_KEY,position);
-      lastPosition=position;
-    } catch { /* Browser storage can be unavailable. */ }
+    if(![x,z,bearing,pitch].every(Number.isFinite)) return;
+    const position={x:Math.round(x*10)/10,z:Math.round(z*10)/10,bearing:Math.round(bearing),pitch:Math.round(pitch)};
+    if(!walk.grounded&&!walk.passenger||!walk.canLandAt(position)) return;
+    progress.set('position',position);
   }
   function restorePosition() {
-    if (!story.state.started||['board','trail','place','pose'].some(key=>installed.has(key))) return false;
-    try {
-      const position=JSON.parse(localStorage.getItem(POSITION_KEY));
-      if (!position||!['x','z','bearing','pitch'].every(key=>Number.isFinite(position[key]))||!walk.canLandAt(position)) return false;
-      walk.landAt(position);
-      lastPosition=JSON.stringify(position);
-      return true;
-    } catch { return false; }
+    if(['board','trail','place','pose'].some(key=>installed.has(key))) return false;
+    const position=progress.get('position');
+    if(!position||!['x','z','bearing','pitch'].every(key=>Number.isFinite(position[key]))||!walk.canLandAt(position)) return false;
+    walk.landAt(position);
+    return true;
   }
-  addEventListener('pagehide',savePosition);
-  document.addEventListener('visibilitychange',()=>{if (document.hidden) savePosition();});
+  function saveOnExit() {
+    savePosition();
+    void progress.flush(true);
+  }
+  addEventListener('pagehide',saveOnExit);
+  document.addEventListener('visibilitychange',()=>{if(document.hidden) saveOnExit();});
+  window.addEventListener('online',()=>void progress.flush());
   const life=createLife(state.life,persist);
   const postcards=createPostcards();
   const world=createWorld(twin);
@@ -125,19 +146,22 @@ export function startEcho(twin, { beginStory: startOnEntry = true } = {}) {
     onPet() {if(!paused()&&!inMission()&&!state.bike&&!state.utility) menus.pet();},
   });
   const minimap=createMinimap(()=>menus.open('explore'),byId('echo-mobile-left'));
-  const live=createLive({scene,walk,requestRender,worldHost:minimap.element,onAppearance:model=>actors.setAppearance(model),beforeOnline:()=>auth.ensure()});
-  auth.attach(live, model=>actors.setAppearance(model));
-  auth.refresh().then(user=>{
-    if(user){
-      const saved=saveProfile({name:user.name,model:user.model,college:user.college,major:user.major,quote:user.quote});
-      actors.setAppearance(saved.model);
-      live.setProfile(saved);
-    } else if(!onlineEntry) {
-      ensureProfile({onSave:profile=>{actors.setAppearance(profile.model);live.setProfile(profile);}});
-    }
-  });
+  const live=createLive({scene,walk,requestRender,worldHost:minimap.element,onAppearance:model=>actors.setAppearance(model),
+    beforeOnline:async()=>{
+      onlineIntent=true;
+      try {return await auth.ensure()&&await adoptAccount(auth.getUser());}
+      finally {onlineIntent=false;}
+    }});
+  auth.attach(live,model=>actors.setAppearance(model),adoptAccount);
+  if(firstUser) {
+    const saved=saveProfile(firstUser);
+    actors.setAppearance(saved.model);
+    live.setProfile(saved);
+  } else if(!onlineEntry) {
+    ensureProfile({onSave:profile=>{actors.setAppearance(profile.model);live.setProfile(profile);}});
+  }
   const social=createSocial({live,touchMode:twin.touchMode,onChatNotice:audio.notifyChat,canInteract:()=>!paused()&&!walk.passenger,viewCamera:actors.viewCamera});
-  if(onlineEntry) onlineGate.then(ok=>{ if(!ok) return; live.connect(); });
+  if(onlineEntry) onlineGate.then(async ok=>{if(ok&&await adoptAccount(auth.getUser())) live.connect();});
   if(new URLSearchParams(location.search).has('debug')){window.__live=live;window.__social=social;}
   const atlasPlaces=mapPlaces(twin);
   let destination=null;
@@ -318,7 +342,7 @@ export function startEcho(twin, { beginStory: startOnEntry = true } = {}) {
     dialog.close();requestRender();
   };
   // 剧情引擎：主线、支线、随机事件、属性都归它管
-  const story=createStory({state,say,persist,lakeBank,touchMode:twin.touchMode,isDialogOpen:()=>dialog.open});
+  const story=createStory({state,say,persist,progress,lakeBank,touchMode:twin.touchMode,isDialogOpen:()=>dialog.open});
 
   const beginStory=()=>{
     if(story.state.started) {dialog.close();story.resume();return;}
@@ -528,7 +552,8 @@ export function startEcho(twin, { beginStory: startOnEntry = true } = {}) {
   }
   const menus=createMenus({
     state,dialog,world,api,sync,resync,say,reportError,go,startMission,startRoute,stopMission,persist,twin,minimap,life,story,
-    postcards,refreshPostcards,
+    postcards,refreshPostcards,progress,
+    saveProgress(){savePosition();return progress.flush();},
     focusSpeaker:actors.focusSpeaker,
     suspendInteraction() {
       touch?.reset();
@@ -772,8 +797,11 @@ export function startEcho(twin, { beginStory: startOnEntry = true } = {}) {
   if(!shared && sharedPlace) {
     go(sharedPlace);
     menus.placeDetails(sharedPlace);
-  } else if(!shared && !story.state.started && startOnEntry) beginStory();
+  } else if(!shared && !story.state.started && startOnEntry && !installed.has('panel')) beginStory();
 
+  const initialPanel=installed.get('panel');
+  if(['pause','mine'].includes(initialPanel)&&!dialog.open) menus.open(initialPanel);
+  if(auth.getHandoffMessage()) say(auth.getHandoffMessage());
   let nextPositionSave=0;
   function tick(now,dt) {
     filming.tick(dt);
