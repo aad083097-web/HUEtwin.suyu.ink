@@ -2,6 +2,68 @@ import * as THREE from 'three';
 import { patchMaterial } from './materialFx.js';
 
 export const PURE_WATER = /湖水$|湿地水$|景观池塘灰绿水$|池塘\s*·\s*清蓝水面$/;
+const CAMPUS_LAKE = 'lake__校园湖水';
+const LAKE_BANK = 'lake_natural_bank__精工湖自然岸坡';
+const LAKE_BED = 'lake__精工湖底地面';
+
+export function shapeCampusLake(model) {
+  let lake, bank;
+  model.updateMatrixWorld(true);
+  model.traverse(mesh=>{
+    if(!mesh.isMesh) return;
+    const name=mesh.userData.name||mesh.name;
+    if(name===CAMPUS_LAKE) lake=mesh;
+    if(name===LAKE_BANK) bank=mesh;
+  });
+  if(!lake||!bank) return;
+  const scale=model.scale.y;
+  const vertex=new THREE.Vector3();
+  const level=vertex.fromBufferAttribute(lake.geometry.attributes.position,0).applyMatrix4(lake.matrixWorld).y;
+  function changeHeights(mesh,change) {
+    const geometry=mesh.geometry.clone();
+    const positions=geometry.attributes.position;
+    const local=mesh.matrixWorld.clone().invert();
+    for(let i=0;i<positions.count;i++) {
+      vertex.fromBufferAttribute(positions,i).applyMatrix4(mesh.matrixWorld);
+      vertex.y=change(vertex.y);
+      vertex.applyMatrix4(local);
+      positions.setXYZ(i,vertex.x,vertex.y,vertex.z);
+    }
+    positions.needsUpdate=true;
+    geometry.computeVertexNormals();
+    geometry.computeBoundingBox();
+    geometry.computeBoundingSphere();
+    mesh.geometry=geometry;
+  }
+  changeHeights(bank,y=>{
+    const depth=(level-y)/scale;
+    if(depth<=0) return y;
+    // Flatten the wading zone and keep the lower shelf joined to the lake bed.
+    const shallow=Math.min(depth,.75)*.56;
+    const deep=Math.max(0,depth-.75)*1.2;
+    return level-(shallow+deep)*scale;
+  });
+  const bed=lake.clone(false);
+  bed.name=bed.userData.name=LAKE_BED;
+  bed.material=new THREE.MeshStandardMaterial({color:'#4d5541',roughness:.96,side:THREE.DoubleSide});
+  bed.castShadow=false;
+  patchMaterial(bed.material);
+  changeHeights(bed,()=>level-.91*scale);
+  lake.parent.add(bed);
+
+  // The original water and bank shared an edge at the same height.
+  // Sink the edge just into the bank so separate meshes overlap at the shoreline.
+  changeHeights(lake,y=>y-.045*scale);
+  lake.material=lake.material.clone();
+  delete lake.material.userData.fxPatched;
+  patchMaterial(lake.material,'water');
+  lake.material.side=THREE.DoubleSide;
+  lake.material.transparent=true;
+  lake.material.opacity=.76;
+  lake.material.depthWrite=false;
+  lake.castShadow=false;
+}
+
 const LANDSCAPE_MESH = /草地|草坪|草坡|树池|绿篱底|地被种植带|草面/;
 const SHORE_SIZE = 256;
 
@@ -63,7 +125,7 @@ export function applyPureGround(material, maps, mixed, outskirts = false) {
   }, GROUND_COMMON, GROUND_SURFACE);
 }
 
-function makeShoreMap(mesh,roundShore) {
+function makeShoreMap(mesh) {
   const geo = mesh.geometry;
   geo.computeBoundingBox();
   const box = geo.boundingBox.clone().applyMatrix4(mesh.matrixWorld);
@@ -108,26 +170,8 @@ function makeShoreMap(mesh,roundShore) {
       if (x < SHORE_SIZE - 1) dist[i] = Math.min(dist[i], dist[i + SHORE_SIZE + 1] + sd);
     }
   }
-  // Feather the lake mask before thresholding to trim the sharp vertices of the original outline.
-  let outline=Float32Array.from(dist, value=>Number(value>0));
-  if (roundShore) {
-    let scratch=new Float32Array(outline.length);
-    for (let pass=0;pass<10;pass++) {
-      const horizontal=pass%2===0, stride=horizontal?1:SHORE_SIZE;
-      for (let i=0;i<outline.length;i++) {
-        const axis=horizontal?i%SHORE_SIZE:Math.floor(i/SHORE_SIZE);
-        if (axis<2||axis>=SHORE_SIZE-2) {scratch[i]=outline[i];continue;}
-        scratch[i]=(outline[i-stride*2]+4*outline[i-stride]+6*outline[i]+4*outline[i+stride]+outline[i+stride*2])/16;
-      }
-      [outline,scratch]=[scratch,outline];
-    }
-  }
-  const pixelsRG=new Uint8Array(dist.length*2);
-  for (let i=0;i<dist.length;i++) {
-    pixelsRG[i*2]=Math.min(dist[i]*255/18,255);
-    pixelsRG[i*2+1]=Math.round(outline[i]*255);
-  }
-  const tex=new THREE.DataTexture(pixelsRG,SHORE_SIZE,SHORE_SIZE,THREE.RGFormat);
+  const depthPixels=Uint8Array.from(dist,distance=>Math.min(distance*255/18,255));
+  const tex=new THREE.DataTexture(depthPixels,SHORE_SIZE,SHORE_SIZE,THREE.RedFormat);
   tex.minFilter = tex.magFilter = THREE.LinearFilter;
   tex.needsUpdate = true;
   return {
@@ -148,16 +192,20 @@ const WATER_COMMON = /* glsl */ `
 const WATER_SURFACE = /* glsl */ `
   vec2 waterXZ = vWorldPosFx.xz;
   vec2 region = (waterXZ - pnShoreRect.xy) / pnShoreRect.zw;
-  vec2 shoreline = texture2D(pnShore,region).rg;
-  if (pnSoftLake > .5 && shoreline.g < .57) discard;
-  float bank = shoreline.r * 18.0;
+  float bank = texture2D(pnShore,region).r * 18.0;
   float towardDeep = smoothstep(.28, mix(12.5,6.0,pnSoftLake), bank);
   vec2 rippleUV = waterXZ * .072;
   vec2 currentA = texture2D(pnRipples, rippleUV + pnWaterTime * vec2(.014, .010)).rg * 2.0 - 1.0;
   vec2 currentB = texture2D(pnRipples, rippleUV.yx * 2.56 + pnWaterTime * vec2(-.017, .012)).rg * 2.0 - 1.0;
   vec2 ripple = mix(currentA, currentB, .33);
   vec3 eye = normalize(cameraPosition - vWorldPosFx);
-  float grazing = pow(1.0 - clamp(eye.y, 0.0, 1.0), 3.0);
+  float grazing = pow(1.0 - clamp(abs(eye.y), 0.0, 1.0), 3.0);
+  bool below = eye.y < 0.0;
+  if (pnSoftLake > .5) {
+    diffuseColor.a = below ? mix(.26, .72, grazing)
+      : mix(.48, .77, towardDeep) + grazing * .20;
+    diffuseColor.a = mix(diffuseColor.a, .98, uIce);
+  }
   vec3 shallow = mix(vec3(.123,.216,.133),vec3(.026,.095,.126),pnSoftLake);
   vec3 deep = vec3(.021, .087, .133);
   vec3 waterColor = mix(shallow, deep, towardDeep);
@@ -166,11 +214,20 @@ const WATER_SURFACE = /* glsl */ `
   float dayColor = .48 + .52 * uDay;
   diffuseColor.rgb = mix(waterColor * dayColor, vec3(.35, .45, .40) * dayColor, foam * .26 * (1.0-pnSoftLake));
   totalEmissiveRadiance += waterColor * dayColor * (.29 + .20 * grazing) * (1.0 - uIce);
+  if (below && pnSoftLake > .5) {
+    diffuseColor.rgb = mix(waterColor, vec3(.18,.38,.43), max(0.0, -eye.y) * (.18 + .45 * uDay));
+    float ripples = smoothstep(.19,.80,length(currentA + currentB*.65));
+    totalEmissiveRadiance += vec3(.025,.076,.092) * (.30 + uDay) * (.66 + ripples * .75);
+  }
   normal = normalize(normal + mat3(viewMatrix) * vec3(ripple.x, 0.0, ripple.y) * .24 * (1.0 - uIce));
+  vec3 reflectWorld = reflect(-eye, inverseTransformDirection(normal, viewMatrix));
+  if (!below && pnSoftLake > .5) {
+    float glint = pow(max(dot(normalize(uFogSunDir), reflectWorld), 0.0), 195.0);
+    totalEmissiveRadiance += uFogSunColor * glint * 1.15 * uDay * (1.0 - uIce);
+  }
   #ifdef ENVMAP_TYPE_CUBE_UV
-    vec3 reflectWorld = reflect(-eye, inverseTransformDirection(normal, viewMatrix));
     vec3 reflectedSky = textureCubeUV(envMap, envMapRotation * reflectWorld, .12).rgb;
-    totalEmissiveRadiance += reflectedSky * (.10 + grazing * .31) * (1.0 - uIce) * (.28 + .72 * uDay);
+    if (!below) totalEmissiveRadiance += reflectedSky * (.13 + grazing * .47) * (1.0 - uIce) * (.28 + .72 * uDay);
   #endif
   roughnessFactor = mix(.17 + length(ripple) * .11, .40, foam);
 `;
@@ -183,15 +240,28 @@ export function applyPureSurfaces(model, maps) {
     if (!mesh.isMesh) return;
     const name = mesh.userData.name || mesh.name;
     const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+    if(name===LAKE_BED) {
+      withSurface(mesh.material,'lake-bed',{pnSediment:{value:maps.Mud01_a},pnWaterTime:t},
+        'uniform sampler2D pnSediment; uniform float pnWaterTime;', /* glsl */ `
+          vec2 bedXZ = vWorldPosFx.xz;
+          diffuseColor.rgb *= mix(vec3(.42,.55,.48), texture2D(pnSediment, bedXZ*.30).rgb, .45);
+          vec2 flow = bedXZ * 1.55;
+          float caustic = sin(flow.x + pnWaterTime*.75 + sin(flow.y*.78))
+            * sin(flow.y - pnWaterTime*.52 + sin(flow.x*.86));
+          totalEmissiveRadiance += vec3(.045,.072,.059) * smoothstep(.36,.95,caustic) * uDay;
+        `);
+      return;
+    }
     if (PURE_WATER.test(name) || mats.some(m => PURE_WATER.test(m.name))) {
-      const softLake=name==='lake__校园湖水';
-      const zone = makeShoreMap(mesh,softLake);
+      const softLake=name===CAMPUS_LAKE;
+      const zone = makeShoreMap(mesh);
       const { tex, rect } = zone;
       zones.push(zone);
       mesh.castShadow = false;
       mesh.material = new THREE.MeshStandardMaterial({
         name: 'Pure Nature · ' + name, color: '#5a867c', roughness: .21, metalness: .20, envMapIntensity: 1.24,
-        side: mesh.material.side ?? THREE.FrontSide,
+        side: softLake ? THREE.DoubleSide : mesh.material.side ?? THREE.FrontSide,
+        transparent:softLake,depthWrite:!softLake,forceSinglePass:softLake,
       });
       patchMaterial(mesh.material, 'water');
       withSurface(mesh.material, 'water', {

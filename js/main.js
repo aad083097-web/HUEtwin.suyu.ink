@@ -30,7 +30,7 @@ import { createCity } from './city.js';
 import { applyLibraryPreview } from './libraryPreview.js';
 import { loadPureNature, loadMobileGrass } from './pureNatureAssets.js';
 import { createPureNaturePlants } from './pureNaturePlants.js';
-import { applyPureSurfaces, PURE_WATER } from './pureNatureSurfaces.js';
+import { applyPureSurfaces, PURE_WATER, shapeCampusLake } from './pureNatureSurfaces.js';
 import { createPerformance, QUALITY_NAMES, resizeRenderer } from './performance.js';
 import { track, trackVisit } from './analytics.js';
 
@@ -183,11 +183,15 @@ async function start() {
   console.info('[model] 修复统计', stats);
   if (libraryPreview) applyLibraryPreview(model);
   applyRoadSurfaces(model);
+  shapeCampusLake(model);
   scene.add(model);
   const flagWind=createLibraryFlagWind(model);
 
   const nature = await natureLoading;
   const natureSurfaces = nature ? applyPureSurfaces(model, nature.maps) : null;
+  const underwaterFog=new THREE.FogExp2('#406d74',.16/campus.scale);
+  const waterTint=new THREE.Color('#406d74');
+  const underwaterBackground=new THREE.Color();
   const plantHeight = createPlantGround(model);
   const plants = [];
   const meadowAt = createSurfaceHeight(model, mesh => (mesh.userData.name || mesh.name) === LIBRARY_MEADOW);
@@ -573,7 +577,23 @@ async function start() {
       // 漫游时轨道观察点停在进入前的位置，粒子体积要改以相机为中心
       if (insects.active) insects.update(liveCamera, performance.now());
       if (particles.active) particles.update(dt, liveCamera, interaction.controls.target, Boolean(walk?.active));
-      renderer.render(scene, liveCamera);
+      const eye=liveCamera.position;
+      const waterLevel=walk?.physics.lakeWater(eye.x,eye.z,eye.y+3*campus.scale,3*campus.scale);
+      const underwater=waterLevel!==undefined&&eye.y<waterLevel-.035*campus.scale;
+      if(underwater) {
+        underwaterBackground.copy(waterTint).multiplyScalar(.32+.68*THREE.MathUtils.clamp(env.sun.intensity/2,0,1));
+        const fog=scene.fog, background=scene.background, sky=env.sky.visible;
+        underwaterFog.color.copy(underwaterBackground);
+        scene.fog=underwaterFog;
+        scene.background=underwaterBackground;
+        env.sky.visible=false;
+        try {renderer.render(scene,liveCamera);}
+        finally {
+          scene.fog=fog;
+          scene.background=background;
+          env.sky.visible=sky;
+        }
+      } else renderer.render(scene, liveCamera);
       if(firstFrame) {
         firstFrame=false;
         ui.hideLoading();

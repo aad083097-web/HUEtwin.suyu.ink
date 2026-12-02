@@ -68,6 +68,7 @@
 .echo-dock button {font-size:.79rem}
 .echo-dock button[aria-pressed="true"] svg {color:var(--gold)}
 .echo-control-tip {left:50%;bottom:var(--margin);transform:translateX(-50%);margin:0;font-size:.76rem;color:#fff;text-shadow:0 1px 3px #000,0 0 7px #000;white-space:nowrap;pointer-events:none}
+.echo-session-notice {margin:0 0 10px;padding:8px 10px;border-radius:7px;background:#fbe6e7;color:#7e3445;font-size:.83rem}
 .echo-toast {top:calc(var(--margin) + 50px);left:50%;transform:translateX(-50%);margin:0;max-width:min(480px,55vw);padding:8px 13px;border:1px solid var(--rule);border-radius:5px;background:var(--hud);color:var(--paper);font-size:.83rem;text-align:center;z-index:4;pointer-events:none}
 
 .echo-season-note {
@@ -257,10 +258,40 @@
 .echo-chat,.echo-replies {display:grid;gap:8px;max-height:42vh;overflow:auto;padding:10px;border:1px solid var(--rule);background:#f0f5fa;border-radius:5px}
 .echo-chat-user,.echo-chat-assistant {width:fit-content;max-width:90%;padding:7px 12px;border-radius:5px;background:#e1edf9;white-space:pre-wrap;font-size:.87rem}
 .echo-chat-user {justify-self:end;background:#f9e2e5}
-.echo-reel {position:relative;height:25px;margin:5px 0;border:1px solid var(--rule);background:#eaf0f7;border-radius:5px;overflow:hidden}
-.echo-reel-band {position:absolute;height:100%;background:#93c7b2}
-.echo-reel-marker {position:absolute;top:0;height:100%;width:4px;background:#a74352}
-.echo-reel-score {align-self:center;font-variant-numeric:tabular-nums;color:var(--gold)}
+.echo-fishing {
+  position:fixed;left:50%;top:max(12px,var(--safe-top,0px),env(safe-area-inset-top));transform:translateX(-50%);
+  width:max-content;max-width:calc(100% - 28px);z-index:46;display:grid;justify-items:center;gap:6px;
+  pointer-events:none;color:#fff;text-align:center;
+}
+.echo-fishing-heading {display:flex;align-items:center;justify-content:center;gap:6px}
+.echo-fishing svg {width:18px;height:18px;color:inherit}
+.echo-fishing-mark {flex:none;display:grid;place-items:center;width:31px;height:31px;border-radius:50%;background:#21354ae8;border:1px solid #ffffff68}
+.echo-fishing[data-phase="reel"] .echo-fishing-mark {background:#ad5d28}
+.echo-fishing p {margin:0;background:#142438e8;padding:3px 9px;border-radius:6px;font-size:13px}
+.echo-fishing button {pointer-events:auto;min-height:36px;border:1px solid #bccde0;border-radius:8px;padding:4px 12px;background:#fffffa;color:#23364b;touch-action:none}
+.echo-fishing [data-hold] {background:#dff3e7;font-weight:700}
+.echo-fishing [data-hold]:active {background:#a7d5b8}
+.echo-fishing .echo-fishing-exit {background:#142438e8;color:#fff;border-color:#ffffff68}
+.echo-fishing-keys {display:flex;flex-wrap:wrap;align-items:center;justify-content:center;gap:5px;padding:4px 8px;border-radius:6px;background:#142438e8;font-size:.76rem}
+.echo-fishing-keys span {display:inline-flex;align-items:center;gap:3px}
+.echo-fishing-keys kbd {padding:1px 4px;border:1px solid #ffffff68;border-radius:4px;font:inherit}
+.echo-fishing:not([data-unlocked]) .echo-fishing-unlocked {display:none}
+.echo-fishing-track {position:relative;width:30px;height:min(100px,27dvh);border:1px solid #ffffff85;border-radius:12px;background:#244263;overflow:hidden}
+.echo-fishing-bar {position:absolute;inset-inline:2px;background:#83c89b;border-radius:8px}
+.echo-fishing-target {position:absolute;left:50%;width:11px;height:7px;border-radius:50%;transform:translate(-50%,50%);background:#ffe49a;border:1px solid #794d21}
+.echo-fishing progress {width:80px;height:6px;accent-color:#83c89b}
+.echo-fish-cards {list-style:none;padding:0;margin:6px 0 0;grid-template-columns:repeat(auto-fit,minmax(min(100%,205px),1fr))}
+.echo-fish-cards .echo-species-card {display:flex;gap:10px;align-items:flex-start}
+.echo-fish-cards .echo-caption {margin:3px 0}
+.echo-fish-portrait {
+  width:38px;height:38px;flex:none;display:grid;place-items:center;
+  border-radius:9px;background:color-mix(in srgb,var(--fish-tone) 40%,white);color:#22364a;
+}
+.echo-fish-portrait svg {width:24px;height:24px}
+.echo-fish-tier {border:1px solid var(--rule);padding:8px 10px;border-radius:8px}
+.echo-fish-tier summary {cursor:pointer;font-weight:650}
+[data-view="fish-dex"] progress {width:min(100%,260px);accent-color:#397759}
+.echo-fishing-active :is(.echo-top,.echo-minimap,.echo-mission,.echo-dock,.echo-prompt,.echo-aim,.echo-control-tip,.echo-touch-controls,.echo-drive,.social-chat,#echo-mobile-social,.echo-chat) {visibility:hidden;pointer-events:none}
 .echo-chapter-card {
   pointer-events:none;position:fixed;z-index:5;left:50%;top:16vh;transform:translateX(-50%) translateY(-5px);
   width:min(455px,calc(100% - 32px));border-block:1px solid #d1a3ad;text-align:center;padding:11px 16px;
@@ -1494,4 +1525,36 @@
 
 @media (900px <= width < 1120px) and (pointer: fine) {
   .echo-play:not(.touch-campus) .echo-control-tip {bottom: calc(var(--margin) + 55px)}
+}
+
+/* Keep the mobile authorization card compact while retaining space for QR scanning. */
+.touch-campus .wx-login-card {width:clamp(192px,31vw,238px);margin:auto}
+.touch-campus .wx-login-card .wx-body {flex-direction:column;align-items:center;text-align:center;gap:6px}
+.touch-campus .wx-login-card .wx-side ul {display:none}
+.touch-campus .wx-login-card .wx-actions {justify-content:center}
+.wx-login-wechat .wx-body[hidden] {display:none}
+
+.echo-dialog[data-view="animal"] {
+  width:min(370px,calc(100% - 24px));
+  max-height:calc(100dvh - 24px);
+  margin:auto 14px 14px auto;
+}
+.echo-dialog[data-view="animal"]::backdrop {background:#16273b33;backdrop-filter:none}
+.echo-dialog[data-view="animal"] > header {padding:5px 12px}
+.echo-dialog[data-view="animal"] .echo-content {padding:8px 11px 10px}
+.echo-dialog[data-view="animal"] :is(.echo-caption,.echo-row) {margin-block:5px}
+.echo-dialog[data-view="animal"] :is(button,select,input) {min-height:34px;font-size:.82rem}
+.echo-dialog[data-view="animal"] button {padding:4px 7px}
+.echo-cat-bond {display:flex;align-items:center;gap:8px;font-size:.82rem}
+.echo-cat-bond progress {min-width:5rem;flex:1;height:.65rem;accent-color:#377051}
+.echo-cat-details {margin-top:6px;font-size:.8rem}
+.echo-cat-details summary {cursor:pointer;padding-block:4px}
+.echo-cat-details .echo-field {flex:1;min-width:0}
+.echo-cat-details select {max-width:min(190px,100%)}
+.echo-cat-record {padding:7px 0;border-bottom:1px solid #879c8e44}
+.echo-cat-record :is(h3,p) {margin-block:3px}
+.touch-campus .echo-dialog[data-view="animal"] {
+  width:min(350px,51vw);
+  max-height:calc(100dvh - 18px);
+  margin:auto max(8px,env(safe-area-inset-right)) max(8px,env(safe-area-inset-bottom)) auto;
 }

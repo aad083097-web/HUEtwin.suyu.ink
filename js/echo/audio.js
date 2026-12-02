@@ -1,4 +1,5 @@
 const SCORE = [[130.81,196,261.63,329.63],[110,164.81,220,261.63],[87.31,130.81,174.61,220],[98,146.83,196,246.94]];
+const CAT_AUDIO_FILES = ['meow','fight','yowl'];
 const VOICES = { interact:[480,710], reward:[523.25,659.25,783.99] };
 
 export function createGameAudio() {
@@ -7,6 +8,49 @@ export function createGameAudio() {
   try { muted = localStorage.getItem('campus-echo-muted') === '1'; } catch { /* current session */ }
 
   let wildlife, pendingClickUntil=0, lastClick=-Infinity;
+  const catBuffers=new Map();
+  const lastCatVoice={meow:-Infinity,fight:-Infinity};
+
+  function catBuffer(name) {
+    if(!catBuffers.has(name)) {
+      const task=fetch(new URL('../../assets/audio/cats/'+name+'.mp3',import.meta.url)).then(response=>{
+        if(!response.ok) throw Error('HTTP '+response.status);
+        return response.arrayBuffer();
+      }).then(bytes=>context.decodeAudioData(bytes)).catch(()=>{
+        catBuffers.delete(name);
+        return null;
+      });
+      catBuffers.set(name,task);
+    }
+    return catBuffers.get(name);
+  }
+
+  function catVoice(kind,distance,pan,coat=0) {
+    if(muted||document.hidden||context?.state!=='running') return;
+    const fighting=kind==='fight';
+    const range=fighting?22:13;
+    const now=performance.now();
+    if(distance>=range||now-lastCatVoice[kind]<(fighting?1700:1050)) return;
+    lastCatVoice[kind]=now;
+    const name=fighting?(Math.random()<.66?'fight':'yowl'):'meow';
+    void catBuffer(name).then(buffer=>{
+      if(!buffer||muted||document.hidden||context.state!=='running'||performance.now()-now>950) return;
+      const voice=context.createBufferSource();
+      const gain=context.createGain();
+      const stereo=context.createStereoPanner?.();
+      voice.buffer=buffer;
+      voice.playbackRate.value=(fighting ? .94 : 1)+(coat%7-3)*.026+(Math.random()-.5)*.09;
+      const strength=Math.max(0,1-distance/range)**1.55;
+      gain.gain.value=strength*(fighting ? .94 : .64);
+      voice.connect(gain);
+      if(stereo) {
+        stereo.pan.value=pan;
+        gain.connect(stereo).connect(master);
+      } else gain.connect(master);
+      voice.onended=()=>{voice.disconnect();gain.disconnect();stereo?.disconnect();};
+      voice.start();
+    });
+  }
 
   function chirp(parent, at, duration, points, volume, partial) {
     const tone=context.createOscillator(), envelope=context.createGain();
@@ -118,7 +162,10 @@ export function createGameAudio() {
 
   function onRunning() {
     if(context.state!=='running'||document.hidden) return;
-    if(chord===0) phrase();
+    if(chord===0) {
+      phrase();
+      if(!muted) for(const name of CAT_AUDIO_FILES) void catBuffer(name);
+    }
     if(pendingClickUntil&&pendingClickUntil>=performance.now()) clickSound();
     pendingClickUntil=0;
   }
@@ -202,6 +249,49 @@ export function createGameAudio() {
     nextTick=time+(pedaling?(boosting?.110-strength*.055:.15-strength*.064):.115-strength*.08);
   }
 
+  function bicycleBrake(speed) {
+    if (!context||muted||context.state!=='running'||document.hidden) return;
+    const time=context.currentTime;
+    const strength=Math.min(1,speed/9);
+    const length=.19+strength*.20;
+    const source=context.createBufferSource();
+    source.buffer=bikeNoise;
+    source.loop=true;
+    const band=context.createBiquadFilter(), gain=context.createGain();
+    band.type='bandpass';
+    band.Q.value=2;
+    band.frequency.setValueAtTime(1650+strength*950,time);
+    band.frequency.exponentialRampToValueAtTime(680,time+length);
+    gain.gain.setValueAtTime(.0001,time);
+    gain.gain.linearRampToValueAtTime(.11+strength*.19,time+.025);
+    gain.gain.exponentialRampToValueAtTime(.0001,time+length);
+    source.connect(band).connect(gain).connect(master);
+    source.start(time);
+    source.stop(time+length);
+    source.onended=()=>{source.disconnect();band.disconnect();gain.disconnect();};
+  }
+
+  function swimSplash(strength) {
+    if(!context||muted||context.state!=='running'||document.hidden) return;
+    const time=context.currentTime;
+    const length=.17+.11*strength;
+    const source=context.createBufferSource();
+    source.buffer=bikeNoise;
+    source.loop=true;
+    source.playbackRate.value=.74+Math.random()*.33;
+    const water=context.createBiquadFilter(),gain=context.createGain();
+    water.type='lowpass';water.Q.value=.8;
+    water.frequency.setValueAtTime(1650+strength*650,time);
+    water.frequency.exponentialRampToValueAtTime(320,time+length);
+    gain.gain.setValueAtTime(.0001,time);
+    gain.gain.linearRampToValueAtTime(.09+strength*.24,time+.016);
+    gain.gain.exponentialRampToValueAtTime(.0001,time+length);
+    source.connect(water).connect(gain).connect(master);
+    source.start(time);
+    source.stop(time+length);
+    source.onended=()=>{source.disconnect();water.disconnect();gain.disconnect();};
+  }
+
   function shuttle(speed,proximity) {
     if (!context) return;
     const motion=Math.min(1,speed/8);
@@ -253,7 +343,10 @@ export function createGameAudio() {
   return {
     cue,
     notifyChat,
+    catVoice,
     bicycle,
+    bicycleBrake,
+    swimSplash,
     shuttle,
     setNature,
     unlock,

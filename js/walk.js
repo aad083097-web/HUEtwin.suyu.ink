@@ -1,13 +1,14 @@
 // 校园角色移动、骑行、飞行与鼠标视角。
 import * as THREE from 'three';
 import { BIKE_WHEELBASE, REAR_AXLE_Z } from './ride-tuning.mjs';
+import { swimBlend, SWIM_START_DEPTH, SWIM_STAND_DEPTH, WADE_SPEED, SWIM_SPEED, SWIM_SPRINT_SPEED } from './swim-tuning.mjs';
 
 const KEYS = new Set(['KeyW', 'KeyA', 'KeyS', 'KeyD', 'KeyC', 'ArrowUp', 'ArrowLeft', 'ArrowDown', 'ArrowRight', 'ShiftLeft', 'ShiftRight', 'Space']);
 
 const WALK_SPEED = 4.7, RUN_SPEED = 9.2 * .8;
 const BIKE_SPEED = 9.5;
 const BIKE_COAST_DECEL = BIKE_SPEED ** 2 / (2 * 25);
-const BIKE_BRAKE_DECEL = 8.5;
+const BIKE_BRAKE_DECEL = 11.5;
 const BIKE_REVERSE_SPEED = 1.45;
 const towards=(value,target,maxDelta)=>value+THREE.MathUtils.clamp(target-value,-maxDelta,maxDelta);
 const FLY_SPEED = 16, FLY_BOOST = 35;                   // 米/秒
@@ -52,9 +53,10 @@ export class Walk extends THREE.EventDispatcher {
       const locked = document.pointerLockElement === this.canvas;
       this.lockPending = false;
       if (this.cameraMode) return;
-      if (locked && (!this.active || this.inputPaused || document.querySelector('dialog[open]'))) { document.exitPointerLock(); return; }
+      if (locked && (!this.active || (this.inputPaused&&!this.actorFishing) || document.querySelector('dialog[open]'))) { document.exitPointerLock(); return; }
       if (locked === this.locked) return;
       this.locked = locked;
+      if (locked) this.drag = null;
       if (!locked) this.keys.clear();                   // 释放鼠标时松开所有按键，避免卡住
       this.dispatchEvent({ type: 'lock', locked });
     });
@@ -86,21 +88,25 @@ export class Walk extends THREE.EventDispatcher {
     document.addEventListener('keyup', e => this.keys.delete(e.code));
     window.addEventListener('blur', () => { this.keys.clear(); this.drag = null; });
     document.addEventListener('mousemove', e => {
-      if (this.active && !this.cameraMode && !this.inputPaused && this.locked) this.look(e.movementX, e.movementY);
+      if (this.active && !this.cameraMode && (!this.inputPaused||this.actorFishing) && this.locked) this.look(e.movementX, e.movementY);
     });
     this.canvas.addEventListener('contextmenu', e => {
       if (this.active && !this.cameraMode) e.preventDefault();
     });
     // 右键在场景中切换锁定，左键拖动可在未锁定时转向。
     this.canvas.addEventListener('pointerdown', e => {
-      if (!this.active || this.inputPaused || this.cameraMode || document.querySelector('dialog[open]')) return;
+      if (!this.active || (this.inputPaused&&!this.actorFishing) || this.cameraMode || document.querySelector('dialog[open]')) return;
       if (e.button === 2 && e.pointerType === 'mouse') {
         e.preventDefault();
+        if (this.actorFishing) {
+          if (!this.locked) this.requestLock();
+          return;
+        }
         if (document.pointerLockElement === this.canvas) this.releaseLock();
         else this.requestLock();
         return;
       }
-      if (e.button !== 0 || this.locked || this.drag || (this.mapMovement && !this.riding && !this.flying)) return;
+      if (e.button !== 0 || this.locked || this.drag || (this.mapMovement && !this.riding && !this.flying && !this.actorFishing)) return;
       this.drag = { id: e.pointerId, x: e.clientX, y: e.clientY };
       this.canvas.setPointerCapture(e.pointerId);
     });
@@ -133,6 +139,7 @@ export class Walk extends THREE.EventDispatcher {
   /** 直接站到指定位置：模型坐标（米）、朝向（正北 0，顺时针）、离校园地面高度（米）、俯仰角（度，向上为正）。给 ?pose= 参数和截图对照用 */
   setPose({ x, z, height = EYE_HEIGHT, bearing = 0, pitch = 0 }) {
     this.swimming = false;
+    this.waterMotion=null;
     const m = this.model, s = this.scale;
     this.eyeHeight = EYE_HEIGHT;
     this.rotation.set(THREE.MathUtils.degToRad(pitch), -THREE.MathUtils.degToRad(bearing), 0, 'YXZ');
@@ -171,6 +178,7 @@ export class Walk extends THREE.EventDispatcher {
       const support = this.walkableGround(tx, tz);
       if (support === undefined) continue;
       this.setFlight(false);
+      this.swimming=false;this.waterMotion=null;this.eyeHeight=EYE_HEIGHT;
       this.grounded = true;
       this.floor = support;
       this.lift = this.velocity = 0;
@@ -251,7 +259,7 @@ export class Walk extends THREE.EventDispatcher {
   }
 
   jump() {
-    if (this.riding) return;
+    if (this.riding || this.waterMotion) return;
     if (this.grounded) { this.velocity = 4.5; this.grounded = false; }
   }
 
@@ -309,39 +317,47 @@ export class Walk extends THREE.EventDispatcher {
     return this.physics.water(x, z, top, top - floor + .08 * this.scale) !== undefined;
   }
 
-  swimSurface(x,z) {
-    const s=this.scale, p=this.camera.position;
-    const water=this.physics.water(x,z,p.y+.4*s,12*s);
-    if(water===undefined) return;
-    const ground=this.physics.support(x,z,p.y+.4*s,13*s);
-    if(ground===undefined||ground<water-.25*s) return water;
+  bicycleWater() {
+    const p=this.camera.position,s=this.scale;
+    const water=this.physics.water(p.x,p.z,p.y+s,8*s);
+    if(water!==undefined&&water-p.y+(this.eyeHeight??BIKE_EYE)*s>.24*s) return water;
+  }
+
+  enterWater() {
+    this.adjustEyeHeight(EYE_HEIGHT);
+    this.swimStep(0,0,0);
   }
 
   swimStep(dx,dz,dt) {
     const p=this.camera.position,s=this.scale;
     const x=p.x+dx,z=p.z+dz;
     if(this.outside(x,z,.34*s)) return false;
-    const water=this.swimSurface(x,z);
-    if(water===undefined) {
-      if(!this.swimming||!(dx||dz)) return false;
-      const shore=this.physics.support(x,z,p.y+.65*s,1.9*s);
-      const ground=this.walkableGround(x,z) ??
-        (shore!==undefined && this.physics.clearAt(x,shore+.13*s,z) ? shore : undefined);
-      if(ground===undefined||ground>p.y+1.65*s) return false;
-      this.swimming=false;
-      p.set(x,ground+(EYE_HEIGHT+.025)*s,z);
-      this.floor=ground;this.eye=p.y;this.velocity=this.lift=0;this.grounded=true;
-      return true;
-    }
-    const y=water+.67*s;
-    if(!this.swimming) {
-      const step=this.physics.move(p,EYE_HEIGHT,dx,0,dz,'walk',this.grounded);
-      if(Math.hypot(step.x-dx,step.z-dz)>.025*s) return false;
-    }
-    const changed=Boolean(dx||dz)||Math.abs(y-p.y)>.002*s;
-    this.swimming=true;
-    p.set(x,THREE.MathUtils.damp(p.y,y,12,dt),z);
-    this.floor=water;this.eye=p.y;this.velocity=this.lift=0;this.grounded=false;
+    const previous=this.waterMotion;
+    const top=p.y+.8*s;
+    const surface=this.physics.water(x,z,top,13*s);
+    if(surface===undefined&&!previous) return false;
+    let ground=this.physics.support(x,z,top,14*s);
+    if(surface===undefined) ground=this.walkableGround(x,z)??ground;
+    const depth=surface===undefined?0:ground===undefined?2:Math.max(0,(surface-ground)/s);
+    const currentFoot=p.y-(this.eyeHeight??EYE_HEIGHT)*s;
+    if(!previous&&(depth<=.04||currentFoot>surface+.10*s)) return false;
+    if(depth<.96&&(ground===undefined||((dx||dz)&&
+      (ground>currentFoot+.33*s||!this.physics.clearAt(x,ground+.045*s,z))))) return false;
+    const swimming=depth>=(this.swimming?SWIM_STAND_DEPTH:SWIM_START_DEPTH);
+    const blend=swimBlend(depth,swimming);
+    const standingEye=(ground??surface)+EYE_HEIGHT*s;
+    const floatEye=(surface??ground)+.61*s;
+    const desiredEye=THREE.MathUtils.lerp(standingEye,floatEye,blend);
+    const desiredFoot=THREE.MathUtils.lerp(ground??surface,(surface??ground)-.25*s,blend);
+    const eye=THREE.MathUtils.damp(p.y,desiredEye,10,dt);
+    const foot=THREE.MathUtils.damp(currentFoot,desiredFoot,10,dt);
+    const dry=depth<=.04&&Math.abs(eye-desiredEye)<.055*s;
+    const changed=Boolean(dx||dz)||Math.abs(eye-p.y)>.001*s||this.swimming!==swimming;
+    this.swimming=swimming;
+    this.waterMotion=dry?null:{surface:depth>.04?surface:undefined,depth,blend};
+    p.set(x,dry?desiredEye:eye,z);
+    this.eyeHeight=dry?EYE_HEIGHT:(eye-foot)/s;
+    this.floor=dry?ground:foot;this.eye=p.y;this.velocity=this.lift=0;this.grounded=!swimming;
     return changed;
   }
 
@@ -363,7 +379,7 @@ export class Walk extends THREE.EventDispatcher {
   moveBody(dx, dy, dz, eyeHeight, flight = false) {
     const p = this.camera.position, s = this.scale;
     if ((dx || dz) && this.outside(p.x + dx, p.z + dz, .34 * s)) dx = dz = 0;
-    if (!flight && this.riding && (dx || dz)) {
+    if (!flight && this.riding && this.vehicleSpeed && (dx || dz)) {
       const water = this.physics.water(p.x + dx, p.z + dz, p.y, 241 * s);
       if (water !== undefined) {
         const support = this.physics.support(p.x + dx, p.z + dz, p.y - .20 * s);
@@ -398,8 +414,9 @@ export class Walk extends THREE.EventDispatcher {
 
   update(dt) {
     if ((this.cameraMode && this.photoYaw===undefined) || this.passenger) return false;
+    if(this.actorFishing) return false;
     if (this.inputPaused) {
-      if(this.swimming) return this.swimStep(0,0,dt);
+      if(this.waterMotion) return this.swimStep(0,0,dt);
       if (dt<=0 || this.flying || this.grounded) return false;
       return this.gravityStep(dt,0,0,this.eyeHeight);
     }
@@ -454,6 +471,8 @@ export class Walk extends THREE.EventDispatcher {
     const f=!this.vehicleSpeed&&pressed('KeyS','ArrowDown')?-1:pedalInput;
     const prior=this.driveSpeed||0;
     const braking=this.keys.has('Space');
+    this.bikeBrakeSpeed=!this.vehicleSpeed&&(braking||f<0&&prior>0)
+      ? Math.min(Math.abs(prior),this.bikeSpeed||0) : 0;
     let next;
     if (this.vehicleSpeed) {
       const driving=f>0&&!braking;
@@ -522,10 +541,8 @@ export class Walk extends THREE.EventDispatcher {
 
   updateWalk(dt) {
     const { f, r, sprint } = this.axes();
-    const changedEye = (this.eyeHeight ?? EYE_HEIGHT) !== EYE_HEIGHT;
-    this.adjustEyeHeight(EYE_HEIGHT);
-    if (!(f || r || changedEye) && this.grounded && this.velocity === 0) return false;
-    const speed = (sprint && !this.storySprintDisabled ? RUN_SPEED : WALK_SPEED) / Math.max(1, Math.hypot(f, r));
+    const boost=sprint&&!this.storySprintDisabled;
+    const diagonal=Math.max(1,Math.hypot(f,r));
     const a = Math.sin(this.photoYaw??this.rotation.y), b = Math.cos(this.photoYaw??this.rotation.y);
     const mapMovement=this.mapMovement&&this.photoYaw===undefined;
     if (mapMovement && (f || r)) {
@@ -533,10 +550,15 @@ export class Walk extends THREE.EventDispatcher {
       this.camera.rotation.copy(this.rotation);
     }
     const vx=mapMovement?r:r*b-f*a, vz=mapMovement?-f:-r*a-f*b;
-    const stroke=Math.min(1.8,speed);
-    if(this.swimming) return this.swimStep(vx*stroke*dt*this.scale,vz*stroke*dt*this.scale,dt)
-      || this.swimStep(0,0,dt);
-    if((f||r)&&this.swimStep(vx*speed*dt*this.scale,vz*speed*dt*this.scale,dt)) return true;
-    return this.gravityStep(dt,vx*speed,vz*speed,EYE_HEIGHT)||changedEye;
+    if(this.waterMotion) {
+      const stroke=THREE.MathUtils.lerp(WADE_SPEED,boost?SWIM_SPRINT_SPEED:SWIM_SPEED,this.waterMotion.blend)/diagonal;
+      return this.swimStep(vx*stroke*dt*this.scale,vz*stroke*dt*this.scale,dt)||this.swimStep(0,0,dt);
+    }
+    const changedEye=(this.eyeHeight??EYE_HEIGHT)!==EYE_HEIGHT;
+    this.adjustEyeHeight(EYE_HEIGHT);
+    if(!(f||r||changedEye)&&this.grounded&&this.velocity===0) return false;
+    const speed=(boost?RUN_SPEED:WALK_SPEED)/diagonal;
+    const walked=this.gravityStep(dt,vx*speed,vz*speed,EYE_HEIGHT);
+    return this.swimStep(0,0,dt)||walked||changedEye;
   }
 }

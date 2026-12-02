@@ -1,7 +1,9 @@
 import * as auth from './wxlogin.js';
+import { CAT_FOLLOW_POINTS, CAT_ADOPT_POINTS } from './campus-cats.mjs';
 import { SEASONS, WEATHERS } from '../data/presets.js';
 import { PLACES, PLACE, KINDS } from './world.mjs';
 import { activities, fishingRound, lakeBank } from './life.js';
+import { fishTiers, fishTypes } from './fish-catalog.mjs';
 import { SPEAKERS, ARCHIVE_ECHOES } from './story-data.js';
 import { BIKE_POWER, CHALLENGES, FORKS } from './challenge.mjs';
 import { icon, pages as menuPages } from './interface.js';
@@ -41,7 +43,7 @@ export function createMenus(game) {
   const note=el('p','','echo-form-status');note.setAttribute('role','status');
   let pane;
   let view=0;
-  let closeKey=null, dialogueKey=null;
+  let closeKey=null, dialogueKey=null, exitFishing=null;
   let atlasSelection=null, photoUrl;
   function clearPhotoUrl() {
     if (!photoUrl) return;
@@ -70,6 +72,7 @@ export function createMenus(game) {
   const subhead=(s)=>el('h3',s);
   const caption=(s)=>el('p',s,'echo-caption');
   function show(title,kind='') {
+    exitFishing?.();
     clearPhotoUrl();
     view++;
     note.textContent='';
@@ -303,7 +306,14 @@ export function createMenus(game) {
       const error=game.mapAction(dormPoint,false);
       if(error) convey(error,true);
     });
-    profile.append(row(edit,dorm));
+    const title=game.animals.title();
+    if(title) profile.append(caption('当前称号 · '+title.name));
+    const editGuest=!user&&button('编辑角色资料',async()=>{
+      dialog.close();
+      await game.editGuestProfile();
+      mine();
+    });
+    profile.append(row(edit,editGuest,dorm,button('我的猫咪',catRecords),button('背包',fishBag),button('鱼类图鉴',fishDex)));
     const records=el('section',undefined,'echo-mine-records');
     records.append(subhead('游戏进度'),caption('主线 '+completed+' / '+total+' · 成就 '+earned.length+' / '+info.achievements.length));
     if(earned.length) {
@@ -340,7 +350,7 @@ export function createMenus(game) {
     ]:[
       ['WASD / 方向键','走路移动 / 骑行踩踏、倒车与转向'], ['Shift / 空格','步行冲刺 / 跳跃，骑行时空格刹车'], ['F / J','互动、继续对话 / 切换对话选项'],
       ['右键','锁定 / 释放视角'], ['M / J','打开或关闭地图 / 任务'], ['V','切换远距、近距与第一人称视角'],
-      ['F / B','单车上下车 / 车铃'], ['L','便携手电'], ['P / Enter','打开或关闭相机 / 按下快门'], ['Esc','暂停 / 释放鼠标或关闭窗口'],
+      ['F / B','单车上下车 / 车铃'], ['H','湖岸垂钓'], ['L','便携手电'], ['P / Enter','打开或关闭相机 / 按下快门'], ['Esc','暂停 / 释放鼠标或关闭窗口'],
     ];
     for(const [key,text] of guideItems) {
       const dt=el('dt'),dd=el('dd',text);
@@ -505,7 +515,7 @@ export function createMenus(game) {
   }
   function campusLife() {
     const p=show('校园手账','life');
-    const [left,right]=columns(p,'今天的校园生活','精工湖观察记录');
+    const [left,right]=columns(p,'今天的校园生活','精工湖渔获');
     const {date:stamp,done}=life.today();
     const list=el('ul',undefined,'echo-daily');
     for(const [id,label] of activities) {
@@ -513,16 +523,51 @@ export function createMenus(game) {
     }
     left.append(subhead('今天的校园生活'),caption(stamp),list,
       row(button(life.data.petName,pet),button('去垂钓',fish)));
-    right.append(subhead('精工湖观察记录'));
-    const collection=el('div',undefined,'echo-species');
-    for(const type of life.fishTypes) {
-      const record=life.data.fish[type.id];
-      const card=el('section',undefined,'echo-species-card');
-      card.append(el('strong',record?type.name:'尚未发现'),caption(record?type.detail:'在不同时间到湖边试试。'));
-      if(record) card.append(el('small',`记录 ${record.count} 次 · 首次于${date(record.stamp)}`));
-      collection.append(card);
+    right.append(subhead('精工湖渔获'),row(button('背包',fishBag),button('鱼类图鉴',fishDex)));
+  }
+  function fishCard(type,record,stock=false) {
+    const card=el('li',undefined,'echo-species-card');
+    const mark=el('span',undefined,'echo-fish-portrait');
+    mark.innerHTML=icon('fishShape');
+    mark.style.setProperty('--fish-tone',record?'#'+type.color.toString(16).padStart(6,'0'):'#75808a');
+    const detail=el('div');
+    detail.append(el('strong',record?type.name:'未发现'),caption(stock?('背包 × '+record.count):type.habitat));
+    if(record&&!stock) {
+      detail.append(caption(type.detail),el('small',`累计 ${record.caught} 条`+(record.stamp?` · 首次于${date(record.stamp)}`:'')));
     }
-    right.append(collection);
+    card.append(mark,detail);
+    return card;
+  }
+  function fishBag() {
+    const p=show('背包','fish-bag');
+    const stock=fishTypes.filter(fish=>life.data.fish[fish.id]?.count>0);
+    p.append(row(button('鱼类图鉴',fishDex),button('返回我的',mine)));
+    p.append(subhead('渔获 · '+stock.reduce((total,fish)=>total+life.data.fish[fish.id].count,0)+' 条'));
+    if(!stock.length) {p.append(caption('在精工湖钓到的鱼会放进这里。'),button('去垂钓',fish));return;}
+    const list=el('ul',undefined,'echo-species echo-fish-cards');
+    for(const fish of stock) list.append(fishCard(fish,life.data.fish[fish.id],true));
+    p.append(list);
+  }
+  function fishDex() {
+    const p=show('鱼类图鉴','fish-dex');
+    const records=life.data.fish;
+    const discovered=fishTypes.filter(fish=>records[fish.id]?.caught>0).length;
+    const progress=el('progress');
+    progress.max=fishTypes.length;progress.value=discovered;
+    progress.setAttribute('aria-label','鱼类图鉴收集进度');
+    p.append(row(button('打开背包',fishBag),button('返回我的',mine)),subhead(`已收集 ${discovered} / ${fishTypes.length} 种`),progress);
+    if(discovered===fishTypes.length) p.append(caption('精工湖鱼类图鉴已集齐。'));
+    for(const tier of fishTiers) {
+      const group=fishTypes.filter(fish=>fish.tier===tier.id);
+      const found=group.filter(fish=>records[fish.id]?.caught>0).length;
+      const category=el('details',undefined,'echo-fish-tier');
+      category.open=tier.id==='common';
+      category.append(el('summary',`${tier.name} · ${found} / ${group.length}`));
+      const list=el('ul',undefined,'echo-species echo-fish-cards');
+      for(const fish of group) list.append(fishCard(fish,records[fish.id]));
+      category.append(list);
+      p.append(category);
+    }
   }
   function pet() {
     if (pause()||game.services.passenger||state.bike||state.utility) {
@@ -587,30 +632,83 @@ export function createMenus(game) {
     right.append(subhead('互动动作'),tricks);
   }
   function fish() {
-    if(pause()) return;
-    const p=show('精工湖垂钓','fish');
+    const walk=twin.walk;
+    if(pause()||walk.actorFishing) return;
     const spot=world.fishingTarget();
-    if(!spot||state.bike||twin.walk.flying) {
+    if(!spot||state.bike||state.utility||walk.flying||walk.passenger||!walk.grounded) {
+      const p=show('精工湖垂钓','fish');
       p.append(caption('走到精工湖南岸，停好车再抛竿。'),
         row(button('导航到精工湖南岸',()=>game.navigate(lakeBank),'echo-primary'),button('返回手账',campusLife)));
       return;
     }
+    if(dialog.open) dialog.close();
+    delete dialog.dataset.relock;
+    const wasLocked=walk.locked;
+    walk.keys.clear();
+    game.suspendInteraction();
+    walk.inputPaused=true;
+    walk.actorFishing=true;
+    const lock=twin.touchMode?null:()=>{
+      if(document.pointerLockElement!==walk.canvas) walk.requestLock();
+    };
     world.setFishingTarget(spot);
-    twin.walk.actorFishing=true;
-    twin.requestRender();
-    const meter=el('div',undefined,'echo-reel');meter.hidden=true;meter.setAttribute('aria-hidden','true');
-    const band=el('i',undefined,'echo-reel-band'),marker=el('i',undefined,'echo-reel-marker');
+    document.body.classList.add('echo-fishing-active');
+
+    const panel=el('section',undefined,'echo-fishing');
+    panel.setAttribute('aria-label','湖边垂钓');
+    const mark=el('span',undefined,'echo-fishing-mark');
+    mark.innerHTML=icon('fish');
+    const status=el('p','抛竿后留意浮标');
+    status.setAttribute('role','status');
+    const action=button('抛竿',()=>{});
+    const hold=button('按住收线',()=>{});
+    hold.dataset.hold='';
+    const meter=el('div',undefined,'echo-fishing-track');
+    const band=el('i',undefined,'echo-fishing-bar');
+    const marker=el('i',undefined,'echo-fishing-target');
     meter.append(band,marker);
-    const status=el('p','在湖边抛竿，观察浮标和水面。','echo-story');status.setAttribute('role','status');
-    const progress=el('output','准备好了吗？','echo-reel-score');
-    const action=button('抛竿',()=>{},'echo-primary');
-    p.append(status,meter,row(action,progress),button('查看观察记录',campusLife));
-    fishingRound({panel:p,dialog,action,status,meter,marker,band,score:progress,
+    const progress=el('progress');
+    progress.max=1;
+    progress.setAttribute('aria-label','收线进度');
+    const heading=el('div',undefined,'echo-fishing-heading');
+    heading.append(mark,status);
+    panel.append(heading,meter,progress,action,hold);
+    const finish=()=>{
+      exitFishing=null;
+      stop();
+      panel.remove();
+      document.body.classList.remove('echo-fishing-active');
+      walk.actorFishing=false;
+      walk.inputPaused=false;
+      world.setFishingTarget(null);
+      if(!wasLocked) walk.releaseLock();
+      walk.canvas.focus();
+      twin.requestRender();
+    };
+    const exit=button('退出钓鱼',finish,'echo-fishing-exit');
+    panel.append(exit);
+    if(lock) {
+      exit.setAttribute('aria-keyshortcuts','Q');
+      action.setAttribute('aria-keyshortcuts','Space');
+      const hint=el('div',undefined,'echo-fishing-keys');
+      const mouse=el('span','鼠标左键');
+      mouse.insertAdjacentHTML('afterbegin',icon('mouse'));
+      const key=el('kbd','空格');
+      hint.append(mouse,el('span','或'),key,el('span','抛竿 / 按住收线'),el('kbd','Q'),el('span','退出'));
+      panel.append(hint,el('p','点画面重试锁定，也可拖动转视角','echo-fishing-unlocked'));
+    }
+    document.body.append(panel);
+    const stop=fishingRound({panel,action,hold,status,meter,marker,band,score:progress,
+      canvas:walk.canvas,lock,exit:finish,
       castEffect:world.fishingCast,motion:world.fishingMotion,catchFish:()=>{
-        const caught=life.catchFish(twin.time.hours);
+        const caught=life.catchFish({hours:twin.time.hours,season:twin.season.key,weather:twin.weather.key});
         story?.notify('fish',caught);
         return caught;
       }});
+    exitFishing=finish;
+    walk.canvas.focus();
+    lock?.();
+    twin.requestRender();
   }
   function wallet() {
     const p=show('校园钱包','wallet');
@@ -630,18 +728,126 @@ export function createMenus(game) {
     }
   }
   function animal(creature) {
+    const isCat=creature.kind==='cat';
     const p=show(creature.name,'animal');
-    const status=caption(creature.kind==='cat'?'这只猫在附近闲逛。':'这只狗守着它熟悉的活动范围。');
+    const status=caption('');
     status.setAttribute('role','status');
-    const act=kind=>{
-      const result=game.animalAction(creature,kind);
-      if(result) status.textContent=result;
-      else {
-        dialog.close();
-        say(kind==='feed'?creature.name+'开始吃东西了。':creature.name+'蹭了蹭你的手。');
+    const refresh=(message='',isError=false)=>{
+      p.replaceChildren();
+      document.getElementById('echo-dialog-title').textContent=creature.name;
+      const record=game.animals.info(creature);
+      if(isCat) {
+        const summary=el('div',undefined,'echo-cat-bond');
+        const meter=el('progress');
+        meter.max=record.max;
+        meter.value=record.points;
+        meter.setAttribute('aria-label','猫咪好感度');
+        summary.append(el('strong',record.current.name),meter,el('span',record.points+' / '+record.max));
+        p.append(caption(record.coat+' · '+creature.area),summary,caption(
+          record.next?'下一档「'+record.next.name+'」 · '+record.next.points+' 点 · '+record.next.perk:
+          '家人 · '+(record.adopted?'已经住在你的宿舍附近':'可以领回自己设置的宿舍')
+        ));
+        if(record.favorite) p.append(caption('最爱 · '+record.favorite));
       }
+      const interact=key=>{
+        const result=game.animals.interact(creature,key);
+        refresh(result.error||result.message,Boolean(result.error));
+      };
+      p.append(row(button('摸摸',()=>interact('pet'),'echo-primary'),
+        button(isCat?'猫粮 · 2 币':'狗粮 · 2 币',()=>interact('feed')),
+        isCat&&button('猫条 · 5 币',()=>interact('treat')),
+        isCat&&button('喂鱼',()=>interact('fish'))));
+      if(isCat) {
+        p.append(companionButtons(creature,record,(err,text)=>refresh(err||text,Boolean(err))));
+        if(record.points>=CAT_FOLLOW_POINTS) {
+          const name=entry('input',8,record.nick);
+          name.placeholder='最多 8 字';
+          const saveName=button('保存',()=>{
+            const error=game.animals.setCompanion(creature,'nick',name.value);
+            refresh(error||'专属昵称已保存。',Boolean(error));
+          });
+          const nick=el('details',undefined,'echo-cat-details');
+          nick.append(el('summary','专属昵称'),row(field('名字',name),saveName));
+          p.append(nick);
+        }
+      }
+      const controls=el('details',undefined,'echo-cat-details');
+      const picker=el('select');
+      picker.setAttribute('aria-label','动作');
+      picker.disabled=true;
+      const preview=action('播放动作',async()=>{
+        const duration=await game.animals.previewAction(creature,picker.value);
+        if(!duration) return convey('动作暂不可用',true);
+        dialog.close();
+        say(creature.name+' · '+picker.selectedOptions[0].textContent);
+      });
+      preview.disabled=true;
+      controls.addEventListener('toggle',async()=>{
+        if(!controls.open||picker.options.length) return;
+        try {
+          const clips=await game.animals.listActions(creature);
+          for(const item of clips) picker.add(new Option(item.name,item.key));
+          picker.disabled=false;
+          preview.disabled=false;
+        } catch(error) {convey(error.message,true);}
+      });
+      controls.append(el('summary','看动作'),row(picker,preview));
+      p.append(controls);
+      status.textContent=message;
+      status.classList.toggle('error',isError);
+      p.append(status);
     };
-    p.append(status,row(button('摸摸',()=>act('pet'),'echo-primary'),button('喂食 · 2 校园币',()=>act('feed'))));
+    refresh(isCat?'慢慢熟悉后，它会愿意跟你逛校园。':'它在附近的道路边活动。');
+  }
+  function companionButtons(creature,record,onChange) {
+    const apply=(key,text)=>{
+      const error=game.animals.setCompanion(creature,key);
+      onChange(error,text);
+    };
+    return row(record.points>=CAT_FOLLOW_POINTS&&button(record.following?'结束跟随':'跟着我',()=>{
+      apply(record.following?'stop':'follow',record.following?'它回自己的活动范围了。':'它会跟在你身后。');
+    }),record.points>=CAT_ADOPT_POINTS&&button(record.adopted?'送回原来的地方':'领回宿舍',()=>{
+      apply(record.adopted?'release':'adopt',record.adopted?'它回原来的活动范围了。':'它会在你设置的宿舍附近活动。');
+    }));
+  }
+  function catRecords() {
+    const p=show('我的猫咪','cat-records');
+    p.append(row(button('返回我的校园',mine),button('猫咪称号',catTitlePage)));
+    const records=game.animals.records();
+    if(!records.length) p.append(caption('还没认识小猫，先在校园里摸摸或喂一只。'));
+    for(const record of records) {
+      const creature=record.animal;
+      const card=el('section',undefined,'echo-cat-record');
+      const status=[record.current.name,record.points+' 点',record.following?'跟随中':record.adopted?'住在宿舍附近':creature.area];
+      card.append(subhead(creature.name),caption(status.join(' · ')));
+      card.append(row(button('查看位置',()=>{
+        const error=game.mapAction({x:creature.x,z:creature.z,name:creature.name},false);
+        if(error) convey(error,true);
+      }),companionButtons(creature,record,(error,message)=>{
+        if(error) {convey(error,true);return;}
+        catRecords();
+        convey(message);
+      })));
+      p.append(card);
+    }
+  }
+  function catTitlePage() {
+    const p=show('猫咪称号','cat-titles');
+    p.append(row(button('返回我的猫咪',catRecords)));
+    const current=game.animals.title()?.id;
+    for(const title of game.animals.titles()) {
+      const line=el('section',undefined,'echo-cat-record');
+      line.append(subhead(title.name),caption(title.hint));
+      if(title.earned) {
+        const wear=button(title.id===current?'取消佩戴':'佩戴',()=>{
+          game.wearCatTitle(title.id===current?'':title.id);
+          catTitlePage();
+        });
+        wear.setAttribute('aria-pressed',String(title.id===current));
+        line.append(wear);
+      } else line.append(caption('未解锁'));
+      p.append(line);
+    }
   }
   function survival() {
     const p=show('校园挑战','survival');
@@ -1582,5 +1788,5 @@ export function createMenus(game) {
     const tab=event.target.closest('[data-panel]');
     if(tab) views[tab.dataset.panel]?.();
   });
-  return {open:kind=>views[kind]?.(),handleDialogueKey:code=>dialogueKey?.(code),closeKey:()=>closeKey,setCloseKey:key=>{closeKey=key;},dispatch,completed,fork,route,board,npc,pet,fish,wallet,animal,placeDetails,photoPreview,toggleLamp:game.lamp,storyScene,storyChoice,storyPuzzle,storyBroadcast,storyEnding,challengeEnd,wall,postcardEditor};
+  return {open:kind=>views[kind]?.(),handleDialogueKey:code=>dialogueKey?.(code),closeKey:()=>closeKey,setCloseKey:key=>{closeKey=key;},dispatch,completed,fork,route,board,npc,pet,fish,endFishing:()=>exitFishing?.(),wallet,animal,placeDetails,photoPreview,toggleLamp:game.lamp,storyScene,storyChoice,storyPuzzle,storyBroadcast,storyEnding,challengeEnd,wall,postcardEditor};
 }

@@ -21,6 +21,8 @@ const paths = {
   share: '<path d="M12 15V3m-4 4 4-4 4 4M7 11H4v9h16v-9h-3"/>',
   attack: '<path d="m4 20 5-5m-3-3 6 6m-4-4L18 4l2 2-10 10"/>',
   fish: '<path d="M17 5v10a4 4 0 1 1-4-4m-3 3 3-3 3 3m1-9V3"/>',
+  fishShape: '<path d="M3 12s4-5 9-5c3 0 5 3 5 5s-2 5-5 5c-5 0-9-5-9-5Zm14 0 4-4v8zM7 11h.1"/>',
+  mouse: '<rect x="6" y="3" width="12" height="18" rx="6"/><path d="M12 3v7M6 10h12"/><path d="M8.5 6.5h1" stroke-width="2.5"/>',
 };
 
 export function icon(name) {

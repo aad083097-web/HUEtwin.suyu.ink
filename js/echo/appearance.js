@@ -16,6 +16,7 @@ export const PRESETS = [
 ];
 
 const KEY = 'campus-live-profile';
+const SKIPPED_KEY = 'campus-echo-profile-skipped';
 const DEFAULT_MODEL = 'man-casual';
 const COLLEGES = ['建筑与艺术学院','土木工程学院','能源与环境工程学院','机械与装备工程学院',
   '信息与电气工程学院','矿业与测绘工程学院','地球科学与工程学院','材料科学与工程学院',
@@ -160,7 +161,7 @@ export function openChooser({ profile = loadProfile(), onSave, first = false } =
           </div>
         </div>
         <footer class="appearance-actions">
-          ${first ? '' : '<button type="button" class="ghost" data-act="cancel">取消</button>'}
+          ${first ? '<button type="button" class="ghost" data-act="skip">暂不填写</button>' : '<button type="button" class="ghost" data-act="cancel">取消</button>'}
           <button type="button" class="primary" data-act="ok">${first?'进入校园':'保存资料'}</button>
         </footer>
       </div>`;
@@ -250,6 +251,11 @@ export function openChooser({ profile = loadProfile(), onSave, first = false } =
       const act = event.target.closest('[data-act]')?.dataset.act;
       if (act === 'random') {input.value=randomName();return;}
       if (act === 'college') {college.value=suggestion.textContent;suggest();college.focus();return;}
+      if (act === 'skip' && first) {
+        try { localStorage.setItem(SKIPPED_KEY, '1'); } catch { /* 当前访问仍可进入 */ }
+        close(null);
+        return;
+      }
       if (act === 'cancel') { close(null); return; }
       if (act === 'ok') {
         if(!input.value.trim()) {gate.querySelector('[role=status]').hidden=false;input.focus();return;}
@@ -272,5 +278,8 @@ export function openChooser({ profile = loadProfile(), onSave, first = false } =
 
 export function ensureProfile({ onSave } = {}) {
   if (hasProfile()) return Promise.resolve(loadProfile());
+  try {
+    if (localStorage.getItem(SKIPPED_KEY) === '1') return Promise.resolve(null);
+  } catch { /* 本地存储不可用时仍可跳过 */ }
   return openChooser({ first: true, onSave });
 }

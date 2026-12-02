@@ -200,7 +200,7 @@ export function makeCharacter(colors,style=1,{backpack=true}={}) {
     block(torso,0xd6b876,.054,.147,.224,.028,.012,.003);
   }
   const head=face(torso,skin,colors.hair,style);
-  const arms=[],elbows=[],legs=[],knees=[],feet=[];
+  const arms=[],elbows=[],fishingArms=[],legs=[],knees=[],feet=[];
   for(const side of [-1,1]) {
     const arm=joint(torso,'肩',side*.163,.399,0);
     arm.rotation.z=side*.16;
@@ -212,6 +212,7 @@ export function makeCharacter(colors,style=1,{backpack=true}={}) {
     oval(elbow,skin,-side*.021,-.251,-.013,.013,.029,.013).rotation.z=-side*.24;
     cord(elbow,mix(skin,red,.31),[[-.016,-.268,-.019],[0,-.275,-.023],[.019,-.271,-.019]],.0014);
     arms.push(arm);elbows.push(elbow);
+    fishingArms.push([arm,elbow,joint(elbow,'握点',0,-.259,0)]);
     const leg=joint(hips,'髋',side*.084,-.034,.002);
     const knee=tailoredLimb(leg,'膝',-.389,[[-.756,.036,.035],[-.700,.042,.040],[-.607,.048,.046],
       [-.520,.051,.047],[-.433,.049,.049],[-.389,.051,.049],[-.346,.057,.050],[-.285,.061,.054],
@@ -242,7 +243,11 @@ export function makeCharacter(colors,style=1,{backpack=true}={}) {
       pose(knees[i],'x',-lift*stride*(.72+run*.72)-jump*.32);
       pose(feet[i],'x',-.68*knees[i].rotation.x-legs[i].rotation.x*.44);
       pose(arms[i],'x',-step*stride*(.70+run*.29)-jump*.44-(i===1?1.43*jab:0));
+      pose(arms[i],'y',0);
+      pose(arms[i],'z',i===0?-.16:.16);
       pose(elbows[i],'x',.15+lift*stride*.31+run*.63);
+      pose(elbows[i],'y',0);
+      pose(elbows[i],'z',0);
     }
   }
   const contact=new T.Vector3(), worldScale=new T.Vector3(), soleRotation=new T.Quaternion();
@@ -279,5 +284,5 @@ export function makeCharacter(colors,style=1,{backpack=true}={}) {
   }
 
   animate(0,0,1);
-  return {root,animate,groundFeet};
+  return {root,animate,groundFeet,fishingArms};
 }

@@ -1,128 +1,148 @@
 import * as T from 'three';
+import { FBXLoader } from 'three/addons/loaders/FBXLoader.js';
+import { clone } from 'three/addons/utils/SkeletonUtils.js';
+import { gunzipSync, strFromU8 } from 'three/addons/libs/fflate.module.js';
 
-const oval=new T.SphereGeometry(1,12,9);
-const point=new T.ConeGeometry(1,1,5);
-const tray=new T.CylinderGeometry(.17,.135,.062,12);
-const paint=color=>new T.MeshStandardMaterial({color,roughness:.84});
-const black=paint(0x211b1a), white=paint(0xf9ecdc), pink=paint(0xad706e);
-const iris=[0xc79943,0xa6bb62,0x80abc3,0x603d27].map(paint);
-const coats=[[0xca8349,0x9e5631],[0x555253,0x33343b],[0xdbccb2,0xa79379],
-  [0x92979b,0x676c73],[0x373638,0x5b4e49],[0xa47b51,0x74543f]].map(pair=>pair.map(paint));
-const bowlPaint=paint(0x537269), kibble=paint(0x9e5729);
-const collar=paint(0x438882), tag=paint(0xd5a34a);
-const whiskerPoints=new Float32Array([
-  .05,-.015,-.123,.205,.008,-.207,.05,-.03,-.127,.21,-.029,-.214,.05,-.041,-.119,.193,-.069,-.2,
-]);
-const whiskerGeometry=new T.BufferGeometry();
-whiskerGeometry.setAttribute('position',new T.BufferAttribute(whiskerPoints,3));
-const whiskerPaint=new T.LineBasicMaterial({color:0xf3e8d3});
-
-function joint(parent,x,y,z) {
-  const group=new T.Group();
-  group.position.set(x,y,z);
-  parent.add(group);
-  return group;
+const assets=new URL('../../assets/campus-animals/',import.meta.url);
+const cache=new Map(), variants=['Black_D','Gray_D','Red_D','White'];
+const manager=new T.LoadingManager();
+manager.setURLModifier(url=>{
+  if(url.endsWith('cu_cat2_a.psd')) return new URL('cu_cat2_a_low.webp',assets).href;
+  if(url.endsWith('cu_cat2_puppy_a.tga')) return new URL('cu_cat2_puppy_a.webp',assets).href;
+  return url;
+});
+const loader=new FBXLoader(manager);
+const textures=new T.TextureLoader();
+function fetchAsset(file) {
+  return fetch(new URL(file,assets)).then(response=>{
+    if(!response.ok) throw Error('动物素材加载失败 HTTP '+response.status);
+    return response;
+  });
 }
-
-function shape(parent,geometry,material,x,y,z,sx,sy,sz) {
-  const mesh=new T.Mesh(geometry,material);
-  mesh.position.set(x,y,z);
-  mesh.scale.set(sx,sy,sz);
-  parent.add(mesh);
-  return mesh;
+function cached(key,task) {
+  if(!cache.has(key)) cache.set(key,task().catch(error=>{cache.delete(key);throw error;}));
+  return cache.get(key);
 }
+function motion(rig,part) {
+  return cached(rig+'-'+part,async()=>{
+    const response=await fetchAsset(rig+'-'+part+'.json.gz?v=2');
+    const bytes=new Uint8Array(await response.arrayBuffer());
+    return JSON.parse(strFromU8(gunzipSync(bytes)));
+  });
+}
+const actions={
+  natural:{idle:'A_idle',walk:'A_walk',run:'A_run',feed:'A_eat',treat:'A_eat',fish:'A_eat',
+    pet:'B_play',greet:'A_smell',sit:'B_idle',wash:'B_wash',sleep:'C_sleep',play:'B_play',call:'A_cry',fight:'A_punch_R',
+    wag:'B_play',spin:'C_wiggle',bow:'A_smell',hop:'A_jump_start'},
+  low:{idle:'Base',walk:'Walk_F',run:'Run_F',feed:'Eat_D',treat:'Eat_D',fish:'Eat_D',
+    pet:'Pet',greet:'Look',sit:'Sit_Idle',wash:'Licking_sit',sleep:'Sleep_idle',play:'Stretching',call:'Yaw',fight:'Paw_R',jump:'InPlace'},
+};
+const motionLabels={
+  A_idle:'站立', A_walk:'走路', A_run:'跑步', A_eat:'进食', A_smell:'嗅闻', A_cry:'叫声',
+  A_dig:'刨地', A_jump_start:'起跳', A_jump_loop:'腾空', A_jump_end:'落地', A_jump_down:'往下跳',
+  A_swim_idle:'漂浮', A_swim_swim:'游泳', A_swim_walk:'涉水', B_idle:'坐着', B_play:'坐着玩耍',
+  B_wash:'洗脸', B_wash_b:'舔爪', C_sleep:'睡觉', C_idle:'趴着', C_play:'趴着玩', C_wiggle:'翻动',
+  Base:'站立', Walk_F:'走路', Run_F:'跑步', Trot_F:'小跑', Look:'张望', Sleep_idle:'睡觉',
+  Sit_Idle:'坐着', Sit_to:'坐下', Lie_idle:'趴着', Eat_D:'进食', Eat_U:'抬头吃食', Drink_D:'喝水',
+  Pet:'被摸', Pet_sit:'坐着被摸', Licking_sit:'舔毛', Stretching:'伸懒腰', InPlace:'原地跳跃',
+  Digging:'刨地', SharpensClaws:'磨爪', Shaking:'抖毛', Swim_F:'游泳',
+};
 
-export function makeCampusAnimal(kind,index,{companion=false}={}) {
-  const cat=kind==='cat';
-  const [fur,mark]=coats[index%coats.length];
-  const root=new T.Group();
-  const body=joint(root,0,cat?.30:.38,0);
-  root.scale.setScalar(cat?.88+(index%5)*.048:.95+(index%5)*.07);
-  shape(body,oval,fur,0,0,.01,cat?.119:.165,cat?.125:.177,cat?.285:.36);
-  shape(body,oval,cat?fur:white,0,-.024,-.145,cat?.101:.135,.128,.165);
-  shape(body,oval,fur,0,.015,.19,cat?.124:.144,.14,.151);
-  if(cat&&index%3===0) {
-    for(const z of [-.055,.06,.165]) shape(body,oval,mark,0,.095,z,.108,.035,.033);
+export function makeCampusAnimal(kind,coat,{companion=false,requestRender=()=>{}}={}) {
+  const dog=kind==='dog';
+  const rig=!dog&&coat>=15?'low':'natural';
+  const file=dog?'husky.fbx':rig==='low'?'Cat_L.fbx':'real-cat.fbx';
+  const texture=dog?'cu_cat2_puppy_a.webp':rig==='low'?'Cat_'+variants[coat-15]+'.png':
+    'cu_cat2_'+String.fromCharCode(97+coat)+'_low.webp';
+  const root=new T.Group();let mixer, source, actor, loading, playing, last, demo, retryAt=0;
+  const compiled=new Map();
+  async function prepare() {
+    if(mixer||performance.now()<retryAt) return;
+    if(loading) return loading;
+    loading=Promise.all([
+      cached(file,()=>loader.loadAsync(new URL(file,assets).href)),
+      cached(texture,async()=>{
+        const map=await textures.loadAsync(new URL(texture,assets).href);
+        map.colorSpace=T.SRGBColorSpace;
+        map.anisotropy=4;
+        return new T.MeshStandardMaterial({map,roughness:.9});
+      }),
+      motion(rig,'core'),
+    ]).then(([prototype,material,clips])=>{
+      actor=clone(prototype);
+      actor.traverse(node=>{
+        if(!node.isMesh) return;
+        node.material=material;
+        node.frustumCulled=false;
+        node.castShadow=false;
+      });
+      const bounds=new T.Box3().setFromObject(actor);
+      const center=bounds.getCenter(new T.Vector3());
+      const size=bounds.getSize(new T.Vector3());
+      const length=dog ? (companion ? .88 : .80) : .62;
+      const scale=length/Math.max(size.x,size.y,size.z);
+      const mount=new T.Group();
+      mount.scale.setScalar(scale);
+      mount.position.set(center.x*scale,-bounds.min.y*scale,center.z*scale);
+      mount.rotation.y=Math.PI;
+      mount.add(actor);
+      root.add(mount);
+      source=clips;
+      mixer=new T.AnimationMixer(actor);
+      requestRender();
+    }).catch(error=>{
+      loading=undefined;
+      retryAt=performance.now()+10000;
+      console.warn('[校园动物]',error.message);
+    });
+    return loading;
   }
-
-  const neck=joint(body,0,.055,cat?-.228:-.30);
-  shape(neck,oval,fur,0,.015,0,.086,.124,.118);
-  if(companion) {
-    shape(neck,oval,collar,0,.007,.022,.094,.12,.038);
-    shape(neck,oval,tag,0,-.102,-.031,.034,.044,.017);
-  }
-  const head=joint(neck,0,.087,-.043);
-  shape(head,oval,fur,0,.013,0,cat?.139:.15,cat?.117:.122,cat?.116:.15);
-  const mouth=joint(head,0,-.06,cat?-.085:-.147);
-  for(const side of [-1,1]) {
-    const x=side*.068;
-    shape(head,oval,cat?white:mark,x,-.039,cat?-.093:-.131,.062,.045,cat?.048:.092);
-    shape(head,oval,iris[cat?index%3:3],x,.017,cat?-.104:-.125,.030,.026,.021);
-    shape(head,oval,black,x,.016,cat?-.122:-.144,cat?.009:.014,.018,.009);
-    shape(head,oval,white,x-.008,.024,cat?-.130:-.151,.006,.007,.005);
-    const ear=joint(head,side*.089,.081,.024);
-    if(cat) {
-      shape(ear,point,mark,0,.063,0,.061,.164,.043).rotation.z=-side*.19;
-      shape(ear,point,pink,0,.052,-.026,.035,.101,.021).rotation.z=-side*.19;
-      const whiskers=new T.LineSegments(whiskerGeometry,whiskerPaint);
-      whiskers.scale.x=side;head.add(whiskers);
-    } else {
-      shape(ear,oval,mark,side*.033,-.045,-.022,.057,.116,.057).rotation.z=side*.30;
-      shape(ear,oval,fur,side*.056,-.106,-.027,.045,.058,.046);
+  function compiledClip(key,clipData) {
+    if(compiled.has(key)) return compiled.get(key);
+    const clip=T.AnimationClip.parse(clipData);
+    clip.tracks=clip.tracks.filter(track=>T.PropertyBinding.findNode(actor,T.PropertyBinding.parseTrackName(track.name).nodeName));
+    // 校园移动由可走地面驱动，去掉动画自带的水平根节点位移，保留上下起伏。
+    for(const track of clip.tracks) if(/^(?:Cat|Root|cu_cat_spine_joint)\.position$/.test(track.name)) {
+      const x=track.values[0],z=track.values[2];
+      for(let i=0;i<track.values.length;i+=3) {
+        track.values[i]=x;
+        track.values[i+2]=z;
+      }
     }
+    compiled.set(key,clip);
+    return clip;
   }
-  shape(head,cat?point:oval,cat?pink:black,0,-.041,cat?-.143:-.207,cat?.032:.043,.027,.025).rotation.z=cat?Math.PI:0;
-  shape(mouth,oval,cat?fur:mark,0,-.005,0,.069,.028,.057);
-
-  const tail=joint(body,0,.043,cat?.244:.30);
-  const middle=joint(tail,0,.08,.08);
-  const tip=joint(middle,0,.118,.09);
-  shape(tail,oval,fur,0,.047,.045,.041,.085,.052).rotation.x=.4;
-  shape(middle,oval,fur,0,.061,.047,.034,.096,.045).rotation.x=.48;
-  shape(tip,oval,mark,0,.071,.026,.028,cat?.115:.085,.038).rotation.x=.44;
-  const legs=[];
-  for(const side of [-1,1]) for(const rear of [false,true]) {
-    const hip=joint(body,side*(cat?.078:.109),-.024,rear?(cat?.181:.224):(cat?-.191:-.24));
-    const knee=joint(hip,0,cat?-.124:-.165,rear?.018:-.014);
-    shape(hip,oval,fur,0,cat?-.066:-.080,0,rear?.061:.046,cat?.093:.122,.048);
-    shape(knee,oval,fur,0,cat?-.057:-.08,0,.034,cat?.078:.095,.035);
-    shape(knee,oval,cat&&index%3===1?white:fur,0,cat?-.13:-.174,-.023,.043,.033,.068);
-    legs.push({hip,knee,rear,side});
-  }
-  const bowl=joint(root,0,.043,-.59);
-  shape(bowl,tray,bowlPaint,0,0,0,1,1,1);
-  for(const [x,z] of [[-.06,-.04],[.065,.02],[0,.055],[.018,-.059]]) shape(bowl,oval,kibble,x,.035,z,.025,.015,.026);
-  bowl.visible=false;
-
-  function animate(now,phase,speed,action,progress) {
-    const moving=speed>.01, breath=Math.sin(now*.003+index);
-    const cycle=now*.012+index;
-    const restPhase=(now/1000+index*7)%40;
-    const resting=!moving&&!action&&restPhase>28;
-    const sniff=!moving&&!action&&restPhase>22&&restPhase<25;
-    const pulse=action?Math.sin(Math.PI*progress):0;
-    const crouch=resting?(cat?.16:.12):0;
-    const jumping=action==='hop'?Math.max(0,Math.sin(progress*Math.PI*2))*.23:0;
-    body.position.y=(cat?.30:.38)-crouch+jumping+(moving?Math.abs(Math.sin(phase))*.018:.008*breath);
-    body.rotation.y=action==='spin'?progress*Math.PI*2:0;
-    body.rotation.x=action==='bow'?-.55*pulse:action==='feed'?-.15*pulse:sniff?-.1:0;
-    body.rotation.z=action==='pet'?Math.sin(cycle)*.11*pulse:0;
-    neck.rotation.x=action==='feed'?-.38+.055*Math.sin(cycle*2):sniff?-.28:resting?-.13:0;
-    head.rotation.z=action==='pet'?(cat?.24:.15)*pulse:Math.sin(cycle*.23)*.053;
-    head.rotation.y=sniff?Math.sin(cycle*.6)*.27:Math.sin(cycle*.19)*.09;
-    mouth.rotation.x=action==='feed'?Math.sin(cycle*2.9)*.13:0;
-    tail.rotation.y=Math.sin(cycle*(action?1:.45))*(cat?(action?.32:.16):(action?.83:.37));
-    tail.rotation.x=cat?-.20+breath*.08:resting?.48:.16;
-    middle.rotation.z=Math.sin(cycle*.81)*.17;
-    tip.rotation.z=Math.sin(cycle*.9-.4)*.25;
-    for(const {hip,knee,rear,side} of legs) {
-      const beat=phase+((rear===(side>0))?Math.PI:0);
-      hip.rotation.x=moving?Math.sin(beat)*(cat?.57:.51):resting?(rear?-.65:.38):0;
-      knee.rotation.x=moving?Math.max(0,Math.cos(beat))*.57:resting?(rear?1.14:.57):0;
-      if(action==='pet'&&cat&&!rear&&side>0) {hip.rotation.x=-.48*pulse;knee.rotation.x=.66*pulse;}
-      if(action==='bow'&&!rear) {hip.rotation.x=-.58*pulse;knee.rotation.x=.93*pulse;}
+  function animate(now,_phase,speed,action) {
+    if(!mixer) {void prepare();return;}
+    const wanted=demo&&now<demo.until?demo.key:actions[rig][action]||
+      actions[rig][speed>1.8?'run':speed>.12?'walk':'idle'];
+    const data=demo?.key===wanted?demo.data:source[wanted];
+    if(data&&wanted!==playing?.key) {
+      const clip=compiledClip(wanted,data);
+      const next=mixer.clipAction(clip).reset();
+      next.enabled=true;
+      next.setEffectiveWeight(1).setEffectiveTimeScale(1);
+      if(playing) playing.action.fadeOut(.16);
+      next.fadeIn(.16).play();
+      playing={key:wanted,action:next};
     }
-    bowl.visible=action==='feed';
+    mixer.update(last===undefined?.05:Math.min((now-last)/1000,.1));
+    last=now;
   }
-  return {root,animate};
+  async function listActions() {
+    const list=await cached('clips.json',async()=>(await fetchAsset('clips.json')).json());
+    const keys=dog?['A_idle','A_walk','A_run','A_eat','A_smell','A_cry']:list[rig];
+    return keys.map(key=>({key,name:motionLabels[key]||key}));
+  }
+  async function showAction(key,now) {
+    await prepare();
+    if(!mixer) return 0;
+    const data=source[key]||(await motion(rig,'extra'))[key];
+    if(!data) return 0;
+    const duration=Math.max(2200,data.duration*1000+(data.duration<1.5?1800:350));
+    demo={key,data,until:now()+duration};
+    requestRender();
+    return duration;
+  }
+  return {root,prepare,animate,listActions,showAction,get ready(){return Boolean(mixer);},get clip(){return playing?.key;}};
 }

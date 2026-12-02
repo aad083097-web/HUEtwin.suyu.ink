@@ -1,11 +1,6 @@
-const fishTypes=[
-  {id:'silver',name:'白条',detail:'细长的银影，贴着湖面闪了一下。'},
-  {id:'crucian',name:'鲫鱼',detail:'尾巴一摆，水面上多了一圈涟漪。'},
-  {id:'carp',name:'锦鲤',detail:'白底上有一道橘红，回到水里时格外显眼。'},
-  {id:'perch',name:'花鲈',detail:'点状斑纹密密排列，喜欢在水面暗下来后现身。'},
-];
+import { chooseFish, restoreFish } from './fish-catalog.mjs';
 const day=()=>new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Shanghai',year:'numeric',month:'2-digit',day:'2-digit'}).format();
-export const activities=[['pet','陪麦芽玩一下'],['fish','在精工湖做一次观察记录'],['bike','从校园车架借一次自行车']];
+export const activities=[['pet','陪麦芽玩一下'],['fish','在精工湖钓一条鱼'],['bike','从校园车架借一次自行车']];
 export const lakeBank={id:'lake',name:'精工湖南岸钓点',x:-36,z:-52};
 
 export function createLife(data,persist,reward) {
@@ -16,7 +11,7 @@ export function createLife(data,persist,reward) {
     data.petSpot=null;
     if (data.petMode==='stay') data.petMode='follow';
   }
-  data.fish=data.fish&&typeof data.fish==='object'?data.fish:{};
+  data.fish=restoreFish(data.fish);
   function today() {
     const key=day();
     if(data.daily?.date!==key) data.daily={date:key,done:{}};
@@ -45,78 +40,149 @@ export function createLife(data,persist,reward) {
     data.petSpot=mode==='stay'?spot:null;
     persist();
   }
-  function catchFish(hours) {
-    const first=Object.keys(data.fish).length===0;
-    const r=Math.random();
-    const fish=fishTypes[first?0:r<.34?0:r<.68?1:hours>=17||hours<7?3:2];
+  function catchFish(conditions) {
+    const fish=chooseFish(data.fish,conditions);
     const out=data.fish[fish.id];
-    data.fish[fish.id]={count:(out?.count||0)+1,stamp:out?.stamp||Date.now()};
+    data.fish[fish.id]={count:(out?.count||0)+1,caught:(out?.caught||0)+1,stamp:out?.stamp||Date.now()};
     record('fish');
-    return fish;
+    return {...fish,first:!out?.caught};
   }
-  return {data,today,record,pet,namePet,setPetMode,catchFish,fishTypes};
+  return {data,today,record,pet,namePet,setPetMode,catchFish};
 }
 
-// The reel timing animation is driven only while the fishing dialog is in use.
-export function fishingRound({panel,dialog,action,status,meter,marker,band,score,castEffect,motion,catchFish}) {
-  const width=.26;
-  let phase='ready',attempts=0,matches=0,starts=0,target=0,position=0;
-  const feedback=text=>{status.textContent=text;};
-  const active=()=>panel.isConnected&&dialog.open;
-  function tick(now) {
-    if(!active()||phase!=='reel') return;
-    if(now-starts>6900) {finish(false);return;}
-    const progress=((now-starts)%2300)/1150;
-    position=progress<=1?progress:2-progress;
-    marker.style.left=(position*100).toFixed(1)+'%';
-    castEffect(true,position>=target&&position<=target+width);
-    requestAnimationFrame(tick);
+// A fresh cast gives the lake time to settle before the fish starts pulling.
+export function fishingRound({panel,action,hold,status,meter,marker,band,score,canvas,lock,exit,castEffect,motion,catchFish}) {
+  const controls=new AbortController();
+  const {signal}=controls;
+  const half=.19;
+  const clamp=(x,min,max)=>Math.max(min,Math.min(max,x));
+  let phase='ready',timer,frame,pointer=null,space=false,mouse=false;
+  let position=.43,velocity=0,fish=.48,target=.48,progress=.32,elapsed=0,changeAt=0,last=0;
+  const active=()=>!signal.aborted&&panel.isConnected;
+  const clearHold=()=>{pointer=null;space=mouse=false;};
+  const setPhase=value=>{panel.dataset.phase=phase=value;};
+  function draw() {
+    band.style.height=(half*200)+'%';
+    band.style.bottom=((position-half)*100)+'%';
+    marker.style.bottom=(fish*100)+'%';
+    score.value=progress;
   }
-  function setTarget() {
-    target=.12+Math.random()*.54;
-    band.style.left=(target*100)+'%';band.style.width=(width*100)+'%';
+  function showFight(value) {
+    meter.hidden=score.hidden=hold.hidden=!value;
+    action.hidden=value;
   }
+  showFight(false);
+  setPhase('ready');
+
   function finish(success) {
-    phase=success?'landing':'ready';action.textContent=success?'正在放流…':'再抛一次';meter.hidden=true;castEffect(false);
+    setPhase('landing');
+    clearHold();
+    showFight(false);
+    castEffect(false);
+    action.disabled=true;
+    action.textContent=success?'正在收鱼…':'鱼跑了';
     if(success) {
-      const fish=catchFish();
-      motion('catch',fish);
-      action.disabled=true;
-      feedback('上鱼了！'+fish.name+' · '+fish.detail);
-      setTimeout(()=>{
-        if(!active()) return;
-        motion('ready');
-        feedback(fish.name+'已放回湖里，观察记录已保存。');
-        phase='ready';action.disabled=false;action.textContent='再抛一次';
-      },1800);
+      const caught=catchFish();
+      motion('catch',caught);
+      status.textContent='已放入背包 · '+caught.name+(caught.first?' · 图鉴已解锁':'');
     } else {
       motion('ready');
-      feedback('浮标沉下去了。留意亮起的区间，再试一次。');
+      status.textContent='鱼脱钩了，可以再抛一次';
     }
+    timer=setTimeout(()=>{
+      if(!active()) return;
+      motion('ready');
+      setPhase('ready');
+      action.disabled=false;
+      action.textContent='再钓一次';
+    },1700);
   }
-  action.addEventListener('click',()=>{
-    if(phase==='ready') {
-      phase='waiting';action.disabled=true;attempts=0;matches=0;
-      score.textContent='等鱼靠近';action.textContent='等待咬钩…';meter.hidden=true;
-      feedback('鱼线入水，留意浮标。');castEffect(true);
-      motion('cast');
-      setTimeout(()=>{
-        if(!active()) return;
-        phase='reel';setTarget();starts=performance.now();
-        motion('wait');
-        score.textContent='0 / 2';action.textContent='收线';action.disabled=false;meter.hidden=false;
-        feedback('游标进入亮色区间时收线。三次里对准两次，就能记录到鱼。');
-        requestAnimationFrame(tick);
-      },930+Math.random()*730);
-    } else if(phase==='reel') {
-      motion('reel');
-      attempts++;
-      if(position>=target&&position<=target+width) {
-        matches++;feedback('稳住了，继续等游标进入亮色区间。');
-      } else feedback('刚才偏了一点，等游标进入亮色区间。');
-      score.textContent=matches+' / 2';
-      if(matches===2||attempts===3) finish(matches===2);
-      else {setTarget();starts=performance.now();}
+
+  function tick(now) {
+    if(!active()||phase!=='reel') return;
+    const dt=Math.min(.05,(now-last)/1000);
+    last=now;
+    elapsed+=dt;
+    if(elapsed>=changeAt) {
+      target=.23+Math.random()*.54;
+      changeAt=elapsed+1.5+Math.random()*1.4;
     }
-  });
+    fish+=(target-fish)*dt*.9;
+    velocity=clamp(velocity+(pointer!==null||space||mouse?1.05:-.9)*dt,-.42,.42);
+    position=clamp(position+velocity*dt,half,1-half);
+    if(position===half||position===1-half) velocity=0;
+    const hit=Math.abs(position-fish)<=half;
+    progress=clamp(progress+(hit?.125:-.085)*dt,0,1);
+    draw();
+    if(progress===1||progress===0||elapsed>=32) {finish(progress===1);return;}
+    frame=requestAnimationFrame(tick);
+  }
+
+  hold.addEventListener('pointerdown',event=>{
+    if(phase!=='reel'||event.button!==0||pointer!==null) return;
+    event.preventDefault();
+    try {hold.setPointerCapture(event.pointerId);} catch {return;}
+    pointer=event.pointerId;
+    motion('reel');
+  },{signal});
+  for(const type of ['pointerup','pointercancel','lostpointercapture']) {
+    hold.addEventListener(type,event=>{if(event.pointerId===pointer) pointer=null;},{signal});
+  }
+  window.addEventListener('keydown',event=>{
+    if(event.altKey||event.ctrlKey||event.metaKey) return;
+    if(event.code==='KeyQ'&&!event.repeat) {event.preventDefault();exit();return;}
+    if(event.code!=='Space') return;
+    event.preventDefault();
+    if(event.repeat) return;
+    if(phase==='ready') {lock?.();cast();}
+    else if(phase==='reel') {lock?.();space=true;motion('reel');}
+  },{signal});
+  window.addEventListener('keyup',event=>{if(event.code==='Space') space=false;},{signal});
+  window.addEventListener('blur',clearHold,{signal});
+  function showUnlocked() {
+    if(lock) panel.toggleAttribute('data-unlocked',document.pointerLockElement!==canvas);
+  }
+  document.addEventListener('pointerlockchange',()=>{
+    showUnlocked();
+    if(lock&&document.pointerLockElement!==canvas) clearHold();
+  },{signal});
+  document.addEventListener('pointerlockerror',showUnlocked,{signal});
+  document.addEventListener('visibilitychange',()=>{if(document.hidden) clearHold();},{signal});
+  canvas.addEventListener('mousedown',event=>{
+    if(!lock||event.button!==0) return;
+    event.preventDefault();
+    lock();
+    if(phase==='ready') cast();
+    else if(phase==='reel'&&!mouse) {mouse=true;motion('reel');}
+  },{signal});
+  window.addEventListener('mouseup',event=>{if(event.button===0) mouse=false;},{signal});
+
+  function cast() {
+    if(phase!=='ready') return;
+    setPhase('waiting');
+    action.disabled=true;
+    action.textContent='等待咬钩…';
+    status.textContent='浮标已入水，等鱼咬钩';
+    castEffect(true);
+    motion('cast');
+    timer=setTimeout(()=>{
+      if(!active()) return;
+      setPhase('reel');
+      position=.43;velocity=0;fish=target=.48;progress=.32;elapsed=0;changeAt=1;last=performance.now();
+      castEffect(true,true);
+      motion('wait');
+      status.textContent='鱼咬钩了 · 让鱼留在绿区';
+      showFight(true);
+      draw();
+      frame=requestAnimationFrame(tick);
+    },9000+Math.random()*9000);
+  }
+  action.addEventListener('click',()=>{lock?.();cast();},{signal});
+  return ()=>{
+    controls.abort();
+    clearTimeout(timer);
+    cancelAnimationFrame(frame);
+    castEffect(false);
+    motion('ready');
+  };
 }

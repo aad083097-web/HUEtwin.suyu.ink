@@ -197,7 +197,8 @@ async function addRoadsideBikes(group,walk,requestRender) {
     const level=(floor-group.position.y)/walk.scale;
     const fit=wheelProfile(walk,p.x,p.z,p.yaw,0,level);
     const index=points.length;
-    points.push({...p,id:`roadside:${index}`,index,y:fit.center+.018,pitch:fit.pitch,red:index%5===4});
+    const home={...p,y:fit.center+.018,pitch:fit.pitch};
+    points.push({...home,home,id:`roadside:${index}`,index,red:index%5===4});
     if (points.length===180) break;
   }
   const template=bikeModel();
@@ -233,7 +234,7 @@ async function addRoadsideBikes(group,walk,requestRender) {
   const shadows=addContactShadows(rack,points,.85,2.15);
   function writeBike(point, visible, moved=false) {
     transform.position.set(point.x,point.y,point.z);
-    transform.rotation.set(point.pitch,point.yaw,0,'YXZ');
+    transform.rotation.set(point.pitch,point.yaw,point.roll||0,'YXZ');
     transform.scale.setScalar(Number(visible));
     transform.updateMatrix();
     for (const batch of rack.children) {
@@ -242,7 +243,8 @@ async function addRoadsideBikes(group,walk,requestRender) {
       batch.instanceMatrix.needsUpdate=true;
       if (moved) batch.computeBoundingSphere();
     }
-    transform.position.y+=SHADOW_LIFT;
+    transform.position.y+=(point.roll?-.25:0)+SHADOW_LIFT;
+    transform.rotation.z=0;
     transform.scale.set(visible?.85:0,Number(visible),visible?2.15:0);
     transform.updateMatrix();
     shadows.setMatrixAt(point.index,transform.matrix);
@@ -323,6 +325,7 @@ export function createWorld({scene, camera, walk, requestRender}) {
     g.rotation.y=T.MathUtils.degToRad(yaw);
   };
   function parkBike(bike,x,z,yaw=0) {
+    bike.rotation.z=0;
     warp(bike,x,z,yaw);
     const floor=bike.position.y;
     const fit=wheelProfile(walk,x,z,bike.rotation.y,0,floor);
@@ -415,7 +418,7 @@ export function createWorld({scene, camera, walk, requestRender}) {
     const g=bikeModel();g.name=place.name+'借车点';addContactShadow(g,.85,2.15);const label=nameTag('借还自行车',{compact:true});label.position.y=1.55;label.scale.multiplyScalar(.70);g.add(label);
     const [x,z]=place.bike;group.add(g);parkBike(g,x,z,20);rack.set(place.id,g);
   }
-  const parked=bikeModel();addContactShadow(parked,.85,2.15);parked.visible=false;group.add(parked);
+  const parked=bikeModel();parked.name='停放的自行车';const parkedShadow=addContactShadow(parked,.85,2.15);parked.visible=false;group.add(parked);
   const movingBike=bikeModel();movingBike.name='玩家自行车';movingBike.visible=false;group.add(movingBike);
   const movingFrame=[];
   movingBike.traverse(node=>{if(node.material===yellow) movingFrame.push(node);});
@@ -423,12 +426,14 @@ export function createWorld({scene, camera, walk, requestRender}) {
   ridingShadow.visible=false;
   let pedalPhase=0, wheelPhase=0, frontWheelPhase=0, rideFloor, ridePitch=0, supportLean=0, contactKey='';
   let roadside, ridingRoadside;
+  const submergedBikes=new Map();
+  const droppedBikes=new Map();
   addRoadsideBikes(group,walk,requestRender)
     .then(result=>{roadside=result;})
     .catch(error=>console.warn('路边自行车未能加载',error));
 
   function nearbyRoadside(p) {
-    return roadside?.points.filter(bike=>bike!==ridingRoadside&&Math.hypot(bike.x-p.x,bike.z-p.z)<=4.5) ?? [];
+    return roadside?.points.filter(bike=>bike!==ridingRoadside&&bicycleReady(bike.id)&&Math.hypot(bike.x-p.x,bike.z-p.z)<=4.5) ?? [];
   }
 
   const bikeCenter=new T.Vector3();
@@ -449,7 +454,7 @@ export function createWorld({scene, camera, walk, requestRender}) {
     const yaw=T.MathUtils.degToRad(-bearing);
     const floor=walk.rideFloor;
     const fit=wheelProfile(walk,p.x,p.z,yaw,0,floor);
-    Object.assign(ridingRoadside,{x:p.x,z:p.z,y:fit.center+.018,yaw,pitch:fit.pitch});
+    Object.assign(ridingRoadside,{x:p.x,z:p.z,y:fit.center+.018,yaw,pitch:fit.pitch,roll:0});
     roadside.writeBike(ridingRoadside,true,true);
   }
   const waypoint=new T.Group();
@@ -514,11 +519,11 @@ export function createWorld({scene, camera, walk, requestRender}) {
   function fishingMotion(phase,caught) {
     fishingPhase=phase;
     fishingSince=performance.now();
-    species=caught?.id;
+    species=caught;
     requestRender();
   }
   function fishingPose(now) {
-    return walk.actorFishing?{phase:fishingPhase,elapsed:(now-fishingSince)/1000}:null;
+    return walk.actorFishing&&floatLocation?{phase:fishingPhase,elapsed:(now-fishingSince)/1000,target:floatLocation}:null;
   }
   function tickFishing(now,hand) {
     const pose=fishingPose(now);
@@ -569,16 +574,140 @@ export function createWorld({scene, camera, walk, requestRender}) {
   }
   function rider(active,station,parking) {
     if (movingBike.visible!==active) {rideFloor=undefined;ridePitch=0;supportLean=0;contactKey='';}
-    if (ridingRoadside) roadside.writeBike(ridingRoadside,true);
+    if (ridingRoadside) roadside.writeBike(ridingRoadside,bicycleReady(ridingRoadside.id));
     ridingRoadside=roadside?.points.find(bike=>bike.id===station);
     if (ridingRoadside) roadside.writeBike(ridingRoadside,false);
     for (const part of movingFrame) part.material=ridingRoadside?.red?red:yellow;
     movingBike.visible=active;
     ridingShadow.visible=active;
-    for(const [id,g] of rack) g.visible=(station||parking?.phase)!==id;
-    parked.visible=Boolean(parking);
-    if(parking) parkBike(parked,parking.x,parking.z,-parking.bearing);
+    for(const [id,g] of rack) g.visible=bicycleReady(id)&&(station||parking?.phase)!==id;
+    parked.visible=Boolean(parking&&bicycleReady(parking.phase));
+    if(parked.visible) {
+      parkBike(parked,parking.x,parking.z,-parking.bearing);
+      parkedShadow.visible=!parking.roll;
+      if(parking.y!==undefined) {
+        parked.position.y=parking.y;
+        parked.rotation.x=parking.pitch;
+        parked.rotation.z=parking.roll;
+      }
+    }
     requestRender();
+  }
+  function bicycleReady(id) {
+    return !submergedBikes.has(id)&&!droppedBikes.has(id);
+  }
+  function detachedBike(source,point) {
+    const mesh=bikeModel();
+    mesh.position.copy(source.position);
+    mesh.rotation.copy(source.rotation);
+    if(point?.red) mesh.traverse(part=>{if(part.material===yellow) part.material=red;});
+    group.add(mesh);
+    return mesh;
+  }
+  function removeBikeMesh(mesh) {
+    group.remove(mesh);
+    mesh.traverse(part=>{if(part.isMesh&&part.geometry!==saddleGeometry) part.geometry.dispose();});
+  }
+  function dropBike(parking,speed) {
+    const mesh=detachedBike(movingBike,ridingRoadside);
+    mesh.name='滑行的自行车';
+    mesh.position.x=parking.x;
+    mesh.position.z=parking.z;
+    mesh.rotation.y=T.MathUtils.degToRad(-parking.bearing);
+    mesh.userData.steering.rotation.y=movingBike.userData.steering.rotation.y;
+    mesh.userData.wheels.forEach((wheel,i)=>{wheel.rotation.x=movingBike.userData.wheels[i].rotation.x;});
+    droppedBikes.set(parking.phase,{mesh,parking,speed,roadside:ridingRoadside,tip:0,initialLean:mesh.rotation.z});
+  }
+  function cancelBikeDrop(id) {
+    const bike=droppedBikes.get(id);
+    if(!bike) return;
+    removeBikeMesh(bike.mesh);
+    droppedBikes.delete(id);
+  }
+  function updateDroppedBikes(now,dt) {
+    if(dt<=0) return;
+    for(const [id,bike] of droppedBikes) {
+      const {mesh,parking}=bike;
+      const yaw=mesh.rotation.y, a=Math.sin(yaw), b=Math.cos(yaw);
+      const scale=walk.scale;
+      let floor=(walk.walkableGround(group.position.x+parking.x*scale,group.position.z+parking.z*scale)-group.position.y)/scale;
+      if(!Number.isFinite(floor)) floor=mesh.position.y;
+      if(bike.speed) {
+        const direction=Math.sign(bike.speed);
+        const speed=Math.max(0,Math.abs(bike.speed)-7.2*dt);
+        const travel=(Math.abs(bike.speed)+speed)*.5*Math.min(dt,Math.abs(bike.speed)/7.2)*direction;
+        const x=parking.x-a*travel,z=parking.z-b*travel;
+        const wx=group.position.x+x*scale,wz=group.position.z+z*scale;
+        const frontX=wx-a*.65*direction*scale,frontZ=wz-b*.65*direction*scale;
+        const ground=walk.walkableGround(wx,wz);
+        const water=walk.physics.water(wx,wz,group.position.y+(floor+.75)*scale,5*scale);
+        if(water!==undefined&&ground===undefined) {
+          mesh.position.x=x;
+          mesh.position.z=z;
+          droppedBikes.delete(id);
+          parking.sunk=true;
+          sinkBike(id,water,now,mesh,bike.roadside);
+          continue;
+        }
+        const nextFloor=(ground-group.position.y)/scale;
+        if(Math.abs(nextFloor-floor)<=.35&&walk.physics.clearAt(frontX,ground,frontZ)) {
+          mesh.position.x=parking.x=x;
+          mesh.position.z=parking.z=z;
+          floor=nextFloor;
+          for(const wheel of mesh.userData.wheels) wheel.rotation.x-=travel/BICYCLE_WHEEL_RADIUS;
+          bike.speed=speed*direction;
+        } else bike.speed=0;
+      }
+      mesh.userData.steering.rotation.y=T.MathUtils.damp(mesh.userData.steering.rotation.y,0,10,dt);
+      const fit=wheelProfile(walk,parking.x,parking.z,yaw,mesh.userData.steering.rotation.y,floor);
+      mesh.position.y=fit.center;
+      mesh.rotation.x=fit.pitch;
+      if(!bike.speed) {
+        bike.tip=Math.min(1,bike.tip+dt/.48);
+        const side=bike.initialLean>0?1:-1;
+        mesh.rotation.z=T.MathUtils.lerp(bike.initialLean,side*1.53,bike.tip*bike.tip);
+        const gripClearance=(GRIP_SIDE+.048)*Math.sin(Math.abs(mesh.rotation.z))-GRIP_Y*Math.cos(mesh.rotation.z);
+        mesh.position.y+=Math.max(0,gripClearance);
+      }
+      keepTiresAboveRoad(walk,mesh,group,floor);
+      if(bike.tip===1) {
+        const pose={x:parking.x,z:parking.z,y:mesh.position.y,yaw,pitch:mesh.rotation.x,roll:mesh.rotation.z};
+        Object.assign(parking,pose);
+        cancelBikeDrop(id);
+        if(bike.roadside) {
+          Object.assign(bike.roadside,pose);
+          roadside.writeBike(bike.roadside,true,true);
+        } else rider(false,null,parking);
+      }
+      requestRender();
+    }
+  }
+  function sinkBike(id,water,now,mesh=detachedBike(movingBike,ridingRoadside),point=ridingRoadside) {
+    mesh.name='落水的自行车';
+    submergedBikes.set(id,{mesh,started:now,height:mesh.position.y,tilt:mesh.rotation.z,
+      water:(water-group.position.y)/walk.scale,roadside:point});
+  }
+  function updateSubmergedBikes(now) {
+    for(const [id,bike] of submergedBikes) {
+      const elapsed=(now-bike.started)/1000;
+      const t=Math.min(1,elapsed/1.6);
+      if(bike.mesh.visible) {
+        bike.mesh.position.y=T.MathUtils.lerp(bike.height,bike.water-1.6,t*t);
+        bike.mesh.rotation.z=T.MathUtils.lerp(bike.tilt,1.15,t);
+        bike.mesh.visible=t<1;
+        requestRender();
+      }
+      if(elapsed<10) continue;
+      removeBikeMesh(bike.mesh);
+      submergedBikes.delete(id);
+      if(bike.roadside) {
+        Object.assign(bike.roadside,bike.roadside.home,{roll:0});
+        roadside.writeBike(bike.roadside,true,true);
+      }
+      const station=rack.get(id);
+      if(station) station.visible=true;
+      requestRender();
+    }
   }
   function updateRide(p,dt) {
     if(!movingBike.visible) return;
@@ -636,5 +765,5 @@ export function createWorld({scene, camera, walk, requestRender}) {
     const floor=walk.surfaceAt(worldX,worldZ);
     return floor!==undefined && !walk.waterAt(worldX,worldZ,floor) && walk.physics.clearAt(worldX,floor,worldZ);
   }
-  return {updateBoards, preview, rider, nearbyRoadside, pickRoadside, parkRoadside, updateRide, pedalAngle:()=>movingBike.visible?pedalPhase:undefined, bikeFloor:()=>rideFloor, bikePitch:()=>ridePitch, bikeLean:()=>movingBike.rotation.z, target, detail, canPlace, fishingCast, fishingPoint, fishingTarget, setFishingTarget, fishingMotion, fishingPose, tickFishing, updatePostcards, postcardWalls};
+  return {updateBoards, preview, rider, nearbyRoadside, pickRoadside, parkRoadside, dropBike, cancelBikeDrop, updateDroppedBikes, updateRide, sinkBike, updateSubmergedBikes, bicycleReady, pedalAngle:()=>movingBike.visible?pedalPhase:undefined, bikeFloor:()=>rideFloor, bikePitch:()=>ridePitch, bikeLean:()=>movingBike.rotation.z, target, detail, canPlace, fishingCast, fishingPoint, fishingTarget, setFishingTarget, fishingMotion, fishingPose, tickFishing, updatePostcards, postcardWalls};
 }
