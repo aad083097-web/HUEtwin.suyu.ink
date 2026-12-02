@@ -2,7 +2,7 @@
 
 《校园回声》是一款以河北工程大学为原型的 3D 浏览器校园冒险游戏。你将在报到日从南门出发，认识校园里的同学，沿着旧广播留下的线索完成任务，并决定校园的下一段回声。
 
-[立即游玩](https://twin.suyu.ink/) · [操作指南](校园回声.md) · [反馈与玩法建议](https://github.com/aad083097-web/HUEtwin.suyu.ink/issues)
+[立即游玩](https://twin.suyu.ink/) · [操作指南](docs/player-guide.md) · [反馈与玩法建议](https://github.com/aad083097-web/HUEtwin.suyu.ink/issues)
 
 - **剧情与挑战**。跟随五章主线、校园委托和骑行挑战，也可以自己规划路线。
 - **自由探索**。步行、骑车或乘接驳车，和搭档麦芽一起逛校园。支持拍照、手记、工坊和自由运镜。
@@ -20,15 +20,8 @@ node --test tests/*.test.mjs
 
 然后打开 [进入游戏](http://127.0.0.1:8768/model-v2/?echo=1) 或 [校园地图](http://127.0.0.1:8768/model-v2/?view=overview)。本地数据库默认位于 `state/echo.sqlite`，可用 `ECHO_DB` 指定其他路径。无 AI 配置时仍可探索、推进主线和骑行。
 
-## 一起开发
+## 项目文档
 
-欢迎在 [Issues](https://github.com/aad083097-web/HUEtwin.suyu.ink/issues) 提交问题与玩法建议，也欢迎 Fork 后发 Pull Request。问题反馈请附上校园位置、操作步骤和浏览器。提交代码前请运行测试，涉及画面或交互时最好附一张实机截图。
+从 [文档索引](docs/README.md) 查找开发、接口、运维和模型编辑文档。首次参与开发可读 [开发指南](docs/development.md) 和 [技术规范](docs/technical-spec.md)。
 
-- `js/echo/` 存放人物、交通、剧情、挑战、视角和游戏界面。环境叫声由 Web Audio 合成。
-- `js/main.js` 与 `js/campus-clock.mjs` 连接场景、物理和世界时间。
-- `assets/` 与 `models/campus-blocks/` 存放运行资源。草甸扩展素材随授权游戏版本提供，仓库本地可使用基础植被运行。新增第三方素材时请注明来源和适用许可。
-- `echo-server/` 提供留言、日记、世界时间和 AI 接口。
-
-## 发布
-
-[部署说明](deploy/README.md)包含静态目录、后端、反代和回退步骤。保留现有运行数据并在上线后检查电脑版开场、手机横屏游玩和 `/model-v2/echo-api/health`。
+欢迎在 [Issues](https://github.com/aad083097-web/HUEtwin.suyu.ink/issues) 提交问题与玩法建议，也欢迎 Fork 后发 Pull Request。反馈请附上校园位置、操作步骤和浏览器。
