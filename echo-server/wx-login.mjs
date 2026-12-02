@@ -48,7 +48,7 @@ export function publicUser(user) {
   return {
     uid: user.uid, no: user.no, name: user.name, model: user.model,
     college: user.college || '', major: user.major || '', quote: user.quote || '',
-    title: user.title || '', dorm: user.dorm || '', profileDone: !!user.profileDone
+    title: user.title || '', dorm: user.dorm || '', year:user.year||'', profileDone: !!user.profileDone
   };
 }
 
@@ -83,12 +83,12 @@ export function startTicket(extra) {
 function safeNext(value) {
   const raw = String(value || '').trim();
   if (!raw) return '';
-  if (raw.startsWith(PREFIX() + '/') || raw.startsWith(PREFIX() + '?')) return raw;
   try {
-    const parsed = new URL(raw);
-    if (`${parsed.origin}` !== PUBLIC_ORIGIN()) return '';
-    if (!parsed.pathname.startsWith(PREFIX())) return '';
-    return parsed.toString();
+    const parsed=new URL(raw,PUBLIC_ORIGIN());
+    if(parsed.origin!==PUBLIC_ORIGIN()) return '';
+    const roots=PREFIX()==='/model-v2'?['/model-v2/','/rotate-preview/']:[PREFIX()+'/'];
+    if(!roots.some(root=>parsed.pathname.startsWith(root))) return '';
+    return parsed.pathname+parsed.search;
   } catch { return ''; }
 }
 
@@ -194,7 +194,8 @@ export function handleCallbackXml(xml, query) {
 // ---------- 资料 ----------
 export function saveProfile(session, patch) {
   const user = verifySession(session);
-  if (!user) return { ok: false, error: '登录已过期' };
+  if (!user?.openid) return { ok: false, error: '登录已过期' };
+  if(patch.initialize&&user.profileDone) return {ok:true,user:publicUser(user)};
   const name = String(patch.name || '').replace(/[\u0000-\u001f<>]/g, '').trim().slice(0, 10);
   if (!name) return { ok: false, error: '昵称不能为空' };
   const college = String(patch.college || '').replace(/[\u0000-\u001f<>]/g, '').trim().slice(0, 12) || '未填写';
@@ -202,7 +203,8 @@ export function saveProfile(session, patch) {
   const quote = String(patch.quote || '').replace(/[\u0000-\u001f<>]/g, '').trim().slice(0, 24);
   const model = /^(man|woman)-[a-z-]+$/.test(String(patch.model || '')) ? patch.model : user.model;
   const dorm=typeof patch.dorm==='string'?patch.dorm.replace(/[\u0000-\u001f<>]/g,'').trim().slice(0,32):user.dorm||'';
-  Object.assign(user, { name, college, major, quote, model, dorm, profileDone: true });
+  const year=typeof patch.year==='string'?(/^\d{4}$/.test(patch.year)?patch.year:''):user.year||'';
+  Object.assign(user, { name, college, major, quote, model, dorm, year, profileDone: true });
   saveUser(user);
   return { ok: true, user: publicUser(user) };
 }
@@ -300,7 +302,10 @@ export async function handleWx(req, res, url, accountSaves) {
         return res.end();
       } catch (error) {
         const body=error.name==='TimeoutError'?'微信响应超时，回到游戏后可以重新登录。':error.message||'回到游戏后可以重新登录。';
-        return html(400,page({title:'微信登录未完成',body:esc(body),tone:'bad',returnToGame:true}));
+        const resume=new URL(safeNext(tickets.get(hit[1])?.redirect)||PREFIX()+'/?echo=1&panel=mine',PUBLIC_ORIGIN());
+        resume.searchParams.delete('online');
+        resume.searchParams.delete('login');
+        return html(400,page({title:'微信登录未完成',body:esc(body),tone:'bad',returnToGame:true,gameUrl:resume.pathname+resume.search}));
       }
     }
 

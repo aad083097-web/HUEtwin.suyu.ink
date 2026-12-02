@@ -1,13 +1,12 @@
-import { localStore } from '../preview-storage.js';
 const GUEST_KEYS={story:'campus-echo-story-v1',play:'campus-echo-play',position:'campus-echo-position-v1'};
 const GUEST_OWNER='campus-echo-guest-owner';
 const accountKey=uid=>'campus-echo-save:'+uid;
 const empty=()=>({story:null,play:null,position:null});
 function read(key,fallback=null) {
-  try {return JSON.parse(localStore.getItem(key))??fallback;} catch {return fallback;}
+  try {return JSON.parse(localStorage.getItem(key))??fallback;} catch {return fallback;}
 }
 function write(key,value) {
-  try {localStore.setItem(key,JSON.stringify(value));return true;} catch {return false;}
+  try {localStorage.setItem(key,JSON.stringify(value));return true;} catch {return false;}
 }
 function guestSave() {
   const play=read(GUEST_KEYS.play);

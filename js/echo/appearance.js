@@ -1,6 +1,5 @@
 // 校园回声 · 角色形象与昵称
 // 首次进入时选一次，之后随时能换。存在本机，不上传。
-import { localStore } from '../preview-storage.js';
 import * as T from 'three';
 import { makePackCharacter } from './packCharacter.js';
 
@@ -31,11 +30,11 @@ export function isPreset(id) {
 
 export function loadProfile() {
   let saved = null;
-  try { saved = JSON.parse(localStore.getItem(KEY) || 'null'); } catch { /* 隐私模式 */ }
+  try { saved = JSON.parse(localStorage.getItem(KEY) || 'null'); } catch { /* 隐私模式 */ }
   const name = typeof saved?.name === 'string' ? saved.name.trim().slice(0, 10) : '';
   const model = isPreset(saved?.model) ? saved.model : DEFAULT_MODEL;
   return {
-    name, model,
+    name, model, owner: saved?.owner||'',
     college: String(saved?.college || '').slice(0, 12),
     major: String(saved?.major || '').slice(0, 14),
     year: /^\d{4}$/.test(saved?.year) ? saved.year : '',
@@ -46,6 +45,7 @@ export function loadProfile() {
 export function saveProfile(profile) {
   const prev = loadProfile();
   const clean = {
+    owner: profile.owner ?? prev.owner,
     name: String(profile.name || '').trim().slice(0, 10) || prev.name,
     model: isPreset(profile.model) ? profile.model : prev.model,
     college: String(profile.college ?? prev.college).slice(0, 12),
@@ -53,13 +53,13 @@ export function saveProfile(profile) {
     year: /^\d{4}$/.test(profile.year ?? prev.year) ? profile.year ?? prev.year : '',
     quote: String(profile.quote ?? prev.quote).slice(0, 24)
   };
-  try { localStore.setItem(KEY, JSON.stringify(clean)); } catch { /* 隐私模式 */ }
+  try { localStorage.setItem(KEY, JSON.stringify(clean)); } catch { /* 隐私模式 */ }
   return clean;
 }
 
 export function hasProfile() {
-  const {name,college,major}=loadProfile();
-  return Boolean(name&&!(/^路过的\d*$/.test(name)&&college==='水利水电学院'&&major==='智慧水利'));
+  const {name,college,major,owner}=loadProfile();
+  return Boolean(name&&(owner||!(/^路过的\d*$/.test(name)&&college==='水利水电学院'&&major==='智慧水利')));
 }
 
 function colorsFor(preset) {
@@ -254,7 +254,7 @@ export function openChooser({ profile = loadProfile(), onSave, first = false } =
       if (act === 'ok') {
         if(!input.value.trim()) {gate.querySelector('[role=status]').hidden=false;input.focus();return;}
         const matches=collegeMatches();
-        const saved = saveProfile({name:input.value,college:matches.length===1?matches[0]:college.value.trim(),
+        const saved = saveProfile({owner:'guest',name:input.value,college:matches.length===1?matches[0]:college.value.trim(),
           major:major.value.trim(),year:year.value,model:picked});
         onSave?.(saved);
         close(saved);

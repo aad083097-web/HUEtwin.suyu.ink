@@ -95,7 +95,7 @@ export function createLive({ scene, walk, requestRender, onNotice = toast, onApp
 
   const override = new URLSearchParams(location.search).get('live');
   function url() {
-    const base = override ? new URL(override) : new URL('echo-api/live', location.href);
+    const base = override ? new URL(override) : new URL('/model-v2/echo-api/live', location.origin);
     base.protocol = base.protocol === 'https:' ? 'wss:' : 'ws:';
     base.searchParams.set('id', me.id);
     base.searchParams.set('name', profile.name);

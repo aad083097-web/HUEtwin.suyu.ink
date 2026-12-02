@@ -220,7 +220,7 @@ export async function startEcho(twin, { beginStory: startOnEntry = true } = {}) 
   auth.attach(live,model=>actors.setAppearance(model),adoptAccount);
   let entryProfilePending=false;
   if(firstUser?.profileDone) {
-    const saved=saveProfile(firstUser);
+    const saved=saveProfile({...firstUser,owner:firstUser.uid});
     actors.setAppearance(saved.model);
     live.setProfile(saved);
   }
@@ -965,8 +965,7 @@ export async function startEcho(twin, { beginStory: startOnEntry = true } = {}) 
   } else if(!onlineEntry) {
     entryProfilePending=true;
     walk.inputPaused=true;
-    const setup=firstUser&&!firstUser.profileDone&&installed.get('panel')!=='mine'
-      ? auth.openProfile(firstUser,{required:true})
+    const setup=firstUser?Promise.resolve()
       : ensureProfile({onSave:profile=>{actors.setAppearance(profile.model);live.setProfile(profile);}});
     void setup.then(()=>{
       entryProfilePending=false;
