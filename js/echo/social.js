@@ -1,0 +1,532 @@
+// 校园回声 · 社交层（学生证 / 公屏 / 好友 / 私聊 / 留言板 / 公告）
+// 参考像素校园的交互骨架，界面按本项目纸张风重画；不复制其代码。
+import * as T from 'three';
+import { createPreview } from './appearance.js';
+import { loadProfile, saveProfile } from './appearance.js';
+
+const NOTICE_KEY = 'campus-live-notice-seen';
+const CHAT_LIMIT = 100;
+
+const esc = value => String(value ?? '').replace(/[&<>"']/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
+const hhmm = at => new Date(at || Date.now()).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit', hour12: false });
+const dayText = at => new Date(at || Date.now()).toLocaleDateString('zh-CN', { month: 'numeric', day: 'numeric' });
+
+function toast(text) {
+  let line = document.querySelector('.social-toast');
+  if (!line) { line = document.createElement('div'); line.className = 'social-toast'; document.body.appendChild(line); }
+  line.textContent = text;
+  line.classList.add('on');
+  clearTimeout(line._timer);
+  line._timer = setTimeout(() => line.classList.remove('on'), 2600);
+}
+
+export function createSocial({ live, scene, camera, walk, requestRender = () => {}, canvas = document.querySelector('canvas') }) {
+  const state = {
+    you: null,
+    online: 0,
+    ch: 'world',
+    chats: { world: [], near: [], sys: [] },
+    friends: { list: [], in: [], out: [], bl: [] },
+    board: [],
+    notices: [],
+    dms: new Map(),
+    unread: new Map(),
+    dmWith: null,
+    sheet: '',
+    card: null
+  };
+  const profile = () => live.profile || loadProfile();
+
+  // ---------------- 骨架 ----------------
+  const root = document.createElement('div');
+  root.id = 'social-ui';
+  root.innerHTML = `
+    <div class="social-rail" role="toolbar" aria-label="社交">
+      <button type="button" data-panel="friends"><span>好友</span><kbd>F</kbd><em data-badge="friends" hidden></em></button>
+      <button type="button" data-panel="board"><span>留言板</span><kbd>B</kbd><em data-badge="board" hidden></em></button>
+      <button type="button" data-panel="notice"><span>公告</span><kbd>N</kbd><em data-badge="notice" hidden></em></button>
+    </div>
+    <section class="social-chat" data-open="1" aria-label="聊天">
+      <header>
+        <strong>聊天</strong>
+        <span class="social-online"><i></i><b data-online>0</b> 人在线</span>
+        <button type="button" class="social-fold" data-act="fold" title="收起">▾</button>
+      </header>
+      <div class="social-tabs">
+        <button type="button" data-ch="world" class="on">世界</button>
+        <button type="button" data-ch="near">附近</button>
+        <button type="button" data-ch="sys">系统</button>
+      </div>
+      <div class="social-log" data-log></div>
+      <form class="social-say" data-say>
+        <input maxlength="80" placeholder="对世界说点什么…（/w 世界 /n 附近）" autocomplete="off" />
+        <button type="submit">发送</button>
+      </form>
+    </section>
+    <div class="social-sheet" hidden><div class="social-card" role="dialog" aria-modal="true"></div></div>`;
+  document.body.appendChild(root);
+
+  // 左上角个人信息：塞进现有的校名牌子
+  const mark = document.querySelector('.echo-mark');
+  let chip = null;
+  if (mark) {
+    chip = document.createElement('button');
+    chip.type = 'button';
+    chip.className = 'social-me';
+    chip.title = '我的学生证（C）';
+    mark.appendChild(chip);
+  }
+  function paintChip() {
+    if (!chip) return;
+    const p = profile();
+    const you = state.you || {};
+    chip.innerHTML = `<i>${esc((p.name || '?').slice(0, 1))}</i>
+      <span><b>${esc(p.name || '路过的')}</b><small>${esc(p.college || '未填写')} · ${esc(p.major || '未填写')}</small></span>`;
+    chip.dataset.no = you.no || '';
+  }
+  paintChip();
+
+  const $ = selector => root.querySelector(selector);
+  const log = $('[data-log]');
+  const say = $('[data-say]');
+  const input = say.querySelector('input');
+
+  function setOnline(count) {
+    state.online = Math.max(0, count);
+    const node = $('[data-online]');
+    if (node) node.textContent = state.online;
+  }
+
+  // ---------------- 聊天 ----------------
+  function push(ch, entry) {
+    const list = state.chats[ch];
+    list.push(entry);
+    if (list.length > CHAT_LIMIT) list.splice(0, list.length - CHAT_LIMIT);
+    if (ch === state.ch) paintChat();
+    else if (ch !== 'sys') bump('chat');
+  }
+
+  function paintChat() {
+    const list = state.chats[state.ch];
+    log.innerHTML = list.length
+      ? list.map(line => `<p class="social-line${line.self ? ' self' : ''}">
+          <time>${hhmm(line.at)}</time>
+          <button type="button" class="who" data-uid="${esc(line.uid || '')}" data-name="${esc(line.name)}">${esc(line.name)}</button>
+          <span>${esc(line.text)}</span></p>`).join('')
+      : `<p class="social-empty">${state.ch === 'near' ? '附近还没有人说话' : state.ch === 'sys' ? '系统消息会出现在这里' : '还没有人说话，你先来一句'}</p>`;
+    log.scrollTop = log.scrollHeight;
+  }
+
+  const chNames = { world: '世界', near: '附近', sys: '系统' };
+  function setChannel(ch) {
+    state.ch = ch;
+    root.querySelectorAll('[data-ch]').forEach(button => button.classList.toggle('on', button.dataset.ch === ch));
+    input.placeholder = ch === 'sys' ? '系统频道只读' : `对${chNames[ch]}说点什么…（/w 世界 /n 附近）`;
+    input.disabled = ch === 'sys';
+    say.querySelector('button').disabled = ch === 'sys';
+    paintChat();
+  }
+
+  say.addEventListener('submit', event => {
+    event.preventDefault();
+    let text = input.value.trim();
+    if (!text) return;
+    let ch = state.ch;
+    if (text.startsWith('/w ')) { ch = 'world'; text = text.slice(3).trim(); }
+    else if (text.startsWith('/n ')) { ch = 'near'; text = text.slice(3).trim(); }
+    if (!text) return;
+    if (!live.send({ t: 'chat', ch, text })) { toast('先切到在线模式（右下角按钮）'); return; }
+    input.value = '';
+  });
+
+  // ---------------- 红点 ----------------
+  const badges = { friends: 0, board: 0, notice: 0 };
+  function bump(kind) {
+    if (kind === 'chat') {
+      const panel = $('.social-chat');
+      if (panel.dataset.open === '1') return;
+    }
+    badges[kind] = (badges[kind] || 0) + 1;
+    paintBadges();
+  }
+  function paintBadges() {
+    const map = { friends: state.friends.in.length + [...state.unread.values()].reduce((a, b) => a + b, 0), notice: badges.notice, board: badges.board };
+    root.querySelectorAll('[data-badge]').forEach(node => {
+      const value = map[node.dataset.badge] || 0;
+      node.hidden = !value;
+      node.textContent = value > 99 ? '99+' : value;
+    });
+    const toggle = document.querySelector('#live-toggle');
+    if (toggle && map.friends) toggle.dataset.badge = map.friends; else if (toggle) delete toggle.dataset.badge;
+  }
+
+  // ---------------- 面板骨架 ----------------
+  const sheet = $('.social-sheet');
+  const card = $('.social-card');
+  let preview = null;
+  function closeSheet() {
+    sheet.hidden = true;
+    state.sheet = '';
+    card.innerHTML = '';
+    preview?.dispose?.();
+    preview = null;
+  }
+  function openSheet(name) {
+    state.sheet = name;
+    sheet.hidden = false;
+    if (name === 'friends') paintFriends();
+    else if (name === 'board') { live.send({ t: 'board', op: 'get' }); paintBoard(); }
+    else if (name === 'notice') { live.send({ t: 'notice', op: 'get' }); paintNotices(); }
+    else if (name === 'me') paintMe();
+    else if (name === 'dm') paintDm();
+    else if (name === 'player') paintPlayer();
+  }
+  sheet.addEventListener('click', event => { if (event.target === sheet) closeSheet(); });
+  card.addEventListener('click', event => {
+    const close = event.target.closest('[data-close]');
+    if (close) { closeSheet(); return; }
+    const tab = event.target.closest('[data-ftab]');
+    if (tab) { card.dataset.tab = tab.dataset.ftab; paintFriends(); return; }
+    const act = event.target.closest('[data-act]');
+    if (act) handleAction(act);
+  });
+
+  function header(title, extra = '') {
+    return `<header class="social-card-head"><h2>${esc(title)}</h2>${extra}<button type="button" class="social-x" data-close aria-label="关闭">×</button></header>`;
+  }
+
+  // ---------------- 学生证 ----------------
+  function paintMe() {
+    const p = profile();
+    const you = state.you || {};
+    const ach = document.querySelector('#echo-task-action') ? '' : '';
+    card.className = 'social-card student';
+    card.dataset.tab = 'card';
+    card.innerHTML = `
+      <div class="sc-band"><span>河北工程大学</span><strong>学生证</strong><em>${esc(you.title || '新生')}</em></div>
+      <div class="sc-main">
+        <div class="sc-photo"><canvas></canvas></div>
+        <dl>
+          <dt>姓名</dt><dd>${esc(p.name)}</dd>
+          <dt>学院</dt><dd>${esc(p.college || '未填写')}</dd>
+          <dt>专业</dt><dd>${esc(p.major || '未填写')}</dd>
+          <dt>校园号</dt><dd>${esc(you.no || '未同步')}</dd>
+        </dl>
+      </div>
+      <p class="sc-quote">“${esc(p.quote || '今天也要加油')}”</p>
+      <footer class="sc-foot"><span>在线 ${state.online} 人</span><span>入学 ${new Date().getFullYear()}</span></footer>
+      <div class="sc-actions">
+        <button type="button" data-act="edit">修改资料</button>
+        <button type="button" data-act="skin">换个形象</button>
+        <button type="button" class="primary" data-close>关闭</button>
+      </div>`;
+    const canvasNode = card.querySelector('.sc-photo canvas');
+    preview?.dispose?.();
+    preview = createPreview(canvasNode);
+    preview.show(p.model);
+  }
+
+  function paintEdit() {
+    const p = profile();
+    card.className = 'social-card';
+    card.dataset.tab = 'edit';
+    card.innerHTML = `${header('修改资料')}
+      <div class="social-form">
+        <label>姓名<input name="name" maxlength="10" value="${esc(p.name)}"></label>
+        <label>学院<input name="college" maxlength="12" value="${esc(p.college || '')}"></label>
+        <label>专业<input name="major" maxlength="14" value="${esc(p.major || '')}"></label>
+        <label>签名<input name="quote" maxlength="24" value="${esc(p.quote || '')}" placeholder="一句话介绍自己"></label>
+      </div>
+      <div class="sc-actions"><button type="button" data-act="save">保存</button><button type="button" data-close>取消</button></div>`;
+  }
+
+  // ---------------- 好友 ----------------
+  function paintFriends() {
+    const tab = ['list', 'in', 'out', 'bl'].includes(card.dataset.tab) ? card.dataset.tab : 'list';
+    card.className = 'social-card wide';
+    card.dataset.tab = tab;
+    const f = state.friends;
+    const rows = (list, kind) => list.length ? list.map(item => `
+      <li class="friend-row">
+        <i class="dot${item.online ? ' on' : ''}"></i>
+        <button type="button" class="friend-name" data-act="player" data-uid="${esc(item.uid)}" data-name="${esc(item.name)}">
+          ${esc(item.name)}<small>${esc(item.no ? `校园号 ${item.no}` : '')}${item.title ? ` · ${esc(item.title)}` : ''}</small>
+        </button>
+        ${kind === 'list' ? `<button type="button" data-act="dm" data-uid="${esc(item.uid)}">私聊</button><button type="button" class="ghost" data-act="del" data-uid="${esc(item.uid)}">删除</button>` : ''}
+        ${kind === 'in' ? `<button type="button" data-act="accept" data-uid="${esc(item.uid)}">同意</button><button type="button" class="ghost" data-act="reject" data-uid="${esc(item.uid)}">拒绝</button>` : ''}
+        ${kind === 'out' ? '<span class="wait">等对方确认</span>' : ''}
+        ${kind === 'bl' ? `<button type="button" data-act="unblock" data-uid="${esc(item.uid)}">解除屏蔽</button>` : ''}
+      </li>`).join('') : `<li class="social-empty">${kind === 'list' ? '还没有好友。点场景里的人，或输入校园号加一个' : '空'}</li>`;
+    card.innerHTML = `${header('好友')}
+      <div class="social-tabs in-card">
+        <button type="button" data-ftab="list" class="${tab === 'list' ? 'on' : ''}">好友 ${f.list.length}</button>
+        <button type="button" data-ftab="in" class="${tab === 'in' ? 'on' : ''}">申请 ${f.in.length}</button>
+        <button type="button" data-ftab="bl" class="${tab === 'bl' ? 'on' : ''}">屏蔽 ${f.bl.length}</button>
+      </div>
+      <ul class="friend-list">${rows(tab === 'in' ? f.in : tab === 'bl' ? f.bl : tab === 'out' ? f.out : f.list, tab)}</ul>
+      <form class="social-add" data-add>
+        <input name="no" inputmode="numeric" maxlength="8" placeholder="输入对方的校园号">
+        <button type="submit">加好友</button>
+      </form>`;
+    card.querySelector('[data-add]')?.addEventListener('submit', event => {
+      event.preventDefault();
+      const no = event.target.no.value.trim();
+      if (!no) return;
+      if (!live.send({ t: 'friend', op: 'ask', no })) { toast('先切到在线模式'); return; }
+      event.target.no.value = '';
+    });
+  }
+
+  // ---------------- 私聊 ----------------
+  function paintDm() {
+    const uid = state.dmWith;
+    const friend = [...state.friends.list, ...state.friends.in].find(item => item.uid === uid) || { name: '好友', uid };
+    const list = state.dms.get(uid) || [];
+    card.className = 'social-card wide dm';
+    card.innerHTML = `${header(`和 ${friend.name} 私聊`)}
+      <div class="dm-log">${list.length ? list.map(line => `
+        <p class="${line.f === (state.you?.uid || '') ? 'self' : ''}"><time>${hhmm(line.at)}</time><span>${esc(line.text)}</span></p>`).join('')
+        : '<p class="social-empty">还没有聊天记录。私聊只对好友开放。</p>'}</div>
+      <form class="social-say dm-say" data-dm>
+        <input maxlength="300" placeholder="说点什么…" autocomplete="off">
+        <button type="submit">发送</button>
+      </form>`;
+    const box = card.querySelector('.dm-log');
+    box.scrollTop = box.scrollHeight;
+    card.querySelector('[data-dm]').addEventListener('submit', event => {
+      event.preventDefault();
+      const text = event.target.querySelector('input').value.trim();
+      if (!text) return;
+      if (!live.send({ t: 'dm', to: uid, text })) { toast('先切到在线模式'); return; }
+      event.target.querySelector('input').value = '';
+    });
+    live.send({ t: 'dm_hist', with: uid });
+  }
+
+  // ---------------- 别人资料卡 ----------------
+  function paintPlayer() {
+    const peer = state.card;
+    if (!peer) return;
+    const friend = state.friends.list.some(item => item.uid === peer.uid);
+    card.className = 'social-card student mini';
+    card.innerHTML = `
+      <div class="sc-band"><span>河北工程大学</span><strong>学生证</strong><em>${esc(peer.title || '同学')}</em></div>
+      <div class="sc-main">
+        <div class="sc-photo"><canvas></canvas></div>
+        <dl>
+          <dt>姓名</dt><dd>${esc(peer.name || '路过的')}</dd>
+          <dt>学院</dt><dd>${esc(peer.college || '未填写')}</dd>
+          <dt>专业</dt><dd>${esc(peer.major || '未填写')}</dd>
+          <dt>校园号</dt><dd>${esc(peer.no || '—')}</dd>
+        </dl>
+      </div>
+      <p class="sc-quote">“${esc(peer.quote || '')}”</p>
+      <div class="sc-actions">
+        ${friend ? `<button type="button" data-act="dm" data-uid="${esc(peer.uid)}">私聊</button>
+          <button type="button" class="ghost" data-act="del" data-uid="${esc(peer.uid)}">删除好友</button>`
+        : `<button type="button" data-act="ask" data-uid="${esc(peer.uid)}">加好友</button>`}
+        <button type="button" class="ghost" data-act="block" data-uid="${esc(peer.uid)}">屏蔽</button>
+        <button type="button" class="primary" data-close>关闭</button>
+      </div>`;
+    const canvasNode = card.querySelector('.sc-photo canvas');
+    preview?.dispose?.();
+    preview = canvasNode ? createPreview(canvasNode) : null;
+    preview?.show(peer.model || 'man-casual');
+  }
+
+  // ---------------- 留言板 ----------------
+  function paintBoard() {
+    card.className = 'social-card wide';
+    card.innerHTML = `${header('留言板')}
+      <form class="social-say" data-board><input maxlength="100" placeholder="留一句话给路过的人…"><button type="submit">贴上</button></form>
+      <ul class="board-list">${state.board.length ? [...state.board].reverse().map(item => `
+        <li><div><b>${esc(item.name)}</b><time>${dayText(item.at)} ${hhmm(item.at)}</time></div><p>${esc(item.text)}</p></li>`).join('')
+        : '<li class="social-empty">留言板还是空的</li>'}</ul>`;
+    card.querySelector('[data-board]').addEventListener('submit', event => {
+      event.preventDefault();
+      const text = event.target.querySelector('input').value.trim();
+      if (!text) return;
+      if (!live.send({ t: 'board', op: 'post', text })) { toast('先切到在线模式'); return; }
+      event.target.querySelector('input').value = '';
+    });
+  }
+
+  // ---------------- 公告 ----------------
+  function paintNotices() {
+    badges.notice = 0;
+    paintBadges();
+    const list = [...state.notices].reverse();
+    card.className = 'social-card wide';
+    card.innerHTML = `${header('公告')}
+      <ul class="notice-list">${list.length ? list.map(item => `
+        <li><div><b>${esc(item.title)}</b><time>${dayText(item.at)}</time></div><p>${esc(item.text)}</p></li>`).join('')
+        : '<li class="social-empty">还没有公告</li>'}</ul>`;
+  }
+
+  // ---------------- 动作分发 ----------------
+  function handleAction(button) {
+    const act = button.dataset.act;
+    const uid = button.dataset.uid;
+    if (act === 'edit') { paintEdit(); return; }
+    if (act === 'skin') { closeSheet(); live.editProfile(); return; }
+    if (act === 'save') {
+      const field = name => card.querySelector(`input[name="${name}"]`)?.value.trim() || '';
+      const next = {
+        ...profile(),
+        name: field('name') || profile().name,
+        college: field('college'),
+        major: field('major'),
+        quote: field('quote')
+      };
+      const saved = saveProfile(next);
+      live.setProfile(saved);
+      state.you = { ...(state.you || {}), name: saved.name, college: saved.college, major: saved.major, quote: saved.quote };
+      paintChip();
+      closeSheet();
+      toast('资料已保存');
+      return;
+    }
+    if (act === 'ask') { live.send({ t: 'friend', op: 'ask', uid }); toast('好友申请已发出'); return; }
+    if (act === 'accept') { live.send({ t: 'friend', op: 'answer', uid, accept: true }); return; }
+    if (act === 'reject') { live.send({ t: 'friend', op: 'answer', uid, accept: false }); return; }
+    if (act === 'del') { live.send({ t: 'friend', op: 'del', uid }); toast('已删除好友'); return; }
+    if (act === 'block') { live.send({ t: 'friend', op: 'block', uid }); closeSheet(); toast('已屏蔽'); return; }
+    if (act === 'unblock') { live.send({ t: 'friend', op: 'unblock', uid }); return; }
+    if (act === 'dm') { state.dmWith = uid; state.unread.delete(uid); paintBadges(); openSheet('dm'); return; }
+    if (act === 'player') {
+      const friend = [...state.friends.list, ...state.friends.in, ...state.friends.bl].find(item => item.uid === uid);
+      if (friend) { state.card = { ...friend, model: friend.model || 'man-casual' }; openSheet('player'); }
+      return;
+    }
+  }
+
+  // ---------------- 服务器消息 ----------------
+  live.on(msg => {
+    if (msg.t === 'w') {
+      state.you = msg.you || null;
+      setOnline(msg.online || 1);
+      state.chats.world = (msg.chat || []).map(line => ({ name: line.name, text: line.text, at: line.at, uid: '' }));
+      state.notices = msg.notices || [];
+      state.blog = undefined;
+      paintChat(); paintChip();
+      const latest = state.notices[state.notices.length - 1];
+      let seen = '';
+      try { seen = localStorage.getItem(NOTICE_KEY) || ''; } catch { /* 隐私模式 */ }
+      if (latest && latest.id !== seen) {
+        try { localStorage.setItem(NOTICE_KEY, latest.id); } catch { /* 隐私模式 */ }
+        openSheet('notice');
+      }
+      return;
+    }
+    if (msg.t === 'j') { setOnline(state.online + 1); return; }
+    if (msg.t === 'l') { setOnline(state.online - 1); return; }
+    if (msg.t === 'chat') {
+      push(msg.ch, { name: msg.from?.name || '路过的', text: msg.text, at: msg.at, uid: msg.from?.uid, self: msg.from?.uid === state.you?.uid });
+      return;
+    }
+    if (msg.t === 'friends') {
+      state.friends = { list: msg.list || [], in: msg.in || [], out: msg.out || [], bl: msg.bl || [] };
+      paintBadges();
+      if (state.sheet === 'friends') paintFriends();
+      return;
+    }
+    if (msg.t === 'dm') {
+      const other = msg.with;
+      const list = state.dms.get(other) || [];
+      list.push({ f: msg.from?.uid || '', text: msg.text, at: msg.at });
+      state.dms.set(other, list);
+      if (state.sheet === 'dm' && state.dmWith === other) paintDm();
+      else if (!msg.self) { state.unread.set(other, (state.unread.get(other) || 0) + 1); paintBadges(); toast(`${msg.from?.name || '好友'}：${msg.text}`); }
+      return;
+    }
+    if (msg.t === 'dm_hist') {
+      state.dms.set(msg.with, msg.list || []);
+      if (state.sheet === 'dm' && state.dmWith === msg.with) paintDm();
+      return;
+    }
+    if (msg.t === 'board') { state.board = msg.list || []; if (state.sheet === 'board') paintBoard(); return; }
+    if (msg.t === 'notice') { state.notices = msg.list || []; if (state.sheet === 'notice') paintNotices(); return; }
+    if (msg.t === 'you') { state.you = msg.you || state.you; paintChip(); return; }
+    if (msg.t === 'social') { toast(msg.msg || '完成'); if (msg.badge === 'friends') bump('friends'); return; }
+    if (msg.t === 'slow') { toast(msg.what === 'dm' ? '说得太快了' : msg.what === 'board' ? '留言板一分钟一条' : '慢一点，一句一句说'); }
+  });
+
+  // ---------------- 点场景里的人 ----------------
+  const raycaster = new T.Raycaster();
+  const pointer = new T.Vector2();
+  let downAt = null;
+  canvas?.addEventListener('pointerdown', event => { downAt = { x: event.clientX, y: event.clientY, at: performance.now() }; });
+  canvas?.addEventListener('pointerup', event => {
+    if (!downAt || event.button !== 0) return;
+    const moved = Math.hypot(event.clientX - downAt.x, event.clientY - downAt.y);
+    if (moved > 6 || performance.now() - downAt.at > 600) return;
+    const rect = canvas.getBoundingClientRect();
+    pointer.x = ((event.clientX - rect.left) / rect.width) * 2 - 1;
+    pointer.y = -((event.clientY - rect.top) / rect.height) * 2 + 1;
+    raycaster.setFromCamera(pointer, camera);
+    const peer = live.pick(raycaster);
+    if (!peer) return;
+    state.card = peer;
+    openSheet('player');
+  });
+
+  // ---------------- 入口 ----------------
+  root.addEventListener('click', event => {
+    const rail = event.target.closest('[data-panel]');
+    if (rail) {
+      const name = rail.dataset.panel;
+      if (state.sheet === name && !sheet.hidden) closeSheet();
+      else { badges[name] = 0; paintBadges(); openSheet(name); }
+      return;
+    }
+    const tab = event.target.closest('[data-ch]');
+    if (tab) { setChannel(tab.dataset.ch); return; }
+    const fold = event.target.closest('[data-act="fold"]');
+    if (fold) {
+      const panel = $('.social-chat');
+      const open = panel.dataset.open === '1';
+      panel.dataset.open = open ? '0' : '1';
+      fold.textContent = open ? '▴' : '▾';
+      if (!open) badges.chat = 0;
+      paintBadges();
+      return;
+    }
+    const who = event.target.closest('.who[data-uid]');
+    if (who && who.dataset.uid) {
+      const peer = live.state.peers.get([...live.state.peers.keys()].find(id => live.state.peers.get(id).uid === who.dataset.uid));
+      if (peer) { state.card = peer; openSheet('player'); }
+    }
+  });
+  chip?.addEventListener('click', () => openSheet('me'));
+
+  addEventListener('keydown', event => {
+    if (event.target.matches?.('input,textarea')) {
+      if (event.key === 'Escape') event.target.blur();
+      return;
+    }
+    const key = event.key.toLowerCase();
+    if (key === 'f') openSheet('friends');
+    else if (key === 'b') openSheet('board');
+    else if (key === 'n') openSheet('notice');
+    else if (key === 'c') openSheet('me');
+    else if (key === 'enter') { event.preventDefault(); input.focus(); }
+    else if (event.key === 'Escape') { if (!sheet.hidden) closeSheet(); }
+  });
+  sheet.addEventListener('keydown', event => { if (event.key === 'Escape') closeSheet(); });
+
+  // 初始状态
+  setChannel('world');
+  paintBadges();
+  if (matchMedia('(pointer:coarse)').matches) {
+    $('.social-chat').dataset.open = '0';
+    $('[data-act="fold"]').textContent = '▴';
+  }
+
+  return {
+    state,
+    open: openSheet,
+    close: closeSheet,
+    toast,
+    pushSystem(text) { push('sys', { name: '系统', text, at: Date.now() }); }
+  };
+}

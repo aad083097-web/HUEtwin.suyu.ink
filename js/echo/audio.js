@@ -78,18 +78,7 @@ export function createGameAudio() {
     note(score, frequencies[3] * 2, start + 2.12, 2.65, .021, 'triangle');
   }
 
-  // iOS 把 Web Audio 挂在 ambient 音频会话上，侧边静音拨片一拨，整个页面就没声了，
-  // 而 AudioContext.state 仍显示 running，代码里查不出来。Safari 16.4+ 的 AudioSession
-  // 能把页面切到 playback，跟视频一样不受静音键影响；不支持时静默跳过。
-  function usePlaybackSession() {
-    const session = navigator.audioSession;
-    if (!session) return false;
-    try { if (session.type !== 'playback') session.type = 'playback'; } catch { /* older WebKit */ }
-    return true;
-  }
-
   function unlock() {
-    usePlaybackSession();
     if (!context) {
       const Audio = window.AudioContext || window.webkitAudioContext;
       if (!Audio) return;
@@ -122,13 +111,9 @@ export function createGameAudio() {
       for (let i=0;i<grit.length;i++) grit[i]=Math.random()*2-1;
       timer = setInterval(phrase, 6100);
     }
-    // iOS 里首次创建（以及息屏、来电后）的 AudioContext 是 suspended / interrupted，
-    // 只有在用户手势里 resume 才会真的出声，所以两个状态都要拉起来。
-    if (context.state === 'running') {
-      if (chord === 0 && !document.hidden) phrase();
-    } else if (!document.hidden) {
+    if (context.state === 'suspended' && !document.hidden) {
       context.resume().then(() => { if (chord === 0) phrase(); }).catch(() => {});
-    }
+    } else if (chord === 0) phrase();
   }
 
   function cue(kind = 'click') {
@@ -196,19 +181,6 @@ export function createGameAudio() {
     motor.hum.gain.setTargetAtTime(near*speedRatio*.075,now,.16);
     motor.roadFilter.frequency.setTargetAtTime(360+speedRatio*910,now,.18);
     motor.roll.gain.setTargetAtTime(near*speedRatio*.19,now,.18);
-  }
-
-  // 手机上游玩时，摇杆和拖视角都会 pointerdown.preventDefault()，合成 click 被吃掉（Safari 尤其），
-  // 只靠 click 解锁音频，就等于整局静音。这里把任何一次按下/触屏/按键都当成手势：
-  // 在真实手势里创建并 resume 音频上下文，之后的桌面端 click 解锁照旧。
-  const prime = event => {
-    if (event.type === 'keydown' && event.repeat) return;
-    usePlaybackSession();                       // 息屏、来电后音频会话会回到 ambient，每次手势补一次
-    if (context?.state === 'running' && !document.hidden) return;
-    unlock();
-  };
-  for (const type of ['pointerdown', 'touchstart', 'pointerup', 'touchend', 'keydown', 'click']) {
-    window.addEventListener(type, prime, { capture: true, passive: true });
   }
 
   document.addEventListener('visibilitychange', () => {

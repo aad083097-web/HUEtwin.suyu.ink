@@ -117,7 +117,7 @@ test('archive unlock is honest and every ending works when eligible', () => {
     let ending;
     const authorized = id === 'archive';
     const { story } = openStory({ started: true, mainIndex: MAIN.length - 1,
-      stats: { rep: authorized ? 60 : 59 }, sideDone: authorized ? 4 : 3 }, {
+      stats: { rep: authorized ? 60 : 59, echoes: authorized ? 10 : 9 }, sideDone: authorized ? 4 : 3 }, {
       storyChoice(_prompt, options, choose) {
         assert.equal(options[0].locked, !authorized);
         if (!authorized) {

@@ -156,7 +156,6 @@ label:has(select[aria-busy="true"])::after {
 .landscape-gate::backdrop {background:#273346aa}
 .landscape-gate h2 {margin:16px 0 7px;font-size:1.3rem}
 .landscape-gate p {margin:0;color:#53647c;font-size:.87rem;line-height:1.6}
-.landscape-gate .landscape-gate-hint {margin-top:11px;font-size:.79rem;line-height:1.65;color:#6d7c92}
 .landscape-device {
   position:relative;display:inline-block;width:54px;height:33px;border:2px solid #a74352;border-radius:6px;
 }
@@ -178,6 +177,8 @@ label:has(select[aria-busy="true"])::after {
 .touch-campus .gallery-info h2 {padding-right:34px;font-size:1.05rem}
 .touch-campus .gallery-info #info-close {top:4px;right:4px;min-width:40px;min-height:40px}
 .landscape-gate:focus {outline:none}
+.landscape-gate a {display:inline-block;color:#315783;font-weight:600}
+.landscape-gate a {margin-top:12px}
 
 .touch-campus,.touch-campus * {
   -webkit-touch-callout:none;
@@ -189,43 +190,4 @@ label:has(select[aria-busy="true"])::after {
   -webkit-touch-callout:default;
   -webkit-user-select:text;
   user-select:text;
-}
-
-/* 微信内置浏览器提示：原生上下栏无法隐藏，只能提示换浏览器 */
-.wechat-hint {
-  position: fixed;
-  left: 50%;
-  top: calc(max(8px, env(safe-area-inset-top)) + 4px);
-  transform: translateX(-50%);
-  z-index: 70;
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  max-width: min(94vw, 560px);
-  padding: 9px 12px;
-  border-radius: 12px;
-  background: #1d2430e8;
-  color: #f7f3ea;
-  font-size: .76rem;
-  line-height: 1.5;
-  backdrop-filter: blur(7px);
-  box-shadow: 0 8px 26px #0b111a55;
-  transition: opacity .32s ease, transform .32s ease;
-}
-.wechat-hint b {font-weight: 600; white-space: nowrap}
-.wechat-hint span {opacity: .82}
-.wechat-hint button {
-  flex: 0 0 auto;
-  border: 0;
-  border-radius: 8px;
-  padding: 5px 9px;
-  background: #4fc3ff;
-  color: #0f1720;
-  font: inherit;
-  font-weight: 600;
-}
-.wechat-hint.out {opacity: 0; transform: translate(-50%, -8px)}
-@media (max-width: 560px), (max-height: 420px) {
-  .wechat-hint {flex-wrap: wrap; gap: 4px 8px; font-size: .72rem}
-  .wechat-hint span {flex: 1 1 100%; order: 3}
 }

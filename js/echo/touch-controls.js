@@ -55,11 +55,6 @@ export function bindTouchControls(walk,filming,cycleView) {
   for (const type of ['pointerup','pointercancel','lostpointercapture']) {
     stick.addEventListener(type,event=>{if(event.pointerId===gesture?.id) center();});
   }
-  // 多指同时操作时指针事件可能整条丢掉（例如第二根手指按下后摇杆的这路 pointerup 没派发），
-  // 那就再也等不到抬手指，摇杆会一直推着人走。窗口这一层兜底松开。
-  for (const type of ['pointerup','pointercancel']) {
-    window.addEventListener(type,event=>{if(gesture&&event.pointerId===gesture.id) center();},true);
-  }
 
   for (const [button,code] of [[boost,'ShiftLeft'],[jump,'Space']]) {
     button.addEventListener('pointerdown',e=>{

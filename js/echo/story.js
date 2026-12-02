@@ -1,7 +1,8 @@
 // 校园回声 · 剧情引擎
 // 只做三件事：推进步骤、算属性和目标、把该演的东西交给界面。
 import { PLACES, PLACE, NPC, STORY_SITES } from './world.mjs';
-import { CHAPTERS, QUESTS, MAIN, SIDE, EVENTS, ENDINGS, ACHIEVEMENTS, SPEAKERS, BROADCAST_STEPS } from './story-data.js';
+import { CHAPTERS, QUESTS, MAIN, SIDE, EVENTS, ENDINGS, ACHIEVEMENTS, SPEAKERS, BROADCAST_STEPS, ECHO_FRAGMENTS } from './story-data.js';
+import { ROUTINE, SHIFTS, appointmentsFor, nextAppearance, shiftOf, whereIs } from './schedule.mjs';
 
 const SAVE_KEY = 'campus-echo-story-v1';
 const clamp = (n, lo, hi) => Math.max(lo, Math.min(hi, n));
@@ -22,10 +23,20 @@ export function createStory(ctx) {
     started: false, mainIndex: 0, step: 0, stepDone: 0, flags: {}, ending: null,
     stats: { stamina: 100, mood: 60, rep: 0, echoes: 0, credits: 0 },
     inventory: {}, side: {}, done: {}, achievements: [], log: [], hours: 12, weather: 'clear',
+    day: 1, timeline: [], appt: {}, apptDone: {}, apptBaseDay: null,
     sideDone: 0, visited: 0, seenChapters: [], eventTasks: [], puzzles: [], activeSide: null, tracking: 'main',
+    fragments: [],
     ...save,
   };
   s.stats = { stamina: 100, mood: 60, rep: 0, echoes: 0, credits: 0, ...(save.stats || {}) };
+  // 回声从「计数」改成「12 段真实的录音」。老存档按数量补齐，避免读档后档案是空的。
+  s.fragments = Array.isArray(save.fragments) ? save.fragments.filter(id => ECHO_FRAGMENTS.some(f => f.id === id)) :
+    ECHO_FRAGMENTS.slice(0, Math.max(0, Math.min(ECHO_FRAGMENTS.length, s.stats.echoes || 0))).map(f => f.id);
+  s.stats.echoes = s.fragments.length;
+  s.timeline = Array.isArray(save.timeline) ? save.timeline : [];
+  s.appt = save.appt && typeof save.appt === 'object' ? save.appt : {};
+  s.apptDone = save.apptDone && typeof save.apptDone === 'object' ? save.apptDone : {};
+  s.day = Number.isFinite(save.day) ? save.day : 1;
   s.flags = save.flags || {};
   s.inventory = save.inventory || {};
   s.side = save.side || {};
@@ -56,7 +67,8 @@ export function createStory(ctx) {
         flags: s.flags, ending: s.ending, stats: s.stats, inventory: s.inventory,
         side: s.side, done: s.done, achievements: s.achievements, log: s.log.slice(0, 30),
         sideDone: s.sideDone, seenChapters: s.seenChapters, eventTasks: s.eventTasks,
-        activeSide: s.activeSide, tracking: s.tracking, puzzles: s.puzzles, savedAt: Date.now(),
+        activeSide: s.activeSide, tracking: s.tracking, puzzles: s.puzzles, fragments: s.fragments, savedAt: Date.now(),
+        day: s.day, timeline: s.timeline.slice(0, 60), appt: s.appt, apptDone: s.apptDone,
       }));
     } catch { /* 无痕模式下就只在内存里走 */ }
     persist?.();
@@ -95,12 +107,22 @@ export function createStory(ctx) {
   }
 
   // ---------- 属性 ----------
+  function grantFragment(id) {
+    const frag = ECHO_FRAGMENTS.find(f => f.id === id);
+    if (!frag || s.fragments.includes(id)) return null;
+    s.fragments.push(id);
+    s.stats.echoes = s.fragments.length;
+    log('回声档案 · ' + frag.title);
+    return frag;
+  }
+
   function applyEffect(effect = {}) {
     const st = s.stats;
     if (effect.stamina) st.stamina = clamp(st.stamina + effect.stamina, 0, 100);
     if (effect.mood) st.mood = clamp(st.mood + effect.mood, 0, 100);
     if (effect.rep) st.rep = clamp(st.rep + effect.rep, 0, 100);
-    if (effect.echo) st.echoes = clamp(st.echoes + effect.echo, 0, 12);
+    if (effect.echo) st.echoes = Math.min(ECHO_FRAGMENTS.length, st.echoes + effect.echo);
+    if (effect.frag) grantFragment(effect.frag);
     if (effect.credits) st.credits += effect.credits;
     if (effect.item) s.inventory[effect.item] = (s.inventory[effect.item] || 0) + 1;
     if (effect.part) state.resources.parts = (state.resources.parts || 0) + effect.part;
@@ -163,10 +185,19 @@ export function createStory(ctx) {
   }
 
   function openChoice(st) {
-    const options = st.options.map(o => ({
-      ...o, locked: (o.need?.rep || 0) > s.stats.rep || (o.need?.side || 0) > s.sideDone,
-      note: o.need ? o.note + ` 当前声望 ${s.stats.rep}，已完成 ${s.sideDone} 条支线。` : o.note,
-    }));
+    const options = st.options.map(o => {
+      const need = o.need || {};
+      const short = [
+        need.echoes ? `当前回声 ${s.stats.echoes}/${need.echoes}` : '',
+        need.rep ? `声望 ${s.stats.rep}/${need.rep}` : '',
+        need.side ? `支线 ${s.sideDone}/${need.side}` : '',
+      ].filter(Boolean).join('，');
+      return {
+        ...o,
+        locked: (need.rep || 0) > s.stats.rep || (need.side || 0) > s.sideDone || (need.echoes || 0) > s.stats.echoes,
+        note: o.need && short ? o.note + ' ' + short + '。' : o.note,
+      };
+    });
     menus?.storyChoice(st.text, options, pick => {
       if (step() !== st || pick.locked) return;
       if (pick.flag !== undefined) s.flags[pick.flag] = true;
@@ -199,7 +230,8 @@ export function createStory(ctx) {
     if (chapterBonus) s.stats.credits += chapterBonus;
     s.done[q.id] = true;
     log('完成 · ' + q.title);
-    const reward = [effectText(q.reward), broadcastBonus ? '加场声望+8' : '', chapterBonus ? '学分+1' : ''].filter(Boolean).join(' · ');
+    const frag = q.reward?.frag ? ECHO_FRAGMENTS.find(f => f.id === q.reward.frag) : null;
+    const reward = [effectText(q.reward), frag ? '回声 · ' + frag.title : '', broadcastBonus ? '加场声望+8' : '', chapterBonus ? '学分+1' : ''].filter(Boolean).join(' · ');
     say('任务完成：' + q.title + (reward ? ' · ' + reward : ''));
     const next = QUESTS[MAIN[s.mainIndex + 1]];
     if (!next) { s.mainIndex++; return finishAll(); }
@@ -302,7 +334,9 @@ export function createStory(ctx) {
     if (st.t === 'choose') { openChoice(st); return true; }
     if (st.t === 'talk' || st.t === 'npc') {
       const who = st.who || st.npc;
-      menus?.storyScene(SPEAKERS[who] || NPC[who]?.name || '校园回声', st.lines || [], () => { if (step() === st) nextStep(); });
+      // 同一场戏可以按前面留下的选择换一组台词，用来让分支真的兑现。
+      const branch = st.linesWhen && Object.entries(st.linesWhen).find(([flag]) => s.flags[flag]);
+      menus?.storyScene(SPEAKERS[who] || NPC[who]?.name || '校园回声', branch ? branch[1] : (st.lines || []), () => { if (step() === st) nextStep(); });
       return true;
     }
     if (st.t === 'take') {
@@ -388,7 +422,9 @@ export function createStory(ctx) {
       prog.done = true; s.sideDone++;
       s.activeSide = null; s.tracking = 'main';
       applyEffect(data.reward);
-      say('支线完成：' + data.title + (effectText(data.reward) ? ' · ' + effectText(data.reward) : ''));
+      const frag = data.reward?.frag ? ECHO_FRAGMENTS.find(f => f.id === data.reward.frag) : null;
+      const reward = [effectText(data.reward), frag ? '回声 · ' + frag.title : ''].filter(Boolean).join(' · ');
+      say('支线完成：' + data.title + (reward ? ' · ' + reward : ''));
       log('支线完成 · ' + data.title);
       checkAchievements();
     } else {
@@ -470,10 +506,106 @@ export function createStory(ctx) {
     fireEvent(hours, placeId, riding);
   }
 
+  // ---------- 校园时刻：作息、约定与错过 ----------
+  const clockLabel = hours => {
+    const wrapped = ((hours % 24) + 24) % 24;
+    const h = Math.floor(wrapped);
+    const m = Math.floor((wrapped - h) * 60 / 5) * 5;
+    return String(h).padStart(2, '0') + ':' + String(m).padStart(2, '0');
+  };
+  function note(text, at = s.hours) {
+    s.timeline.unshift({ day: s.day, clock: clockLabel(at), text });
+    if (s.timeline.length > 60) s.timeline.length = 60;
+  }
+  function tickAppointments(info) {
+    const list = appointmentsFor(s.day);
+    // 进游戏或跳过整天时，已经结束的约定静默归档，不补写「你错过了」。
+    if (s.apptBaseDay !== s.day) {
+      s.apptBaseDay = s.day;
+      for (const item of list) {
+        const key = item.id + ':' + s.day;
+        if (!s.apptDone[key] && info.hours >= item.to) s.apptDone[key] = 'past';
+      }
+    }
+    for (const item of list) {
+      const key = item.id + ':' + s.day;
+      if (s.apptDone[key]) continue;
+      const inside = info.hours >= item.from && info.hours < item.to;
+      if (!inside) {
+        if (info.hours >= item.to) {
+          s.apptDone[key] = 'missed';
+          note(item.miss, item.to);
+          saveNow();
+        }
+        continue;
+      }
+      if (info.placeId === item.place) {
+        s.appt[key] = 'met';
+        s.apptDone[key] = 'met';
+        note(item.met, Math.max(item.from, info.hours));
+        applyEffect({ mood: 4, rep: 2, frag: item.frag });
+        say('约定 · ' + item.title);
+        saveNow();
+        continue;
+      }
+      if (s.appt[key] !== 'open') {
+        // 窗口刚开：给一声提示，不打扰但让玩家知道「现在去还赶得上」。
+        s.appt[key] = 'open';
+        note('「' + item.title + '」开始了 · ' + item.where, item.from);
+        say('约定 · ' + item.title + ' · ' + item.where);
+        saveNow();
+      }
+    }
+  }
+  function now() {
+    const hours = s.hours;
+    const shift = shiftOf(hours);
+    const people = [];
+    for (const npc of Object.values(NPC)) {
+      if (!ROUTINE[npc.id]) continue;
+      const slot = whereIs(npc.id, hours, s.weather);
+      if (!slot) continue;
+      people.push({ id: npc.id, name: npc.name, job: npc.job, place: slot.place,
+        placeName: PLACE[slot.place]?.name || '', doing: slot.doing });
+    }
+    const plans = appointmentsFor(s.day).map(item => ({
+      id: item.id, title: item.title, where: item.where, npc: item.npc,
+      place: item.place, from: item.from, to: item.to, conflicts: item.conflicts,
+      placeName: PLACE[item.place]?.name || item.where,
+      met: s.apptDone[item.id + ':' + s.day] === 'met',
+      active: hours >= item.from && hours < item.to,
+      done: Boolean(s.apptDone[item.id + ':' + s.day]),
+    }));
+    // 不在场的人：写明下一次出现在哪，让玩家知道该等还是该走。
+    const order = SHIFTS.map(x => x.id);
+    const away = [];
+    for (const npc of Object.values(NPC)) {
+      if (!ROUTINE[npc.id] || whereIs(npc.id, hours, s.weather)) continue;
+      const next = nextAppearance(npc.id, hours);
+      if (!next) continue;
+      away.push({ id: npc.id, name: npc.name, shiftName: next.shiftName,
+        place: next.place, placeName: PLACE[next.place]?.name || '', doing: next.doing,
+        rank: order.indexOf(next.shift) });
+    }
+    away.sort((a, b) => a.rank - b.rank);
+    return { clock: clockLabel(hours), shift: shift.name, day: s.day, weather: s.weather,
+      people, away, plans, conflict: plans.filter(p => !p.done).length > 1 && plans.some(p => p.conflicts && !p.done) };
+  }
+  function pinnedNpc() {
+    if (!s.started) return null;
+    const st = step() || sideStep()?.step;
+    if (!st) return null;
+    if (st.t === 'npc') return st.npc;
+    if (st.t === 'talk' && NPC[st.who]) return st.who;
+    return null;
+  }
+  function timeline() { return s.timeline.slice(); }
+
   // ---------- 每帧 ----------
   function tick(dt, now, pose, info) {
     s.hours = info.hours;
     s.weather = info.weather;
+    if (Number.isFinite(info.day)) s.day = info.day;
     if (!s.started) return;
     if (info.visited !== s.visited) s.visited = info.visited;
     const canPlay = !state.quest && !state.route && !isDialogOpen() && !info.paused;
@@ -495,6 +627,7 @@ export function createStory(ctx) {
         (!st.hours || inWindow(info.hours, st.hours)) &&
         (!st.weather || st.weather.includes(s.weather))) nextStep();
       tickSide(dt, pose, info.hours);
+      tickAppointments(info);
       checkAchievements();
     }
     tickEvents(pose, info.hours, info.placeId, info.riding, canPlay && !pose.flying);
@@ -549,6 +682,7 @@ export function createStory(ctx) {
       mainIndex: s.mainIndex, mainTotal: MAIN.length, side: sideList, flags: s.flags,
       achievements: ACHIEVEMENTS.map(a => ({ ...a, got: s.achievements.includes(a.id) })),
       ending: s.ending ? ENDINGS[s.ending] : null, badges: badges(), log: s.log,
+      fragments: ECHO_FRAGMENTS.map(f => ({ ...f, got: s.fragments.includes(f.id) })),
       eventTasks: s.eventTasks.filter(t => !t.done), finished: Boolean(s.ending),
       progress: mainProgress(),
     };
@@ -629,6 +763,7 @@ export function createStory(ctx) {
     attach, start, resume, restore, reset, tick, notify, skip, eventNow,
     goal: currentGoal, actionAt, interact, sideActionAt,
     hud, page, acceptSide, track, save: saveNow,
+    now, pinnedNpc, timeline,
     get state() { return s; },
     get current() { return { quest: quest(), step: step() }; },
   };

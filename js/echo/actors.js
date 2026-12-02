@@ -1,8 +1,10 @@
 import * as T from 'three';
 import { NPCS, PLACE } from './world.mjs';
+import { whereIs, shiftOf } from './schedule.mjs';
 import { nameTag, WORLD_HUD_LAYER } from './scene.js';
 import { makePackCharacter } from './packCharacter.js';
 import { addContactShadow, SHADOW_LIFT } from './contact-shadow.js';
+import { loadProfile } from './appearance.js';
 
 const npcModels={he:'man-cyclist',lin:'woman-casual',zhao:'woman-business',wen:'man-skate',
   xu:'man-basketball-player',lan:'woman-cyclist',song:'woman-skate',qiao:'man-lumberjack'};
@@ -107,8 +109,10 @@ export function createActors({scene,camera,walk,requestRender}, world, {onPet,on
   group.name='校园回声人物';
   group.position.copy(walk.model.position);group.scale.copy(walk.model.scale);
   scene.add(group);
-  const player=makePackCharacter('man-casual',{colors:{color:0x4d685b,skin:0xdca683,hair:0x30312d},style:1,backpack:true,bike:true},requestRender);
+  const profile=loadProfile();
+  let player=makePackCharacter(profile.model,{colors:{color:0x4d685b,skin:0xdca683,hair:0x30312d},style:1,backpack:true,bike:true},requestRender);
   player.root.name='玩家';
+  let playerModel=profile.model;
   const punchSeconds=.53;
   let punchStarted=-Infinity;
   const firstPersonArm=new T.Group();
@@ -139,7 +143,7 @@ export function createActors({scene,camera,walk,requestRender}, world, {onPet,on
   }
   updatePetName();
   group.add(player.root,dog.root);
-  const playerShadow=addContactShadow(player.root,1.36,1.14);
+  let playerShadow=addContactShadow(player.root,1.36,1.14);
   addContactShadow(dog.root,1.15,1.22);
   const assigned=[];
   function placeActor(actor,p,bearing) {
@@ -188,6 +192,52 @@ export function createActors({scene,camera,walk,requestRender}, world, {onPet,on
     assigned.push({npc,actor,label,pos,bearing});
   }
 
+  // ---- 作息：按校园时钟换班 ----
+  // 换班只在玩家走远时发生，避免当着面把人瞬移走。
+  let routineKey = '', routineRetry = 0, storyPinnedId = null, lastClock = null;
+  function applyRoutine(now, clock) {
+    if (!clock || !Number.isFinite(clock.hours)) return;
+    const key = shiftOf(clock.hours).id + '|' + (clock.weather || '');
+    if (key === routineKey || now < routineRetry) return;
+    const pose = walk.pose();
+    let deferred = false;
+    for (const record of assigned) {
+      const id = record.npc.id;
+      if (id === storyPinnedId) continue;
+      const slot = whereIs(id, clock.hours, clock.weather);
+      if (!slot) {
+        if (record.actor.root.visible) {
+          if (distance(pose, record.pos) < 24) { deferred = true; continue; }
+          record.actor.root.visible = false;
+          requestRender();
+        }
+        continue;
+      }
+      const want = { x: slot.spot[0], z: slot.spot[1], bearing: slot.bearing };
+      if (distance(want, record.pos) < 2.5) {
+        if (!record.actor.root.visible) { record.actor.root.visible = true; requestRender(); }
+        continue;
+      }
+      if (distance(pose, record.pos) < 24) { deferred = true; continue; }
+      const available = spot => assigned.every(other => other === record || distance(other.pos, spot) > 3.2);
+      const spot = nearbyStand({ x: want.x, z: want.z }, available);
+      if (!spot) { deferred = true; continue; }
+      record.pos = spot;
+      record.bearing = want.bearing;
+      record.actor.root.visible = true;
+      placeActor(record.actor.root, spot, want.bearing);
+      requestRender();
+    }
+    if (deferred) routineRetry = now + 3200;
+    else routineKey = key;
+  }
+  function restoreAssigned() {
+    for (const record of assigned) {
+      const slot = lastClock ? whereIs(record.npc.id, lastClock.hours, lastClock.weather) : { place: true };
+      record.actor.root.visible = Boolean(slot) && record.npc.id !== storyPinnedId;
+    }
+  }
+
   const storyActors=new Map();
   const marker=makeStoryMarker();
   const reduceMotion=matchMedia('(prefers-reduced-motion: reduce)');
@@ -198,7 +248,8 @@ export function createActors({scene,camera,walk,requestRender}, world, {onPet,on
     if(next===storyLocation) return;
     if(storyActor) storyActor.actor.root.visible=false;
     marker.removeFromParent();
-    for(const source of assigned) source.actor.root.visible=true;
+    storyPinnedId=null;
+    restoreAssigned();
     storyActor=null;
     storyLocation=next;
     if(!goal||!name) {requestRender();return;}
@@ -227,6 +278,7 @@ export function createActors({scene,camera,walk,requestRender}, world, {onPet,on
     storyActor.actor.root.visible=true;
     storyActor.actor.root.add(marker);
     for(const source of assigned) if(source.npc.id===id) source.actor.root.visible=false;
+    storyPinnedId=id;
     requestRender();
   }
 
@@ -331,7 +383,9 @@ export function createActors({scene,camera,walk,requestRender}, world, {onPet,on
     chase.updateMatrixWorld();
     return chase;
   }
-  function tick(now,dt) {
+  function tick(now,dt,clock) {
+    if (clock) lastClock = clock;
+    applyRoutine(now, lastClock);
     const focusGoal=focusActive ? .84 : 0;
     if(Math.abs(focusWeight-focusGoal)>.001) {
       focusWeight=T.MathUtils.damp(focusWeight,focusGoal,9,dt);
@@ -535,6 +589,24 @@ export function createActors({scene,camera,walk,requestRender}, world, {onPet,on
     petTrick={kind,start:performance.now(),duration:PET_TRICKS[kind]*1000};
     requestRender();
   };
-  return {tick,nearby,setStoryActor,focusSpeaker,viewCamera,cycleView,cast:assigned,pet:dog.root,
-    petSpot:()=>dogPos&&{...dogPos},canPet:()=>petData.petMode!=='hidden'&&petNearby(walk.pose()),updatePetName,playWithPet,storySpot:goal=>goal&&storyLocation===storyKey(goal)?storyActor?.pos:undefined,player:player.root};
+  // 换形象：只换玩家自己，NPC 和在线玩家各用各的
+  function setAppearance(model) {
+    if (!model || model === playerModel) return;
+    const old = player.root;
+    const next = makePackCharacter(model, {colors:{color:0x4d685b,skin:0xdca683,hair:0x30312d},style:1,backpack:true,bike:true}, requestRender);
+    next.root.name = '玩家';
+    next.root.position.copy(old.position);
+    next.root.quaternion.copy(old.quaternion);
+    next.root.visible = old.visible;
+    group.add(next.root);
+    old.removeFromParent();
+    playerShadow?.removeFromParent();
+    playerShadow = addContactShadow(next.root, 1.36, 1.14);
+    player = next;
+    playerModel = model;
+    requestRender();
+  }
+
+  return {tick,nearby,setStoryActor,focusSpeaker,viewCamera,cycleView,cast:assigned,pet:dog.root,setAppearance,appearance:()=>playerModel,
+    petSpot:()=>dogPos&&{...dogPos},canPet:()=>petData.petMode!=='hidden'&&petNearby(walk.pose()),updatePetName,playWithPet,storySpot:goal=>goal&&storyLocation===storyKey(goal)?storyActor?.pos:undefined,get player(){return player.root;}};
 }

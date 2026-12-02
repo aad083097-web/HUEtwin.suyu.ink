@@ -1,7 +1,7 @@
 import { SEASONS, WEATHERS } from '../data/presets.js';
 import { PLACES, PLACE, KINDS } from './world.mjs';
 import { activities, fishingRound, lakeBank } from './life.js';
-import { SPEAKERS } from './story-data.js';
+import { SPEAKERS, ARCHIVE_ECHOES } from './story-data.js';
 import { BIKE_POWER, CHALLENGES, FORKS } from './challenge.mjs';
 import { icon, pages as menuPages } from './interface.js';
 import { HUBS, STOPS } from './service-routes.mjs';
@@ -33,7 +33,7 @@ const PROJECT_GITHUB='https://github.com/aad083097-web/HUEtwin.suyu.ink';
 const date=(value)=>new Intl.DateTimeFormat('zh-CN',{month:'long',day:'numeric',timeZone:'Asia/Shanghai'}).format(value);
 
 export function createMenus(game) {
-  const {state,dialog,world,api,sync,resync,say,go,startMission,startRoute,stopMission,persist,twin,life,story}=game;
+  const {state,dialog,world,api,sync,resync,say,go,startMission,startRoute,stopMission,persist,twin,life,story,postcards,refreshPostcards}=game;
   const contents=document.getElementById('echo-content');
   const close=document.getElementById('echo-close');
   const tabs=dialog.querySelector('.echo-tabs');
@@ -368,6 +368,7 @@ export function createMenus(game) {
     selected.append(subhead('选择目的地'),caption(twin.touchMode?'点建筑或地图空白处标点。':'点建筑标记，或在图上右键标点。'));
     locations.append(selected,status,row(zoomOut,scale,zoomIn),
       caption('共 '+game.atlasPlaces.length+' 处标记 · 放大可看密集楼名'));
+    locations.prepend(nowCard());
     const atlas=el('section',undefined,'echo-atlas');
     const legend=el('ul',undefined,'echo-map-legend');
     legend.setAttribute('aria-label','地图图例');
@@ -731,6 +732,10 @@ export function createMenus(game) {
       row(button('换设备继续',()=>transfer())));
     if(!state.journal.length) right.append(caption('还没有记录。先把今天的一小段留在这里。'));
     for(const item of state.journal) right.append(button(item.title+' · '+PLACE[item.place].name+(item.unlock>Date.now()?' · '+date(item.unlock)+'开启':''),()=>readJournal(item),'echo-list-item'));
+    right.append(subhead('回声时间线'));
+    const events=story.timeline();
+    if(!events.length) right.append(caption('这里会记下你不在场时，校园发生了什么。'));
+    for(const event of events.slice(0,12)) right.append(el('p',`第 ${event.day} 天 ${event.clock} · ${event.text}`,'echo-caption'));
   }
   function transfer() {
     const p=show('换设备继续','transfer');
@@ -988,7 +993,7 @@ export function createMenus(game) {
         try {await game.downloadOriginal(shot);}
         catch {convey('本机相册暂时无法读取这张 4K 原图。',true);}
       }):a;
-      bar.append(original,button('存成卡片',async()=>{
+      bar.append(original,button('做成明信片',()=>postcardEditor(shot)),button('存成卡片',async()=>{
         const data=await makePoster(shot);
         if(!dialog.open||!p.isConnected) return;
         const filename='校园回声 · '+shot.name+'.jpg';
@@ -1007,6 +1012,121 @@ export function createMenus(game) {
         right.append(figure);
       } else right.append(img,bar);
     }
+  }
+  // ---- 明信片墙 ----
+  const clockText=hours=>{
+    if (!Number.isFinite(hours)) return '';
+    const wrapped=((hours%24)+24)%24, h=Math.floor(wrapped), m=Math.floor((wrapped-h)*60/5)*5;
+    return String(h).padStart(2,'0')+':'+String(m).padStart(2,'0');
+  };
+  const placeIdOf=name=>PLACES.find(p=>p.name===name)?.id||state.closest.id;
+  function postcardEditor(shot) {
+    const p=show('做成明信片','postcard');
+    const [left,right]=columns(p,'一句话和位置','照片');
+    const place=placeMenu(placeIdOf(shot.place));
+    const text=entry('input',24);
+    text.placeholder='写给这面墙的一句话';
+    const image=el('img',undefined,'echo-photo-preview');
+    image.src=shot.data;image.alt='明信片预览';
+    left.append(field('地点',place),field('一句话',text),
+      caption('明信片只保存在这台设备，按时间挂在墙上的格子里。同一机位拍的不同季节会自动归成一条序列。'),
+      row(action('挂上墙',async()=>{
+        const record=await postcards.add(shot,{
+          text:text.value.trim(),place:place.value,
+          season:shot.meta||shot.name,weather:'',clock:'',
+          day:shot.day,pose:shot.pose||{},
+        });
+        await refreshPostcards();
+        wall(record.place);
+        convey('已经挂上 '+PLACE[record.place].name+' 的明信片墙');
+      },'echo-primary'),button('先不挂',()=>dialog.close())));
+    right.append(image);
+  }
+  function postcardView(item) {
+    const p=show('一张明信片','postcard-view');
+    const [left,right]=columns(p,'文字与存档','画面');
+    const image=el('img',undefined,'echo-photo-preview');
+    image.src=postcards.url(item.id)||'';image.alt=item.text||'明信片';
+    left.append(caption(item.text||'（没写话）'),caption([item.season,item.clock?'第 '+item.day+' 天 '+item.clock:''].filter(Boolean).join(' · ')),
+      row(button('返回墙',()=>wall(item.place)),action('撤回这张',async()=>{
+        if(!confirm('撤回这张明信片？墙上的格子会空出来。')) return;
+        await postcards.remove(item.id);
+        await refreshPostcards();
+        wall(item.place);
+      })));
+    right.append(image);
+  }
+  function wall(placeId) {
+    const place=PLACE[placeId]||state.closest;
+    const p=show(place.name+' · 明信片墙','wall');
+    const [left]=columns(p,'墙上的明信片','');
+    const items=postcards.list(placeId);
+    if(!items.length) {
+      left.append(caption('这面墙还空着。拍一张，把它留在这里。'),
+        button('打开校园相机',game.openPhoto,'echo-primary'));
+    } else {
+      const grid=el('div',undefined,'echo-postcard-grid');
+      for(const item of items) {
+        const figure=el('figure',undefined,'echo-postcard');
+        const image=el('img');image.alt=item.text||'明信片';image.src=postcards.url(item.id)||'';
+        figure.append(image);
+        figure.append(el('figcaption',item.text||clockText(item.clock)));
+        figure.addEventListener('click',()=>postcardView(item));
+        grid.append(figure);
+      }
+      left.append(grid,caption(`共 ${items.length} / 8 张 · 按时间排列`));
+    }
+    const groups=postcards.series(placeId);
+    if(groups.length) {
+      left.append(subhead('同一机位'));
+      for(const group of groups) {
+        left.append(caption(`${group.items.length} 张 · ${group.items[0].season||''} → ${group.items.at(-1).season||''}`));
+      }
+    }
+  }
+  function nowCard() {
+    const info=story.now();
+    const card=el('section',undefined,'echo-now');
+    card.append(subhead('此刻'),el('p',`${info.clock} · ${info.shift} · 第 ${info.day} 天`,'echo-now-clock'));
+    const byPlace=new Map();
+    for(const person of info.people) {
+      if(!byPlace.has(person.place)) byPlace.set(person.place,[]);
+      byPlace.get(person.place).push(person);
+    }
+    if(byPlace.size) {
+      const list=el('ul',undefined,'echo-now-list');
+      for(const [place,people] of byPlace) {
+        const item=el('li');
+        item.append(el('strong',PLACE[place].name),el('span',people.map(p=>p.name+(p.doing.startsWith('在')?p.doing:'在'+p.doing)).join('，')));
+        item.addEventListener('click',()=>game.mapAction(PLACE[place],false));
+        list.append(item);
+      }
+      card.append(list);
+    } else card.append(caption('这个点，校园里几乎没有人。'));
+    const away=(info.away||[]).slice(0,6);
+    if(away.length) {
+      card.append(subhead('不在场'));
+      const list=el('ul',undefined,'echo-now-list echo-now-away');
+      for(const person of away) {
+        const item=el('li');
+        item.append(el('strong',person.name),el('span',`${person.shiftName} · ${person.placeName}`));
+        list.append(item);
+      }
+      card.append(list);
+    }
+    const plans=info.plans.filter(plan=>!plan.done);
+    if(plans.length) {
+      card.append(subhead('今天的约定'));
+      for(const plan of plans) {
+        const line=el('div',undefined,'echo-plan');
+        line.append(el('strong',`${clockText(plan.from)} · ${plan.title}`),
+          caption(plan.placeName));
+        line.addEventListener('click',()=>game.mapAction(PLACE[plan.place],false));
+        card.append(line);
+      }
+      if(info.conflict) card.append(el('p','两件事撞在一起了，只能去一个。','echo-now-warn'));
+    }
+    return card;
   }
   function quiz() {
     const answer=PLACES[Math.floor(Math.random()*PLACES.length)];
@@ -1061,7 +1181,8 @@ export function createMenus(game) {
     stats.append(statBar('体力',d.stats.stamina),statBar('心情',d.stats.mood),statBar('声望',d.stats.rep));
     const extra=el('div',undefined,'echo-stats-note');
     const completed=d.progress.reduce((n,c)=>n+c.done,0);
-    extra.textContent=`回声碎片 ${d.stats.echoes} / 12 · 学分 ${d.stats.credits} · 主线 ${completed} / ${d.mainTotal}`;
+    const heard=d.fragments.filter(f=>f.got).length;
+    extra.textContent=`回声档案 ${heard} / ${d.fragments.length} · 学分 ${d.stats.credits} · 主线 ${completed} / ${d.mainTotal}`;
     if (!twin.touchMode) left.append(stats,extra);
 
     if(!d.quest&&!d.finished) {
@@ -1105,6 +1226,15 @@ export function createMenus(game) {
     for(const b of d.badges) badges.append(el('span',b,'echo-badge'));
     right.append(badges);
     if(d.ending) right.append(subhead('结局 · '+d.ending.title),caption(d.ending.text));
+    const book=el('details',undefined,'echo-evidence-log');
+    book.append(el('summary',`回声档案 · ${heard} / ${d.fragments.length}`));
+    d.fragments.forEach((frag,index)=>{
+      const no=String(index+1).padStart(2,'0');
+      if(frag.got) book.append(el('strong',no+' · '+frag.title),caption(frag.text));
+      else book.append(el('strong',no+' · 未收录'),caption(frag.where+' · 去那儿待一会儿'));
+    });
+    book.append(caption(`把 ${ARCHIVE_ECHOES} 段回声收进档案、完成 4 条支线，才能把母带留在校史社做成常设展。`));
+    right.append(book);
     const shelf=el('div',undefined,'echo-achievements');
     for(const a of d.achievements) {
       const chip=el('span',a.title,'echo-ach'+(a.got?' got':''));
@@ -1302,5 +1432,5 @@ export function createMenus(game) {
     const tab=event.target.closest('[data-panel]');
     if(tab) views[tab.dataset.panel]?.();
   });
-  return {open:kind=>views[kind]?.(),handleDialogueKey:code=>dialogueKey?.(code),closeKey:()=>closeKey,setCloseKey:key=>{closeKey=key;},dispatch,completed,fork,route,board,npc,pet,fish,placeDetails,photoPreview,toggleLamp:game.lamp,storyScene,storyChoice,storyPuzzle,storyBroadcast,storyEnding,challengeEnd};
+  return {open:kind=>views[kind]?.(),handleDialogueKey:code=>dialogueKey?.(code),closeKey:()=>closeKey,setCloseKey:key=>{closeKey=key;},dispatch,completed,fork,route,board,npc,pet,fish,placeDetails,photoPreview,toggleLamp:game.lamp,storyScene,storyChoice,storyPuzzle,storyBroadcast,storyEnding,challengeEnd,wall,postcardEditor};
 }

@@ -333,6 +333,76 @@ export function createWorld({scene, camera, walk, requestRender}) {
     warp(prop,x,z,bearing);
     group.add(prop);
   }
+  // ---- 明信片墙 ----
+  // 固定三面，不开放给玩家自选位置。每面 8 格，顺序按时间排。
+  const postcardWalls = [];
+  const wallPosts = {
+    library: { label: '图书馆明信片墙', bearing: 180, spots: [[30, 264], [26, 258], [18, 252], [22, 249]] },
+    gate: { label: '南门明信片墙', bearing: 175, spots: [[2, 534], [-2, 530], [4, 528], [9, 542]] },
+    hill: { label: '情人坡明信片墙', bearing: 350, spots: [[-26, -486], [-30, -480], [-20, -504], [-34, -462]] },
+  };
+  const wallWood = new T.MeshStandardMaterial({ color: 0x7a573f, roughness: .88 });
+  const wallBeam = new T.MeshStandardMaterial({ color: 0x5d4030, roughness: .9 });
+  const wallSlot = new T.MeshBasicMaterial({ color: 0xefe6d4 });
+  for (const [placeId, config] of Object.entries(wallPosts)) {
+    const spot = config.spots.find(([x, z]) => walk.canLandAt({ x, z }));
+    if (!spot) continue;
+    const wall = new T.Group();
+    wall.name = config.label;
+    const post = (x, y, z, w, h, d, paint = wallWood) => {
+      const piece = new T.Mesh(new T.BoxGeometry(w, h, d), paint);
+      piece.position.set(x, y, z);
+      wall.add(piece);
+      return piece;
+    };
+    for (const x of [-1.56, 1.56]) post(x, 1.18, 0, .1, 2.36, .1);
+    post(0, 2.34, 0, 3.32, .12, .14, wallBeam);
+    post(0, .60, 0, 3.32, .10, .14, wallBeam);
+    post(0, 1.47, -.03, 3.42, 1.86, .06, wallWood);
+    const slots = [];
+    for (let row = 0; row < 2; row++) {
+      for (let col = 0; col < 4; col++) {
+        const card = new T.Mesh(new T.PlaneGeometry(.7, .82), wallSlot.clone());
+        card.position.set(-1.26 + col * .84, 1.86 - row * .90, .045);
+        card.userData.cardId = null;
+        wall.add(card);
+        slots.push(card);
+      }
+    }
+    const label = nameTag(config.label, { compact: true });
+    label.position.y = 2.86;
+    label.scale.multiplyScalar(.72);
+    wall.add(label);
+    warp(wall, spot[0], spot[1], config.bearing);
+    group.add(wall);
+    postcardWalls.push({ id: placeId, place: placeId, label: config.label, x: spot[0], z: spot[1], bearing: config.bearing, wall, slots });
+  }
+  const cardLoader = new T.TextureLoader();
+  function updatePostcards(cards) {
+    for (const wall of postcardWalls) {
+      const own = (cards || []).filter(card => card.place === wall.place)
+        .sort((a, b) => a.at - b.at).slice(-wall.slots.length);
+      wall.slots.forEach((slot, index) => {
+        const card = own[index];
+        if (!card || !card.url) {
+          slot.visible = false;
+          return;
+        }
+        if (slot.userData.cardId !== card.id) {
+          slot.userData.cardId = card.id;
+          slot.material.map?.dispose();
+          const texture = cardLoader.load(card.url, () => requestRender());
+          texture.colorSpace = T.SRGBColorSpace;
+          slot.material.map = texture;
+          slot.material.color.set(0xffffff);
+          slot.material.needsUpdate = true;
+        }
+        slot.visible = true;
+      });
+    }
+    requestRender();
+  }
+
   for(const place of PLACES.filter(p=>p.bike)) {
     const g=bikeModel();g.name=place.name+'借车点';addContactShadow(g,.85,2.15);const label=nameTag('借还自行车',{compact:true});label.position.y=1.55;label.scale.multiplyScalar(.70);g.add(label);
     const [x,z]=place.bike;group.add(g);parkBike(g,x,z,20);rack.set(place.id,g);
@@ -531,5 +601,5 @@ export function createWorld({scene, camera, walk, requestRender}) {
     const floor=walk.surfaceAt(worldX,worldZ);
     return floor!==undefined && !walk.waterAt(worldX,worldZ,floor) && walk.physics.clearAt(worldX,floor,worldZ);
   }
-  return {updateBoards, preview, rider, nearbyRoadside, pickRoadside, parkRoadside, updateRide, pedalAngle:()=>movingBike.visible?pedalPhase:undefined, bikeFloor:()=>rideFloor, bikePitch:()=>ridePitch, bikeLean:()=>movingBike.rotation.z, target, detail, canPlace, fishingCast, fishingPoint};
+  return {updateBoards, preview, rider, nearbyRoadside, pickRoadside, parkRoadside, updateRide, pedalAngle:()=>movingBike.visible?pedalPhase:undefined, bikeFloor:()=>rideFloor, bikePitch:()=>ridePitch, bikeLean:()=>movingBike.rotation.z, target, detail, canPlace, fishingCast, fishingPoint, updatePostcards, postcardWalls};
 }

@@ -9,9 +9,14 @@ import { createStory } from './story.js';
 import { SPEAKERS } from './story-data.js';
 import { mountInterface, pages } from './interface.js';
 import { renderPhoto, writePhoto, readPhoto, removePhoto, downloadPhoto } from './photo.js';
+import { createPostcards } from './postcard.js';
 import { createFreeCamera } from './free-camera.js';
 import { bindTouchControls } from './touch-controls.js';
 import { createServices } from './services.js';
+import { createLive } from './live.js';
+import { ensureProfile, saveProfile } from './appearance.js';
+import { createSocial } from './social.js';
+import * as auth from './wxlogin.js';
 import { HUBS } from './service-routes.mjs';
 import { BIKE_POWER, CHALLENGES, FORKS, challengeResult, crossFork, runChallenge } from './challenge.mjs';
 
@@ -19,6 +24,8 @@ const directions=['北','东北','东','东南','南','西南','西','西北'];
 const dist=(a,b)=>Math.hypot(a.x-b.x,a.z-b.z);
 const timed=(seconds)=>[Math.floor(seconds/60),Math.floor(seconds%60)].map(n=>String(n).padStart(2,'0')).join(':');
 const installed=(new URL(location.href)).searchParams;
+const onlineEntry=installed.has('online');
+const onlineGate=onlineEntry?auth.ensure():null;
 const POSITION_KEY='campus-echo-position-v1';
 const seed={id:'intro',place:'lake',kind:'clue',...STORY_SITES.lakeBoard,angle:180,title:'试游路标',text:'找见倒映在水里的那一小片天空。下一站去有红砖步桥的教学楼。',author:'校园回声 · 试玩',type:'board'};
 const byId=id=>document.getElementById(id);
@@ -98,7 +105,14 @@ export function startEcho(twin, { beginStory: startOnEntry = true } = {}) {
   addEventListener('pagehide',savePosition);
   document.addEventListener('visibilitychange',()=>{if (document.hidden) savePosition();});
   const life=createLife(state.life,persist);
+  const postcards=createPostcards();
   const world=createWorld(twin);
+  async function refreshPostcards() {
+    const cards=[];
+    for (const wall of world.postcardWalls) cards.push(...await postcards.warm(wall.place));
+    world.updatePostcards(cards);
+  }
+  refreshPostcards().catch(()=>{});
   const actors=createActors(twin,world,{
     petData:life.data,
     onBike(ray,player) {
@@ -108,6 +122,20 @@ export function startEcho(twin, { beginStory: startOnEntry = true } = {}) {
     },
     onPet() {if(!paused()&&!inMission()&&!state.bike&&!state.utility) menus.pet();},
   });
+  const live=createLive({scene,walk,requestRender,onAppearance:model=>actors.setAppearance(model),beforeOnline:()=>auth.ensure()});
+  auth.attach(live, model=>actors.setAppearance(model));
+  auth.refresh().then(user=>{
+    if(user){
+      const saved=saveProfile({name:user.name,model:user.model,college:user.college,major:user.major,quote:user.quote});
+      actors.setAppearance(saved.model);
+      live.setProfile(saved);
+    } else if(!onlineEntry) {
+      ensureProfile({onSave:profile=>{actors.setAppearance(profile.model);live.setProfile(profile);}});
+    }
+  });
+  const social=createSocial({live,scene,camera,walk,requestRender});
+  if(onlineEntry) onlineGate.then(ok=>{ if(!ok) return; live.connect(); });
+  if(new URLSearchParams(location.search).has('debug')){window.__live=live;window.__social=social;}
   const minimap=createMinimap(()=>menus.open('explore'),byId('echo-mobile-left'));
   const atlasPlaces=mapPlaces(twin);
   let destination=null;
@@ -142,6 +170,8 @@ export function startEcho(twin, { beginStory: startOnEntry = true } = {}) {
     }
     const place=subject||framedPlace||atlasPlaces.reduce((a,b)=>dist(position,a)<dist(position,b)?a:b).name;
     const timeLabel=twin.time.label, season=twin.season.label, weatherLabel=twin.weather.label;
+    const calendar=twin.clock?.sample?.()??{};
+    const pose=walk.pose();
     const filename='校园回声 · '+place+' · '+new Date().toISOString().replace(/[:.]/g,'-')+'.jpg';
     const id=crypto.randomUUID?.()??Date.now().toString(36);
     const result=renderPhoto(twin.renderer,twin.scene,camera,preview,landscape,place);
@@ -155,7 +185,9 @@ export function startEcho(twin, { beginStory: startOnEntry = true } = {}) {
     }
     const original=state.photos;
     state.photos=[{id,filename,name:place+' · '+season,place,
-      meta:`${season}季 · ${weatherLabel} · ${timeLabel}`,data:result.preview},...original].slice(0,8);
+      meta:`${season}季 · ${weatherLabel} · ${timeLabel}`,data:result.preview,
+      pose:{x:pose.x,z:pose.z,bearing:pose.bearing},
+      day:calendar.day,seasonKey:calendar.season,weatherKey:calendar.weather,hours:calendar.hours},...original].slice(0,8);
     if (!persist()) {
       state.photos=original;
       removePhoto(id).catch(()=>{});
@@ -494,6 +526,7 @@ export function startEcho(twin, { beginStory: startOnEntry = true } = {}) {
   }
   const menus=createMenus({
     state,dialog,world,api,sync,resync,say,reportError,go,startMission,startRoute,stopMission,persist,twin,minimap,life,story,
+    postcards,refreshPostcards,
     focusSpeaker:actors.focusSpeaker,
     suspendInteraction() {
       touch?.reset();
@@ -744,7 +777,8 @@ export function startEcho(twin, { beginStory: startOnEntry = true } = {}) {
       world.updateRide(walk.pose(),ridingPaused?0:dt);
       if (!ridingPaused) audio.bicycle(walk.bikeSpeed||0,(walk.bikeSpeed||0)>.16&&walk.axes().f>0&&!walk.keys.has('Space')&&!walk.bikeReversing,walk.bikeBoosting);
     }
-    actors.tick(now,dt);
+    actors.tick(now,dt,{hours:time.hours,weather:weather.key});
+    live.tick(now,dt);
     const q=state.quest;
     const isPaused=paused();
     const bikeSpeed=walk.bikeSpeed||0;
@@ -776,7 +810,7 @@ export function startEcho(twin, { beginStory: startOnEntry = true } = {}) {
     }
     if(storyTime>0) {
       const axes=walk.axes();
-      story.tick(storyTime,now,current,{hours:time.hours,weather:weather.key,placeId:state.closest.id,
+      story.tick(storyTime,now,current,{hours:time.hours,weather:weather.key,placeId:state.closest.id,day:clock?.sample?.().day,
         sprinting:!walk.storySprintDisabled&&axes.sprint&&Boolean(axes.f||axes.r),riding:Boolean(state.bike),visited:state.visited.size,paused:isPaused});
       storyTime=0;
     }
@@ -844,10 +878,13 @@ export function startEcho(twin, { beginStory: startOnEntry = true } = {}) {
         services.check(current,offer);
         const boards=state.boards.filter(board=>dist(current,board)<9).sort((a,b)=>dist(current,a)-dist(current,b));
         for(const board of boards.slice(0,3)) offer(board.id,'查看 '+board.title,()=>menus.board(board),board);
+        for(const wall of world.postcardWalls) {
+          if(dist(current,wall)<6.5) offer('wall-'+wall.id,'查看'+wall.label,()=>menus.wall(wall.id),wall,6.5);
+        }
       }
     }
     paintActions();
   }
   missionDisplay();
-  return {tick,paused,state,viewCamera:()=>filming.camera||actors.viewCamera(),actors,minimap,story,services,audio};
+  return {tick,paused,state,viewCamera:()=>filming.camera||actors.viewCamera(),actors,minimap,story,services,audio,postcards,refreshPostcards};
 }
