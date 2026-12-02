@@ -917,7 +917,8 @@ export async function startEcho(twin, { beginStory: startOnEntry = true } = {}) 
         const boards=state.boards.filter(board=>dist(current,board)<9).sort((a,b)=>dist(current,a)-dist(current,b));
         for(const board of boards.slice(0,3)) offer(board.id,'查看 '+board.title,()=>menus.board(board),board);
         for(const point of storyPoints.nearby(current)) {
-          offer('story-'+point.id,'读「'+point.title+'」',()=>storyPoints.open(point),point,Math.max(7,point.gap+2));
+          const name=(point.label||point.title||'一张照片').slice(0,10);
+          offer('story-'+point.id,'读「'+name+'」',()=>storyPoints.open(point),point,Math.max(7,point.gap+2));
         }
         for(const wall of world.postcardWalls) {
           if(dist(current,wall)<6.5) offer('wall-'+wall.id,'查看'+wall.label,()=>menus.wall(wall.id),wall,6.5);

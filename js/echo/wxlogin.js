@@ -172,6 +172,7 @@ export function openLogin() {
       user = data.user;
       write(SESSION_KEY, session);
       write(LOGOUT_KEY,'');
+      try { sessionStorage.removeItem('wx-oauth-tried'); } catch { /* ignore */ }
       alive = false;
       close();
       await onLogin(user);
@@ -214,10 +215,25 @@ export function openLogin() {
 
     box.querySelector('.wx-x').addEventListener('click', () => { alive = false; close(); resolve(false); });
     box.querySelector('.wx-refresh').addEventListener('click', start);
+    // 微信一键登录：带上来路，授权完直接回游戏页，不绕「欢迎回到校园」
+    // 回跳地址只带同源的相对路径：既不会被当成开放重定向，换域名也不用改
+    const goOauth = () => {
+      const next = location.pathname + location.search;
+      location.href = API + 'oauth?next=' + encodeURIComponent(next);
+    };
     box.querySelector('.wx-wechat')?.addEventListener('click', event => {
       event.preventDefault();
-      location.href = API+'oauth';
+      goOauth();
     });
+    // 在微信里就别先让人看二维码了，自动发起一次静默授权；失败过就不再自动跳
+    if (wechat) {
+      let tried = '';
+      try { tried = sessionStorage.getItem('wx-oauth-tried') || ''; } catch { /* 隐私模式 */ }
+      if (!tried) {
+        try { sessionStorage.setItem('wx-oauth-tried', '1'); } catch { /* ignore */ }
+        setTimeout(goOauth, 320);
+      }
+    }
     devButton.addEventListener('click', async () => {
       const data = await api('dev/scan', {
         method: 'POST', headers: { 'content-type': 'application/json' },

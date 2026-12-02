@@ -79,8 +79,22 @@ export function startTicket() {
   return { ok: true, ticket, url: authorizeUrl(ticket), dev: false };
 }
 
+// 只允许回跳到本站的页面，避免被当成开放重定向
+function safeNext(value) {
+  const raw = String(value || '').trim();
+  if (!raw) return '';
+  if (raw.startsWith(PREFIX() + '/') || raw.startsWith(PREFIX() + '?')) return raw;
+  try {
+    const parsed = new URL(raw);
+    if (`${parsed.origin}` !== PUBLIC_ORIGIN()) return '';
+    if (!parsed.pathname.startsWith(PREFIX())) return '';
+    return parsed.toString();
+  } catch { return ''; }
+}
+
 export function oauthStart(redirect) {
-  const ticket = makeTicket({ redirect: redirect || '' });
+  const next = safeNext(redirect);
+  const ticket = makeTicket({ redirect: next });
   return authorizeUrl(ticket);
 }
 
@@ -268,7 +282,7 @@ export async function handleWx(req, res, url, accountSaves) {
 
     if (path === '/oauth' && req.method === 'GET') {
       if (!status().enabled) return json(400, { ok: false, error: '没配置微信参数' });
-      res.writeHead(302, { location: oauthStart('direct') });
+      res.writeHead(302, { location: oauthStart(url.searchParams.get('next') || '') });
       return res.end();
     }
 
@@ -277,7 +291,11 @@ export async function handleWx(req, res, url, accountSaves) {
       try {
         const {record,session}=await completeTicket(hit[1],url.searchParams.get('code'));
         setSessionCookie(res,session);
-        res.writeHead(303,{location:routesPrefix()+'/home'+(!record.redirect?'?source=scan':''),'cache-control':'no-store','referrer-policy':'no-referrer'});
+        const next = safeNext(record.redirect);
+        const target = next
+          ? next + (next.includes('?') ? '&' : '?') + 'wx_session=' + encodeURIComponent(session)
+          : routesPrefix()+'/home'+(!record.redirect?'?source=scan':'');
+        res.writeHead(303,{location:target,'cache-control':'no-store','referrer-policy':'no-referrer'});
         return res.end();
       } catch (error) {
         return html(400, page({ title: '没登上', body: esc(error.message || '再扫一次试试'), tone: 'bad' }));

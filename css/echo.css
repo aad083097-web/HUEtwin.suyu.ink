@@ -1029,7 +1029,7 @@
   background:#0f1825a8;backdrop-filter:blur(3px);
 }
 .wx-card {
-  position:relative;width:min(560px,94vw);max-height:92vh;overflow:auto;
+  position:relative;width:min(560px,94vw);max-height:92%;overflow:auto;
   background:#fffdf8;border:1px solid #d7e0ea;border-radius:16px;
   box-shadow:0 20px 60px #0b14218c;color:#28374c;padding:20px 22px 18px;
   font-size:.82rem;
@@ -1171,7 +1171,10 @@
   #story-fab:active { transform: translateY(1px); }
 }
 
-#story-ui { position: fixed; inset: 0; z-index: 70; }
+#story-ui {
+  position: fixed; inset: 0; z-index: 70;
+  display: flex; flex-direction: column; justify-content: flex-end;
+}
 #story-ui[hidden] { display: none; }
 .story-scrim {
   position: absolute; inset: 0;
@@ -1180,9 +1183,12 @@
 }
 #story-ui[data-open="1"] .story-scrim { opacity: 1; }
 
+/* 用百分比而不是 dvh 限高：微信内置浏览器和旧内核拿不到 dvh，会直接塌成溢出屏幕 */
 .story-sheet {
-  position: absolute; left: 0; right: 0; bottom: 0;
-  max-height: 84dvh; overflow-y: auto; overscroll-behavior: contain;
+  position: relative; z-index: 1;
+  width: 100%; max-height: 92%; flex: 0 1 auto;
+  overflow-y: auto; overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
   padding: 14px 18px calc(20px + env(safe-area-inset-bottom));
   border-radius: 20px 20px 0 0;
   background: #fdf8ef;
@@ -1214,8 +1220,16 @@
 }
 .story-x:hover { background: #f5ecdd; color: #463f34; }
 
-.story-figure { margin: 0 0 12px; border-radius: 14px; overflow: hidden; background: #efe6d6; }
-.story-figure img { display: block; width: 100%; max-height: 42dvh; object-fit: cover; }
+.story-figure {
+  margin: 0 0 12px; border-radius: 14px; overflow: hidden;
+  background: #efe6d6; display: flex; align-items: center; justify-content: center;
+}
+/* 原比例显示：宽高都不超过容器，不加 cover，免得把照片裁掉 */
+.story-figure img {
+  display: block; width: auto; height: auto;
+  max-width: 100%; max-height: 44vh; object-fit: contain;
+}
+.story-figure img[data-shape="tall"] { max-height: min(58vh, 460px); }
 
 .story-title {
   margin: 0 0 6px;
@@ -1245,15 +1259,25 @@
 
 .story-pick {
   position: relative; display: grid; place-items: center;
-  min-height: 168px; margin: 12px 0 16px;
+  min-height: 140px; margin: 10px 0 14px;
   border: 1px dashed #ddc8a4; border-radius: 14px;
   background: #fffaf1; color: #9b8b71;
   font: 500 13px/1.5 "PingFang SC", sans-serif; cursor: pointer;
   overflow: hidden;
 }
 .story-pick:hover { border-color: #d0ae78; }
-.story-pick input { position: absolute; inset: 0; opacity: 0; cursor: pointer; }
-.story-pick img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.story-pick input { position: absolute; inset: 0; opacity: 0; cursor: pointer; z-index: 2; }
+/* 原比例：铺满可用宽度，高度跟着走，不裁切 */
+.story-pick img {
+  position: relative; z-index: 1;
+  display: block; width: auto; height: auto;
+  max-width: 100%; max-height: 36vh; object-fit: contain;
+}
+.story-pick[data-filled="1"] {
+  min-height: 0; padding: 0; border-style: solid;
+  border-color: #e6d7bd; background: #f4ecdf;
+}
+.story-pick[data-filled="1"] .story-pick-empty { display: none; }
 .story-pick img[hidden] + .story-pick-empty, .story-pick-empty[hidden] { display: none; }
 
 .story-field { display: grid; gap: 6px; margin-bottom: 14px; }
@@ -1295,15 +1319,15 @@
     left: 250px; top: auto; bottom: 22px; transform: none;
   }
   #story-fab:active { transform: translateY(1px); }
+  #story-ui { justify-content: center; align-items: center; }
   .story-sheet {
-    left: 50%; right: auto; bottom: auto; top: 50%;
     width: min(460px, calc(100vw - 64px));
-    max-height: min(78dvh, 720px);
+    max-height: 86%;
     border-radius: 18px; border: 1px solid #ecdfc8;
-    transform: translate(-50%, calc(-50% + 12px));
+    transform: translateY(12px) scale(.99);
     box-shadow: 0 18px 48px rgba(12, 16, 22, .28);
   }
-  #story-ui[data-open="1"] .story-sheet { transform: translate(-50%, -50%); }
+  #story-ui[data-open="1"] .story-sheet { transform: none; }
   .story-sheet::before { display: none; }
   .story-figure img { max-height: 300px; }
   .story-title { font-size: 23px; }
@@ -1312,12 +1336,14 @@
 /* 矮屏（横屏手机、小笔记窗口）：先让人读到字，再给图留位置 */
 @media (max-height: 520px) {
   .story-sheet {
-    max-height: calc(100dvh - 20px);
+    max-height: 99%;
     padding: 10px 16px calc(14px + env(safe-area-inset-bottom));
   }
   .story-head { margin-bottom: 8px; }
   .story-figure { margin-bottom: 8px; border-radius: 10px; }
-  .story-figure img { max-height: 32dvh; }
+  .story-figure img { max-height: 30vh; }
+  .story-pick img { max-height: 26vh; }
+  .story-pick { min-height: 84px; }
   .story-title { font-size: 18px; line-height: 1.3; margin-bottom: 4px; }
   .story-text { font-size: 14px; line-height: 1.7; }
   .story-foot { margin-top: 12px; }
@@ -1328,4 +1354,23 @@
   .story-field input, .story-field textarea { min-height: 40px; }
   .story-field textarea { min-height: 62px; }
   .story-submit { height: 40px; }
+}
+
+/* 竖屏（手机）：详情图别把正文顶出屏幕，仍保持原比例不裁切 */
+@media (max-width: 640px) {
+  .story-figure img { max-height: 38vh; }
+  .story-figure img[data-shape="tall"] { max-height: min(46vh, 380px); }
+  .story-pick img { max-height: 30vh; }
+}
+
+/* 横屏手机：登录卡先保住二维码和按钮，别整块顶出屏幕 */
+@media (max-height: 520px) {
+  .wx-card { width: min(620px, 96vw); max-height: 98%; padding: 12px 14px 12px; font-size: .76rem; }
+  .wx-brand { margin-bottom: 8px; }
+  .wx-qr { width: 148px; height: 148px; padding: 8px; }
+  .wx-state { margin-top: 8px; padding: 5px 8px; }
+  .wx-actions { margin-top: 8px; }
+  .wx-note { display: none; }
+  .wx-profile .wx-avatar { width: 92px; height: 120px; }
+  .wx-avatar canvas { height: 100px; }
 }

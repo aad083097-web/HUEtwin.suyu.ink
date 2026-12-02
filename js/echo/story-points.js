@@ -223,14 +223,18 @@ export function createStoryPoints(twin) {
       const data = await call(`points/${point.id}`);
       const detail = data.point;
       read.innerHTML = `
-        <figure class="story-figure"><img alt="${detail.title}" src="${detail.media}"></figure>
-        <h2 class="story-title" id="story-heading">${detail.title}</h2>
+        <figure class="story-figure"><img alt="" src="${detail.media}" data-shape></figure>
+        ${detail.title ? `<h2 class="story-title" id="story-heading">${detail.title}</h2>` : ''}
         <p class="story-meta">${timeText(detail.created)} · 看过 ${detail.views} 次</p>
         <div class="story-text">${detail.body ? detail.body.replace(/[<>&]/g, c => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;' }[c])) : '<span class="story-empty">这段故事没有正文，只留了一张照片。</span>'}</div>
         <footer class="story-foot">
           <button type="button" class="story-like" data-like="${detail.id}">留个赞 <b>${detail.likes}</b></button>
           <button type="button" class="story-flag" data-flag="${detail.id}">举报</button>
         </footer>`;
+      const shot = read.querySelector('[data-shape]');
+      shot?.addEventListener('load', () => {
+        shot.dataset.shape = shot.naturalHeight > shot.naturalWidth * 1.15 ? 'tall' : 'wide';
+      });
       read.querySelector('[data-like]')?.addEventListener('click', async event => {
         const button = event.currentTarget;
         button.disabled = true;
@@ -268,28 +272,23 @@ export function createStoryPoints(twin) {
         <img alt="" data-preview hidden>
       </label>
       <label class="story-field">
-        <span>标题</span>
-        <input type="text" data-title maxlength="${config.maxTitle || 28}" placeholder="一句话说明这是什么">
-        <em data-title-count>0 / ${config.maxTitle || 28}</em>
-      </label>
-      <label class="story-field">
-        <span>想说的话</span>
+        <span>想说的话（可以不写）</span>
         <textarea data-body rows="4" maxlength="${config.maxBody || 600}" placeholder="那天在这儿发生了什么"></textarea>
+        <em data-body-count>0 / ${config.maxBody || 600}</em>
       </label>
-      <p class="story-hint" data-hint>照片和文字会先过一遍自动审核，通过后出现在地图上；被举报会回到人工复核。</p>
+      <p class="story-hint" data-hint>一张照片就够。文字可写可不写，提交后先过一遍自动审核。</p>
       <button type="button" class="story-submit" data-send>放在这里</button>`;
 
     const fileInput = write.querySelector('[data-photo]');
     const preview = write.querySelector('[data-preview]');
     const empty = write.querySelector('.story-pick-empty');
-    const titleInput = write.querySelector('[data-title]');
-    const counter = write.querySelector('[data-title-count]');
     const bodyInput = write.querySelector('[data-body]');
+    const counter = write.querySelector('[data-body-count]');
     const hint = write.querySelector('[data-hint]');
     const send = write.querySelector('[data-send]');
     let image = null;
 
-    titleInput.addEventListener('input', () => { counter.textContent = `${titleInput.value.length} / ${config.maxTitle || 28}`; });
+    bodyInput.addEventListener('input', () => { counter.textContent = `${bodyInput.value.length} / ${config.maxBody || 600}`; });
 
     fileInput.addEventListener('change', async () => {
       const file = fileInput.files?.[0];
@@ -300,6 +299,7 @@ export function createStoryPoints(twin) {
         preview.src = image;
         preview.hidden = false;
         empty.hidden = true;
+        fileInput.closest('.story-pick')?.setAttribute('data-filled', '1');
         hint.textContent = '照片准备好了。';
       } catch (error) {
         hint.textContent = error.message;
@@ -308,8 +308,6 @@ export function createStoryPoints(twin) {
 
     send.addEventListener('click', async () => {
       if (busy) return;
-      const title = titleInput.value.trim();
-      if (title.length < 2) { hint.textContent = '标题至少写两个字'; titleInput.focus(); return; }
       if (!image) { hint.textContent = '先选一张照片'; fileInput.click(); return; }
       busy = true;
       send.disabled = true;
@@ -317,7 +315,7 @@ export function createStoryPoints(twin) {
       try {
         const res = await call('points', {
           method: 'POST',
-          body: JSON.stringify({ title, body: bodyInput.value.trim(), image, x: pose.x, z: pose.z, bearing: pose.bearing }),
+          body: JSON.stringify({ body: bodyInput.value.trim(), image, x: pose.x, z: pose.z, bearing: pose.bearing }),
         });
         write.innerHTML = `
           <div class="story-done">
@@ -327,7 +325,7 @@ export function createStoryPoints(twin) {
             <p class="story-hint">${
               res.status === 'approved' ? '往前走开几步再回头，就能看到它在呼吸。'
               : res.status === 'pending' ? '复核通过后，它会亮在你脚下的位置。'
-              : '换个说法、换张照片，再放一次试试。'
+              : '换张照片或换个说法，再放一次试试。'
             }</p>
             <button type="button" class="story-submit" data-close>知道了</button>
           </div>`;

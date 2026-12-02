@@ -134,8 +134,10 @@ export function createStoryPoints({ db, session, infer, aiReady, mediaDir, admin
   // 图片走独立地址，不依赖静态目录，release 换代也不会丢
   const mediaUrl = name => `./echo-api/story/media/${name}`;
 
+  // 没有标题时给一个能放进「读「…」」提示里的短标签
+  const labelOf = row => row.title || (row.body ? row.body.replace(/\s+/g, ' ').trim().slice(0, 12) : '一张照片');
   const view = row => row && {
-    id: row.id, title: row.title, body: row.body, media: mediaUrl(row.media),
+    id: row.id, title: row.title, label: labelOf(row), body: row.body, media: mediaUrl(row.media),
     x: row.x, z: row.z, bearing: row.bearing, place: row.place,
     status: row.status, views: row.views, likes: row.likes,
     created: row.created, updated: row.updated,
@@ -187,7 +189,7 @@ export function createStoryPoints({ db, session, infer, aiReady, mediaDir, admin
             'score 是 0 到 1 的把握程度。reason 用一句不超过 30 字的中文说明，通过时写「内容正常」。只返回 JSON。',
           ].join(''),
         },
-        { role: 'user', content: `标题：${title}\n正文：${body || '（无正文）'}` },
+        { role: 'user', content: `标题：${title || '（无标题）'}\n正文：${body || '（无正文）'}` },
       ], 120, schema);
       const parsed = JSON.parse(raw);
       const pass = parsed?.pass !== false;
@@ -251,7 +253,7 @@ export function createStoryPoints({ db, session, infer, aiReady, mediaDir, admin
       // 公共列表不返回正文，正文在点开时单独取，省流量也少一次曝光
       return json(res, 200, {
         points: rows.map(row => ({
-          id: row.id, title: row.title, x: row.x, z: row.z, place: row.place,
+          id: row.id, title: row.title, label: labelOf(row), x: row.x, z: row.z, place: row.place,
           media: mediaUrl(row.media), likes: row.likes, views: row.views,
           created: row.created,
         })),
@@ -297,8 +299,10 @@ export function createStoryPoints({ db, session, infer, aiReady, mediaDir, admin
       const cfg = config();
       if (cfg.enabled !== '1') throw fail(403, '故事点暂时关闭了，等管理员打开');
       const input = await readJson(req, MAX_BODY);
-      const title = clean(input.title, Math.min(40, number('maxTitle', 6) || 28), 2);
+      // 标题不再是必填项：不写标题就只发照片
+      const title = clean(input.title ?? '', Math.min(40, number('maxTitle', 6) || 28), 0);
       const body = clean(input.body ?? '', Math.min(1200, number('maxBody', 0) || 600), 0);
+      if (!input.image) throw fail(400, '至少放一张照片');
       const x = Number(input.x), z = Number(input.z), bearing = Number(input.bearing) || 0;
       if (!Number.isFinite(x) || !Number.isFinite(z)) throw fail(400, '不知道你站在哪儿，回到路上再试一次');
       if (Math.abs(x) > 900 || Math.abs(z) > 900) throw fail(400, '这个位置不在校园里');
@@ -402,7 +406,7 @@ export function createStoryPoints({ db, session, infer, aiReady, mediaDir, admin
         const row = all('SELECT * FROM story_points WHERE id=?').get(id);
         if (!row) throw fail(404, '故事点不存在');
         const next = {
-          title: input.title === undefined ? row.title : clean(input.title, 40, 2),
+          title: input.title === undefined ? row.title : clean(input.title ?? '', 40, 0),
           body: input.body === undefined ? row.body : clean(input.body, 1200, 0),
           x: input.x === undefined ? row.x : Number(input.x),
           z: input.z === undefined ? row.z : Number(input.z),
