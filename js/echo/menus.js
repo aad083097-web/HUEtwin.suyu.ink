@@ -162,55 +162,105 @@ export function createMenus(game) {
       catch {input.focus();input.select();convey('已选中链接，按复制即可分享');}
     }));
   }
-  function environmentSettings(title=true, columns) {
-    const p=columns?null:el('section');
-    const [timePanel,weatherPanel]=columns??[p,p];
-    if (title) timePanel.append(subhead('环境'));
+  function environmentSettings() {
     const controls=twin.environmentControls;
-    const time=el('input');
-    time.type='time';
-    time.setAttribute('aria-label','时间');
-    const syncTime=(hours=controls.target ?? twin.time.hours)=>{
-      const minutes=Math.floor(hours*60+1e-6);
-      time.value=String(Math.floor(minutes/60)).padStart(2,'0')+':'+String(minutes%60).padStart(2,'0');
-    };
-    const changeTime=value=>{
-      if (!value) return;
-      const [hours,minutes]=value.split(':').map(Number);
-      controls.setTime(hours+minutes/60,twin.time.hours);
+    const layout=el('div',undefined,'echo-environment');
+    const timePanel=el('section');
+    const weatherPanel=el('section',undefined,'echo-environment-options');
+    const dial=el('div',undefined,'echo-time-dial');
+    const reading=el('output',undefined,'echo-time-reading');
+    const knob=el('span',undefined,'echo-time-knob');
+    knob.setAttribute('aria-hidden','true');
+    const input=el('input');
+    input.type='range';input.min='0';input.max='1435';input.step='5';
+    input.setAttribute('aria-label','校园时间，24 小时');
+    const labels=el('div',undefined,'echo-time-labels');
+    labels.setAttribute('aria-hidden','true');
+    for(const hour of ['00','06','12','18']) labels.append(el('span',hour));
+    dial.append(labels,knob,reading,input);
+    timePanel.append(subhead('时间'),dial);
+
+    function drawTime(minutes) {
+      input.value=String(minutes);
+      const hour=String(Math.floor(minutes/60)).padStart(2,'0');
+      const minute=String(minutes%60).padStart(2,'0');
+      const label=hour+':'+minute;
+      reading.textContent=label;
+      input.setAttribute('aria-valuetext',label);
+      dial.style.setProperty('--dial-angle',String(minutes/4)+'deg');
+    }
+    function syncTime(hours=controls.target ?? twin.time.hours) {
+      drawTime((Math.round(hours*12)*5+1440)%1440);
+    }
+    function commitTime() {
+      controls.setTime(Number(input.value)/60,twin.time.hours);
+    }
+    let pointer=null;
+    function moveTime(event) {
+      const bounds=dial.getBoundingClientRect();
+      const dx=event.clientX-bounds.left-bounds.width/2;
+      const dy=event.clientY-bounds.top-bounds.height/2;
+      if(Math.hypot(dx,dy)<10) return;
+      const fraction=(Math.atan2(dx,-dy)/(2*Math.PI)+1)%1;
+      drawTime((Math.round(fraction*288)*5)%1440);
+    }
+    dial.addEventListener('pointerdown',event=>{
+      if(pointer!==null||event.button!==0) return;
+      pointer=event.pointerId;
+      input.focus({preventScroll:true});
+      dial.setPointerCapture(pointer);
+      moveTime(event);
+    });
+    dial.addEventListener('pointermove',event=>{if(event.pointerId===pointer) moveTime(event);});
+    dial.addEventListener('pointerup',event=>{
+      if(event.pointerId!==pointer) return;
+      moveTime(event);
+      pointer=null;
+      commitTime();
+    });
+    dial.addEventListener('lostpointercapture',event=>{
+      if(event.pointerId!==pointer) return;
+      pointer=null;
       syncTime();
+    });
+    input.addEventListener('input',()=>drawTime(Number(input.value)));
+    input.addEventListener('change',commitTime);
+
+    const presetGroup=(key,label,presets,keys)=>{
+      const options=el('div',undefined,'echo-environment-presets');
+      options.setAttribute('role','group');
+      options.setAttribute('aria-label',label);
+      const buttons=new Map();
+      const sync=()=>{
+        for(const [id,node] of buttons) node.setAttribute('aria-pressed',String(id===controls[key]));
+      };
+      for(const id of ['',...keys]) {
+        const node=button(id?presets[id].label:'自动',()=>{controls[key]=id;sync();});
+        buttons.set(id,node);
+        options.append(node);
+      }
+      sync();
+      weatherPanel.append(subhead(label),options);
+      return sync;
     };
+    const syncSeason=presetGroup('season','季节',SEASONS,Object.keys(SEASONS));
+    const syncWeather=presetGroup('weather','天气',WEATHERS,['sunny','clear','clouds','cloudy','rainy','snowy']);
+    weatherPanel.append(button('恢复自动',()=>{
+      twin.clock.resumeWorld();
+      const calendar=twin.clock.sample();
+      controls.restore(twin.time.hours,calendar.hours);
+      syncTime(calendar.hours);
+      syncSeason();
+      syncWeather();
+    }));
     syncTime();
-    time.addEventListener('change',()=>changeTime(time.value));
-    const select=(key,label,presets,keys)=>{
-      const list=el('select');
-      list.setAttribute('aria-label',label);
-      list.add(new Option('自动',''));
-      for(const id of keys) list.add(new Option(presets[id].label,id));
-      list.value=controls[key];
-      list.addEventListener('change',()=>{controls[key]=list.value;});
-      return list;
-    };
-    const season=select('season','季节',SEASONS,Object.keys(SEASONS));
-    const weather=select('weather','天气',WEATHERS,['sunny','clear','clouds','cloudy','rainy','snowy']);
-    timePanel.append(field('时间',time),
-      row(...['06:00','12:00','18:00','23:00'].map(value=>button(value,()=>changeTime(value)))));
-    weatherPanel.append(field('季节',season),field('天气',weather),
-      row(button('恢复自动',()=>{
-        twin.clock.resumeWorld();
-        const calendar=twin.clock.sample();
-        controls.restore(twin.time.hours,calendar.hours);
-        syncTime(calendar.hours);
-        season.value=weather.value='';
-      })));
-    return p;
+    layout.append(timePanel,weatherPanel);
+    return layout;
   }
   function timeMenu() {
     const p=show('时间与环境','time');
     if (twin.clock.sample().drill) p.append(caption('结束夜骑演练后可以调整时间、季节和天气。'));
-    else if (twin.touchMode) environmentSettings(false,columns(p,'时间','季节与天气'));
-    else p.append(environmentSettings(false));
-    if (!twin.touchMode) p.querySelector('input')?.focus();
+    else if(twin.environmentControls) p.append(environmentSettings());
   }
   function about() {
     const p=show('关于校园回声','about');
@@ -278,13 +328,7 @@ export function createMenus(game) {
     }
     session.append(field('画质',quality),caption('所选画质会在下次打开时沿用。'),row(sound,button('自由视角',game.film),
       twin.touchMode&&button('便携手电',game.lamp)),gallery);
-    if (twin.environmentControls) {
-      if (twin.clock.sample().drill) {
-        const locked=el('section');
-        locked.append(subhead('环境'),caption('结束夜骑演练后可以调整时间、季节和天气。'));
-        layout.append(locked);
-      } else layout.append(environmentSettings());
-    }
+    if(twin.environmentControls) session.append(button('时间与环境',timeMenu));
     const other=el('div',undefined,'echo-settings-other');
     other.append(session,controls);
     layout.append(other);

@@ -676,7 +676,6 @@ export function startEcho(twin, { beginStory: startOnEntry = true } = {}) {
   });
   interact.addEventListener('click',()=>activate(shownAction));
   byId('echo-bell').addEventListener('click',ringBell);
-  byId('echo-time-control').addEventListener('click',()=>menus.open('time'));
   byId('echo-pause').addEventListener('click',()=>menus.open('pause'));
   byId('echo-profile').addEventListener('click',menus.pet);
   byId('echo-photo-shortcut').addEventListener('click',()=>{touch?.reset();filming.togglePhone();});

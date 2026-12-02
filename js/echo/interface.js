@@ -43,9 +43,9 @@ export function mountInterface(touchMode) {
         <span aria-hidden="true">· · ┊ · ·</span><output id="echo-bearing">北 · 000°</output><span aria-hidden="true">· · ┊ · ·</span>
       </div>
       <div class="echo-top-actions">
-        <button class="echo-calendar" type="button" id="echo-time-control" aria-label="时间与环境设置">${icon('clock')}
+        <div class="echo-calendar" aria-label="校园时间">${icon('clock')}
           <div><small id="echo-date"></small><small id="echo-clock-mode" hidden>夜骑演练</small><strong><span id="echo-clock">--:--</span><span id="echo-season"></span></strong></div>
-        </button>
+        </div>
         <button id="echo-profile" class="echo-icon-button echo-profile" type="button" title="我的头像 · 小狗设置" aria-label="我的头像">${icon('avatar')}</button>
         <button id="echo-pause" class="echo-icon-button" type="button" title="设置（Esc）" aria-label="设置">${icon(touchMode?'settings':'menu')}<span>设置</span></button>
         ${touchMode?`<button id="echo-mobile-menu" class="echo-icon-button" type="button" aria-label="快捷菜单" aria-expanded="false" aria-controls="echo-shortcuts">${icon('menu')}</button>`:''}
@@ -79,6 +79,7 @@ export function mountInterface(touchMode) {
       <button type="button" data-tab="explore" aria-label="地图" title="地图">${icon('map')}<span>地图</span><kbd>M</kbd></button>
       <button type="button" data-tab="story" aria-label="任务" title="任务">${icon('log')}<span>任务</span><kbd>J</kbd></button>
       <button type="button" id="echo-photo-shortcut" aria-label="拍照" title="拍照">${icon('camera')}<span>拍照</span><kbd>P</kbd></button>
+      ${touchMode?`<button type="button" data-tab="time">${icon('clock')}<span>时间环境</span></button>`:''}
     </nav>
     <section class="echo-camera-hud" id="echo-camera-hud" aria-label="自由视角" hidden>
       <p role="status"></p>

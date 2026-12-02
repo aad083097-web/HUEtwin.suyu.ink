@@ -21,7 +21,7 @@
 3. 按服务现有启动方式重启后端。若环境使用一次性 AI provider 配置，先确认服务的启动流程会重新生成它。
 4. 用 `systemctl is-active campus-echo` 和 `journalctl -u campus-echo -n 50` 检查运行状态，再通过公网域名复验接口。
 
-[nginx 参考片段](nginx-twin.conf)包含入口跳转、MIME、普通 HTTP 反代和在线 WebSocket 升级。生产需核对 WebSocket 的实际转发目标及 HTTPS 配置。合并后用 `nginx -t` 验证，再按环境流程重载。
+[nginx 参考片段](nginx-twin.conf)包含入口跳转、MIME、普通 HTTP 反代和在线 WebSocket 升级。生产需核对 WebSocket 的实际转发目标及 HTTPS 配置。生产由面板版 nginx 提供服务。合并后用 `/www/server/nginx/sbin/nginx -c /www/server/nginx/conf/nginx.conf -t` 校验，再用 `systemctl reload nginx` 重载。
 
 ## 线上验收
 

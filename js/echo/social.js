@@ -48,11 +48,6 @@ export function createSocial({
   const root = document.createElement('div');
   root.id = 'social-ui';
   root.innerHTML = `
-    <div class="social-rail" role="toolbar" aria-label="社交">
-      <button type="button" data-panel="friends"><span>好友</span><kbd>F</kbd><em data-badge="friends" hidden></em></button>
-      <button type="button" data-panel="board"><span>留言板</span><kbd>B</kbd><em data-badge="board" hidden></em></button>
-      <button type="button" data-panel="notice"><span>公告</span><kbd>N</kbd><em data-badge="notice" hidden></em></button>
-    </div>
     <section class="social-chat" data-open="1" aria-label="聊天">
       <header>
         <strong>聊天</strong>
@@ -60,7 +55,7 @@ export function createSocial({
         <button type="button" class="social-fold" data-act="fold" aria-controls="social-chat-body">▾</button>
       </header>
       <button type="button" class="social-mobile-fold" data-act="fold" aria-controls="social-chat-body">
-        <span class="social-mobile-icon">${icon('chat')}</span><span>聊天</span>
+        <span class="social-mobile-icon">${icon('chat')}</span><span>聊天</span><em class="social-chat-dot" data-badge="summary" aria-hidden="true" hidden></em>
         <span class="social-chat-preview" aria-hidden="true">
           <strong data-preview-source></strong><span data-preview-text></span>
         </span>
@@ -77,6 +72,11 @@ export function createSocial({
           <input maxlength="80" placeholder="对世界说点什么…（/w 世界 /n 附近）" autocomplete="off" />
           <button type="submit">发送</button>
         </form>
+        <div class="social-links" role="group" aria-label="社交">
+          <button type="button" data-panel="friends"><span>好友</span><em data-badge="friends" hidden></em></button>
+          <button type="button" data-panel="board"><span>留言板</span><em data-badge="board" hidden></em></button>
+          <button type="button" data-panel="notice"><span>公告</span><em data-badge="notice" hidden></em></button>
+        </div>
       </div>
     </section>
     <div class="social-sheet" hidden><div class="social-card" role="dialog" aria-modal="true"></div></div>`;
@@ -202,9 +202,10 @@ export function createSocial({
   function paintBadges() {
     const map = { friends: state.friends.in.length + [...state.unread.values()].reduce((a, b) => a + b, 0), notice: badges.notice, board: badges.board };
     root.querySelectorAll('[data-badge]').forEach(node => {
-      const value = map[node.dataset.badge] || 0;
-      node.hidden = !value;
-      node.textContent = value > 99 ? '99+' : value;
+      const key=node.dataset.badge;
+      const value=key==='summary'?map.friends+map.notice+map.board:map[key]||0;
+      node.hidden=!value;
+      if(key!=='summary') node.textContent=value>99?'99+':value;
     });
   }
 
@@ -402,7 +403,19 @@ export function createSocial({
   }
 
   // ---------------- 公告 ----------------
+  function updateNoticeBadge() {
+    const latest=state.notices.at(-1);
+    let seen='';
+    try {seen=localStorage.getItem(NOTICE_KEY)||'';} catch { /* 隐私模式 */ }
+    badges.notice=latest&&String(latest.id)!==seen?1:0;
+    paintBadges();
+  }
+
   function paintNotices() {
+    const latest=state.notices.at(-1);
+    if(latest) {
+      try {localStorage.setItem(NOTICE_KEY,String(latest.id));} catch { /* 隐私模式 */ }
+    }
     badges.notice = 0;
     paintBadges();
     const list = [...state.notices].reverse();
@@ -477,13 +490,7 @@ export function createSocial({
       state.notices = msg.notices || [];
       state.blog = undefined;
       paintChat(); paintChip();
-      const latest = state.notices[state.notices.length - 1];
-      let seen = '';
-      try { seen = localStorage.getItem(NOTICE_KEY) || ''; } catch { /* 隐私模式 */ }
-      if (latest && latest.id !== seen) {
-        try { localStorage.setItem(NOTICE_KEY, latest.id); } catch { /* 隐私模式 */ }
-        openSheet('notice');
-      }
+      updateNoticeBadge();
       return;
     }
     if (msg.t === 'j') { setOnline(state.online + 1); return; }
@@ -516,7 +523,7 @@ export function createSocial({
       return;
     }
     if (msg.t === 'board') { state.board = msg.list || []; if (state.sheet === 'board') paintBoard(); return; }
-    if (msg.t === 'notice') { state.notices = msg.list || []; if (state.sheet === 'notice') paintNotices(); return; }
+    if (msg.t === 'notice') { state.notices = msg.list || []; if (state.sheet === 'notice') paintNotices(); else updateNoticeBadge(); return; }
     if (msg.t === 'you') { state.you = msg.you || state.you; paintChip(); return; }
     if (msg.t === 'social') { toast(msg.msg || '完成'); if (msg.badge === 'friends') bump('friends'); return; }
     if (msg.t === 'slow') { toast(msg.what === 'dm' ? '说得太快了' : msg.what === 'board' ? '留言板一分钟一条' : '慢一点，一句一句说'); }
@@ -569,6 +576,7 @@ export function createSocial({
   chip?.addEventListener('click', () => openSheet('me'));
 
   addEventListener('keydown', event => {
+    if (event.defaultPrevented||event.ctrlKey||event.metaKey||event.altKey) return;
     if (event.target.matches?.('input,textarea')) {
       if (event.key === 'Escape') event.target.blur();
       return;
