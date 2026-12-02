@@ -130,6 +130,25 @@ function mount(html, cls = '') {
 // ---------- 扫码登录 ----------
 export function openLogin() {
   if (pending) return pending;
+  if (location.pathname.startsWith('/rotate-preview/')) {
+    pending = new Promise(resolve=>{
+      const box=mount(`
+        <div class="wx-card" role="dialog" aria-modal="true" aria-label="微信登录">
+          <button type="button" class="wx-x" aria-label="关闭">×</button>
+          <div class="wx-brand">
+            <div><b>去正式版登录</b><span>微信授权完成后会回到校园游戏。</span></div>
+          </div>
+          <div class="wx-actions">
+            <a class="wx-wechat" href="/model-v2/?echo=1&amp;online=1" target="_top">微信登录并进入游戏</a>
+            <button type="button" data-act="dismiss">继续试玩</button>
+          </div>
+        </div>`);
+      const dismiss=()=>{close();resolve(false);};
+      box.querySelector('.wx-x').addEventListener('click',dismiss);
+      box.querySelector('[data-act="dismiss"]').addEventListener('click',dismiss);
+    }).finally(()=>{pending=null;});
+    return pending;
+  }
   pending = new Promise(resolve => {
     let alive = true;
     let ticket = '';
