@@ -11,6 +11,8 @@ const TARGET_SIZE = 1000;                     // 归一化后模型最大边长
 const HIDDEN_NODES = new Set([
   'library_flower_meadow__草坪深色',
   'library_square__图书馆广场石砖细缝',
+  // 北广场的整块浅色底层与草坪、纹路共面，会遮住两者；草坪层和石材细节已完整覆盖通行区域。
+  'central_square__浅色铺装',
 ]);
 export const LIBRARY_PLAZA_LAWN = /^library_square__.*(?:低草坪|绿篱底)$/;
 // 这些根节点不参与点击拾取（大面积地表 / 绿化，拾取它们没有意义且拖慢射线检测）

@@ -163,6 +163,11 @@ test('snow success cannot claim a rain side quest', () => {
   assert.equal(stored().sideDone, 1);
 });
 
+test('the north plaza base layer cannot cover its lawn and paving pattern', () => {
+  const source = readFileSync(new URL('../js/model.js', import.meta.url), 'utf8');
+  assert.match(source, /HIDDEN_NODES\s*=\s*new Set\(\[[\s\S]*?'central_square__浅色铺装'/);
+});
+
 test('the timed routes have a real distance and resource trade-off', () => {
   const grid = decodeGrid(JSON.parse(readFileSync(new URL('../assets/echo-navigation.json', import.meta.url))));
   const path = (a, b) => campusPath(grid, a, b, true).distance;
