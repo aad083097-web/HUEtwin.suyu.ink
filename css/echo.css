@@ -1132,3 +1132,200 @@
 .echo-mine-records {border-top:1px solid var(--rule);padding-top:8px}
 .echo-mine-achievements {padding-inline-start:18px;margin:0;color:var(--quiet);font-size:.82rem}
 .wx-fields select {width:100%;min-height:38px;border:1px solid var(--rule);border-radius:7px;background:#fff;color:var(--paper);font:inherit;padding:5px 8px}
+
+/* ── 校园故事点：地上的金色呼吸光点 + 移动优先读/写面板 ───────────────── */
+#story-fab {
+  position: fixed; z-index: 58;
+  left: 50%; top: calc(env(safe-area-inset-top) + 8px); transform: translateX(-50%);
+  display: inline-flex; align-items: center; gap: 6px;
+  height: 34px; padding: 0 12px 0 9px;
+  border: 1px solid rgba(228, 190, 126, .75);
+  border-radius: 999px;
+  background: rgba(253, 248, 239, .92);
+  color: #8a5f24;
+  font: 600 12px/1 "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
+  box-shadow: 0 2px 10px rgba(20, 24, 33, .16);
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+#story-fab:hover { background: #fff; border-color: #d8a95c; color: #7a4f14; }
+#story-fab:active { transform: translateX(-50%) translateY(1px); }
+#story-fab i {
+  width: 9px; height: 9px; border-radius: 2px;
+  background: linear-gradient(140deg, #ffd99a, #d79a3f);
+  transform: rotate(45deg);
+  box-shadow: 0 0 8px rgba(240, 185, 95, .85);
+}
+#story-fab[hidden] { display: none; }
+/* 竖屏手机：顶部被品牌卡/罗盘/季节卡占满，底部条又被聊天面板挤着，
+   收成右下角一枚圆形菱形钮，落在面板右侧的空白里 */
+@media (max-width: 640px) {
+  #story-fab {
+    left: auto; right: 10px; transform: none;
+    top: auto; bottom: calc(env(safe-area-inset-bottom) + 88px);
+    width: 40px; height: 40px; padding: 0; gap: 0; border-radius: 50%;
+    justify-content: center;
+  }
+  #story-fab span { display: none; }
+  #story-fab i { width: 11px; height: 11px; }
+  #story-fab:active { transform: translateY(1px); }
+}
+
+#story-ui { position: fixed; inset: 0; z-index: 70; }
+#story-ui[hidden] { display: none; }
+.story-scrim {
+  position: absolute; inset: 0;
+  background: rgba(12, 16, 22, .44);
+  opacity: 0; transition: opacity .22s ease;
+}
+#story-ui[data-open="1"] .story-scrim { opacity: 1; }
+
+.story-sheet {
+  position: absolute; left: 0; right: 0; bottom: 0;
+  max-height: 84dvh; overflow-y: auto; overscroll-behavior: contain;
+  padding: 14px 18px calc(20px + env(safe-area-inset-bottom));
+  border-radius: 20px 20px 0 0;
+  background: #fdf8ef;
+  border-top: 1px solid #ecdfc8;
+  box-shadow: 0 -10px 34px rgba(12, 16, 22, .3);
+  transform: translateY(14px); opacity: 0;
+  transition: transform .24s cubic-bezier(.22, .9, .3, 1), opacity .2s ease;
+}
+#story-ui[data-open="1"] .story-sheet { transform: none; opacity: 1; }
+.story-sheet::before {
+  content: ""; display: block; width: 34px; height: 4px; margin: -4px auto 10px;
+  border-radius: 999px; background: #e2d6c1;
+}
+
+.story-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 12px; }
+.story-kicker {
+  display: inline-flex; align-items: center; gap: 6px; margin: 0;
+  font: 600 12px/1 "PingFang SC", "Microsoft YaHei", sans-serif;
+  letter-spacing: .08em; color: #a87b37;
+}
+.story-kicker::before {
+  content: ""; width: 7px; height: 7px; border-radius: 2px; transform: rotate(45deg);
+  background: #d9a459;
+}
+.story-x {
+  height: 32px; padding: 0 12px; border-radius: 999px;
+  border: 1px solid #e3d6bf; background: transparent;
+  color: #6b6154; font: 500 12px/1 "PingFang SC", sans-serif; cursor: pointer;
+}
+.story-x:hover { background: #f5ecdd; color: #463f34; }
+
+.story-figure { margin: 0 0 12px; border-radius: 14px; overflow: hidden; background: #efe6d6; }
+.story-figure img { display: block; width: 100%; max-height: 42dvh; object-fit: cover; }
+
+.story-title {
+  margin: 0 0 6px;
+  font: 700 21px/1.35 "Songti SC", "Noto Serif SC", "SimSun", serif;
+  color: #2c2518; letter-spacing: -.01em;
+}
+.story-meta { margin: 0 0 12px; font: 400 12px/1.5 "PingFang SC", sans-serif; color: #968872; }
+.story-text {
+  font: 400 15px/1.85 "PingFang SC", "Microsoft YaHei", sans-serif;
+  color: #3a332a; white-space: pre-wrap; word-break: break-word;
+}
+.story-loading, .story-empty { color: #a1937d; font-size: 13px; }
+
+.story-foot { display: flex; align-items: center; gap: 8px; margin-top: 16px; }
+.story-like, .story-flag {
+  height: 40px; padding: 0 16px; border-radius: 999px;
+  font: 600 13px/1 "PingFang SC", sans-serif; cursor: pointer;
+}
+.story-like { border: 0; background: #f6e3c2; color: #8a5f24; }
+.story-like:hover { background: #f2d9ae; }
+.story-like[data-done="1"] { background: #efdcbd; color: #a8854b; cursor: default; }
+.story-like b { font-weight: 700; }
+.story-flag {
+  border: 1px solid #e3d6bf; background: transparent; color: #8b7f6c;
+}
+.story-flag:hover { border-color: #d8b48a; color: #805f33; }
+
+.story-pick {
+  position: relative; display: grid; place-items: center;
+  min-height: 168px; margin: 12px 0 16px;
+  border: 1px dashed #ddc8a4; border-radius: 14px;
+  background: #fffaf1; color: #9b8b71;
+  font: 500 13px/1.5 "PingFang SC", sans-serif; cursor: pointer;
+  overflow: hidden;
+}
+.story-pick:hover { border-color: #d0ae78; }
+.story-pick input { position: absolute; inset: 0; opacity: 0; cursor: pointer; }
+.story-pick img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.story-pick img[hidden] + .story-pick-empty, .story-pick-empty[hidden] { display: none; }
+
+.story-field { display: grid; gap: 6px; margin-bottom: 14px; }
+.story-field > span { font: 600 12px/1 "PingFang SC", sans-serif; color: #7d6f58; letter-spacing: .04em; }
+.story-field input, .story-field textarea {
+  width: 100%; min-height: 44px; padding: 10px 12px;
+  border: 1px solid #e4d8c3; border-radius: 12px;
+  background: #fffdf8; color: #2f2a22;
+  font: 400 15px/1.6 "PingFang SC", "Microsoft YaHei", sans-serif;
+  resize: vertical;
+}
+.story-field input:focus, .story-field textarea:focus {
+  outline: 0; border-color: #d3a85f; box-shadow: 0 0 0 3px rgba(211, 168, 95, .16);
+}
+.story-field em { justify-self: end; font: 400 11px/1 "PingFang SC", sans-serif; color: #a9a08f; font-style: normal; }
+
+.story-hint { margin: 0 0 14px; font: 400 12px/1.65 "PingFang SC", sans-serif; color: #9d9078; }
+.story-submit {
+  position: sticky; bottom: 0; z-index: 2;
+  width: 100%; height: 46px; border: 0; border-radius: 999px;
+  background: #c08c3f; color: #fffaf0;
+  box-shadow: 0 -16px 16px -10px #fdf8ef, 0 2px 10px rgba(146, 102, 39, .22);
+  font: 700 15px/1 "PingFang SC", sans-serif; cursor: pointer;
+  box-shadow: 0 2px 10px rgba(146, 102, 39, .22);
+}
+.story-submit:hover { background: #ad7c33; }
+.story-submit:disabled { opacity: .55; cursor: default; box-shadow: none; }
+
+.story-done { display: grid; gap: 10px; justify-items: center; text-align: center; padding: 10px 0 4px; }
+.story-done-mark {
+  width: 14px; height: 14px; margin: 6px 0 2px; border-radius: 3px;
+  transform: rotate(45deg);
+  background: linear-gradient(140deg, #ffd99a, #cf9440);
+  box-shadow: 0 0 16px rgba(240, 185, 95, .8);
+}
+
+@media (min-width: 768px) and (pointer: fine) {
+  #story-fab {
+    left: 250px; top: auto; bottom: 22px; transform: none;
+  }
+  #story-fab:active { transform: translateY(1px); }
+  .story-sheet {
+    left: 50%; right: auto; bottom: auto; top: 50%;
+    width: min(460px, calc(100vw - 64px));
+    max-height: min(78dvh, 720px);
+    border-radius: 18px; border: 1px solid #ecdfc8;
+    transform: translate(-50%, calc(-50% + 12px));
+    box-shadow: 0 18px 48px rgba(12, 16, 22, .28);
+  }
+  #story-ui[data-open="1"] .story-sheet { transform: translate(-50%, -50%); }
+  .story-sheet::before { display: none; }
+  .story-figure img { max-height: 300px; }
+  .story-title { font-size: 23px; }
+}
+
+/* 矮屏（横屏手机、小笔记窗口）：先让人读到字，再给图留位置 */
+@media (max-height: 520px) {
+  .story-sheet {
+    max-height: calc(100dvh - 20px);
+    padding: 10px 16px calc(14px + env(safe-area-inset-bottom));
+  }
+  .story-head { margin-bottom: 8px; }
+  .story-figure { margin-bottom: 8px; border-radius: 10px; }
+  .story-figure img { max-height: 32dvh; }
+  .story-title { font-size: 18px; line-height: 1.3; margin-bottom: 4px; }
+  .story-text { font-size: 14px; line-height: 1.7; }
+  .story-foot { margin-top: 12px; }
+  .story-sheet .story-title { font-size: 17px; }
+  .story-meta { margin-bottom: 8px; }
+  .story-pick { min-height: 64px; margin: 6px 0 10px; }
+  .story-field { margin-bottom: 8px; }
+  .story-field input, .story-field textarea { min-height: 40px; }
+  .story-field textarea { min-height: 62px; }
+  .story-submit { height: 40px; }
+}

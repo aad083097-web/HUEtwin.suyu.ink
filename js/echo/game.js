@@ -11,6 +11,7 @@ import { SPEAKERS } from './story-data.js';
 import { mountInterface, pages } from './interface.js';
 import { renderPhoto, writePhoto, readPhoto, removePhoto, downloadPhoto } from './photo.js';
 import { createPostcards } from './postcard.js';
+import { createStoryPoints } from './story-points.js';
 import { createFreeCamera } from './free-camera.js';
 import { bindTouchControls } from './touch-controls.js';
 import { createServices } from './services.js';
@@ -127,6 +128,7 @@ export async function startEcho(twin, { beginStory: startOnEntry = true } = {}) 
   window.addEventListener('online',()=>void progress.flush());
   const life=createLife(state.life,persist);
   const postcards=createPostcards();
+  const storyPoints=createStoryPoints(twin);
   const world=createWorld(twin);
   async function refreshPostcards() {
     const cards=[];
@@ -814,6 +816,7 @@ export async function startEcho(twin, { beginStory: startOnEntry = true } = {}) 
     }
     actors.tick(now,dt,{hours:time.hours,weather:weather.key});
     live.tick(now,dt);
+    storyPoints.tick(dt);
     const q=state.quest;
     const isPaused=paused();
     const bikeSpeed=walk.bikeSpeed||0;
@@ -913,6 +916,9 @@ export async function startEcho(twin, { beginStory: startOnEntry = true } = {}) 
         services.check(current,offer);
         const boards=state.boards.filter(board=>dist(current,board)<9).sort((a,b)=>dist(current,a)-dist(current,b));
         for(const board of boards.slice(0,3)) offer(board.id,'查看 '+board.title,()=>menus.board(board),board);
+        for(const point of storyPoints.nearby(current)) {
+          offer('story-'+point.id,'读「'+point.title+'」',()=>storyPoints.open(point),point,Math.max(7,point.gap+2));
+        }
         for(const wall of world.postcardWalls) {
           if(dist(current,wall)<6.5) offer('wall-'+wall.id,'查看'+wall.label,()=>menus.wall(wall.id),wall,6.5);
         }
@@ -921,5 +927,5 @@ export async function startEcho(twin, { beginStory: startOnEntry = true } = {}) 
     paintActions();
   }
   missionDisplay();
-  return {tick,paused,state,viewCamera:()=>filming.camera||actors.viewCamera(),actors,minimap,story,services,audio,postcards,refreshPostcards};
+  return {tick,paused,state,viewCamera:()=>filming.camera||actors.viewCamera(),actors,minimap,story,services,audio,postcards,refreshPostcards,storyPoints};
 }

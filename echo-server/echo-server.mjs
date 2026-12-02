@@ -7,6 +7,7 @@ import { PLACE, PLACES, KINDS, NPC } from './world.mjs';
 import { attachLive } from './live.mjs';
 import { handleWx } from './wx-login.mjs';
 import { createAccountSaves } from './account-save.mjs';
+import { createStoryPoints } from './story-points.mjs';
 
 const dbPath = process.env.ECHO_DB || './state/echo.sqlite';
 mkdirSync(dirname(dbPath), {recursive:true, mode:0o700});
@@ -25,6 +26,13 @@ CREATE TABLE IF NOT EXISTS events (id INTEGER PRIMARY KEY AUTOINCREMENT, kind TE
 CREATE INDEX IF NOT EXISTS events_kind ON events(kind,date);
 `);
 const accountSaves=createAccountSaves(db);
+const storyMedia=process.env.ECHO_MEDIA || resolve(dirname(dbPath),'media','story');
+const storyPoints=createStoryPoints({
+  db, session, infer: (messages,tokens,schema)=>infer(messages,tokens,schema),
+  aiReady: ()=>Boolean(aiBase), mediaDir: storyMedia,
+  adminToken: process.env.ECHO_STORY_TOKEN || '',
+  log: console,
+});
 const port = Number(process.env.ECHO_PORT || 9420);
 const providerFile=process.env.ECHO_AI_CONFIG;
 let providerData={};
@@ -70,6 +78,10 @@ const CODE_CHARS = '23456789ABCDEFGHJKLMNPQRSTUVWXYZ';
 const newCode = () => Array.from({ length: 6 }, () => CODE_CHARS[randomBytes(1)[0] % CODE_CHARS.length]).join('');
 const digest = value => createHash('sha256').update(value).digest('hex');
 const fail = (status, message) => Object.assign(new Error(message), {status});
+const jsonError=(res,status,message)=>{
+  res.writeHead(status,{'content-type':'application/json; charset=utf-8','cache-control':'no-store','x-content-type-options':'nosniff'});
+  res.end(JSON.stringify({error:message}));
+};
 const goodPlace = value => typeof value==='string' && Object.hasOwn(PLACE,value);
 function text(value,max,min=1) {
   if (typeof value!=='string') throw fail(400,'内容格式有误');
@@ -464,6 +476,16 @@ const server=createServer(async(req,res)=>{
     if(req.headers['x-forwarded-proto']==='https') res.setHeader('strict-transport-security','max-age=31536000');
     if(site && !pathname.startsWith(prefix)) throw fail(404,'页面不存在');
     const local=pathname.startsWith(prefix)?'/'+pathname.slice(prefix.length):pathname;
+    if(local.startsWith('/echo-api/story/')) {
+      res.setHeader('x-content-type-options','nosniff');
+      res.setHeader('referrer-policy','strict-origin-when-cross-origin');
+      try { return await storyPoints.handle(req,res,url); }
+      catch(error) {
+        const status=error.status||500;
+        if(!error.status) console.error('story error',error);
+        return jsonError(res,status,error.status?error.message:'故事点服务暂时不可用');
+      }
+    }
     if(local.startsWith('/echo-api/wx/')) return await handleWx(req,res,url,accountSaves);
     if(local.startsWith('/echo-api/')) {
       res.setHeader('content-type','application/json; charset=utf-8');

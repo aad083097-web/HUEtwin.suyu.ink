@@ -1,0 +1,479 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex, nofollow">
+<meta name="theme-color" content="#f5f1e8">
+<title>故事点管理 · 校园回声</title>
+<style>
+  :root {
+    --paper: #f5f1e8;
+    --surface: #fffdf8;
+    --ink: #24201a;
+    --quiet: #8b7f6d;
+    --line: #e6dbc9;
+    --gold: #b9853a;
+    --gold-soft: #f3e4c8;
+    --hold: #b5731f;
+    --down: #a8443e;
+    --ok: #4f7a4b;
+  }
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  html, body { margin: 0; }
+  body {
+    background: var(--paper);
+    color: var(--ink);
+    font: 15px/1.6 "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
+    -webkit-font-smoothing: antialiased;
+  }
+  button, input, textarea, select { font: inherit; color: inherit; }
+  h1, h2, h3 { font-family: "Songti SC", "Noto Serif SC", "SimSun", serif; letter-spacing: -.01em; }
+
+  .wrap { width: min(1080px, 100% - 32px); margin: 0 auto; padding: 24px 0 64px; }
+
+  header.top { display: flex; align-items: baseline; justify-content: space-between; gap: 16px; flex-wrap: wrap; }
+  .brand { margin: 0; font-size: 24px; font-weight: 700; }
+  .brand span { color: var(--gold); }
+  .sub { margin: 4px 0 0; color: var(--quiet); font-size: 13px; }
+  .top-actions { display: flex; gap: 8px; align-items: center; }
+
+  .btn {
+    height: 44px; padding: 0 20px; border-radius: 999px; cursor: pointer;
+    border: 1px solid var(--line); background: var(--surface); color: #4a4238;
+    font-weight: 600; font-size: 14px;
+  }
+  .btn:hover { border-color: #d3bc95; }
+  .btn.primary { background: var(--gold); border-color: var(--gold); color: #fffaf0; }
+  .btn.primary:hover { background: #a9762f; }
+  .btn.ghost { background: transparent; }
+  .btn.danger { color: var(--down); border-color: #e3c7c4; }
+  .btn.small { height: 36px; padding: 0 14px; font-size: 13px; }
+  .btn:disabled { opacity: .5; cursor: default; }
+
+  /* 登录 */
+  .gate { max-width: 420px; margin: 12vh auto 0; background: var(--surface); border: 1px solid var(--line); border-radius: 16px; padding: 28px 24px; }
+  .gate h2 { margin: 0 0 6px; font-size: 20px; }
+  .gate p { margin: 0 0 18px; color: var(--quiet); font-size: 13px; line-height: 1.7; }
+  .gate input {
+    width: 100%; height: 46px; padding: 0 14px; border-radius: 12px;
+    border: 1px solid var(--line); background: #fff;
+  }
+  .gate input:focus { outline: 0; border-color: var(--gold); box-shadow: 0 0 0 3px rgba(185,133,58,.16); }
+  .gate .btn { width: 100%; margin-top: 12px; }
+  .gate .note { margin-top: 14px; color: var(--quiet); font-size: 12px; line-height: 1.7; }
+  .gate .note code { background: #f0e8da; padding: 1px 6px; border-radius: 5px; font-size: 12px; }
+
+  /* 标签栏 */
+  nav.tabs { display: flex; gap: 4px; margin: 20px 0 18px; border-bottom: 1px solid var(--line); }
+  nav.tabs button {
+    height: 44px; padding: 0 16px; border: 0; background: transparent; cursor: pointer;
+    color: var(--quiet); font-weight: 600; font-size: 14px; border-bottom: 2px solid transparent;
+  }
+  nav.tabs button[aria-selected="true"] { color: var(--ink); border-bottom-color: var(--gold); }
+  nav.tabs .badge {
+    display: inline-block; min-width: 20px; padding: 0 6px; margin-left: 6px;
+    border-radius: 999px; background: var(--hold); color: #fff; font-size: 11px; line-height: 18px; text-align: center;
+  }
+
+  /* 统计 */
+  .stats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
+  .stat { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 16px; }
+  .stat p { margin: 0; color: var(--quiet); font-size: 12px; letter-spacing: .04em; }
+  .stat strong { display: block; margin-top: 6px; font: 700 26px/1.1 "Songti SC", serif; }
+  .stat.alert strong { color: var(--hold); }
+
+  .panel { background: var(--surface); border: 1px solid var(--line); border-radius: 16px; padding: 18px; margin-top: 16px; }
+  .panel h3 { margin: 0 0 4px; font-size: 16px; }
+  .panel p.hint { margin: 0 0 16px; color: var(--quiet); font-size: 13px; }
+
+  .chart { display: flex; align-items: flex-end; gap: 10px; height: 132px; padding-top: 8px; }
+  .chart div { flex: 1; display: flex; flex-direction: column; justify-content: flex-end; align-items: center; gap: 6px; height: 100%; }
+  .chart i { display: block; width: 100%; max-width: 44px; border-radius: 6px 6px 2px 2px; background: var(--gold-soft); min-height: 3px; }
+  .chart b { font-weight: 600; font-size: 11px; color: var(--quiet); }
+
+  /* 审核列表 */
+  .list { display: grid; gap: 12px; }
+  .card { display: grid; grid-template-columns: 132px 1fr; gap: 14px; background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 12px; }
+  .card .shot { width: 100%; aspect-ratio: 4 / 3; border-radius: 10px; object-fit: cover; background: #eee4d3; }
+  .card h4 { margin: 0 0 4px; font: 700 16px/1.4 "Songti SC", serif; }
+  .card .meta { margin: 0 0 6px; color: var(--quiet); font-size: 12px; }
+  .card .body { margin: 0 0 10px; font-size: 13px; color: #40382e; white-space: pre-wrap; max-height: 5.2em; overflow: hidden; }
+  .card .why { display: inline-block; margin: 0 0 10px; padding: 3px 8px; border-radius: 6px; background: #f7efe0; color: #7d6435; font-size: 12px; }
+  .card .ops { display: flex; flex-wrap: wrap; gap: 8px; }
+  .tag { display: inline-block; padding: 2px 8px; border-radius: 999px; font-size: 11px; font-weight: 600; }
+  .tag.pending { background: #fbeed7; color: #9a6a1c; }
+  .tag.approved { background: #e6f0e4; color: #456f41; }
+  .tag.rejected { background: #f7e3e1; color: #8f3a35; }
+  .empty { padding: 56px 0; text-align: center; color: var(--quiet); font-size: 14px; }
+
+  .filters { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 14px; }
+  .filters input, .filters select {
+    height: 40px; padding: 0 12px; border-radius: 10px; border: 1px solid var(--line); background: #fff;
+  }
+  .filters input { flex: 1 1 200px; }
+
+  /* 参数 */
+  .fields { display: grid; gap: 14px; }
+  .row { display: grid; grid-template-columns: 1fr 180px; gap: 12px; align-items: center; }
+  .row label strong { display: block; font-size: 14px; }
+  .row label span { display: block; color: var(--quiet); font-size: 12px; }
+  .row input[type="number"], .row input[type="text"], .row textarea, .row select {
+    width: 100%; height: 42px; padding: 0 12px; border-radius: 10px; border: 1px solid var(--line); background: #fff;
+  }
+  .row textarea { height: 82px; padding: 10px 12px; resize: vertical; }
+  .switchrow { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 0; border-bottom: 1px dashed var(--line); }
+  .switchrow:last-child { border-bottom: 0; }
+  .switch { position: relative; width: 52px; height: 30px; flex: none; }
+  .switch input { position: absolute; inset: 0; opacity: 0; margin: 0; cursor: pointer; }
+  .switch i { position: absolute; inset: 0; border-radius: 999px; background: #ddd2bf; transition: background .18s; }
+  .switch i::after { content: ""; position: absolute; top: 3px; left: 3px; width: 24px; height: 24px; border-radius: 50%; background: #fff; transition: transform .18s; box-shadow: 0 1px 3px rgba(0,0,0,.2); }
+  .switch input:checked + i { background: var(--gold); }
+  .switch input:checked + i::after { transform: translateX(22px); }
+
+  .toast {
+    position: fixed; left: 50%; bottom: 24px; transform: translate(-50%, 10px);
+    background: #2b2620; color: #fff8ec; padding: 10px 18px; border-radius: 999px;
+    font-size: 13px; opacity: 0; pointer-events: none; transition: all .2s; z-index: 50;
+  }
+  .toast.on { opacity: 1; transform: translate(-50%, 0); }
+
+  @media (max-width: 640px) {
+    .wrap { width: calc(100% - 24px); padding-top: 16px; }
+    header.top { flex-wrap: nowrap; align-items: center; gap: 10px; }
+    .top-actions { flex: none; }
+    .card .meta { font-size: 11.5px; line-height: 1.5; }
+    .card .ops .btn { height: 38px; padding: 0 12px; }
+    .filters input { flex: 1 1 120px; }
+    .card { grid-template-columns: 92px 1fr; gap: 10px; }
+    .row { grid-template-columns: 1fr; gap: 6px; }
+    .stats { grid-template-columns: repeat(2, 1fr); }
+    .brand { font-size: 20px; }
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header class="top">
+    <div>
+      <h1 class="brand">校园回声 · <span>故事点管理</span></h1>
+      <p class="sub">审核同学放在地图上的照片与文字，调参数，看数据。</p>
+    </div>
+    <div class="top-actions">
+      <button class="btn ghost small" id="logout" hidden>退出</button>
+    </div>
+  </header>
+
+  <section class="gate" id="gate">
+    <h2>先输入管理口令</h2>
+    <p>口令在服务器上，第一次启动时会自动生成。</p>
+    <input id="token" type="password" autocomplete="current-password" placeholder="管理口令">
+    <button class="btn primary" id="enter">进入</button>
+    <p class="note">在服务器执行 <code>cat /opt/campus-echo/media/story/admin-token.txt</code> 可以拿到口令；也可以用环境变量 <code>ECHO_STORY_TOKEN</code> 固定它。</p>
+  </section>
+
+  <main id="main" hidden>
+    <nav class="tabs" role="tablist">
+      <button role="tab" aria-selected="true" data-tab="overview">概览</button>
+      <button role="tab" aria-selected="false" data-tab="review">审核<span class="badge" id="pendingBadge" hidden>0</span></button>
+      <button role="tab" aria-selected="false" data-tab="config">参数</button>
+    </nav>
+
+    <section data-panel="overview">
+      <div class="stats" id="stats"></div>
+      <div class="panel">
+        <h3>最近 7 天新增</h3>
+        <p class="hint">每天 0 点切分，只统计新放下的故事点。</p>
+        <div class="chart" id="chart"></div>
+      </div>
+    </section>
+
+    <section data-panel="review" hidden>
+      <div class="filters">
+        <select id="status">
+          <option value="pending">待审核</option>
+          <option value="approved">已通过</option>
+          <option value="rejected">已拒绝</option>
+          <option value="">全部</option>
+        </select>
+        <input id="q" placeholder="搜标题或正文">
+        <button class="btn small" id="reload">刷新</button>
+      </div>
+      <div class="list" id="list"></div>
+    </section>
+
+    <section data-panel="config" hidden>
+      <div class="panel">
+        <h3>开关</h3>
+        <p class="hint">关掉总开关后，玩家看不到「留个故事」入口，已有的点仍然显示。</p>
+        <div class="switchrow">
+          <div><strong>允许玩家留故事</strong><br><span style="color:var(--quiet);font-size:12px">关闭后前端不再显示上传入口</span></div>
+          <label class="switch"><input type="checkbox" data-switch="enabled"><i></i></label>
+        </div>
+        <div class="switchrow">
+          <div><strong>AI 自动初审</strong><br><span style="color:var(--quiet);font-size:12px">关闭后全部进入人工待审队列</span></div>
+          <label class="switch"><input type="checkbox" data-switch="autoReview"><i></i></label>
+        </div>
+      </div>
+
+      <div class="panel">
+        <h3>规则</h3>
+        <p class="hint">改完点保存，玩家端下一次靠近就按新参数生效。</p>
+        <div class="fields">
+          <div class="row"><label><strong>每人每天上限</strong><span>超过后当天不能再放</span></label><input type="number" min="1" max="20" data-num="dailyLimit"></div>
+          <div class="row"><label><strong>每人待审上限</strong><span>还有几条在等审核时不能再传</span></label><input type="number" min="1" max="10" data-num="maxPending"></div>
+          <div class="row"><label><strong>点与点最小间距</strong><span>米，避免堆在一起</span></label><input type="number" min="2" max="60" data-num="minDistance"></div>
+          <div class="row"><label><strong>靠近可交互距离</strong><span>米，玩家走到这个范围内出现提示</span></label><input type="number" min="2" max="20" step="0.5" data-num="reach"></div>
+          <div class="row"><label><strong>呼吸速度</strong><span>0.4 慢 - 2 快</span></label><input type="number" min="0.4" max="2" step="0.1" data-num="breatheSpeed"></div>
+          <div class="row"><label><strong>光晕大小</strong><span>0.6 收敛 - 2 明显</span></label><input type="number" min="0.6" max="2" step="0.1" data-num="glowScale"></div>
+          <div class="row"><label><strong>标题字数上限</strong><span>默认 28</span></label><input type="number" min="6" max="40" data-num="maxTitle"></div>
+          <div class="row"><label><strong>正文字数上限</strong><span>默认 600，填 0 表示只要照片</span></label><input type="number" min="0" max="1200" data-num="maxBody"></div>
+          <div class="row"><label><strong>给玩家的说明</strong><span>会显示在上传面板底部</span></label><textarea data-text="reviewNote" placeholder="例如：周末审核会慢一点"></textarea></div>
+        </div>
+        <div class="ops" style="margin-top:16px"><button class="btn primary" id="saveConfig">保存参数</button></div>
+      </div>
+    </section>
+  </main>
+</div>
+<div class="toast" id="toast"></div>
+
+<script>
+(() => {
+  const API = new URL('./echo-api/story/', location.href);
+  const state = { token: localStorage.getItem('echo-story-token') || '', tab: 'overview', list: [] };
+
+  const $ = sel => document.querySelector(sel);
+  const el = (tag, props = {}, kids = []) => {
+    const node = document.createElement(tag);
+    for (const [key, value] of Object.entries(props)) {
+      if (key === 'class') node.className = value;
+      else if (key === 'text') node.textContent = value;
+      else if (key === 'html') node.innerHTML = value;
+      else if (key.startsWith('on')) node.addEventListener(key.slice(2), value);
+      else node.setAttribute(key, value);
+    }
+    for (const kid of [].concat(kids)) if (kid) node.appendChild(kid);
+    return node;
+  };
+
+  let toastTimer = 0;
+  function toast(text) {
+    const box = $('#toast');
+    box.textContent = text;
+    box.classList.add('on');
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => box.classList.remove('on'), 2200);
+  }
+
+  async function call(path, options = {}) {
+    const url = new URL(path, API);
+    const response = await fetch(url, {
+      credentials: 'same-origin',
+      ...options,
+      headers: {
+        'content-type': 'application/json',
+        'x-admin-token': state.token,
+        ...(options.headers || {}),
+      },
+    });
+    let data = null;
+    try { data = await response.json(); } catch { data = null; }
+    if (response.status === 401) { logout(); throw Error('口令不对或已失效'); }
+    if (!response.ok) throw Error(data?.error || '请求失败');
+    return data;
+  }
+
+  function login(token) {
+    state.token = token.trim();
+    localStorage.setItem('echo-story-token', state.token);
+    $('#gate').hidden = true;
+    $('#main').hidden = false;
+    $('#logout').hidden = false;
+    loadAll();
+  }
+  function logout() {
+    state.token = '';
+    localStorage.removeItem('echo-story-token');
+    $('#gate').hidden = false;
+    $('#main').hidden = true;
+    $('#logout').hidden = true;
+  }
+
+  $('#enter').addEventListener('click', () => {
+    const value = $('#token').value;
+    if (value.trim().length < 4) { toast('口令看起来太短'); return; }
+    login(value);
+  });
+  $('#token').addEventListener('keydown', event => { if (event.key === 'Enter') $('#enter').click(); });
+  $('#logout').addEventListener('click', logout);
+
+  // 标签切换
+  document.querySelectorAll('nav.tabs button').forEach(button => {
+    button.addEventListener('click', () => {
+      state.tab = button.dataset.tab;
+      document.querySelectorAll('nav.tabs button').forEach(other => other.setAttribute('aria-selected', String(other === button)));
+      document.querySelectorAll('[data-panel]').forEach(panel => { panel.hidden = panel.dataset.panel !== state.tab; });
+      if (state.tab === 'review') loadList();
+      if (state.tab === 'config') loadConfig();
+    });
+  });
+
+  const fmtNum = value => new Intl.NumberFormat('zh-CN').format(value || 0);
+  const ago = value => {
+    const diff = Date.now() - value;
+    if (diff < 3600000) return Math.max(1, Math.round(diff / 60000)) + ' 分钟前';
+    if (diff < 86400000) return Math.round(diff / 3600000) + ' 小时前';
+    return Math.round(diff / 86400000) + ' 天前';
+  };
+
+  async function loadStats() {
+    const data = await call('admin/stats');
+    const cards = [
+      ['总数', data.total, ''],
+      ['待审核', data.pending, data.pending ? 'alert' : ''],
+      ['已通过', data.approved, ''],
+      ['已拒绝', data.rejected, ''],
+      ['今天新增', data.today, ''],
+      ['总浏览', data.views, ''],
+      ['总点赞', data.likes, ''],
+      ['举报次数', data.flags, data.flags ? 'alert' : ''],
+    ];
+    $('#stats').replaceChildren(...cards.map(([label, value, cls]) =>
+      el('div', { class: 'stat ' + cls }, [el('p', { text: label }), el('strong', { text: fmtNum(value) })])));
+
+    const max = Math.max(1, ...data.days.map(day => day.count));
+    $('#chart').replaceChildren(...data.days.map(day =>
+      el('div', {}, [
+        el('i', { style: 'height:' + Math.round((day.count / max) * 100) + '%' }),
+        el('b', { text: day.count }),
+        el('b', { text: day.date, style: 'font-weight:400;opacity:.7' }),
+      ])));
+
+    const badge = $('#pendingBadge');
+    badge.hidden = !data.pending;
+    badge.textContent = data.pending;
+  }
+
+  async function loadList() {
+    const status = $('#status').value;
+    const q = $('#q').value.trim();
+    const query = new URLSearchParams({ status, limit: '40' });
+    if (q) query.set('q', q);
+    const data = await call('admin/list?' + query);
+    const list = $('#list');
+    if (!data.points.length) {
+      list.replaceChildren(el('p', { class: 'empty', text: '这一类里暂时没有内容。' }));
+      return;
+    }
+    list.replaceChildren(...data.points.map(card));
+  }
+
+  function card(point) {
+    const tags = el('p', { class: 'meta' }, [
+      el('span', { class: 'tag ' + point.status, text: { pending: '待审核', approved: '已通过', rejected: '已拒绝' }[point.status] || point.status }),
+      el('span', { text: '  ' }),
+      el('span', { text: ago(point.created) }),
+      el('span', { text: ' · 坐标 ' + Math.round(point.x) + ',' + Math.round(point.z) }),
+      el('span', { text: ' · 浏览 ' + fmtNum(point.views) + ' · 赞 ' + fmtNum(point.likes) }),
+      point.flags ? el('span', { text: ' · 举报 ' + point.flags, style: 'color:var(--down)' }) : null,
+    ]);
+
+    const ops = el('div', { class: 'ops' }, [
+      el('button', { class: 'btn small ' + (point.status === 'approved' ? 'ghost' : 'primary'), text: point.status === 'approved' ? '已通过' : '通过', onclick: () => review(point.id, 'approve') }),
+      el('button', { class: 'btn small', text: '拒绝', onclick: () => review(point.id, 'reject') }),
+      el('button', { class: 'btn small ghost', text: '待审', title: '打回待审核队列', onclick: () => review(point.id, 'pending') }),
+      el('button', { class: 'btn small ghost', text: '改文字', onclick: () => editText(point) }),
+      el('button', { class: 'btn small danger', text: '删除', onclick: () => removePoint(point) }),
+    ]);
+
+    return el('div', { class: 'card' }, [
+      el('img', { class: 'shot', src: point.media, alt: '', loading: 'lazy' }),
+      el('div', {}, [
+        el('h4', { text: point.title }),
+        tags,
+        point.body ? el('p', { class: 'body', text: point.body }) : null,
+        point.reason ? el('span', { class: 'why', text: '审核说明：' + point.reason }) : null,
+        ops,
+      ]),
+    ]);
+  }
+
+  async function review(id, action) {
+    let reason = '';
+    if (action === 'reject') {
+      reason = prompt('拒绝理由（会存下来备查，可留空）', '不符合公开展示要求') ?? null;
+      if (reason === null) return;
+    }
+    try {
+      await call('admin/review', { method: 'POST', body: JSON.stringify({ id, action, reason }) });
+      toast('已' + ({ approve: '通过', reject: '拒绝', pending: '打回' })[action]);
+      await Promise.all([loadList(), loadStats()]);
+    } catch (error) { toast(error.message); }
+  }
+
+  async function editText(point) {
+    const title = prompt('标题', point.title);
+    if (title === null) return;
+    const body = prompt('正文', point.body || '');
+    if (body === null) return;
+    try {
+      await call('admin/update', { method: 'POST', body: JSON.stringify({ id: point.id, title, body }) });
+      toast('已保存');
+      await loadList();
+    } catch (error) { toast(error.message); }
+  }
+
+  async function removePoint(point) {
+    if (!confirm('删除「' + point.title + '」？图片也会一起删掉。')) return;
+    try {
+      await call('admin/points/' + point.id, { method: 'DELETE' });
+      toast('已删除');
+      await Promise.all([loadList(), loadStats()]);
+    } catch (error) { toast(error.message); }
+  }
+
+  async function loadConfig() {
+    const { config } = await call('admin/config');
+    document.querySelectorAll('[data-switch]').forEach(input => { input.checked = config[input.dataset.switch] === '1'; });
+    document.querySelectorAll('[data-num]').forEach(input => { input.value = config[input.dataset.num] ?? ''; });
+    document.querySelectorAll('[data-text]').forEach(input => { input.value = config[input.dataset.text] ?? ''; });
+  }
+
+  $('#saveConfig').addEventListener('click', async () => {
+    const patch = {};
+    document.querySelectorAll('[data-switch]').forEach(input => { patch[input.dataset.switch] = input.checked ? '1' : '0'; });
+    document.querySelectorAll('[data-num]').forEach(input => { if (input.value !== '') patch[input.dataset.num] = input.value; });
+    document.querySelectorAll('[data-text]').forEach(input => { patch[input.dataset.text] = input.value; });
+    try {
+      await call('admin/config', { method: 'POST', body: JSON.stringify(patch) });
+      toast('参数已保存');
+      await loadConfig();
+    } catch (error) { toast(error.message); }
+  });
+
+  $('#reload').addEventListener('click', () => { loadList(); loadStats(); });
+  $('#status').addEventListener('change', loadList);
+  $('#q').addEventListener('input', () => {
+    clearTimeout(window.__q);
+    window.__q = setTimeout(loadList, 320);
+  });
+
+  async function loadAll() {
+    try {
+      await Promise.all([loadStats(), loadList()]);
+    } catch (error) {
+      toast(error.message);
+    }
+  }
+
+  if (state.token) {
+    $('#gate').hidden = true;
+    $('#main').hidden = false;
+    $('#logout').hidden = false;
+    loadAll();
+  }
+})();
+</script>
+</body>
+</html>
