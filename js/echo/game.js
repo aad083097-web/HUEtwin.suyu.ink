@@ -72,11 +72,12 @@ export async function startEcho(twin, { beginStory: startOnEntry = true } = {}) 
   let onlineIntent=false;
   let publicFlight;
   let isPublicWorld=()=>false;
-  if(onlineEntry||resumePublic||loginEntry) {
+  if(onlineEntry||resumePublic||loginEntry||installed.has('panel')) {
     const url=new URL(location.href);
     url.searchParams.delete('online');
     url.searchParams.delete('resume-public');
     url.searchParams.delete('login');
+    url.searchParams.delete('panel');
     history.replaceState(history.state,'',url);
   }
   const transferNotice=document.createElement('div');
@@ -1040,13 +1041,12 @@ export async function startEcho(twin, { beginStory: startOnEntry = true } = {}) 
     if(!shared && sharedPlace) {
       go(sharedPlace);
       menus.placeDetails(sharedPlace);
-    } else if(!onlineEntry && !shared && !story.state.started && startOnEntry && !installed.has('panel')) beginStory();
+    } else if(!onlineEntry && !shared && !story.state.started && startOnEntry && installed.get('panel')!=='pause') beginStory();
 
-    const initialPanel=installed.get('panel');
-    if(['pause','mine'].includes(initialPanel)&&!dialog.open) menus.open(initialPanel);
+    if(installed.get('panel')==='pause'&&!dialog.open) menus.open('pause');
   }
-  if(loginEntry&&!onlineEntry) {
-    void auth.ensure({panel:'mine'}).then(()=>menus.open('mine')).catch(reportError);
+  if(loginEntry&&!onlineEntry&&!firstUser) {
+    void auth.ensure({panel:'mine'}).then(ok=>{if(ok) menus.open('mine');}).catch(reportError);
   } else if(!onlineEntry) {
     entryProfilePending=true;
     walk.inputPaused=true;

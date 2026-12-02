@@ -167,7 +167,7 @@ async function start() {
   const slowTimer = setTimeout(() => {
     document.getElementById('loading')?.classList.add('is-slow');
     const note = document.getElementById('loading-note');
-    if (note) note.textContent = '首次加载可能需要一点时间，可以继续等待或重新加载。';
+    if (note) note.textContent = '校园场景仍在准备，可以继续等待或重新加载。';
     document.getElementById('loading-retry').hidden=false;
   }, 12000);
   const natureLoading = skipNature ? null : loadPureNature().catch(error => {
@@ -181,7 +181,7 @@ async function start() {
   } catch (err) {
     console.error(err);
     clearTimeout(slowTimer);
-    openingError('校园模型下载中断', '请检查网络后重新加载。');
+    openingError('校园模型加载中断', '请检查网络后重新加载。');
     return;
   }
   ui.stage(2);

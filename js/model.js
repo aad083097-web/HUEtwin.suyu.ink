@@ -173,6 +173,52 @@ function reuseFacadeDetails(scene, details, materials, applyPalette) {
   }
 }
 
+const MODEL_CACHE = 'echo-campus-glb-v1';
+
+async function openModelCache() {
+  try { return await globalThis.caches?.open(MODEL_CACHE); }
+  catch { return undefined; }
+}
+
+async function loadCampusBlock(loader, cache, url, size, onProgress) {
+  const key = url.href;
+  const resourcePath = new URL('.', url).href;
+  try {
+    const cached = await cache?.match(key);
+    if (cached) {
+      const data = await cached.arrayBuffer();
+      if (data.byteLength !== size) throw new Error('缓存模型大小不符');
+      const gltf = await loader.parseAsync(data, resourcePath);
+      onProgress(size, true);
+      return gltf;
+    }
+  } catch {
+    await cache?.delete(key).catch(() => {});
+  }
+
+  const response = await fetch(url);
+  if (!response.ok) throw new Error(`模型 HTTP ${response.status}`);
+  let data;
+  if (response.body && typeof TransformStream === 'function') {
+    let received = 0;
+    const stream = response.body.pipeThrough(new TransformStream({
+      transform(chunk, controller) {
+        received += chunk.byteLength;
+        onProgress(Math.min(received, size), false);
+        controller.enqueue(chunk);
+      },
+    }));
+    data = await new Response(stream).arrayBuffer();
+  } else {
+    data = await response.arrayBuffer();
+  }
+  if (data.byteLength !== size) throw new Error('模型大小不符');
+  onProgress(size, false);
+  const gltf = await loader.parseAsync(data, resourcePath);
+  await cache?.put(key, new Response(data)).catch(() => {});
+  return gltf;
+}
+
 export async function loadCampus(onProgress, { mobile = false } = {}) {
   const manifestUrl = new URL(MODEL_URL, location.href);
   const response = await fetch(manifestUrl, { cache: 'no-cache' });
@@ -202,9 +248,13 @@ export async function loadCampus(onProgress, { mobile = false } = {}) {
 
   const total = blocks.reduce((sum, block) => sum + block.bytes, 0);
   const loaded = new Array(blocks.length).fill(0);
+  const cached = new Array(blocks.length).fill(0);
+  const cache = await openModelCache();
+  if (cache) void globalThis.navigator.storage?.persist?.().catch(() => {});
   const report = () => onProgress?.(loaded.reduce((sum, bytes) => sum + bytes, 0) / total, {
     loaded: loaded.reduce((sum, bytes) => sum + bytes, 0),
     total,
+    cached: cached.reduce((sum, bytes) => sum + bytes, 0),
     blocks: [loaded.filter(Boolean).length, blocks.length],
   });
   const draco = new DRACOLoader().setDecoderPath('./libs/draco/');
@@ -226,8 +276,9 @@ export async function loadCampus(onProgress, { mobile = false } = {}) {
       try {
         const url = new URL(block.file, manifestUrl);
         url.searchParams.set('v', block.revision);
-        fragments[index] = await loader.loadAsync(url.href, event => {
-          loaded[index] = Math.min(event.loaded, block.bytes);
+        fragments[index] = await loadCampusBlock(loader, cache, url, block.bytes, (bytes, fromCache) => {
+          loaded[index] = bytes;
+          if (fromCache) cached[index] = bytes;
           report();
         });
       } catch (error) {

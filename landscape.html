@@ -91,13 +91,14 @@
     if(!gameUrl.searchParams.has('echo')&&!gameUrl.searchParams.has('view')) gameUrl.searchParams.set('echo','1');
     gameFrame.addEventListener('load',fitStage);
     gameFrame.src=gameUrl.href;
-    if(['wx_session','online','resume-public','login'].some(key=>gameUrl.searchParams.has(key))||
+    if(['wx_session','online','resume-public','login','panel'].some(key=>gameUrl.searchParams.has(key))||
        new URLSearchParams(location.hash.slice(1)).has('handoff')) {
       const clean=new URL(location.href);
       clean.searchParams.delete('wx_session');
       clean.searchParams.delete('online');
       clean.searchParams.delete('resume-public');
       clean.searchParams.delete('login');
+      clean.searchParams.delete('panel');
       if(new URLSearchParams(clean.hash.slice(1)).has('handoff')) clean.hash='';
       try {history.replaceState(null,'',clean);} catch { /* The game URL is already set. */ }
     }
