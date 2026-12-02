@@ -649,7 +649,8 @@ if (touchMode) {
       if (!event.target.closest?.('input, textarea, [contenteditable], .echo-photo-preview')) event.preventDefault();
     });
   }
-  portrait.addEventListener('change',syncOrientation);
+  if(portrait.addEventListener) portrait.addEventListener('change',syncOrientation);
+  else portrait.addListener(syncOrientation);
 }
 function begin(mode, gesture = false) {
   if (started) return;

@@ -21,7 +21,7 @@
     html,body {width:100%;height:100%;margin:0;overflow:hidden;overscroll-behavior:none}
     #screen {
       --screen-width:100vw;--screen-height:100vh;
-      position:fixed;inset:0;overflow:hidden;isolation:isolate;
+      position:fixed;top:0;right:0;bottom:0;left:0;overflow:hidden;isolation:isolate;
     }
     #game {position:absolute;left:0;top:0;width:100%;height:100%;border:0;display:block}
     #screen[data-rotated] #game {
@@ -29,20 +29,28 @@
       transform-origin:0 0;transform:rotate(90deg);
     }
     #screen-edge {position:absolute;visibility:hidden;pointer-events:none;padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left)}
+    #screen-loading {position:absolute;inset:0;z-index:1;display:grid;place-content:center;text-align:center;background:#17283c;color:#fff;font:16px/1.6 system-ui,sans-serif;padding:20px}
+    #screen-loading[hidden] {display:none}
+    #screen-retry {color:inherit}
     noscript {display:block;padding:20px;color:white;font:16px system-ui,sans-serif}
   </style>
   <style>html {touch-action:pan-x pan-y}</style>
-  <script src="./js/disable-zoom.js"></script>
+  <script defer src="./js/disable-zoom.js"></script>
 </head>
 <body>
   <main id="screen">
+    <div id="screen-loading" role="status"><p id="screen-message">正在打开校园…</p><a id="screen-retry" href="" hidden>重新加载</a><noscript>请开启 JavaScript 后重新加载。</noscript></div>
     <iframe id="game" title="校园回声游戏" allow="autoplay; fullscreen; web-share; clipboard-write" allowfullscreen></iframe>
     <div id="screen-edge" aria-hidden="true"></div>
-    <noscript>打开 JavaScript 后才能运行校园回声。</noscript>
   </main>
   <script>
     const screenStage=document.getElementById('screen');
     const gameFrame=document.getElementById('game');
+    const loading=document.getElementById('screen-loading');
+    const waitForGame=setTimeout(()=>{
+      document.getElementById('screen-message').textContent='校园启动较慢，请稍等或重新加载。';
+      document.getElementById('screen-retry').hidden=false;
+    },12000);
     const screenEdge=document.getElementById('screen-edge');
     const portrait=matchMedia('(orientation: portrait)');
     const touch=/Android|iPhone|iPad|iPod/i.test(navigator.userAgent)||navigator.maxTouchPoints>0||matchMedia('(pointer: coarse)').matches;
@@ -67,18 +75,22 @@
     }
 
     addEventListener('message',event=>{
-      if(event.source!==gameFrame.contentWindow||event.origin!==location.origin||
-         event.data!=='campus-rotation-guide-visible'||ready||rotateTimer) return;
+      if(event.source!==gameFrame.contentWindow||event.origin!==location.origin) return;
+      const guide=event.data==='campus-rotation-guide-visible';
+      if(guide||event.data==='campus-entry-visible') {
+        clearTimeout(waitForGame);
+        loading.hidden=true;
+      }
+      if(!guide||ready||rotateTimer) return;
       rotateTimer=setTimeout(()=>{ready=true;fitStage();},2000);
     });
-    portrait.addEventListener('change',fitStage);
-    new ResizeObserver(fitStage).observe(screenStage);
-    gameFrame.addEventListener('load',fitStage);
-    fitStage();
     const gameUrl=new URL('./index-game.html',location.href);
     gameUrl.search=location.search;
     gameUrl.hash=location.hash;
+    gameUrl.searchParams.set('entry-build','20261202u');
     if(!gameUrl.searchParams.has('echo')&&!gameUrl.searchParams.has('view')) gameUrl.searchParams.set('echo','1');
+    gameFrame.addEventListener('load',fitStage);
+    gameFrame.src=gameUrl.href;
     if(['wx_session','online','resume-public','login'].some(key=>gameUrl.searchParams.has(key))||
        new URLSearchParams(location.hash.slice(1)).has('handoff')) {
       const clean=new URL(location.href);
@@ -87,9 +99,13 @@
       clean.searchParams.delete('resume-public');
       clean.searchParams.delete('login');
       if(new URLSearchParams(clean.hash.slice(1)).has('handoff')) clean.hash='';
-      history.replaceState(null,'',clean);
+      try {history.replaceState(null,'',clean);} catch { /* The game URL is already set. */ }
     }
-    gameFrame.src=gameUrl.href;
+    if(portrait.addEventListener) portrait.addEventListener('change',fitStage);
+    else portrait.addListener(fitStage);
+    if(typeof ResizeObserver==='function') new ResizeObserver(fitStage).observe(screenStage);
+    else addEventListener('resize',fitStage);
+    fitStage();
   </script>
 </body>
 </html>
