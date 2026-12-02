@@ -3,8 +3,8 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-  <title>校园回声 · 河北工程大学校园数字孪生</title>
-  <meta name="description" content="在校园回声里探索河北工程大学，修复一场中断的广播。手机可横屏触控游玩。" />
+  <title>校园回声 · 河北工程大学</title>
+  <meta name="description" content="在河北工程大学的 3D 校园里，循着旧磁带找线索。可以骑车穿过教学区、到精工湖钓鱼，也能和路边的猫狗打招呼。" />
   <meta name="theme-color" content="#f7f3ea" />
   <meta name="color-scheme" content="light" />
   <!-- 加到主屏幕后以独立应用启动：iOS 才肯把 Safari 的顶栏/地址栏整条收掉，横屏才是满屏的游戏画面 -->
@@ -14,20 +14,21 @@
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <meta name="apple-mobile-web-app-title" content="校园回声" />
   <link rel="apple-touch-icon" href="./assets/icons/icon-180.png" />
-  <link rel="canonical" href="https://twin.suyu.ink/" />
+  <link rel="canonical" href="https://twin.suyu.ink/model-v2/" />
   <meta property="og:type" content="website" />
   <meta property="og:site_name" content="校园回声" />
-  <meta property="og:title" content="校园回声 · 河北工程大学校园数字孪生" />
-  <meta property="og:description" content="在校园里找线索、修广播、夜骑送件。电脑和手机均可游玩，手机请横屏。" />
-  <meta property="og:url" content="https://twin.suyu.ink/" />
-  <meta property="og:image" content="https://twin.suyu.ink/model-v2/assets/og-cover.jpg" />
+  <meta property="og:title" content="校园回声 · 河北工程大学" />
+  <meta property="og:description" content="在河北工程大学的 3D 校园里，循着旧磁带找线索。可以骑车穿过教学区、到精工湖钓鱼，也能和路边的猫狗打招呼。" />
+  <meta property="og:url" content="https://twin.suyu.ink/model-v2/" />
+  <meta property="og:image" content="https://twin.suyu.ink/model-v2/assets/campus-echo-cover-v2.jpg" />
   <meta property="og:image:width" content="1200" />
   <meta property="og:image:height" content="630" />
+  <meta property="og:image:alt" content="校园回声游戏中的白天图书馆广场" />
   <meta name="twitter:card" content="summary_large_image" />
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 16 16%22%3E%3Ccircle cx=%228%22 cy=%228%22 r=%226%22 fill=%22%234fc3ff%22/%3E%3C/svg%3E" />
-  <link rel="preload" as="image" href="./assets/echo-cover.webp" fetchpriority="high" />
-  <link rel="stylesheet" href="./css/style.css?v=20261202h" />
-  <link rel="stylesheet" href="./css/echo.css?v=20261202q" />
+  <link rel="preload" as="image" href="./assets/campus-echo-cover-v2.jpg" fetchpriority="high" />
+  <link rel="stylesheet" href="./css/style.css?v=20261202r" />
+  <link rel="stylesheet" href="./css/echo.css?v=20261202r" />
   <script>
     const mobileControls = /Android|iPhone|iPad|iPod/i.test(navigator.userAgent) ||
       (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1) ||
@@ -47,26 +48,10 @@
     }
     const params = new URLSearchParams(location.search);
     if (params.has('debug')) document.documentElement.classList.add('debug');
-    try {
-      const key = 'campus-rotate-preview:campus-mobile-start';
-      const leavingKey = 'campus-rotate-preview:wx-oauth-leaving';
-      // 从微信授权回来（带 wx_session）或者刚点过「一键登录」跳出去，都属于主动离开，
-      // 不能当成「上次 3D 没加载完」踢去校园平面图。
-      let backFromLogin = params.has('wx_session');
-      try { backFromLogin = backFromLogin || sessionStorage.getItem(leavingKey) === '1'; } catch { /* ignore */ }
-      if (backFromLogin) { try { sessionStorage.removeItem(leavingKey); } catch { /* ignore */ } }
-      if (params.get('retry') === '1' || backFromLogin) {
-        sessionStorage.removeItem(key);
-        params.delete('retry');
-        history.replaceState(history.state, '', '?' + params + location.hash);
-      } else {
-        const started = Number(sessionStorage.getItem(key));
-        if (started > 0 && Date.now() - started < 180000) {
-          document.documentElement.dataset.startupInterrupted = '';
-          location.replace('./map.html?reason=restart');
-        }
-      }
-    } catch { /* storage can be unavailable */ }
+    if (mobileControls && window.parent === window) {
+      document.documentElement.dataset.mobileEntry = '';
+      location.replace('./' + location.search + location.hash);
+    }
   </script>
   <script type="importmap">
     {
@@ -81,7 +66,7 @@
   <canvas id="scene"></canvas>
 
   <main class="landing" id="landing" hidden>
-    <img class="landing-cover" src="./assets/echo-cover.webp" alt="" fetchpriority="high" />
+    <img class="landing-cover" src="./assets/campus-echo-cover-v2.jpg" alt="" fetchpriority="high" />
     <div class="titlebar">
       <span class="campus-sigil" aria-hidden="true"></span><span>河北工程大学</span>
       <a href="./privacy.html">隐私说明</a>
@@ -89,7 +74,7 @@
     <div class="landing-body">
       <p class="landing-kicker">校园探索 / CAMPUS ECHO</p>
       <h1 class="landing-title">校园<span>回声</span></h1>
-      <p class="landing-lead">十三年前，广播在第三段中断。<br>今天，旧随身听再次响了。</p>
+      <p class="landing-lead">循着一盘旧磁带，重访河北工程大学。<br>骑车穿过教学区，到精工湖钓鱼，和路边的猫狗打个招呼。</p>
       <div class="landing-actions">
         <button type="button" class="title-start" id="landing-play">进入游戏 <span aria-hidden="true">→</span></button>
         <button type="button" id="landing-browse">只看地图 <span aria-hidden="true">↗</span></button>
@@ -126,7 +111,7 @@
   </aside>
 
   <div class="loading" id="loading" hidden>
-    <img class="loading-cover" src="./assets/echo-cover.webp" alt="" />
+    <img class="loading-cover" src="./assets/campus-echo-cover-v2.jpg" alt="" />
     <div class="loading-box" role="status">
       <p class="loading-title">校园回声</p>
       <p class="loading-sub" id="loading-sub">正在载入校园</p>
@@ -134,13 +119,14 @@
       <span id="loading-text">0%</span>
       <p class="loading-note" id="loading-note">首次需要下载校园场景。</p>
       <p class="loading-tip" id="loading-tip" aria-live="off"></p>
+      <button id="loading-retry" class="loading-retry" type="button" hidden onclick="location.reload()">重新加载</button>
     </div>
   </div>
 
   <dialog class="landscape-gate" id="landscape-gate" aria-labelledby="landscape-title">
     <div class="landscape-motion" aria-hidden="true"><span class="landscape-device"></span><span class="landscape-arrow">↻</span></div>
     <h2 id="landscape-title">把手机转成横屏</h2>
-    <p>如果画面没有旋转，请先关闭手机的方向锁定。</p>
+    <p>请把手机横拿，2 秒后画面会自动切换。</p>
     <div class="landscape-load">
       <progress id="landscape-progress" max="1" aria-label="校园模型加载进度"></progress>
       <p id="landscape-status" role="status">正在准备校园…</p>
@@ -153,16 +139,27 @@
       <div class="loading-box">
         <p class="loading-title">校园回声</p>
         <p class="loading-sub">这个页面需要 JavaScript 才能显示 3D 校园</p>
-        <p class="loading-note"><a href="./map.html">先看看校园平面图</a></p>
       </div>
     </div>
   </noscript>
 
   <script type="module">
-    if (!document.documentElement.hasAttribute('data-startup-interrupted')) {
-      import('./js/main.js?v=20261202n').catch(error => {
+    if (!document.documentElement.hasAttribute('data-mobile-entry')) {
+      const guide=document.getElementById('landscape-gate');
+      const portrait=matchMedia('(orientation: portrait)');
+      if(mobileControls&&portrait.matches&&window.parent!==window) {
+        guide.showModal();
+        portrait.addEventListener('change',()=>{if(!portrait.matches&&guide.open) guide.close();});
+        window.parent.postMessage('campus-rotation-guide-visible',location.origin);
+      }
+      import('./js/main.js?v=20261202r').catch(error => {
         console.error('[校园入口]', error);
-        if (!document.querySelector('.fatal')) location.replace('./map.html?reason=interrupted');
+        if(document.querySelector('.fatal')) return;
+        if(guide.open) guide.close();
+        document.getElementById('loading').hidden=false;
+        document.getElementById('loading-sub').textContent='校园暂时没能打开';
+        document.getElementById('loading-note').textContent='请检查网络后重新加载。';
+        document.getElementById('loading-retry').hidden=false;
       });
     }
   </script>
