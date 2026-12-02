@@ -1,6 +1,6 @@
 import { fillDormOptions } from './account-profile.js';
 // 校园回声 · 微信登录（只挡在线功能，不影响单机）
-import { PRESETS, loadProfile, saveProfile, createPreview } from './appearance.js';
+import { PRESETS, hasProfile, loadProfile, saveProfile, createPreview } from './appearance.js';
 
 const SESSION_KEY = 'campus-wx-session';
 const LOGOUT_KEY = 'campus-wx-logged-out';
@@ -73,7 +73,7 @@ export function getHandoffMessage() { return handoffMessage; }
 export function isLogged() { return !!session && !!user; }
 
 export function refresh() {
-  return refreshing??=(loadSession().finally(()=>{refreshing=undefined;}));
+  return refreshing??=(loadSession().then(recoverProfile).finally(()=>{refreshing=undefined;}));
 }
 async function loadSession() {
   try {
@@ -96,6 +96,22 @@ async function loadSession() {
     if(data.ok) {session=data.session;write(SESSION_KEY,session);write(LOGOUT_KEY,'');user=data.user;return user;}
     session='';user=null;write(SESSION_KEY,'');
   } catch { /* Keep the verified session in memory during a network interruption. */ }
+  return user;
+}
+
+// A profile created before WeChat authorization belongs to the local player.
+async function recoverProfile(account) {
+  if(!account||account.profileDone) return account;
+  const saved=loadProfile();
+  if(!hasProfile()||saved.name==='微信用户'||(saved.owner&&saved.owner!=='guest'&&saved.owner!==account.uid)) return account;
+  try {
+    const data=await api('profile',{
+      method:'POST',headers:{'content-type':'application/json'},
+      body:JSON.stringify({...saved,session,initialize:true}),
+      signal:AbortSignal.timeout(4500),
+    });
+    if(data.ok) user=data.user;
+  } catch { /* Keep the local profile and retry at the next session refresh. */ }
   return user;
 }
 
@@ -185,6 +201,7 @@ export function openLogin({online=false, resumePublic=false, panel}={}) {
       write(LOGOUT_KEY,'');
       alive = false;
       close();
+      await recoverProfile(user);
       await onLogin(user,undefined,{panel});
       resolve(true);
     };
@@ -250,7 +267,7 @@ export function openLogin({online=false, resumePublic=false, panel}={}) {
 // ---------- 首次完善资料 ----------
 export function openProfile(initial = {}, {required=false} = {}) {
   return new Promise(resolve => {
-    const base = required ? {model:initial.model,dorm:initial.dorm} : { ...loadProfile(), ...initial };
+    const base = required ? {model:initial.model,dorm:initial.dorm,year:initial.year} : { ...loadProfile(), ...initial };
     let model = PRESETS.some(p => p.id === base.model) ? base.model : 'man-casual';
     const box = mount(`
       <div class="wx-card wx-profile" role="dialog" aria-modal="true" aria-label="完善资料">
@@ -265,6 +282,7 @@ export function openProfile(initial = {}, {required=false} = {}) {
             <label>昵称<input name="name" maxlength="10" value="${esc(base.name || '')}" placeholder="别人看到的名字"></label>
             <label>学院<input name="college" maxlength="12" value="${esc(base.college || '')}"></label>
             <label>专业<input name="major" maxlength="14" value="${esc(base.major || '')}"></label>
+            <label>年级<input name="year" inputmode="numeric" maxlength="4" value="${esc(base.year || '')}" placeholder="如 2026"></label>
             <label>签名<input name="quote" maxlength="24" value="${esc(base.quote || '')}"></label>
             <label>我的宿舍<select name="dorm"></select></label>
           </div>
@@ -296,10 +314,10 @@ export function openProfile(initial = {}, {required=false} = {}) {
       try {
         const data = await api('profile', {
           method: 'POST', headers: { 'content-type': 'application/json' },
-          body: JSON.stringify({ session, name, college: field('college'), major: field('major'), quote: field('quote'), dorm: field('dorm'), model })
+          body: JSON.stringify({ session, name, college: field('college'), major: field('major'), quote: field('quote'), dorm: field('dorm'), year:field('year'), model })
         });
         if (!data.ok) { stateNode.textContent = data.error || '保存失败'; stateNode.dataset.tone = 'bad'; return; }
-        const saved = saveProfile({ name, college: field('college'), major: field('major'), quote: field('quote'), model });
+        const saved = saveProfile({...data.user,owner:data.user.uid});
         user = data.user;
         preview.dispose();
         close();
@@ -345,10 +363,11 @@ export function attach(live, applyAppearance = () => {}, onAccount = () => {}) {
   onLogin = async (next, saved, restore) => {
     user = next || user;
     live.setSession?.(session);
-    const profile = saved || { name: next.name, model: next.model, college: next.college, major: next.major, quote: next.quote };
-    saveProfile(profile);
-    applyAppearance(profile.model);
-    live.setProfile?.(profile);
+    if(user.profileDone) {
+      const profile=saved||saveProfile({...user,owner:user.uid});
+      applyAppearance(profile.model);
+      live.setProfile?.(profile);
+    }
     await onAccount(user,restore);
   };
 }
