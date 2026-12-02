@@ -35,7 +35,7 @@
 </head>
 <body>
   <main id="screen">
-    <iframe id="game" title="校园回声游戏" allow="autoplay; fullscreen" allowfullscreen></iframe>
+    <iframe id="game" title="校园回声游戏" allow="autoplay; fullscreen; web-share; clipboard-write" allowfullscreen></iframe>
     <div id="screen-edge" aria-hidden="true"></div>
     <noscript>打开 JavaScript 后才能运行校园回声。</noscript>
   </main>
@@ -78,9 +78,13 @@
     gameUrl.search=location.search;
     gameUrl.hash=location.hash;
     if(!gameUrl.searchParams.has('echo')&&!gameUrl.searchParams.has('view')) gameUrl.searchParams.set('echo','1');
-    if(new URLSearchParams(location.search).has('wx_session')||new URLSearchParams(location.hash.slice(1)).has('handoff')) {
+    if(['wx_session','online','resume-public','login'].some(key=>gameUrl.searchParams.has(key))||
+       new URLSearchParams(location.hash.slice(1)).has('handoff')) {
       const clean=new URL(location.href);
       clean.searchParams.delete('wx_session');
+      clean.searchParams.delete('online');
+      clean.searchParams.delete('resume-public');
+      clean.searchParams.delete('login');
       if(new URLSearchParams(clean.hash.slice(1)).has('handoff')) clean.hash='';
       history.replaceState(null,'',clean);
     }

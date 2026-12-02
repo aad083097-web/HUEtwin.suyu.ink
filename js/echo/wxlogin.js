@@ -1,4 +1,4 @@
-import { localStore, sessionStore } from '../preview-storage.js';
+import { localStore } from '../preview-storage.js';
 import { fillDormOptions } from './account-profile.js';
 // 校园回声 · 微信登录（只挡在线功能，不影响单机）
 import { PRESETS, loadProfile, saveProfile, createPreview } from './appearance.js';
@@ -55,7 +55,7 @@ let handoffMessage='';
     handoff=new URLSearchParams(url.hash.slice(1)).get('handoff')||'';
     usePortalSession=url.searchParams.get('account')==='1';
     const value=url.searchParams.get('wx_session');
-    if(value) {session=value;write(SESSION_KEY,value);}
+    if(value) {session=value;write(SESSION_KEY,value);write(LOGOUT_KEY,'');}
     if(handoff) url.hash='';
     url.searchParams.delete('account');
     url.searchParams.delete('wx_session');
@@ -128,10 +128,25 @@ function mount(html, cls = '') {
 }
 
 // ---------- 扫码登录 ----------
-export function openLogin() {
+export function openLogin({online=false, resumePublic=false, panel}={}) {
   if (pending) return pending;
   if (location.pathname.startsWith('/rotate-preview/')) {
     pending = new Promise(resolve=>{
+      const official=new URL('/model-v2/',location.origin);
+      official.searchParams.set('echo','1');
+      if(online) official.searchParams.set('online','1');
+      else {
+        official.searchParams.set('login','1');
+        official.searchParams.set('panel','mine');
+      }
+      if(/MicroMessenger/i.test(navigator.userAgent)) {
+        const direct=new URL('echo-api/wx/oauth',official);
+        const next=new URL('landscape.html',official);
+        next.search=official.search;
+        next.searchParams.delete('login');
+        direct.searchParams.set('next',next.pathname+next.search);
+        official.href=direct.href;
+      }
       const box=mount(`
         <div class="wx-card" role="dialog" aria-modal="true" aria-label="微信登录">
           <button type="button" class="wx-x" aria-label="关闭">×</button>
@@ -139,10 +154,11 @@ export function openLogin() {
             <div><b>去正式版登录</b><span>微信授权完成后会回到校园游戏。</span></div>
           </div>
           <div class="wx-actions">
-            <a class="wx-wechat" href="/model-v2/?echo=1&amp;online=1" target="_top">微信登录并进入游戏</a>
+            <a class="wx-wechat" target="_top">微信登录并进入游戏</a>
             <button type="button" data-act="dismiss">继续试玩</button>
           </div>
         </div>`);
+      box.querySelector('.wx-wechat').href=official.href;
       const dismiss=()=>{close();resolve(false);};
       box.querySelector('.wx-x').addEventListener('click',dismiss);
       box.querySelector('[data-act="dismiss"]').addEventListener('click',dismiss);
@@ -153,6 +169,16 @@ export function openLogin() {
     let alive = true;
     let ticket = '';
     const wechat = /MicroMessenger/i.test(navigator.userAgent);
+    const entry=new URL(window.parent===window?'./':'./landscape.html',location.href);
+    for(const key of ['debug','quality']) {
+      const value=new URLSearchParams(location.search).get(key);
+      if(value) entry.searchParams.set(key,value);
+    }
+    entry.searchParams.set('echo','1');
+    if(online) entry.searchParams.set('online','1');
+    else if(resumePublic) entry.searchParams.set('resume-public','1');
+    if(panel==='mine') entry.searchParams.set('panel','mine');
+    const oauthUrl=API+'oauth?next='+encodeURIComponent(entry.pathname+entry.search);
     const box = mount(`
       <div class="wx-card" role="dialog" aria-modal="true" aria-label="微信登录">
         <button type="button" class="wx-x" aria-label="关闭">×</button>
@@ -160,7 +186,7 @@ export function openLogin() {
           <i class="wx-logo" aria-hidden="true">微</i>
           <div><b>微信登录</b><span>校园回声 · 在线模式</span></div>
         </div>
-        <div class="wx-body">
+        <div class="wx-body" ${wechat?'hidden':''}>
           <div class="wx-qr">
             <img alt="微信登录二维码" hidden>
             <div class="wx-qr-empty">正在获取二维码…</div>
@@ -171,10 +197,10 @@ export function openLogin() {
             <ul><li>好友、私聊、公屏要用</li><li>单机剧情不用登录</li></ul>
           </div>
         </div>
-        <p class="wx-state" role="status">等待扫码…</p>
+        <p class="wx-state" role="status">${wechat?'请在微信完成授权，授权后返回校园。':'等待扫码…'}</p>
         <div class="wx-actions">
-          <button type="button" class="wx-refresh">刷新二维码</button>
-          ${wechat ? '<a class="wx-wechat" href="#">微信一键登录</a>' : ''}
+          <button type="button" class="wx-refresh" ${wechat?'hidden':''}>刷新二维码</button>
+          ${wechat ? '<a class="wx-wechat" target="_top">继续微信授权</a>' : ''}
           <button type="button" class="wx-dev" hidden>模拟扫码（开发）</button>
         </div>
         <p class="wx-note">登录状态只存在这台设备上；换设备需要重新扫码。</p>
@@ -192,10 +218,9 @@ export function openLogin() {
       user = data.user;
       write(SESSION_KEY, session);
       write(LOGOUT_KEY,'');
-      try { sessionStore.removeItem('wx-oauth-tried'); } catch { /* ignore */ }
       alive = false;
       close();
-      await onLogin(user);
+      await onLogin(user,undefined,{panel});
       resolve(true);
     };
 
@@ -235,30 +260,12 @@ export function openLogin() {
 
     box.querySelector('.wx-x').addEventListener('click', () => { alive = false; close(); resolve(false); });
     box.querySelector('.wx-refresh').addEventListener('click', start);
-    // 微信一键登录：带上来路，授权完直接回游戏页，不绕「欢迎回到校园」
-    // 回跳地址只带同源的相对路径：既不会被当成开放重定向，换域名也不用改
-    const goOauth = () => {
-      // 跳去微信授权是「主动离开」，不是 3D 加载崩了：先拆掉启动中断标记，
-      // 否则授权回来会被兜底逻辑当成上次没加载完，一脚踹到校园平面图。
-      try {
-        sessionStore.removeItem('campus-mobile-start');
-        sessionStore.setItem('wx-oauth-leaving', '1');
-      } catch { /* 无痕模式拿不到 storage */ }
-      const next = location.pathname + location.search;
-      location.href = API + 'oauth?next=' + encodeURIComponent(next);
-    };
-    box.querySelector('.wx-wechat')?.addEventListener('click', event => {
-      event.preventDefault();
-      goOauth();
-    });
-    // 在微信里就别先让人看二维码了，自动发起一次静默授权；失败过就不再自动跳
     if (wechat) {
-      let tried = '';
-      try { tried = sessionStore.getItem('wx-oauth-tried') || ''; } catch { /* 隐私模式 */ }
-      if (!tried) {
-        try { sessionStore.setItem('wx-oauth-tried', '1'); } catch { /* ignore */ }
-        setTimeout(goOauth, 320);
-      }
+      const link=box.querySelector('.wx-wechat');
+      link.href=oauthUrl;
+      try {window.top.location.assign(oauthUrl);}
+      catch {link.focus();}
+      return;
     }
     devButton.addEventListener('click', async () => {
       const data = await api('dev/scan', {
@@ -339,7 +346,7 @@ export function openProfile(initial = {}, {required=false} = {}) {
 }
 
 // ---------- 对外入口 ----------
-export async function ensure() {
+export async function ensure(options) {
   if (session) {
     const me = user || await refresh();
     if (me) {
@@ -347,7 +354,7 @@ export async function ensure() {
       return true;
     }
   }
-  const ok = await openLogin();
+  const ok = await openLogin(options);
   if (!ok) return false;
   if (user && !user.profileDone) {
     const saved = await openProfile(user,{required:true});
@@ -367,13 +374,13 @@ export async function logout() {
 export function attach(live, applyAppearance = () => {}, onAccount = () => {}) {
   liveRef = live;
   live.setSession?.(session);
-  onLogin = async (next, saved) => {
+  onLogin = async (next, saved, restore) => {
     user = next || user;
     live.setSession?.(session);
     const profile = saved || { name: next.name, model: next.model, college: next.college, major: next.major, quote: next.quote };
     saveProfile(profile);
     applyAppearance(profile.model);
     live.setProfile?.(profile);
-    await onAccount(user);
+    await onAccount(user,restore);
   };
 }
