@@ -232,10 +232,8 @@ export function openLogin({online=false, resumePublic=false, panel}={}) {
       link.href=oauthUrl;
       // WeChat can present script-opened blank windows as an empty webview.
       // Enter its OAuth flow via the current top-level webview instead.
-      if(navigator.userActivation?.isActive!==false) {
-        try {window.top.location.assign(oauthUrl);}
-        catch {link.focus();}
-      } else link.focus();
+      try {window.top.location.assign(oauthUrl);}
+      catch {link.focus();}
       return;
     }
     devButton.addEventListener('click', async () => {
