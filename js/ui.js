@@ -3,7 +3,7 @@ import { WORLD_EPOCH, seasonProgress } from './campus-clock.mjs';
 const yearFormat = new Intl.DateTimeFormat('zh-CN', { year:'numeric', timeZone:'Asia/Shanghai' });
 const $ = id => document.getElementById(id);
 
-const openingStatus = ['正在启动游戏引擎','下载并解码校园模型','布置校园环境','准备画面与材质','准备入校'];
+const openingStatus = ['正在启动游戏引擎','读取并解码校园模型','布置校园环境','准备画面与材质','准备入校'];
 
 export class UI {
   showLoading(mode) {
@@ -26,9 +26,11 @@ export class UI {
       item.querySelector('[data-step-status]').textContent=state==='done'?'，已完成':state==='active'?'，加载中':'，待加载';
     });
   }
-  modelProgress({ loaded,total }) {
+  modelProgress({ loaded,total,cached=0 }) {
     const mb=value=>(value/1048576).toFixed(1);
-    $('loading-text').textContent=mb(loaded)+' / '+mb(total)+' MB';
+    $('loading-text').textContent=cached===total
+      ? '已读取本机模型缓存'
+      : mb(loaded)+' / '+mb(total)+' MB'+(cached?' · 已复用 '+mb(cached)+' MB':'');
   }
   finishLoading() {
     const loading=$('loading');
