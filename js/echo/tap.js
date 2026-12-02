@@ -14,7 +14,7 @@ export function installTapFallback() {
   document.addEventListener('pointerdown', event => {
     if (event.pointerType !== 'touch' || event.button !== 0) return;
     const target = event.target.closest?.(TAP_TARGET);
-    if (!target || !target.isConnected || target.matches('#echo-touch-jump,#echo-touch-boost,.echo-fishing [data-hold]')) return;
+    if (!target || !target.isConnected || target.matches('#echo-touch-jump,#echo-touch-boost,#echo-hud-restore,.echo-fishing [data-hold]')) return;
     event.preventDefault();                 // 别让浏览器再把这一下算成滚动或长按
     echoes.set(target,performance.now() + ECHO_WINDOW);
     synthesizing = true;

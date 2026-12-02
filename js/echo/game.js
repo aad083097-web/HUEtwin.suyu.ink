@@ -902,13 +902,28 @@ export async function startEcho(twin, { beginStory: startOnEntry = true } = {}) 
   byId('echo-profile')?.addEventListener('click',menus.pet);
   byId('echo-film-shortcut')?.addEventListener('click',toggleFilm);
   const restoreHud=byId('echo-hud-restore');
+  let restoreHudTimer;
+  const showRestoreHud=()=>{
+    restoreHud.hidden=false;
+    clearTimeout(restoreHudTimer);
+    restoreHudTimer=setTimeout(()=>{restoreHud.hidden=true;},2000);
+  };
   const toggleHud=()=>{
     const hidden=document.body.classList.toggle('echo-hud-hidden');
-    restoreHud.hidden=!hidden;
     touch?.reset();
-    (hidden?restoreHud:byId('echo-mobile-menu')).focus();
+    if(hidden) {
+      showRestoreHud();
+      walk.canvas.focus();
+    } else {
+      clearTimeout(restoreHudTimer);
+      restoreHud.hidden=true;
+      byId('echo-mobile-menu').focus();
+    }
   };
   restoreHud.addEventListener('click',toggleHud);
+  if(twin.touchMode) walk.canvas.addEventListener('pointerdown',()=>{
+    if(restoreHud.hidden&&document.body.classList.contains('echo-hud-hidden')) showRestoreHud();
+  });
   const openPhone=()=>{touch?.reset();filming.togglePhone();};
   const menuActions={story:openTasks,phone:openPhone,hide:toggleHud};
   const openMenuItem=id=>{

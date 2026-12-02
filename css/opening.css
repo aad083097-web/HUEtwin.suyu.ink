@@ -106,7 +106,7 @@
 .opening-checklist li[data-state="failed"] {font-weight:800}
 .opening-step-icon {width:18px;height:18px;flex:none;display:grid;place-items:center}
 .opening-step-icon::before {content:"";width:7px;height:1px;background:currentColor}
-[data-state="active"] .opening-step-icon::before {
+#loading:not([data-error]) :is([data-state="pending"],[data-state="active"]) .opening-step-icon::before {
   width:12px;height:12px;box-sizing:border-box;border-radius:50%;
   border:2px solid var(--opening-accent);border-right-color:transparent;background:transparent;
   animation:opening-spin 1s linear infinite;

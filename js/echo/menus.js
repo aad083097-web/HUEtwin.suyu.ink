@@ -88,10 +88,11 @@ export function createMenus(game) {
     if (['scene','choice','broadcast','npc','fork','board','dispatch','puzzle'].includes(kind)) dialog.dataset.relock='true';
     pane=el('div',undefined,'echo-pane');
     contents.replaceChildren(pane,note);
-    document.getElementById('echo-dialog-title').textContent=title;
+    const page=menuPages.find(([id])=>id===kind);
+    document.getElementById('echo-dialog-title').textContent=page?'菜单 · '+page[1]:title;
     dialog.dataset.view=kind;
-    dialog.classList.toggle('echo-dialog-pages',menuPages.some(([id])=>id===kind));
-    const tabKey=menuPages.find(([id])=>id===kind)?.[3];
+    dialog.classList.toggle('echo-dialog-pages',Boolean(page));
+    const tabKey=page?.[3];
     closeKey=tabKey?(/^[0-9]$/.test(tabKey)?'Digit':'Key')+tabKey
       : ({place:'KeyM'})[kind]||null;
     tabs.hidden=!dialog.classList.contains('echo-dialog-pages');
