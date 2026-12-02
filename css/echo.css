@@ -859,13 +859,14 @@
 }
 .social-toast.on {opacity:1;transform:translate(-50%,0)}
 
-@media (max-width:760px) {
+@media (max-width:1000px), (pointer:coarse) {
   .social-me small {display:none}
-  .social-rail {top:auto;bottom:calc(var(--margin) + 104px);right:8px}
+  .social-rail {top:auto;bottom:calc(var(--margin) + 104px);right:calc(8px + env(safe-area-inset-right))}
   .social-rail button {min-width:0;padding:7px 8px}
   .social-rail kbd {display:none}
-  .social-chat {right:8px;bottom:calc(var(--margin) + 54px);width:min(300px,calc(100vw - 16px))}
-  .social-log {height:150px}
+  /* 右侧让出 76px 给视角/跳跃圆钮，聊天条不再被压在按钮下面 */
+  .social-chat {right:calc(76px + env(safe-area-inset-right));bottom:calc(var(--margin) + 54px);width:min(300px,calc(100vw - 100px));max-height:calc(100dvh - 128px)}
+  .social-log {height:min(150px,34dvh)}
 }
 
 /* ---------- 微信登录 ---------- */

@@ -163,7 +163,7 @@ export function createLive({ scene, walk, requestRender, onNotice = toast, onApp
     state.socket = socket;
     socket.onopen = () => {
       state.retry = 0;
-      setStatus(`在线 · ${profile.name}`);
+      setStatus('在线');
       onNotice('已进入在线模式，路上会遇到别人');
       try {
         socket.send(JSON.stringify({
@@ -358,7 +358,7 @@ export function createLive({ scene, walk, requestRender, onNotice = toast, onApp
       name: next.name, model: next.model,
       college: next.college, major: next.major, quote: next.quote
     });
-    if (state.on) { disconnect(); connect(); } else setStatus(`个人模式 · ${profile.name}`);
+    if (state.on) { disconnect(); connect(); } else setStatus('个人模式');
   }
   function editProfile() {
     openChooser({
@@ -381,26 +381,37 @@ export function createLive({ scene, walk, requestRender, onNotice = toast, onApp
       ${WORDS.slice(0, 3).map(w => `<button type="button" data-word="${w}">${w}</button>`).join('')}
       <span class="live-sep"></span>
       <button type="button" data-act="avatar">形象</button>
-      <button type="button" data-act="friend">加好友 G</button>
+      <button type="button" data-act="friend">加好友<span class="live-key"> G</span></button>
     </div>`;
   const style = document.createElement('style');
   style.textContent = `
-    .live-toast{position:fixed;left:50%;bottom:112px;transform:translateX(-50%);z-index:61;background:rgba(18,26,34,.82);color:#eef3f6;font:13px/1.4 system-ui,sans-serif;padding:8px 14px;border-radius:999px;pointer-events:none;transition:opacity .5s,transform .5s}
+    .live-toast{position:fixed;left:50%;bottom:112px;transform:translateX(-50%);z-index:61;background:rgba(18,26,34,.82);color:#eef3f6;font:13px/1.4 system-ui,sans-serif;padding:8px 14px;border-radius:999px;pointer-events:none;transition:opacity .5s,transform .5s;max-width:min(86vw,440px);text-align:center}
     .live-toast.out{opacity:0;transform:translate(-50%,8px)}
     #live-ui{position:fixed;right:14px;bottom:calc(14px + env(safe-area-inset-bottom));z-index:60;font:13px/1.4 system-ui,sans-serif;display:flex;flex-direction:column;align-items:flex-end;gap:8px}
-    #live-toggle{border:1px solid rgba(255,255,255,.35);background:rgba(18,26,34,.72);color:#eef3f6;border-radius:999px;padding:7px 14px;backdrop-filter:blur(6px);cursor:pointer}
+    #live-toggle{border:1px solid rgba(255,255,255,.35);background:rgba(18,26,34,.72);color:#eef3f6;border-radius:999px;padding:7px 14px;backdrop-filter:blur(6px);cursor:pointer;max-width:100%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
     #live-bar{display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end;max-width:min(92vw,520px);background:rgba(18,26,34,.72);border:1px solid rgba(255,255,255,.16);border-radius:14px;padding:8px;backdrop-filter:blur(6px)}
+    #live-bar[hidden]{display:none}
     #live-bar button{border:0;background:rgba(255,255,255,.12);color:#eef3f6;border-radius:9px;padding:6px 9px;cursor:pointer}
     #live-bar button:active{transform:scale(.95)}
     .live-sep{width:1px;background:rgba(255,255,255,.18);margin:2px 2px}
-    @media (max-width:520px){#live-bar button{padding:5px 7px;font-size:12px}}
-    @media (pointer:coarse){#live-ui{bottom:calc(104px + env(safe-area-inset-bottom))}}`;
+    /* 触屏：压成底部一条窄条，左侧让出摇杆、右侧让出视角与跳跃键，单行横滑不再折行 */
+    @media (pointer:coarse){
+      #live-ui{left:calc(env(safe-area-inset-left) + 132px);right:calc(env(safe-area-inset-right) + 88px);bottom:calc(env(safe-area-inset-bottom) + 8px);flex-direction:row;align-items:flex-end;gap:6px;max-width:none}
+      #live-toggle{flex:none;max-width:84px;height:36px;padding:0 11px;font-size:12px;border-radius:999px}
+      #live-bar{flex:1;min-width:0;max-width:none;flex-wrap:nowrap;overflow-x:auto;overflow-y:hidden;justify-content:flex-start;padding:4px;border-radius:12px;scrollbar-width:none;-webkit-overflow-scrolling:touch;-webkit-mask-image:linear-gradient(90deg,#000 calc(100% - 16px),transparent);mask-image:linear-gradient(90deg,#000 calc(100% - 16px),transparent)}
+      #live-bar::-webkit-scrollbar{display:none}
+      #live-bar button{flex:none;min-width:40px;height:36px;padding:0 8px;border-radius:10px;font-size:15px}
+      .live-sep{flex:none;height:18px;margin:0 1px}
+      .live-key{display:none}
+      .live-toast{top:calc(env(safe-area-inset-top) + 46px);bottom:auto;transform:translate(-50%,-6px);max-width:min(42vw,320px);font-size:12px;padding:7px 12px}
+      .live-toast.out{transform:translate(-50%,-10px)}
+    }`;
   document.head.appendChild(style);
   document.body.appendChild(ui);
   const toggle = ui.querySelector('#live-toggle');
   const bar = ui.querySelector('#live-bar');
   function setStatus(text) { toggle.textContent = text; }
-  setStatus(`个人模式 · ${profile.name}`);
+  setStatus('个人模式');
   let turningOn = false;
   toggle.addEventListener('click', async () => {
     if (state.on) { disconnect(); bar.hidden = true; return; }
