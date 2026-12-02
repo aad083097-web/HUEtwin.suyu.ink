@@ -1,0 +1,300 @@
+// 校园回声 · 微信登录（公众号网页授权 · 兔子管家回调转发）
+// 依赖环境变量：WX_APPID、WX_SECRET、PUBLIC_ORIGIN；可选 WX_RELAY（默认 https://open.yhuio.cn）、WX_DEV=1
+// 流程：二维码里放的是授权页地址 -> 手机微信扫码打开 -> 授权 -> 回调带 code -> 服务端换 openid -> 电脑轮询拿 session
+import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
+import { createWxUser, userByOpenid, getUser, saveUser } from './live-store.mjs';
+
+const APPID = () => process.env.WX_APPID || '';
+const SECRET = () => process.env.WX_SECRET || '';
+const TOKEN = () => process.env.WX_TOKEN || '';
+const DEV = () => process.env.WX_DEV === '1';
+const RELAY = () => (process.env.WX_RELAY || 'https://open.yhuio.cn').replace(/\/$/, '');
+const PUBLIC_ORIGIN = () => (process.env.PUBLIC_ORIGIN || 'https://twin.suyu.ink').replace(/\/$/, '');
+const PREFIX = () => (process.env.ECHO_PREFIX || '/model-v2/').replace(/\/$/, '');
+const BASE = () => `${PUBLIC_ORIGIN()}${PREFIX()}/echo-api/wx`;
+
+const tickets = new Map();   // ticket -> { at, status, openid, session, redirect }
+const SESSION_TTL = 1000 * 60 * 60 * 24 * 30;
+
+const esc = value => String(value ?? '').replace(/[&<>"']/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
+
+function sign(uid, exp) {
+  const key = SECRET() || process.env.LIVE_SECRET || 'campus-echo-dev';
+  return createHmac('sha256', key).update(`${uid}.${exp}`).digest('base64url').slice(0, 32);
+}
+export function issueSession(uid) {
+  const exp = Date.now() + SESSION_TTL;
+  return `${uid}.${exp}.${sign(uid, exp)}`;
+}
+export function verifySession(value) {
+  const text = String(value || '');
+  const [uid, exp, sig] = text.split('.');
+  if (!uid || !exp || !sig) return null;
+  if (Number(exp) < Date.now()) return null;
+  const want = sign(uid, Number(exp));
+  try {
+    if (!timingSafeEqual(Buffer.from(sig), Buffer.from(want))) return null;
+  } catch { return null; }
+  return getUser(uid);
+}
+
+export function publicUser(user) {
+  if (!user) return null;
+  return {
+    uid: user.uid, no: user.no, name: user.name, model: user.model,
+    college: user.college || '', major: user.major || '', quote: user.quote || '',
+    title: user.title || '', profileDone: !!user.profileDone
+  };
+}
+
+// ---------- 票据 ----------
+function cleanup() {
+  const now = Date.now();
+  for (const [key, value] of tickets) if (now - value.at > 6 * 60_000) tickets.delete(key);
+}
+
+function authorizeUrl(ticket) {
+  const redirect = `${BASE()}/oauth/cb/${encodeURIComponent(ticket)}`;
+  return `${RELAY()}/connect/oauth2/authorize?appid=${encodeURIComponent(APPID())}` +
+    `&redirect_uri=${encodeURIComponent(redirect)}` +
+    `&response_type=code&scope=snsapi_base&state=${encodeURIComponent(ticket)}#wechat_redirect`;
+}
+
+function makeTicket(extra = {}) {
+  const ticket = randomBytes(9).toString('base64url');
+  tickets.set(ticket, { at: Date.now(), status: 'wait', openid: '', session: '', redirect: '', ...extra });
+  return ticket;
+}
+
+export function startTicket() {
+  cleanup();
+  if (!APPID()) throw new Error('服务器还没配置 WX_APPID');
+  const ticket = makeTicket();
+  if (DEV()) return { ok: true, ticket, url: '', dev: true };
+  return { ok: true, ticket, url: authorizeUrl(ticket), dev: false };
+}
+
+export function oauthStart(redirect) {
+  const ticket = makeTicket({ redirect: redirect || '' });
+  return authorizeUrl(ticket);
+}
+
+export function pollTicket(ticket) {
+  const record = tickets.get(String(ticket || ''));
+  if (!record) return { status: 'expired' };
+  if (Date.now() - record.at > 6 * 60_000) return { status: 'expired' };
+  return { status: record.status, session: record.session, user: record.openid ? publicUser(userByOpenid(record.openid)) : null };
+}
+
+export function confirmScan(ticket, openid) {
+  const record = tickets.get(String(ticket || ''));
+  if (!record) return false;
+  const user = createWxUser(openid);
+  const session = issueSession(user.uid);
+  record.openid = openid;
+  record.session = session;
+  record.status = 'ok';
+  return { session, user: publicUser(user) };
+}
+
+// ---------- 网页授权换用户 ----------
+async function exchangeCode(code) {
+  const url = `https://api.weixin.qq.com/sns/oauth2/access_token?appid=${encodeURIComponent(APPID())}` +
+    `&secret=${encodeURIComponent(SECRET())}&code=${encodeURIComponent(code)}&grant_type=authorization_code`;
+  const data = await (await fetch(url)).json();
+  if (!data.openid) {
+    const hints = {
+      40029: '二维码过期了，刷新一下再扫',
+      40163: '这个二维码已经用过了，刷新一下',
+      40013: 'AppID 不对，检查 WX_APPID',
+      40125: 'AppSecret 不对，去公众号后台重置后更新环境变量'
+    };
+    throw new Error(hints[data.errcode] || `授权失败：${data.errmsg || data.errcode || '未知错误'}`);
+  }
+  let nickname = '';
+  try {
+    const info = await (await fetch(`https://api.weixin.qq.com/sns/userinfo?access_token=${encodeURIComponent(data.access_token)}&openid=${encodeURIComponent(data.openid)}&lang=zh_CN`)).json();
+    nickname = String(info.nickname || '').replace(/[\u0000-\u001f<>]/g, '').trim();
+  } catch { /* 拿不到昵称不影响登录 */ }
+  const user = createWxUser(data.openid);
+  if (nickname && !user.profileDone) { user.name = nickname.slice(0, 10); saveUser(user); }
+  return user;
+}
+
+async function completeTicket(ticket, code) {
+  const record = tickets.get(String(ticket || ''));
+  if (!record) throw new Error('登录信息过期了，回电脑刷新二维码');
+  if (!code) throw new Error('没有拿到微信授权码，再扫一次');
+  const user = await exchangeCode(code);
+  const session = issueSession(user.uid);
+  Object.assign(record, { openid: user.openid, session, status: 'ok' });
+  return { record, user, session };
+}
+
+function page({ title, body, tone = 'ok' }) {
+  const color = tone === 'ok' ? '#0f7b4f' : '#b42318';
+  const bg = tone === 'ok' ? '#e8f6ee' : '#fdecea';
+  return `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>${esc(title)} · 校园回声</title>
+<style>
+  :root{color-scheme:light}
+  body{margin:0;min-height:100vh;display:grid;place-items:center;background:#f2f5f9;font:16px/1.7 -apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif;color:#1b2430;padding:24px}
+  .card{width:min(92vw,420px);background:#fff;border:1px solid #e3e8ef;border-radius:18px;padding:34px 28px;text-align:center;box-shadow:0 18px 44px rgba(23,38,58,.08)}
+  .dot{width:56px;height:56px;border-radius:50%;background:${bg};color:${color};display:grid;place-items:center;margin:0 auto 16px;font-size:26px}
+  h1{font-size:19px;margin:0 0 8px}
+  p{margin:0;color:#5b6777;font-size:14px}
+  a{display:inline-block;margin-top:22px;background:#1f5fbf;color:#fff;text-decoration:none;padding:11px 22px;border-radius:10px;font-size:15px}
+</style></head><body><div class="card">
+<div class="dot">${tone === 'ok' ? '✓' : '!'}</div><h1>${esc(title)}</h1><p>${body}</p>
+</div></body></html>`;
+}
+
+// ---------- 公众号回调（保留：服务器配置模式时用） ----------
+function checkSignature(query) {
+  const token = TOKEN();
+  if (!token) return true;
+  const { signature, timestamp, nonce } = query;
+  const sum = createHash('sha1').update([token, timestamp, nonce].sort().join('')).digest('hex');
+  return sum === signature;
+}
+
+const tag = (xml, name) => {
+  const hit = xml.match(new RegExp(`<${name}>(?:<!\\[CDATA\\[)?([\\s\\S]*?)(?:\\]\\]>)?</${name}>`));
+  return hit ? hit[1].trim() : '';
+};
+
+export function handleCallbackXml(xml, query) {
+  if (!checkSignature(query || {})) return { ok: false, body: 'bad signature' };
+  const event = tag(xml, 'Event').toLowerCase();
+  const key = tag(xml, 'EventKey') || '';
+  const openid = tag(xml, 'FromUserName');
+  if ((event === 'scan' || event === 'subscribe') && key.startsWith('login_')) {
+    confirmScan(key.slice(6), openid);
+    return { ok: true, body: 'success' };
+  }
+  return { ok: true, body: 'success' };
+}
+
+// ---------- 资料 ----------
+export function saveProfile(session, patch) {
+  const user = verifySession(session);
+  if (!user) return { ok: false, error: '登录已过期' };
+  const name = String(patch.name || '').replace(/[\u0000-\u001f<>]/g, '').trim().slice(0, 10);
+  if (!name) return { ok: false, error: '昵称不能为空' };
+  const college = String(patch.college || '').replace(/[\u0000-\u001f<>]/g, '').trim().slice(0, 12) || '未填写';
+  const major = String(patch.major || '').replace(/[\u0000-\u001f<>]/g, '').trim().slice(0, 14) || '未填写';
+  const quote = String(patch.quote || '').replace(/[\u0000-\u001f<>]/g, '').trim().slice(0, 24);
+  const model = /^(man|woman)-[a-z-]+$/.test(String(patch.model || '')) ? patch.model : user.model;
+  Object.assign(user, { name, college, major, quote, model, profileDone: true });
+  saveUser(user);
+  return { ok: true, user: publicUser(user) };
+}
+
+export function status() {
+  return { enabled: !!(APPID() && SECRET()), dev: DEV(), relay: RELAY(), appid: APPID() ? `${APPID().slice(0, 6)}****` : '' };
+}
+
+export function routesPrefix() { return `${PREFIX()}/echo-api/wx`; }
+
+// ---------- HTTP 路由（由 echo-server.mjs 调用） ----------
+export async function handleWx(req, res, url) {
+  const path = url.pathname.slice(routesPrefix().length) || '/';
+  const json = (code, body) => {
+    res.writeHead(code, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' });
+    res.end(JSON.stringify(body));
+  };
+  const html = (code, body) => {
+    res.writeHead(code, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' });
+    res.end(body);
+  };
+  try {
+    if (path === '/status' && req.method === 'GET') return json(200, status());
+
+    if (path === '/start' && req.method === 'GET') {
+      if (!status().enabled && !status().dev) return json(200, { ok: false, error: '服务器还没配置 WX_APPID / WX_SECRET' });
+      const data = startTicket();
+      return json(200, data);
+    }
+
+    if (path === '/poll' && req.method === 'GET') {
+      return json(200, pollTicket(url.searchParams.get('ticket')));
+    }
+
+    if (path === '/dev/scan' && req.method === 'POST' && DEV()) {
+      const body = await readBody(req, 4096);
+      let data = {};
+      try { data = JSON.parse(body || '{}'); } catch { /* ignore */ }
+      const ticket = data.ticket || url.searchParams.get('ticket');
+      const openid = data.openid || `dev_${randomBytes(4).toString('hex')}`;
+      const done = confirmScan(ticket, openid);
+      return json(done ? 200 : 404, done ? { ok: true, ...done } : { ok: false, error: '二维码过期' });
+    }
+
+    if (path === '/callback' && req.method === 'GET') {
+      if (!checkSignature(Object.fromEntries(url.searchParams))) { res.writeHead(403); return res.end('bad signature'); }
+      res.writeHead(200, { 'content-type': 'text/plain; charset=utf-8' });
+      return res.end(url.searchParams.get('echostr') || 'success');
+    }
+
+    if (path === '/callback' && req.method === 'POST') {
+      const xml = await readBody(req, 65536);
+      const result = handleCallbackXml(xml, Object.fromEntries(url.searchParams));
+      res.writeHead(result.ok ? 200 : 403, { 'content-type': 'text/plain; charset=utf-8' });
+      return res.end(result.body);
+    }
+
+    if (path === '/oauth' && req.method === 'GET') {
+      if (!status().enabled) return json(400, { ok: false, error: '没配置微信参数' });
+      const redirect = url.searchParams.get('redirect') || `${PUBLIC_ORIGIN()}${PREFIX()}/?echo=1&online=1`;
+      res.writeHead(302, { location: oauthStart(redirect) });
+      return res.end();
+    }
+
+    const hit = path.match(/^\/oauth\/cb\/([A-Za-z0-9_-]+)$/);
+    if (hit && req.method === 'GET') {
+      try {
+        const { record, session, user } = await completeTicket(hit[1], url.searchParams.get('code'));
+        if (record.redirect) {
+          const target = new URL(record.redirect);
+          target.searchParams.set('wx_session', session);
+          res.writeHead(302, { location: target.toString() });
+          return res.end();
+        }
+        return html(200, page({
+          title: '登录成功',
+          body: `欢迎，${esc(user.name)}。这扇门已经开了，回到电脑上继续。<br><a href="${esc(`${PUBLIC_ORIGIN()}${PREFIX()}/online.html`)}">回到入口页</a>`
+        }));
+      } catch (error) {
+        return html(400, page({ title: '没登上', body: esc(error.message || '再扫一次试试'), tone: 'bad' }));
+      }
+    }
+
+    if (path === '/profile' && req.method === 'POST') {
+      const body = JSON.parse((await readBody(req, 4096)) || '{}');
+      return json(200, saveProfile(body.session, body));
+    }
+
+    if (path === '/me' && req.method === 'GET') {
+      const user = verifySession(url.searchParams.get('session'));
+      return json(200, { ok: !!user, user: publicUser(user) });
+    }
+
+    return json(404, { ok: false, error: '没有这个接口' });
+  } catch (error) {
+    return json(500, { ok: false, error: error.message || '微信接口出错' });
+  }
+}
+
+function readBody(req, limit) {
+  return new Promise((resolve, reject) => {
+    let size = 0; const chunks = [];
+    req.on('data', chunk => {
+      size += chunk.length;
+      if (size > limit) { reject(new Error('内容太长')); req.destroy(); return; }
+      chunks.push(chunk);
+    });
+    req.on('end', () => resolve(Buffer.concat(chunks).toString('utf8')));
+    req.on('error', reject);
+  });
+}
