@@ -1,10 +1,11 @@
+import { localStore } from '../preview-storage.js';
 const SCORE = [[130.81,196,261.63,329.63],[110,164.81,220,261.63],[87.31,130.81,174.61,220],[98,146.83,196,246.94]];
 const VOICES = { click:[610], interact:[480,710], reward:[523.25,659.25,783.99] };
 
 export function createGameAudio() {
   let context, master, score, timer, ambience, filter, air, bikeNoise, nextTick=0, motor;
   let muted = false, chord = 0, lastWeather, lastChat = -Infinity;
-  try { muted = localStorage.getItem('campus-echo-muted') === '1'; } catch { /* current session */ }
+  try { muted = localStore.getItem('campus-echo-muted') === '1'; } catch { /* current session */ }
 
   let wildlife;
 
@@ -233,7 +234,7 @@ export function createGameAudio() {
     },
     toggle() {
       muted = !muted;
-      try { localStorage.setItem('campus-echo-muted', muted ? '1' : '0'); } catch { /* optional */ }
+      try { localStore.setItem('campus-echo-muted', muted ? '1' : '0'); } catch { /* optional */ }
       unlock();
       if (master) master.gain.setTargetAtTime(muted ? 0 : .58, context.currentTime, .035);
       if (!muted) cue();

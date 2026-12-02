@@ -1,5 +1,6 @@
 // 校园回声 · 角色形象与昵称
 // 首次进入时选一次，之后随时能换。存在本机，不上传。
+import { localStore } from '../preview-storage.js';
 import * as T from 'three';
 import { makePackCharacter } from './packCharacter.js';
 
@@ -30,7 +31,7 @@ export function isPreset(id) {
 
 export function loadProfile() {
   let saved = null;
-  try { saved = JSON.parse(localStorage.getItem(KEY) || 'null'); } catch { /* 隐私模式 */ }
+  try { saved = JSON.parse(localStore.getItem(KEY) || 'null'); } catch { /* 隐私模式 */ }
   const name = typeof saved?.name === 'string' ? saved.name.trim().slice(0, 10) : '';
   const model = isPreset(saved?.model) ? saved.model : DEFAULT_MODEL;
   return {
@@ -52,7 +53,7 @@ export function saveProfile(profile) {
     year: /^\d{4}$/.test(profile.year ?? prev.year) ? profile.year ?? prev.year : '',
     quote: String(profile.quote ?? prev.quote).slice(0, 24)
   };
-  try { localStorage.setItem(KEY, JSON.stringify(clean)); } catch { /* 隐私模式 */ }
+  try { localStore.setItem(KEY, JSON.stringify(clean)); } catch { /* 隐私模式 */ }
   return clean;
 }
 

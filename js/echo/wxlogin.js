@@ -1,3 +1,4 @@
+import { localStore, sessionStore } from '../preview-storage.js';
 import { fillDormOptions } from './account-profile.js';
 // 校园回声 · 微信登录（只挡在线功能，不影响单机）
 import { PRESETS, loadProfile, saveProfile, createPreview } from './appearance.js';
@@ -33,8 +34,8 @@ function paintQr(box, text) {
   });
 }
 
-function read(key) { try { return localStorage.getItem(key) || ''; } catch { return ''; } }
-function write(key, value) { try { localStorage.setItem(key, value); } catch { /* 隐私模式 */ } }
+function read(key) { try { return localStore.getItem(key) || ''; } catch { return ''; } }
+function write(key, value) { try { localStore.setItem(key, value); } catch { /* 隐私模式 */ } }
 
 let session = read(SESSION_KEY);
 let user = null;
@@ -172,7 +173,7 @@ export function openLogin() {
       user = data.user;
       write(SESSION_KEY, session);
       write(LOGOUT_KEY,'');
-      try { sessionStorage.removeItem('wx-oauth-tried'); } catch { /* ignore */ }
+      try { sessionStore.removeItem('wx-oauth-tried'); } catch { /* ignore */ }
       alive = false;
       close();
       await onLogin(user);
@@ -221,8 +222,8 @@ export function openLogin() {
       // 跳去微信授权是「主动离开」，不是 3D 加载崩了：先拆掉启动中断标记，
       // 否则授权回来会被兜底逻辑当成上次没加载完，一脚踹到校园平面图。
       try {
-        sessionStorage.removeItem('campus-mobile-start');
-        sessionStorage.setItem('wx-oauth-leaving', '1');
+        sessionStore.removeItem('campus-mobile-start');
+        sessionStore.setItem('wx-oauth-leaving', '1');
       } catch { /* 无痕模式拿不到 storage */ }
       const next = location.pathname + location.search;
       location.href = API + 'oauth?next=' + encodeURIComponent(next);
@@ -234,9 +235,9 @@ export function openLogin() {
     // 在微信里就别先让人看二维码了，自动发起一次静默授权；失败过就不再自动跳
     if (wechat) {
       let tried = '';
-      try { tried = sessionStorage.getItem('wx-oauth-tried') || ''; } catch { /* 隐私模式 */ }
+      try { tried = sessionStore.getItem('wx-oauth-tried') || ''; } catch { /* 隐私模式 */ }
       if (!tried) {
-        try { sessionStorage.setItem('wx-oauth-tried', '1'); } catch { /* ignore */ }
+        try { sessionStore.setItem('wx-oauth-tried', '1'); } catch { /* ignore */ }
         setTimeout(goOauth, 320);
       }
     }

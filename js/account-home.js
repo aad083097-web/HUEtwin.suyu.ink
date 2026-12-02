@@ -1,3 +1,4 @@
+import { localStore } from './preview-storage.js';
 import { ACHIEVEMENTS, MAIN } from './echo/story-data.js';
 import { fillDormOptions } from './echo/account-profile.js';
 
@@ -34,9 +35,9 @@ form.addEventListener('submit',async event=>{
 });
 
 const sound=byId('game-sound');
-try {sound.checked=localStorage.getItem('campus-echo-muted')!=='1';} catch {sound.checked=true;}
+try {sound.checked=localStore.getItem('campus-echo-muted')!=='1';} catch {sound.checked=true;}
 sound.addEventListener('change',()=>{
-  try {localStorage.setItem('campus-echo-muted',sound.checked?'0':'1');} catch { /* Browser storage can be unavailable. */ }
+  try {localStore.setItem('campus-echo-muted',sound.checked?'0':'1');} catch { /* Browser storage can be unavailable. */ }
 });
 
 request('progress').then(({current})=>{

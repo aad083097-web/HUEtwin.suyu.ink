@@ -1,3 +1,4 @@
+import { previewDbName } from '../preview-storage.js';
 import { Vector2 } from 'three';
 
 const PAPER = '#fff3dc';
@@ -99,7 +100,7 @@ export function renderPhoto(renderer,scene,camera,preview,landscape,place) {
 
 function photoStore(mode,operation) {
   return new Promise((resolve,reject)=>{
-    const open=indexedDB.open('campus-echo-photos',1);
+    const open=indexedDB.open(previewDbName('campus-echo-photos'),1);
     open.onupgradeneeded=()=>open.result.createObjectStore('originals');
     open.onerror=()=>reject(open.error);
     open.onsuccess=()=>{

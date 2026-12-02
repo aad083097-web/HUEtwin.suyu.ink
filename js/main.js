@@ -1,4 +1,5 @@
 // 入口：创建渲染器/相机 → 加载模型 → 搭环境 → 接天气/季节/交互/UI → 按需渲染循环
+import { sessionStore, localStore } from './preview-storage.js';
 import * as THREE from 'three';
 import './fog.js';                      // 必须最先执行：替换 three 内置的雾着色器（朝日染色），所有材质编译前生效
 import { loadCampus, createLibraryFlagWind, nodePath, LIBRARY_MEADOW, LIBRARY_PLAZA_LAWN } from './model.js';
@@ -55,7 +56,7 @@ function watchMobileStartup() {
   loadingWatchdog = setTimeout(() => location.replace('./map.html?reason=slow'), 40000);
 }
 function clearStartupMarker() {
-  try { sessionStorage.removeItem(startupKey); } catch { /* storage can be unavailable */ }
+  try { sessionStore.removeItem(startupKey); } catch { /* storage can be unavailable */ }
 }
 
 // ---------- 打不开 3D 时的兜底：给一张图和一条出路，不要停在 0% ----------
@@ -419,7 +420,7 @@ async function start() {
   let currentQuality;
   const qualityKey='campus-render-quality-v1';
   let savedQuality;
-  try { savedQuality=localStorage.getItem(qualityKey); } catch {}
+  try { savedQuality=localStore.getItem(qualityKey); } catch {}
   performanceSettings = createPerformance({
     mobile: isMobile, mode: q.get('quality') || savedQuality || (lowEnd ? 'low' : undefined),
     apply: (level, resolution) => {
@@ -446,7 +447,7 @@ async function start() {
       if(sequence!==qualitySequence) return;
       performanceSettings.setMode(value);
       qualitySelect.value=performanceSettings.mode;
-      try { localStorage.setItem(qualityKey,performanceSettings.mode); } catch {}
+      try { localStore.setItem(qualityKey,performanceSettings.mode); } catch {}
       qualityPending=true;
       requestRender();
     }));
@@ -674,7 +675,7 @@ function begin(mode, gesture = false) {
   if (orientationBlocked()) {pendingMode=mode;syncOrientation();return;}
   started = true;
   if (touchMode) {
-    try { sessionStorage.setItem(startupKey, String(Date.now())); } catch { /* storage can be unavailable */ }
+    try { sessionStore.setItem(startupKey, String(Date.now())); } catch { /* storage can be unavailable */ }
     watchMobileStartup();
   }
   echoMode = mode === 'play';
@@ -710,7 +711,7 @@ if (!deepLink) {
     begin('browse');
   });
   try {
-    if (JSON.parse(localStorage.getItem('campus-echo-story-v1') || '{}')?.started) {
+    if (JSON.parse(localStore.getItem('campus-echo-story-v1') || '{}')?.started) {
       play.firstChild.textContent = '继续游戏 ';
     }
   } catch { /* unreadable storage is treated as a new visit */ }

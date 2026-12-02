@@ -1,6 +1,7 @@
 // 校园回声 · 私人明信片墙（第一阶段：只在本机）
 // 图片存 IndexedDB，元信息存 localStorage。不上传、不对其他访客可见。
 
+import { previewDbName, localStore } from '../preview-storage.js';
 const META_KEY = 'campus-echo-postcards-v1';
 const DB_NAME = 'campus-echo-postcards';
 const STORE = 'cards';
@@ -9,7 +10,7 @@ const CARD_W = 720, CARD_H = 900;
 const PAPER = '#fff9ef';
 
 const open = () => new Promise((resolve, reject) => {
-  const request = indexedDB.open(DB_NAME, 1);
+  const request = indexedDB.open(previewDbName(DB_NAME), 1);
   request.onupgradeneeded = () => request.result.createObjectStore(STORE);
   request.onerror = () => reject(request.error);
   request.onsuccess = () => resolve(request.result);
@@ -55,7 +56,7 @@ export function poseKey(pose = {}) {
 
 const load = () => {
   try {
-    const value = JSON.parse(localStorage.getItem(META_KEY) || '[]');
+    const value = JSON.parse(localStore.getItem(META_KEY) || '[]');
     return Array.isArray(value) ? value.filter(item => item && typeof item.id === 'string') : [];
   } catch { return []; }
 };
@@ -107,7 +108,7 @@ export function createPostcards() {
   const urls = new Map();
 
   function persist() {
-    try { localStorage.setItem(META_KEY, JSON.stringify(records)); } catch { /* 空间不足时只保留内存 */ }
+    try { localStore.setItem(META_KEY, JSON.stringify(records)); } catch { /* 空间不足时只保留内存 */ }
   }
 
   function url(id) {

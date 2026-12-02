@@ -1,5 +1,6 @@
 // 校园回声 · 社交层（学生证 / 公屏 / 好友 / 私聊 / 留言板 / 公告）
 // 参考像素校园的交互骨架，界面按本项目纸张风重画；不复制其代码。
+import { localStore } from '../preview-storage.js';
 import * as T from 'three';
 import { icon } from './interface.js';
 import { EMOTES, WORDS } from './live.js';
@@ -411,7 +412,7 @@ export function createSocial({
   function updateNoticeBadge() {
     const latest=state.notices.at(-1);
     let seen='';
-    try {seen=localStorage.getItem(NOTICE_KEY)||'';} catch { /* 隐私模式 */ }
+    try {seen=localStore.getItem(NOTICE_KEY)||'';} catch { /* 隐私模式 */ }
     badges.notice=latest&&String(latest.id)!==seen?1:0;
     paintBadges();
   }
@@ -419,7 +420,7 @@ export function createSocial({
   function paintNotices() {
     const latest=state.notices.at(-1);
     if(latest) {
-      try {localStorage.setItem(NOTICE_KEY,String(latest.id));} catch { /* 隐私模式 */ }
+      try {localStore.setItem(NOTICE_KEY,String(latest.id));} catch { /* 隐私模式 */ }
     }
     badges.notice = 0;
     paintBadges();

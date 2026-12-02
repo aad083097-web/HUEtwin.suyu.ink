@@ -1,5 +1,6 @@
 // 校园回声 · 剧情引擎
 // 只做三件事：推进步骤、算属性和目标、把该演的东西交给界面。
+import { localStore } from '../preview-storage.js';
 import { PLACES, PLACE, NPC, STORY_SITES } from './world.mjs';
 import { CHAPTERS, QUESTS, MAIN, SIDE, EVENTS, ENDINGS, ACHIEVEMENTS, SPEAKERS, BROADCAST_STEPS, ECHO_FRAGMENTS } from './story-data.js';
 import { ROUTINE, SHIFTS, appointmentsFor, nextAppearance, shiftOf, whereIs } from './schedule.mjs';
@@ -71,13 +72,13 @@ export function createStory(ctx) {
     };
     try {
       if(ctx.progress) ctx.progress.set('story',snapshot);
-      else localStorage.setItem(SAVE_KEY,JSON.stringify(snapshot));
+      else localStore.setItem(SAVE_KEY,JSON.stringify(snapshot));
     } catch { /* 无痕模式下就只在内存里走 */ }
     persist?.();
   };
   function load() {
     try {
-      const value=ctx.progress?ctx.progress.get('story'):JSON.parse(localStorage.getItem(SAVE_KEY)||'{}');
+      const value=ctx.progress?ctx.progress.get('story'):JSON.parse(localStore.getItem(SAVE_KEY)||'{}');
       return value && typeof value === 'object' && !Array.isArray(value) ? value : {};
     } catch { return {}; }
   }
@@ -723,7 +724,7 @@ export function createStory(ctx) {
       ctx.progress.set('story',null);
       await ctx.progress.flush();
     } else {
-      try { localStorage.removeItem(SAVE_KEY); } catch { /* ignore */ }
+      try { localStore.removeItem(SAVE_KEY); } catch { /* ignore */ }
     }
     location.reload();
   }

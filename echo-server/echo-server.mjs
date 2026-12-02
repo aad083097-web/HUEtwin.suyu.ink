@@ -48,6 +48,7 @@ const aiKey = providerData.key || process.env.ECHO_AI_KEY;
 if(providerFile&&(!aiBase||!aiKey||aiProvider!=='aliyun')) throw Error('Cloud provider configuration is incomplete');
 
 const prefix = process.env.ECHO_PREFIX || '/model-v2/';
+const embedPreview = process.env.ECHO_EMBED_PREVIEW === '1';
 const site = process.env.ECHO_WEB && resolve(process.env.ECHO_WEB);
 const types = {'.js':'text/javascript','.mjs':'text/javascript','.css':'text/css','.html':'text/html','.json':'application/json','.wasm':'application/wasm','.glb':'model/gltf-binary','.fbx':'application/octet-stream','.svg':'image/svg+xml','.webp':'image/webp','.png':'image/png','.jpg':'image/jpeg'};
 const live = new Map();
@@ -412,7 +413,8 @@ async function api(req,res,path,url) {
 
 function staticFile(req,res,pathname) {
   if(!site || !['GET','HEAD'].includes(req.method)) throw fail(404,'页面不存在');
-  const relative=decodeURIComponent(pathname === '/' ? '/index.html' : pathname);
+  const relative=decodeURIComponent(pathname === '/' ? (embedPreview?'/rotate-preview.html':'/index.html') : pathname);
+  if(embedPreview&&relative==='/admin.html') throw fail(404,'页面不存在');
   const allowed = relative === '/index.html' || relative === '/manifest.json' || /^\/[\w-]+\.html$/.test(relative) || /^\/(?:assets|css|js|libs|models)\//.test(relative);
   if (!allowed || relative.split('/').some(part => part.startsWith('.'))) throw fail(404,'页面不存在');
   const filename=resolve(site, '.'+relative);
@@ -449,7 +451,7 @@ function staticFile(req,res,pathname) {
       "object-src 'none'",
       "base-uri 'self'",
       "form-action 'self'",
-      "frame-ancestors 'none'",
+      embedPreview ? "frame-ancestors 'self'" : "frame-ancestors 'none'",
     ].join('; ');
     headers['x-frame-options']='SAMEORIGIN';
   }

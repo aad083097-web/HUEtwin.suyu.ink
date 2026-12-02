@@ -1,5 +1,6 @@
 // 轻量埋点：只记五个关键节点，不带任何身份信息，失败也不影响页面。
 // 服务端只接受白名单事件名，见 echo-server.mjs 的 event 分支。
+import { localStore } from './preview-storage.js';
 const ENDPOINT = new URL('./echo-api/event', location.href);
 const sent = new Set();
 
@@ -20,7 +21,7 @@ export function track(kind, meta = '') {
 export function trackVisit() {
   const today = new Date().toISOString().slice(0, 10);
   let last = '';
-  try { last = localStorage.getItem('campus-echo-day') || ''; } catch { /* 无痕模式 */ }
+  try { last = localStore.getItem('campus-echo-day') || ''; } catch { /* 无痕模式 */ }
   if (last && last !== today) track('return_visit', last);
-  try { localStorage.setItem('campus-echo-day', today); } catch { /* 无痕模式 */ }
+  try { localStore.setItem('campus-echo-day', today); } catch { /* 无痕模式 */ }
 }

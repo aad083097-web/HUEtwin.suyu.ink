@@ -1,5 +1,6 @@
 // 校园回声 · 在线模式客户端
 // 只负责：连上、报位置、把别人画出来、做动作。断线不影响单机剧情。
+import { localStore } from '../preview-storage.js';
 import * as T from 'three';
 import { makePackCharacter } from './packCharacter.js';
 import { nameTag } from './scene.js';
@@ -22,10 +23,10 @@ export const EMOTES = [
 const EMOTE_ICON = Object.fromEntries(EMOTES.map(e => [e.id, e.icon]));
 
 function load(key, fallback) {
-  try { return JSON.parse(localStorage.getItem(key)) ?? fallback; } catch { return fallback; }
+  try { return JSON.parse(localStore.getItem(key)) ?? fallback; } catch { return fallback; }
 }
 function save(key, value) {
-  try { localStorage.setItem(key, JSON.stringify(value)); } catch { /* 隐私模式下不保存 */ }
+  try { localStore.setItem(key, JSON.stringify(value)); } catch { /* 隐私模式下不保存 */ }
 }
 function toast(text) {
   const line = document.createElement('div');
@@ -75,13 +76,13 @@ export function createLive({ scene, walk, requestRender, onNotice = toast, onApp
   save('campus-live-id', me.id);
   // 身份 token：换设备/清缓存就变成新身份（和校园号绑定）
   let token = '';
-  try { token = localStorage.getItem(TOKEN_KEY) || ''; } catch { /* 隐私模式 */ }
+  try { token = localStore.getItem(TOKEN_KEY) || ''; } catch { /* 隐私模式 */ }
   if (!token) {
     token = `${Math.random().toString(36).slice(2)}${Date.now().toString(36)}`;
-    try { localStorage.setItem(TOKEN_KEY, token); } catch { /* 隐私模式 */ }
+    try { localStore.setItem(TOKEN_KEY, token); } catch { /* 隐私模式 */ }
   }
   let session = '';
-  try { session = localStorage.getItem('campus-wx-session') || ''; } catch { /* 隐私模式 */ }
+  try { session = localStore.getItem('campus-wx-session') || ''; } catch { /* 隐私模式 */ }
   const listeners = new Set();
 
   const state = {

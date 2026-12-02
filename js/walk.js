@@ -1,4 +1,5 @@
 // 校园角色移动、骑行、飞行与鼠标视角。
+import { localStore } from './preview-storage.js';
 import * as THREE from 'three';
 import { BIKE_WHEELBASE, REAR_AXLE_Z } from './ride-tuning.mjs';
 
@@ -21,9 +22,9 @@ const clampTouchLook=value=>THREE.MathUtils.clamp(Math.round(value*20)/20,.5,2);
 
 function readTouchLook(){
   try {
-    const saved=Number(localStorage.getItem(TOUCH_LOOK_KEY));
+    const saved=Number(localStore.getItem(TOUCH_LOOK_KEY));
     if(Number.isFinite(saved)&&saved>0) return clampTouchLook(saved);
-    const old=Number(localStorage.getItem(OLD_TOUCH_LOOK_KEY));
+    const old=Number(localStore.getItem(OLD_TOUCH_LOOK_KEY));
     if(Number.isFinite(old)&&old>0) return clampTouchLook(old/2);
   } catch { /* Storage can be unavailable. */ }
   return TOUCH_LOOK_DEFAULT;
@@ -239,7 +240,7 @@ export class Walk extends THREE.EventDispatcher {
   setTouchLook(scale) {
     const v=clampTouchLook(Number(scale)||TOUCH_LOOK_DEFAULT);
     this.touchLook=v;
-    try{ localStorage.setItem(TOUCH_LOOK_KEY,String(v)); }catch{}
+    try{ localStore.setItem(TOUCH_LOOK_KEY,String(v)); }catch{}
     return v;
   }
 

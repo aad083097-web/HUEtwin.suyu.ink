@@ -6,18 +6,20 @@ import { BROADCAST_STEPS, MAIN, QUESTS, SIDE } from '../js/echo/story-data.js';
 import { createStory } from '../js/echo/story.js';
 import { decodeGrid, campusPath } from '../js/echo/route-worker.js';
 import { PLACE, NPC } from '../js/echo/world.mjs';
+import { localStore } from '../js/preview-storage.js';
 
 const bank = { x: -36, z: -52 };
 const info = { hours: 12, weather: 'sunny', placeId: 'gate', visited: 0, sprinting: false };
 function openStory(seed = {}, registry = {}) {
-  const storage = new Map([['campus-echo-story-v1', JSON.stringify(seed)]]);
+  const storage = new Map();
   globalThis.localStorage = {
     getItem: key => storage.get(key),
     setItem: (key, value) => storage.set(key, value),
   };
+  localStore.setItem('campus-echo-story-v1',JSON.stringify(seed));
   const story = createStory({ state: { resources: {} }, say() {}, lakeBank: bank });
   story.attach(registry);
-  return { story, stored: () => JSON.parse(storage.get('campus-echo-story-v1')) };
+  return { story, stored: () => JSON.parse(localStore.getItem('campus-echo-story-v1')) };
 }
 
 test('23 main quests have text, valid speakers and reachable navigation goals', () => {

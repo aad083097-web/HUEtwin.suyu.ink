@@ -1,0 +1,22 @@
+[Unit]
+Description=Campus Echo mobile rotation preview
+After=network.target
+
+[Service]
+Type=simple
+DynamicUser=yes
+StateDirectory=campus-rotate-preview
+WorkingDirectory=/opt/campus-rotate-preview/app
+Environment=ECHO_EMBED_PREVIEW=1
+Environment=ECHO_PREFIX=/rotate-preview/
+Environment=ECHO_WEB=/opt/campus-rotate-preview/site
+Environment=ECHO_PORT=9421
+Environment=ECHO_DB=/var/lib/campus-rotate-preview/echo.sqlite
+Environment=LIVE_STORE=/var/lib/campus-rotate-preview/live.json
+Environment=ECHO_ORIGIN=https://twin.suyu.ink
+Environment=PUBLIC_ORIGIN=https://twin.suyu.ink
+ExecStart=/usr/local/bin/node /opt/campus-rotate-preview/app/echo-server.mjs
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target

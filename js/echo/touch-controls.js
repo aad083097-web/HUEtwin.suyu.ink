@@ -85,6 +85,9 @@ export function bindTouchControls(walk,filming,cycleView,inspectTap) {
   }
   window.addEventListener('blur',reset);
   window.addEventListener('pagehide',reset);
+  window.addEventListener('message',event=>{
+    if(event.source===window.parent&&event.origin===location.origin&&event.data==='campus-preview-viewport-change') reset();
+  });
   window.addEventListener('pointerdown',event=>{
     if(event.pointerType==='touch'&&event.isPrimary&&gesture) reset();
   },true);
