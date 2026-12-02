@@ -71,16 +71,20 @@ export function bindTouchControls(walk,filming,cycleView,inspectTap) {
       e.preventDefault();
       try {button.setPointerCapture(e.pointerId);} catch {return;}
       if (!filming.active&&button===jump&&!walk.riding&&!walk.passenger) walk.jump();
-      walk.keys.add(code);
+      walk.keys.add(filming.active&&button===boost?'KeyC':code);
     });
     for(const type of ['pointerup','pointercancel','lostpointercapture']) {
-      button.addEventListener(type,()=>walk.keys.delete(code));
+      button.addEventListener(type,()=>{
+        walk.keys.delete(code);
+        if(button===boost) walk.keys.delete('KeyC');
+      });
     }
   }
   view.addEventListener('click',cycleView);
   function reset() {
     center();
     walk.keys.delete('ShiftLeft');
+    walk.keys.delete('KeyC');
     walk.keys.delete('Space');
   }
   window.addEventListener('blur',reset);

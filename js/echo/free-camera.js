@@ -4,7 +4,7 @@ import { WORLD_HUD_LAYER } from './scene.js';
 const KEY = {
   forward:['KeyW','ArrowUp'], back:['KeyS','ArrowDown'],
   left:['KeyA','ArrowLeft'], right:['KeyD','ArrowRight'],
-  rise:['Space'], sink:['ShiftLeft','ShiftRight'],
+  rise:['Space'], sink:['KeyC'], fast:['ShiftLeft','ShiftRight'],
 };
 const MOVEMENT=new Set(Object.values(KEY).flat());
 const UP=new T.Vector3(0,1,0);
@@ -70,7 +70,7 @@ export function createFreeCamera(twin,hud,capturePhoto,actors) {
     document.body.classList.add('echo-filming');
     toolbar.hidden=reticle.hidden=false;
     canvas.focus();
-    hint(twin.touchMode?'拖动视角 · 点按建筑选择运镜':'点建筑或按 T 选目标 · H 隐藏界面 · P 拍照 · V 退出');
+    hint(twin.touchMode?'拖动视角 · 点按建筑选择运镜':'点建筑或按 T 选目标 · H 隐藏界面 · P 拍照 · I 退出');
     requestRender();
   }
   function close() {
@@ -264,7 +264,7 @@ export function createFreeCamera(twin,hud,capturePhoto,actors) {
     phone.hidden=false;
     freeOption.hidden=!camera;
     const source=camera||actors.viewCamera();
-    setPhotoMode(camera?'free':source===walk.camera?'first':'third',source,true);
+    setPhotoMode(camera?'free':actors.isFirstPerson()?'first':'third',source,true);
     setFormat(twin.touchMode?'landscape':'portrait');
     setZoom(1);
     document.body.classList.add('echo-camera-photo');
@@ -377,9 +377,9 @@ export function createFreeCamera(twin,hud,capturePhoto,actors) {
   document.addEventListener('keydown',e=>{
     if (e.ctrlKey||e.altKey||e.metaKey) return;
     if (!phone.hidden) {
-      if (e.code==='KeyP'||e.code==='Escape'||e.code==='KeyV'&&camera) {
+      if (e.code==='KeyP'||e.code==='Escape'||e.code==='KeyI'&&camera) {
         e.preventDefault();
-        if (!e.repeat) e.code==='KeyV'?close():hidePhone();
+        if (!e.repeat) e.code==='KeyI'?close():hidePhone();
       } else if (e.code==='Enter'&&!e.target.closest?.('button')) {
         e.preventDefault();
         if (!e.repeat) shutter();
@@ -387,12 +387,12 @@ export function createFreeCamera(twin,hud,capturePhoto,actors) {
       return;
     }
     if (!camera) return;
-    if (e.code==='KeyV'&&!e.repeat) {e.preventDefault();close();return;}
+    if (e.code==='KeyI'&&!e.repeat) {e.preventDefault();close();return;}
     if (e.code==='Escape'&&!e.repeat) {
       if (!locked()) {e.preventDefault();close();}
       return;
     }
-    const menuKey={KeyT:'target',KeyG:'manual',KeyC:'photo',KeyP:'photo',KeyH:'hide'}[e.code];
+    const menuKey={KeyT:'target',KeyG:'manual',KeyP:'photo',KeyH:'hide'}[e.code];
     const shotKey=/^Digit[1-4]$/.test(e.code)?modeKeys[Number(e.code.at(-1))-1]:null;
     if (!e.repeat&&(menuKey||shotKey)) {
       e.preventDefault();
@@ -480,13 +480,14 @@ export function createFreeCamera(twin,hud,capturePhoto,actors) {
     updateProjection();
     const axis=(a,b)=>Number(KEY[a].some(key=>input.has(key)))-Number(KEY[b].some(key=>input.has(key)));
     const x=axis('right','left')+walk.touchAxes.r,z=axis('forward','back')+walk.touchAxes.f;
-    const y=axis('rise','sink')+Number(walk.keys.has('Space'))-Number(walk.keys.has('ShiftLeft'));
+    const y=axis('rise','sink')+Number(walk.keys.has('Space'))-Number(walk.keys.has('KeyC'));
     if (x||y||z) {
       stopShot();
       camera.getWorldDirection(forward);
       right.crossVectors(forward,UP).normalize();
       desired.set(0,y,0).addScaledVector(forward,z).addScaledVector(right,x);
-      desired.normalize().multiplyScalar(23*walk.scale*dt).add(camera.position);
+      const speed=KEY.fast.some(key=>input.has(key))?46:23;
+      desired.normalize().multiplyScalar(speed*walk.scale*dt).add(camera.position);
       travel(desired);
       requestRender();
     } else if (shot) tickShot(dt);

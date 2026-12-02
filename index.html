@@ -29,6 +29,7 @@
   <link rel="preload" as="image" href="./assets/campus-echo-cover-v2.jpg" fetchpriority="high" />
   <link rel="stylesheet" href="./css/style.css?v=20261202r" />
   <link rel="stylesheet" href="./css/echo.css?v=20261202t" />
+  <link rel="stylesheet" href="./css/opening.css?v=20261203c" />
   <script>
     const mobileControls = /Android|iPhone|iPad|iPod/i.test(navigator.userAgent) ||
       (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1) ||
@@ -108,18 +109,37 @@
     <button type="button" id="info-focus">查看近景</button>
   </aside>
 
-  <div class="loading" id="loading" hidden>
-    <img class="loading-cover" src="./assets/campus-echo-cover-v2.jpg" alt="" />
-    <div class="loading-box" role="status">
-      <p class="loading-title">校园回声</p>
-      <p class="loading-sub" id="loading-sub">正在载入校园</p>
-      <div class="bar"><i id="loading-bar"></i></div>
-      <span id="loading-text">0%</span>
-      <p class="loading-note" id="loading-note">首次需要下载校园场景。</p>
-      <p class="loading-tip" id="loading-tip" aria-live="off"></p>
-      <button id="loading-retry" class="loading-retry" type="button" hidden onclick="location.reload()">重新加载</button>
+  <section class="loading" id="loading" aria-labelledby="opening-title" hidden>
+    <img class="opening-backdrop" src="./assets/campus-echo-cover-v2.jpg" alt="" fetchpriority="high" />
+    <div class="opening-layout">
+      <header class="opening-heading">
+        <p class="opening-school">河北工程大学</p>
+        <h1 class="opening-title" id="opening-title">校园回声</h1>
+        <span class="opening-spinner" aria-hidden="true"></span>
+      </header>
+      <div class="opening-deck">
+        <header class="opening-readout">
+          <h2 id="loading-sub" role="status">正在载入校园</h2>
+          <p id="loading-text">正在启动游戏引擎</p>
+        </header>
+        <ol class="opening-checklist" aria-label="加载进度">
+          <li data-state="active" aria-current="step"><span class="opening-step-icon" aria-hidden="true"></span><span data-step-label>游戏引擎</span><span class="opening-sr" data-step-status>，加载中</span></li>
+          <li data-state="pending"><span class="opening-step-icon" aria-hidden="true"></span><span data-step-label>校园模型</span><span class="opening-sr" data-step-status>，待加载</span></li>
+          <li data-state="pending"><span class="opening-step-icon" aria-hidden="true"></span><span data-step-label>道路、植被与光照</span><span class="opening-sr" data-step-status>，待加载</span></li>
+          <li data-state="pending"><span class="opening-step-icon" aria-hidden="true"></span><span data-step-label>画面与材质</span><span class="opening-sr" data-step-status>，待加载</span></li>
+          <li data-state="pending"><span class="opening-step-icon" aria-hidden="true"></span><span data-step-label>角色与任务</span><span class="opening-sr" data-step-status>，待加载</span></li>
+        </ol>
+        <p class="opening-orientation" id="opening-rotate" hidden>
+          <span class="landscape-device" aria-hidden="true"></span>请把手机横拿，画面将自动切换。
+        </p>
+        <p class="opening-note" id="loading-note"></p>
+        <div class="opening-controls">
+          <button id="opening-sound" type="button" aria-pressed="false" hidden>开启声音</button>
+          <button id="loading-retry" type="button" hidden onclick="location.reload()">重新加载</button>
+        </div>
+      </div>
     </div>
-  </div>
+  </section>
 
   <dialog class="landscape-gate" id="landscape-gate" aria-labelledby="landscape-title">
     <div class="landscape-motion" aria-hidden="true"><span class="landscape-device"></span><span class="landscape-arrow">↻</span></div>
@@ -142,22 +162,20 @@
   </noscript>
 
   <script type="module">
+    import { openingAudio, showOpeningError } from './js/opening.js';
     if (!document.documentElement.hasAttribute('data-mobile-entry')) {
-      const guide=document.getElementById('landscape-gate');
+      const announce=message=>{if(window.parent!==window) window.parent.postMessage(message,location.origin);};
       const portrait=matchMedia('(orientation: portrait)');
-      if(mobileControls&&portrait.matches&&window.parent!==window) {
-        guide.showModal();
-        portrait.addEventListener('change',()=>{if(!portrait.matches&&guide.open) guide.close();});
-        window.parent.postMessage('campus-rotation-guide-visible',location.origin);
-      }
-      import('./js/main.js?v=20261202t').catch(error => {
-        console.error('[校园入口]', error);
-        if(document.querySelector('.fatal')) return;
-        if(guide.open) guide.close();
-        document.getElementById('loading').hidden=false;
-        document.getElementById('loading-sub').textContent='校园暂时没能打开';
-        document.getElementById('loading-note').textContent='请检查网络后重新加载。';
-        document.getElementById('loading-retry').hidden=false;
+      const landscape=mobileControls&&portrait.matches;
+      const play=params.get('echo')==='1'||(!params.has('echo')&&(params.has('board')||params.has('trail')));
+      const entry=['board','trail','place','pose','pick','view','echo'].some(key=>params.has(key));
+      if(entry||landscape) document.getElementById('loading').hidden=false;
+      document.getElementById('opening-rotate').hidden=!landscape;
+      if(play) openingAudio();
+      announce(landscape?'campus-rotation-guide-visible':'campus-entry-visible');
+      import('./js/main.js?v=20261203b').catch(error=>{
+        console.error('[校园入口]',error);
+        if(!document.querySelector('.fatal')) showOpeningError();
       });
     }
   </script>

@@ -208,6 +208,13 @@ export function createLive({ scene, walk, requestRender, onNotice = toast, onApp
         for (const id of [...characters.keys()]) remove(id);
         return;
       }
+      // 4003：被管理台限制，别再重连
+      if (event?.code === 4003) {
+        disconnect();
+        onNotice('你已被限制进入公共世界');
+        for (const listener of listeners) listener({ t: 'banned' });
+        return;
+      }
       if (!state.on) return;
       for (const id of [...characters.keys()]) remove(id);
       setStatus('reconnecting');
@@ -379,7 +386,7 @@ export function createLive({ scene, walk, requestRender, onNotice = toast, onApp
     if (state.on) { disconnect(); connect(); } else setStatus('offline');
   }
   function editProfile() {
-    openChooser({
+    return openChooser({
       profile,
       onSave: saved => {
         applyProfile(saved);

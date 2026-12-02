@@ -1,4 +1,5 @@
 import * as auth from './wxlogin.js';
+import { createPreview, loadProfile } from './appearance.js';
 import { CAT_FOLLOW_POINTS, CAT_ADOPT_POINTS } from './campus-cats.mjs';
 import { SEASONS, WEATHERS } from '../data/presets.js';
 import { PLACES, PLACE, KINDS } from './world.mjs';
@@ -44,13 +45,19 @@ export function createMenus(game) {
   let pane;
   let view=0;
   let closeKey=null, dialogueKey=null, exitFishing=null;
-  let atlasSelection=null, photoUrl;
+  let atlasSelection=null, photoUrl, profilePreview;
+  function clearProfilePreview() {
+    profilePreview?.dispose();
+    profilePreview=undefined;
+  }
   function clearPhotoUrl() {
     if (!photoUrl) return;
     URL.revokeObjectURL(photoUrl);
     photoUrl=undefined;
   }
-  dialog.addEventListener('close',()=>{if(!dialog.open) clearPhotoUrl();});
+  dialog.addEventListener('close',()=>{
+    if(!dialog.open) {clearPhotoUrl();clearProfilePreview();}
+  });
   const npcHistory=new Map();
   const convey=(text,isError=false)=>{
     if(!dialog.open) {say(text);return;}
@@ -74,6 +81,7 @@ export function createMenus(game) {
   function show(title,kind='') {
     exitFishing?.();
     clearPhotoUrl();
+    clearProfilePreview();
     view++;
     note.textContent='';
     dialogueKey=null;
@@ -284,7 +292,7 @@ export function createMenus(game) {
       row(externalLink('GitHub 仓库',PROJECT_GITHUB),externalLink('反馈与建议',PROJECT_GITHUB+'/issues')),
       row(button('返回设置',pauseMenu,'echo-primary')));
   }
-  function mine() {
+  function mine({openPet=false}={}) {
     const p=show('我的校园','mine');
     const user=auth.getUser();
     const profile=el('section',undefined,'echo-mine-profile');
@@ -292,9 +300,24 @@ export function createMenus(game) {
     const completed=info.progress.reduce((sum,chapter)=>sum+chapter.done,0);
     const total=info.progress.reduce((sum,chapter)=>sum+chapter.total,0);
     const earned=info.achievements.filter(item=>item.got);
-    profile.append(subhead(user?.name||'游客'),
-      caption(user?.no?'校园号 '+user.no:'登录后在不同设备继续游玩'),
+    const player={...loadProfile(),...game.playerProfile()};
+    const campusNo=user?.no||player.no;
+    const identity=el('div',undefined,'echo-mine-identity');
+    const details=el('div');
+    details.append(subhead(user?.name||player.name||'游客'),
+      caption(campusNo?'校园号 '+campusNo:'校园号 · 未同步'),
+      caption((player.college||'学院未填')+' · '+(player.major||'专业未填')),
+      caption(player.year?player.year+' 级':'入学年级未填'),
       caption('我的宿舍 · '+(user?.dorm||'未设置')));
+    if(player.quote) details.append(caption('“'+player.quote+'”'));
+    if(!user) details.append(caption('登录后在不同设备继续游玩'));
+    const portrait=!twin.touchMode&&el('canvas',undefined,'echo-mine-portrait');
+    if(portrait) {
+      portrait.setAttribute('aria-label','当前角色形象');
+      identity.append(portrait);
+    }
+    identity.append(details);
+    profile.append(identity);
     const dormPoint=user?.dorm&&game.atlasPlaces.find(item=>item.category==='学生宿舍'&&item.name===user.dorm);
     const edit=button(user?'编辑资料与宿舍':'微信登录',async()=>{
       dialog.close();
@@ -307,7 +330,8 @@ export function createMenus(game) {
       if(error) convey(error,true);
     });
     const title=game.animals.title();
-    if(title) profile.append(caption('当前称号 · '+title.name));
+    if(title||player.title) profile.append(caption('当前称号 · '+(title?.name||player.title)));
+    profile.append(caption(game.isPublicWorld()?'公共世界 · 在线 '+player.online+' 人':'个人世界'));
     const editGuest=!user&&button('编辑角色资料',async()=>{
       dialog.close();
       await game.editGuestProfile();
@@ -333,11 +357,29 @@ export function createMenus(game) {
       await auth.logout();
       location.replace(new URL('./?echo=1',location.href));
     })));
-    p.append(profile,records);
+    p.append(profile);
+    if(portrait) {
+      profilePreview=createPreview(portrait);
+      profilePreview.show(player.model);
+    }
+    if(!twin.touchMode) {
+      const petSection=el('details',undefined,'echo-mine-pet');
+      petSection.open=openPet;
+      petSection.append(el('summary','小狗 · '+life.data.petName));
+      if(pause()||game.services.passenger||state.bike||state.utility) {
+        petSection.append(caption('请结束当前挑战或下车后再和小狗互动。'));
+      } else {
+        const controls=el('div');
+        paintPet(controls,()=>mine({openPet:true}),false);
+        petSection.append(controls);
+      }
+      p.append(petSection);
+    }
+    p.append(records);
   }
   function pauseMenu() {
     const p=show('设置','pause');
-    p.append(row(button('我的',mine,'echo-primary'),button('分享',shareMenu)));
+    p.append(row(twin.touchMode&&button('我的',mine,'echo-primary'),button('分享',shareMenu)));
     const layout=el('div',undefined,'echo-pause-layout');
     const controls=el('section');
     const guide=el('dl',undefined,'echo-controls');
@@ -349,7 +391,7 @@ export function createMenus(game) {
       ['互动提示','点按与人物对话或上下车'],
     ]:[
       ['WASD / 方向键','走路移动 / 骑行踩踏、倒车与转向'], ['Shift / 空格','步行冲刺 / 跳跃，骑行时空格刹车'], ['F / J','互动、继续对话 / 切换对话选项'],
-      ['右键','锁定 / 释放视角'], ['M / J','打开或关闭地图 / 任务'], ['V','切换远距、近距与第一人称视角'],
+      ['右键','锁定 / 释放视角'], ['I','进入或退出自由运镜'], ['M / J','打开或关闭地图 / 任务'], ['V','切换远距、近距与第一人称视角'],
       ['F / B','单车上下车 / 车铃'], ['H','湖岸垂钓'], ['L','便携手电'], ['P / Enter','打开或关闭相机 / 按下快门'], ['Esc','暂停 / 释放鼠标或关闭窗口'],
     ];
     for(const [key,text] of guideItems) {
@@ -383,7 +425,7 @@ export function createMenus(game) {
       slider.append(look,mark);
       session.append(field('右手转视角灵敏度',slider),caption('默认 1.0×，可调范围 0.5×–2.0×。'));
     }
-    session.append(field('画质',quality),caption('所选画质会在下次打开时沿用。'),row(sound,button('自由视角',game.film),
+    session.append(field('画质',quality),caption('所选画质会在下次打开时沿用。'),row(sound,button('自由运镜',game.film),
       twin.touchMode&&button('便携手电',game.lamp)),gallery);
     if(twin.environmentControls) session.append(button('时间与环境',timeMenu));
     const other=el('div',undefined,'echo-settings-other');
@@ -574,11 +616,13 @@ export function createMenus(game) {
       say('请结束当前挑战或下车后再打开小狗面板。');
       return;
     }
+    paintPet(show('我的头像','pet'),pet);
+  }
+  function paintPet(p,refresh,showName=true) {
     const {petName,petMode,bond}=life.data;
     const modeLabels={follow:'正在跟随',stay:'原地等待',home:'在南门休息',hidden:'已收起'};
-    const p=show('我的头像','pet');
     const [left,right]=columns(p,'小狗状态和昵称','跟随设置和互动动作');
-    left.append(subhead('小狗 · '+petName));
+    if(showName) left.append(subhead('小狗 · '+petName));
     const info=el('dl',undefined,'echo-pet-status');
     for (const [label,value] of [['状态',modeLabels[petMode]],['好感度',bond+' 点'],['陪伴记录',bond+' 天']]) {
       const pair=el('div');
@@ -591,7 +635,7 @@ export function createMenus(game) {
       const updated=name.value.trim();
       if (!updated) {convey('给小狗填一个名字吧。',true);name.focus();return;}
       game.renamePet(updated);
-      pet();
+      refresh();
       convey('名字已更新');
     };
     const names=el('form',undefined,'echo-row');
@@ -604,7 +648,7 @@ export function createMenus(game) {
     for (const [mode,label] of [['follow',petMode==='hidden'?'放出小狗':'叫来跟随'],['stay','待在原地'],['home','回家'],['hidden','暂时收起']]) {
       const option=button(label,()=>{
         if (!game.petMode(mode)) {convey('请先把小狗叫到身边。',true);return;}
-        pet();
+        refresh();
       },petMode===mode?'echo-primary':undefined);
       option.disabled=petMode===mode||(mode==='stay'&&!game.canPet());
       modes.append(option);
@@ -675,7 +719,7 @@ export function createMenus(game) {
     panel.append(heading,meter,progress,action,hold);
     const finish=()=>{
       exitFishing=null;
-      stop();
+      round.stop();
       panel.remove();
       document.body.classList.remove('echo-fishing-active');
       walk.actorFishing=false;
@@ -685,7 +729,7 @@ export function createMenus(game) {
       walk.canvas.focus();
       twin.requestRender();
     };
-    const exit=button('退出钓鱼',finish,'echo-fishing-exit');
+    const exit=button('退出钓鱼',()=>round.requestExit(),'echo-fishing-exit');
     panel.append(exit);
     if(lock) {
       exit.setAttribute('aria-keyshortcuts','Q');
@@ -694,11 +738,11 @@ export function createMenus(game) {
       const mouse=el('span','鼠标左键');
       mouse.insertAdjacentHTML('afterbegin',icon('mouse'));
       const key=el('kbd','空格');
-      hint.append(mouse,el('span','或'),key,el('span','抛竿 / 按住收线'),el('kbd','Q'),el('span','退出'));
+      hint.append(mouse,el('span','或'),key,el('span','抛竿 / 收线'),el('kbd','Q'),el('span','收竿退出'));
       panel.append(hint,el('p','点画面重试锁定，也可拖动转视角','echo-fishing-unlocked'));
     }
     document.body.append(panel);
-    const stop=fishingRound({panel,action,hold,status,meter,marker,band,score:progress,
+    const round=fishingRound({panel,action,hold,status,meter,marker,band,score:progress,
       canvas:walk.canvas,lock,exit:finish,
       castEffect:world.fishingCast,motion:world.fishingMotion,catchFish:()=>{
         const caught=life.catchFish({hours:twin.time.hours,season:twin.season.key,weather:twin.weather.key});

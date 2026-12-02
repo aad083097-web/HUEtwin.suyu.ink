@@ -3,6 +3,7 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { clone } from 'three/addons/utils/SkeletonUtils.js';
 import { makeCharacter } from './character.js';
 import { aimFishingRod } from './fishing-gear.js';
+import { CAST_SECONDS, RETRIEVE_SECONDS } from './shore-cast.mjs';
 import {
   BIKE_SEAT_Z, BIKE_SEAT_TOP, CRANK_Y, CRANK_Z, PEDAL_RADIUS, PEDAL_SIDE, PEDAL_THICKNESS,
   STEER_PIVOT_Z, GRIP_SIDE, GRIP_Y, GRIP_Z,
@@ -11,6 +12,12 @@ import {
 const url=new URL('../../assets/characters/campus-people.glb',import.meta.url);
 let library;
 const load=()=>library??=new GLTFLoader().loadAsync(url.href);
+// 手从前上方入水、向下压、向后推，再从侧上方回到前方。坐标以肩为原点。
+const swimStroke=new T.CatmullRomCurve3([
+  new T.Vector3(.20,.48,-.78), new T.Vector3(.27,-.48,-.80),
+  new T.Vector3(.31,-.82,-.23), new T.Vector3(.32,-.59,.56),
+  new T.Vector3(.50,.30,.54), new T.Vector3(.51,.74,-.13),
+],true);
 
 export function makePackCharacter(model, {colors,style,backpack,bike=false}, requestRender) {
   const root=new T.Group();
@@ -22,6 +29,7 @@ export function makePackCharacter(model, {colors,style,backpack,bike=false}, req
   let rideIdle=0, rideIdleBlend=0, reversePhase=0, reverseWalk=0;
   const punchTarget=new T.Vector3();
   const rodAim=new T.Vector3();
+  const swimmingHand=new T.Vector3(), treadingHand=new T.Vector3(), shoulder=new T.Vector3();
   const playing=new Map();
   const contact=new T.Vector3(), scale=new T.Vector3();
   load().then(({scene,animations})=>{
@@ -374,32 +382,42 @@ export function makePackCharacter(model, {colors,style,backpack,bike=false}, req
     if(pose.swim?.blend>0) {
       poseSwimming(arms,pose.swim);
       legs.forEach(([hip,knee],i)=>{
-        const kick=Math.sin(pose.swim.phase*1.8+i*Math.PI);
-        rotateFromRider(hip,directionX,kick*.29*pose.swim.blend);
-        rotateFromRider(knee,directionX,-Math.max(0,kick)*.38*pose.swim.blend);
+        const {blend,phase,tread}=pose.swim;
+        const kick=Math.sin(phase*1.8+i*Math.PI);
+        rotateFromRider(hip,directionX,T.MathUtils.lerp(kick*.29,.54+kick*.35,tread)*blend);
+        rotateFromRider(knee,directionX,T.MathUtils.lerp(-Math.max(0,kick)*.38,-1.1-kick*.36,tread)*blend);
       });
       return;
     }
     poseFishing(arms,pose.fishing);
   }
 
-  function poseSwimming(rig,{blend,phase}) {
+  function poseSwimming(rig,{blend,phase,tread}) {
     rig.forEach((arm,i)=>{
-      const wrist=arm[2];
-      if(!wrist) return;
+      const [upper,elbow,wrist]=arm;
+      if(!upper||!elbow||!wrist) return;
       const side=i===0?-1:1;
       const stroke=phase+i*Math.PI;
-      const reachLength=Math.cos(stroke), recovery=Math.sin(stroke);
-      visual.localToWorld(punchTarget.set(side*(.22+.15*Math.abs(recovery)),1.35+reachLength*.47,.03+recovery*.26));
-      punchTarget.lerp(wrist.getWorldPosition(local),1-blend);
-      reach(arm,punchTarget,direction.set(side*.85,.1,-.35));
+      upper.getWorldPosition(shoulder);
+      elbow.getWorldPosition(middle);
+      wrist.getWorldPosition(local);
+      const armLength=shoulder.distanceTo(middle)+middle.distanceTo(local);
+      swimStroke.getPoint(T.MathUtils.euclideanModulo(stroke/(2*Math.PI),1),swimmingHand);
+      swimmingHand.x*=side;
+      treadingHand.set(side,-.27+.10*Math.sin(stroke),-.22+.24*Math.cos(stroke)).normalize().multiplyScalar(.982);
+      punchTarget.copy(swimmingHand).lerp(treadingHand,tread).multiplyScalar(armLength)
+        .applyQuaternion(facing).add(shoulder).lerp(local,1-blend);
+      reach(arm,punchTarget,direction.set(side*.6,-.45,.30));
     });
   }
 
   function poseFishing(rig,{phase:action,elapsed,target:water}) {
-    const motion=action==='cast'?Math.sin(Math.min(1,elapsed/.64)*Math.PI):
-      action==='reel'||action==='catch'?1-T.MathUtils.smoothstep(elapsed,0,.85):0;
-    punchTarget.set(.08,1.10+motion*.35,-.34+motion*.12);
+    const retrieving=action==='catch'||action==='retrieve';
+    const motion=action==='cast'?Math.sin(Math.min(1,elapsed/CAST_SECONDS)*Math.PI):
+      action==='reel' ? .37*Math.sin(Math.min(1,elapsed/.72)*Math.PI) : 0;
+    const upright=action==='ready'?1:action==='cast'?1-T.MathUtils.smoothstep(elapsed,.24,.65):
+      retrieving?T.MathUtils.smoothstep(elapsed,0,RETRIEVE_SECONDS):0;
+    punchTarget.set(.08+upright*.12,1.1+motion*.28,-.37+upright*.18+motion*.10);
     root.localToWorld(punchTarget);
     reach(rig[1],punchTarget,direction.set(.55,-1,.20));
     if(rig[1][2]) rig[1][2].getWorldPosition(punchTarget);
@@ -415,8 +433,9 @@ export function makePackCharacter(model, {colors,style,backpack,bike=false}, req
 
   function animate(phase,speed,dt,pose={}) {
     const swimming=pose.swim?.blend||0;
-    visual.rotation.x=T.MathUtils.damp(visual.rotation.x,-1.34*swimming,11,dt);
-    visual.rotation.z=T.MathUtils.damp(visual.rotation.z,swimming*.09*Math.sin(pose.swim?.phase||0),10,dt);
+    const tread=pose.swim?.tread||0;
+    visual.rotation.x=T.MathUtils.damp(visual.rotation.x,T.MathUtils.lerp(-1.34,-.035,tread)*swimming,11,dt);
+    visual.rotation.z=T.MathUtils.damp(visual.rotation.z,swimming*(.09-.06*tread)*Math.sin(pose.swim?.phase||0),10,dt);
     if (!mixer) {
       fallback?.animate(phase,speed,dt,pose);
       if(fallback&&(pose.fishing||swimming)) {

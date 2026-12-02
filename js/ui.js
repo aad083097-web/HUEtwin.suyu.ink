@@ -3,59 +3,53 @@ import { WORLD_EPOCH, seasonProgress } from './campus-clock.mjs';
 const yearFormat = new Intl.DateTimeFormat('zh-CN', { year:'numeric', timeZone:'Asia/Shanghai' });
 const $ = id => document.getElementById(id);
 
-const loadingTips = [
-  '跟着黄色标记走，就能找到当前的任务人物。',
-  '任务卡里的「快速跳转」可以带你到当前目的地附近。',
-  '想去别处逛逛？打开地图，点选地点就能导航。',
-  '手机横屏时，左半屏拖动走路，右半屏拖动转视角。',
-  '摇杆往任意方向拖出外圈，都能冲刺。',
-  '想快一点穿过校园，可以借一辆共享单车。',
-  '累了就到站台等一辆接驳车，坐着看看沿途风景。',
-  '白天走进树林，偶尔能听见几声鸟鸣。',
-  '夏夜靠近草地，也许能听见一两声蟋蟀叫。',
-  '傍晚的精工湖，适合停下来拍一张倒影。',
-  '带麦芽一起逛校园，或者从头像里叫它转个圈。',
-  '想换个时间看校园？点右上角的时钟就能调整。',
-];
+const openingStatus = ['正在启动游戏引擎','下载并解码校园模型','布置校园环境','准备画面与材质','准备入校'];
 
 export class UI {
-  showLoading() {
-    const tip = $('loading-tip');
-    let remaining = [], previous;
-    const nextTip = () => {
-      if (!remaining.length) {
-        remaining = [...loadingTips];
-        const lastIndex = remaining.indexOf(previous);
-        if (lastIndex !== -1) remaining.push(...remaining.splice(lastIndex, 1));
-      }
-      const choices = remaining.length - (remaining.at(-1) === previous ? 1 : 0);
-      const index = Math.floor(Math.random() * choices);
-      [previous] = remaining.splice(index, 1);
-      tip.textContent = previous;
-    };
-    nextTip();
-    $('loading').hidden = false;
-    clearInterval(this.loadingTipTimer);
-    this.loadingTipTimer = setInterval(nextTip, 3000);
+  showLoading(mode) {
+    const loading=$('loading');
+    loading.hidden=false;
+    if (mode) loading.querySelector('li:last-child [data-step-label]').textContent=mode==='play'?'角色、任务与首帧':'地图与首帧';
   }
-  stage(text) { $('loading-sub').textContent = text; }
+  stage(index) {
+    const loading=$('loading');
+    if (Number(loading.dataset.stage??0)>index) return;
+    loading.dataset.stage=index;
+    $('loading-text').textContent=openingStatus[index]||'加载完成';
+    [...loading.querySelectorAll('.opening-checklist li')].forEach((item,row)=>{
+      const state=row<index?'done':row===index?'active':'pending';
+      if(item.dataset.state===state) return;
+      item.dataset.state=state;
+      if(state==='active') item.setAttribute('aria-current','step');
+      else item.removeAttribute('aria-current');
+      item.querySelector('[data-step-status]').textContent=state==='done'?'，已完成':state==='active'?'，加载中':'，待加载';
+    });
+  }
+  modelProgress({ loaded,total }) {
+    const mb=value=>(value/1048576).toFixed(1);
+    $('loading-text').textContent=mb(loaded)+' / '+mb(total)+' MB';
+  }
+  finishLoading() {
+    const loading=$('loading');
+    this.stage(openingStatus.length);
+    loading.dataset.ready='';
+    $('loading-sub').textContent='校园已就绪';
+    $('loading-note').textContent='';
+    $('loading-retry').hidden=true;
+    if(matchMedia('(prefers-reduced-motion: reduce)').matches) {this.hideLoading();return;}
+    setTimeout(()=>{
+      loading.dataset.leaving='';
+      setTimeout(()=>this.hideLoading(),240);
+    },280);
+  }
   sceneBusy(text) {
     const status=$('scene-busy');
     if (!status) return;
     if (text) status.textContent=text;
     status.hidden=!text;
   }
-  progress(fraction, text) {
-    $('loading-bar').style.width = `${Math.round(fraction * 100)}%`;
-    $('loading-text').textContent = text ?? `${Math.round(fraction * 100)}%`;
-  }
-  error(msg) {
-    $('loading-text').textContent = msg;
-    $('loading-text').classList.add('error');
-  }
   hideLoading() {
-    clearInterval(this.loadingTipTimer);
-    $('loading').hidden = true;
+    $('loading').hidden=true;
   }
 
   bindGallery({ views, onView, onFocus }) {

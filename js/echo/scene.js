@@ -9,6 +9,7 @@ import {
 } from '../ride-tuning.mjs';
 import { lakeBank } from './life.js';
 import { createFishingGear } from './fishing-gear.js';
+import { findShoreCast } from './shore-cast.mjs';
 import { addContactShadow, addContactShadows, SHADOW_LIFT } from './contact-shadow.js';
 
 const wood = new T.MeshStandardMaterial({color:0x845034,roughness:.86});
@@ -493,26 +494,19 @@ export function createWorld({scene, camera, walk, requestRender}) {
   function fishingTarget() {
     const p=walk.pose(), s=walk.scale;
     if(walk.swimming||walk.flying||walk.riding||Math.hypot(p.x-lakeBank.x,p.z-lakeBank.z)>135) return null;
-    const key=Math.floor(p.x/2)+':'+Math.floor(p.z/2);
+    const key=Math.floor(p.x)+':'+Math.floor(p.z);
     if(key===searchedAt) return bankTarget;
     searchedAt=key;
-    bankTarget=null;
-    for(const radius of [4,8,12,18,24,30]) {
-      for(let i=0;i<8;i++) {
-        const angle=i*Math.PI/4;
-        const x=group.position.x+(p.x+Math.cos(angle)*radius)*s;
-        const z=group.position.z+(p.z+Math.sin(angle)*radius)*s;
-        const y=walk.physics.water(x,z,walk.camera.position.y+s,12*s);
-        if(y===undefined) continue;
-        bankTarget=new T.Vector3(x,y+.08*s,z);
-        return bankTarget;
-      }
-    }
-    return null;
+    const origin=group.position;
+    const spot=findShoreCast(p.x,p.z,(x,z)=>walk.physics.lakeWater(
+      origin.x+x*s,origin.z+z*s,walk.camera.position.y+s,12*s));
+    bankTarget=spot?new T.Vector3(origin.x+spot.x*s,spot.y+.08*s,origin.z+spot.z*s):null;
+    return bankTarget;
   }
   function setFishingTarget(target) {
     floatLocation=target;
     fishingPhase='ready';
+    fishingSince=performance.now();
     if(target) float.position.copy(group.worldToLocal(target.clone()));
   }
   function fishingPoint() {return floatLocation;}
