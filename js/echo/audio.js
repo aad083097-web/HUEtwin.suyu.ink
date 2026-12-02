@@ -116,25 +116,26 @@ export function createGameAudio() {
     } else if (chord === 0) phrase();
   }
 
-  function cue(kind = 'click') {
+  function cue(kind = 'click',durationSeconds=2.4) {
     unlock();
     if (!context || muted) return;
     if (kind==='world-flight') {
       const time=context.currentTime;
+      const pace=durationSeconds/2.4;
       const sweep=context.createOscillator(), envelope=context.createGain();
       sweep.type='sine';
       sweep.frequency.setValueAtTime(118,time);
-      sweep.frequency.exponentialRampToValueAtTime(340,time+.85);
-      sweep.frequency.exponentialRampToValueAtTime(82,time+2.35);
+      sweep.frequency.exponentialRampToValueAtTime(340,time+.85*pace);
+      sweep.frequency.exponentialRampToValueAtTime(82,time+2.35*pace);
       envelope.gain.setValueAtTime(.0001,time);
-      envelope.gain.exponentialRampToValueAtTime(.065,time+.4);
-      envelope.gain.exponentialRampToValueAtTime(.0001,time+2.35);
+      envelope.gain.exponentialRampToValueAtTime(.065,time+.4*pace);
+      envelope.gain.exponentialRampToValueAtTime(.0001,time+2.35*pace);
       sweep.connect(envelope).connect(master);
       sweep.start(time);
-      sweep.stop(time+2.4);
+      sweep.stop(time+durationSeconds);
       sweep.onended=()=>{sweep.disconnect();envelope.disconnect();};
-      note(master,392,time+1.98,.4,.035);
-      note(master,523.25,time+2.08,.44,.032);
+      note(master,392,time+1.98*pace,.4,.035);
+      note(master,523.25,time+2.08*pace,.44,.032);
       return;
     }
     if (kind==='bell') {

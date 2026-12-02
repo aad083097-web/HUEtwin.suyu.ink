@@ -296,7 +296,7 @@ export function createMenus(game) {
     const edit=button(user?'编辑资料与宿舍':'微信登录',async()=>{
       dialog.close();
       if(user) await auth.openProfile(user);
-      else await auth.openLogin();
+      else await auth.ensure({panel:'mine',resumePublic:game.isPublicWorld()});
       mine();
     },'echo-primary');
     const dorm=dormPoint&&button('导航到宿舍',()=>{
@@ -327,7 +327,7 @@ export function createMenus(game) {
   }
   function pauseMenu() {
     const p=show('设置','pause');
-    p.append(row(button('我的',mine,'echo-primary')));
+    p.append(row(button('我的',mine,'echo-primary'),button('分享',shareMenu)));
     const layout=el('div',undefined,'echo-pause-layout');
     const controls=el('section');
     const guide=el('dl',undefined,'echo-controls');
@@ -1567,7 +1567,17 @@ export function createMenus(game) {
       row(button('继续留在校园',()=>dialog.close(),'echo-primary'),button('打开剧情档案',()=>storyPage())));
   }
 
-  const views={pause:pauseMenu,mine,time:timeMenu,explore,story:storyPage,survival,create,journal,partner};
+  function shareMenu() {
+    const p=show('分享校园回声','share');
+    const url='https://twin.suyu.ink/model-v2/';
+    p.append(copyLink(url,'校园回声正式版链接'));
+    if(navigator.share) p.append(button('系统分享',async()=>{
+      try {await navigator.share({title:'校园回声 · 河北工程大学',url});}
+      catch(error) {if(error.name!=='AbortError') convey('可以复制链接分享');}
+    },'echo-primary'));
+    if(/MicroMessenger/i.test(navigator.userAgent)) p.append(caption('也可以点微信右上角的「···」转发。'));
+  }
+  const views={pause:pauseMenu,share:shareMenu,mine,time:timeMenu,explore,story:storyPage,survival,create,journal,partner};
   tabs.addEventListener('click',event=>{
     const tab=event.target.closest('[data-panel]');
     if(tab) views[tab.dataset.panel]?.();

@@ -120,7 +120,7 @@ export function confirmScan(ticket, openid) {
 async function exchangeCode(code) {
   const url = `https://api.weixin.qq.com/sns/oauth2/access_token?appid=${encodeURIComponent(APPID())}` +
     `&secret=${encodeURIComponent(SECRET())}&code=${encodeURIComponent(code)}&grant_type=authorization_code`;
-  const data = await (await fetch(url)).json();
+  const data = await (await fetch(url,{signal:AbortSignal.timeout(8000)})).json();
   if (!data.openid) {
     const hints = {
       40029: '二维码过期了，刷新一下再扫',
@@ -130,14 +130,7 @@ async function exchangeCode(code) {
     };
     throw new Error(hints[data.errcode] || `授权失败：${data.errmsg || data.errcode || '未知错误'}`);
   }
-  let nickname = '';
-  try {
-    const info = await (await fetch(`https://api.weixin.qq.com/sns/userinfo?access_token=${encodeURIComponent(data.access_token)}&openid=${encodeURIComponent(data.openid)}&lang=zh_CN`)).json();
-    nickname = String(info.nickname || '').replace(/[\u0000-\u001f<>]/g, '').trim();
-  } catch { /* 拿不到昵称不影响登录 */ }
-  const user = createWxUser(data.openid);
-  if (nickname && !user.profileDone) { user.name = nickname.slice(0, 10); saveUser(user); }
-  return user;
+  return createWxUser(data.openid);
 }
 
 async function completeTicket(ticket, code) {
@@ -150,7 +143,7 @@ async function completeTicket(ticket, code) {
   return { record, user, session };
 }
 
-function page({ title, body, tone = 'ok' }) {
+function page({ title, body, tone = 'ok', returnToGame = false }) {
   const color = tone === 'ok' ? '#0f7b4f' : '#b42318';
   const bg = tone === 'ok' ? '#e8f6ee' : '#fdecea';
   return `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
@@ -158,14 +151,16 @@ function page({ title, body, tone = 'ok' }) {
 <title>${esc(title)} · 校园回声</title>
 <style>
   :root{color-scheme:light}
+  *{box-sizing:border-box}
   body{margin:0;min-height:100vh;display:grid;place-items:center;background:#f2f5f9;font:16px/1.7 -apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif;color:#1b2430;padding:24px}
-  .card{width:min(92vw,420px);background:#fff;border:1px solid #e3e8ef;border-radius:18px;padding:34px 28px;text-align:center;box-shadow:0 18px 44px rgba(23,38,58,.08)}
+  .card{width:min(100%,420px);background:#fff;border:1px solid #e3e8ef;border-radius:18px;padding:28px 20px;text-align:center;box-shadow:0 18px 44px rgba(23,38,58,.08)}
   .dot{width:56px;height:56px;border-radius:50%;background:${bg};color:${color};display:grid;place-items:center;margin:0 auto 16px;font-size:26px}
   h1{font-size:19px;margin:0 0 8px}
   p{margin:0;color:#5b6777;font-size:14px}
   a{display:inline-block;margin-top:22px;background:#1f5fbf;color:#fff;text-decoration:none;padding:11px 22px;border-radius:10px;font-size:15px}
 </style></head><body><div class="card">
 <div class="dot">${tone === 'ok' ? '✓' : '!'}</div><h1>${esc(title)}</h1><p>${body}</p>
+${returnToGame?'<a href="'+esc(PREFIX()+'/?echo=1&panel=mine')+'">返回游戏</a>':''}
 </div></body></html>`;
 }
 
@@ -281,8 +276,8 @@ export async function handleWx(req, res, url, accountSaves) {
     }
 
     if (path === '/oauth' && req.method === 'GET') {
-      if (!status().enabled) return json(400, { ok: false, error: '没配置微信参数' });
-      res.writeHead(302, { location: oauthStart(url.searchParams.get('next') || '') });
+      if (!status().enabled) return html(503,page({title:'微信登录暂不可用',body:'可以先返回校园，稍后再试。',tone:'bad',returnToGame:true}));
+      res.writeHead(302, { location: oauthStart(url.searchParams.get('next') || ''), 'cache-control':'no-store' });
       return res.end();
     }
 
@@ -298,7 +293,8 @@ export async function handleWx(req, res, url, accountSaves) {
         res.writeHead(303,{location:target,'cache-control':'no-store','referrer-policy':'no-referrer'});
         return res.end();
       } catch (error) {
-        return html(400, page({ title: '没登上', body: esc(error.message || '再扫一次试试'), tone: 'bad' }));
+        const body=error.name==='TimeoutError'?'微信响应超时，回到游戏后可以重新登录。':error.message||'回到游戏后可以重新登录。';
+        return html(400,page({title:'微信登录未完成',body:esc(body),tone:'bad',returnToGame:true}));
       }
     }
 

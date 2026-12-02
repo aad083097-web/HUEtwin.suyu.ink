@@ -28,8 +28,9 @@ const directions=['北','东北','东','东南','南','西南','西','西北'];
 const dist=(a,b)=>Math.hypot(a.x-b.x,a.z-b.z);
 const timed=(seconds)=>[Math.floor(seconds/60),Math.floor(seconds%60)].map(n=>String(n).padStart(2,'0')).join(':');
 const installed=(new URL(location.href)).searchParams;
-const onlineEntry=installed.has('online');
-const onlineGate=onlineEntry?auth.ensure():null;
+const onlineEntry=installed.get('online')==='1';
+const resumePublic=installed.get('resume-public')==='1';
+const loginEntry=installed.get('login')==='1';
 const seed={id:'intro',place:'lake',kind:'clue',...STORY_SITES.lakeBoard,angle:180,title:'试游路标',text:'找见倒映在水里的那一小片天空。下一站去有红砖步桥的教学楼。',author:'校园回声 · 试玩',type:'board'};
 const byId=id=>document.getElementById(id);
 const mapCategories=new Set(['图书馆','教学科研','学生宿舍','综合服务','食堂','浴室','校门']);
@@ -69,27 +70,35 @@ export async function startEcho(twin, { beginStory: startOnEntry = true } = {}) 
   mountInterface(twin.touchMode);
   let onlineIntent=false;
   let publicFlight;
+  let isPublicWorld=()=>false;
+  if(onlineEntry||resumePublic||loginEntry) {
+    const url=new URL(location.href);
+    url.searchParams.delete('online');
+    url.searchParams.delete('resume-public');
+    url.searchParams.delete('login');
+    history.replaceState(history.state,'',url);
+  }
   const transferNotice=document.createElement('div');
   transferNotice.className='echo-world-transfer';
   transferNotice.setAttribute('role','status');
   transferNotice.hidden=true;
   document.body.append(transferNotice);
-  function restoreAccount() {
-    if(onlineIntent) {
-      const url=new URL(location.href);
-      url.searchParams.set('online','1');
-      location.replace(url.href);
-    } else location.reload();
+  function restoreAccount({panel}={}) {
+    const url=new URL(location.href);
+    if(onlineIntent) url.searchParams.set('online','1');
+    else if(isPublicWorld()) url.searchParams.set('resume-public','1');
+    if(panel==='mine') url.searchParams.set('panel','mine');
+    location.replace(url.href);
   }
   const progress=createAccountProgress(auth.accountProgress,restoreAccount);
   const firstUser=await auth.refresh();
   await progress.open(firstUser);
   let adopting;
-  function adoptAccount(user) {
+  function adoptAccount(user,restore) {
     if(adopting) return adopting;
     if(!user||user.uid===progress.uid) return Promise.resolve(true);
     adopting=progress.open(user,{inGame:true}).then(reload=>{
-      if(reload) restoreAccount();
+      if(reload) restoreAccount(restore);
       return !reload;
     }).catch(error=>{say(error.message);return false;}).finally(()=>{adopting=undefined;});
     return adopting;
@@ -184,9 +193,10 @@ export async function startEcho(twin, { beginStory: startOnEntry = true } = {}) 
     beforeOnline:async()=>{
       audio.unlock();
       onlineIntent=true;
-      try {return await auth.ensure()&&await adoptAccount(auth.getUser())&&await preparePublicEntry();}
+      try {return await auth.ensure({online:true})&&await adoptAccount(auth.getUser())&&await preparePublicEntry();}
       finally {onlineIntent=false;}
     }});
+  isPublicWorld=()=>live.state.on;
   const worldControls=worldHost.querySelector('.echo-world-controls');
   const storyPoints=createStoryPoints(twin,worldControls,minimap.setStoryPoints);
   auth.attach(live,model=>actors.setAppearance(model),adoptAccount);
@@ -198,7 +208,6 @@ export async function startEcho(twin, { beginStory: startOnEntry = true } = {}) 
   }
   const social=createSocial({live,touchMode:twin.touchMode,mobileRail:twin.touchMode?worldControls:null,
     onChatNotice:audio.notifyChat,canInteract:()=>!paused()&&!walk.passenger,viewCamera:actors.viewCamera});
-  if(onlineEntry) onlineGate.then(async ok=>{if(ok&&await adoptAccount(auth.getUser())&&await preparePublicEntry()) live.connect();});
   live.on(message=>{
     if(message.t!=='w'||!progress.uid||progress.get('play')?.publicVisited) return;
     progress.set('play',{...progress.get('play'),publicVisited:true});
@@ -419,11 +428,11 @@ export async function startEcho(twin, { beginStory: startOnEntry = true } = {}) 
       flight.origin=source.clone();
       flight.camera=source.clone();
       flight.elapsed=0;
-      flight.duration=matchMedia('(prefers-reduced-motion: reduce)').matches?0:2.4;
+      flight.duration=matchMedia('(prefers-reduced-motion: reduce)').matches?0:4.2;
       if(flight.arrival) go(flight.arrival);
       flight.resolve(true);
       transferNotice.textContent=flight.arrival?'前往图书馆广场':'正在切换世界';
-      if(flight.duration) audio.cue('world-flight');
+      if(flight.duration) audio.cue('world-flight',flight.duration);
     }
     const t=flight.duration?Math.min(1,flight.elapsed/flight.duration):1;
     flight.elapsed+=dt;
@@ -662,7 +671,7 @@ export async function startEcho(twin, { beginStory: startOnEntry = true } = {}) 
   }
   const menus=createMenus({
     state,dialog,world,api,sync,resync,say,reportError,go,startMission,startRoute,stopMission,persist,twin,minimap,life,story,
-    postcards,refreshPostcards,progress,vitals,
+    postcards,refreshPostcards,progress,vitals,isPublicWorld,
     animalAction(animal,action) {
       if(action==='feed') {
         const now=performance.now();
@@ -831,6 +840,7 @@ export async function startEcho(twin, { beginStory: startOnEntry = true } = {}) 
   attackButton.addEventListener('click',()=>{if(!paused()&&!filming.active) actors.attack();});
   fishButton.addEventListener('click',()=>{if(!paused()&&world.fishingTarget()) menus.fish();});
   byId('echo-pause').addEventListener('click',()=>menus.open('pause'));
+  byId('echo-share').addEventListener('click',()=>menus.open('share'));
   byId('echo-calendar').addEventListener('click',()=>{if(!paused()) menus.open('time');});
   byId('echo-profile').addEventListener('click',menus.pet);
   byId('echo-photo-shortcut').addEventListener('click',()=>{touch?.reset();filming.togglePhone();});
@@ -932,7 +942,9 @@ export async function startEcho(twin, { beginStory: startOnEntry = true } = {}) 
     const initialPanel=installed.get('panel');
     if(['pause','mine'].includes(initialPanel)&&!dialog.open) menus.open(initialPanel);
   }
-  if(!onlineEntry) {
+  if(loginEntry&&!onlineEntry) {
+    void auth.ensure({panel:'mine'}).then(()=>menus.open('mine')).catch(reportError);
+  } else if(!onlineEntry) {
     entryProfilePending=true;
     walk.inputPaused=true;
     const setup=firstUser&&!firstUser.profileDone
@@ -943,7 +955,16 @@ export async function startEcho(twin, { beginStory: startOnEntry = true } = {}) 
       if(!dialog.open) walk.inputPaused=false;
       openEntryPanel();
     });
-  } else openEntryPanel();
+  } else {
+    openEntryPanel();
+    void (async()=>{
+      onlineIntent=true;
+      try {
+        if(await auth.ensure({online:true})&&await adoptAccount(auth.getUser())&&await preparePublicEntry()) live.connect();
+      } finally {onlineIntent=false;}
+    })().catch(reportError);
+  }
+  if(resumePublic&&firstUser?.profileDone) live.connect();
   if(auth.getHandoffMessage()) say(auth.getHandoffMessage());
   let nextPositionSave=0;
   let nextVitalsSave=0;

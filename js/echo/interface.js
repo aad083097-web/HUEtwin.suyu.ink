@@ -18,6 +18,7 @@ const paths = {
   arrow: '<path d="M5 12h14m-5-5 5 5-5 5"/>',
   world: '<circle cx="12" cy="12" r="9"/><ellipse cx="12" cy="12" rx="4" ry="9"/><path d="M3 12h18"/>',
   swap: '<path d="M4 8h15l-3-3m4 11H5l3 3"/>',
+  share: '<path d="M12 15V3m-4 4 4-4 4 4M7 11H4v9h16v-9h-3"/>',
   attack: '<path d="m4 20 5-5m-3-3 6 6m-4-4L18 4l2 2-10 10"/>',
   fish: '<path d="M17 5v10a4 4 0 1 1-4-4m-3 3 3-3 3 3m1-9V3"/>',
 };
@@ -50,6 +51,7 @@ export function mountInterface(touchMode) {
         </button>
         <button id="echo-profile" class="echo-icon-button echo-profile" type="button" title="我的头像 · 小狗设置" aria-label="我的头像">${icon('avatar')}</button>
         <button id="echo-pause" class="echo-icon-button" type="button" title="设置（Esc）" aria-label="设置">${icon(touchMode?'settings':'menu')}<span>设置</span></button>
+        <button id="echo-share" class="echo-icon-button" type="button" title="分享" aria-label="分享">${icon('share')}<span>分享</span></button>
         ${touchMode?`<button id="echo-mobile-menu" class="echo-icon-button" type="button" aria-label="快捷菜单" aria-expanded="false" aria-controls="echo-shortcuts">${icon('menu')}</button>`:''}
       </div>
     </header>
@@ -158,7 +160,7 @@ export function mountInterface(touchMode) {
     view.title='切换视角';
     view.insertAdjacentHTML('beforeend','<span>切换视角</span>');
     profile.insertAdjacentHTML('beforeend','<span>小狗</span>');
-    shortcuts.append(view,profile,document.getElementById('echo-pause'));
+    shortcuts.append(view,profile,document.getElementById('echo-pause'),document.getElementById('echo-share'));
     toggle.parentElement.prepend(document.getElementById('echo-speed'));
     toggle.after(shortcuts);
     shortcuts.hidden=true;
