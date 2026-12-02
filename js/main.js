@@ -48,7 +48,7 @@ const lowEnd = touchMode || (!isDebug && (saveData || (isMobile && (navigator.de
 const libraryPreview = q.get('view') === 'library-preview' && q.get('library') !== 'original';
 let echoMode = false;
 let gameAudio;
-// ---------- 3D 加载出错时保留当前入口，等待手动重试 ----------
+// ---------- 3D 加载失败及画面恢复提示 ----------
 function showFatal(title, detail, temporary = false) {
   if (document.querySelector('.fatal')) return;
   if (!temporary) {
@@ -62,9 +62,6 @@ function showFatal(title, detail, temporary = false) {
       <img src="./assets/campus-echo-cover-v2.jpg" alt="河北工程大学图书馆" />
       <div class="fatal-body">
         <h2></h2><p></p>
-        <p class="fatal-actions">
-          <button type="button" onclick="location.reload()">重新加载</button>
-        </p>
       </div>
     </div>`);
   const box = document.querySelector('.fatal');
@@ -86,7 +83,7 @@ try {
 let contextNotice;
 canvas.addEventListener('webglcontextlost', (event) => {
   event.preventDefault();
-  contextNotice = showFatal('3D 画面暂时中断', '浏览器恢复画面后会继续游戏。若长时间停在这里，可以重新加载。', true);
+  contextNotice = showFatal('3D 画面暂时中断', '浏览器恢复画面后会继续游戏。', true);
 });
 canvas.addEventListener('webglcontextrestored', () => {
   contextNotice?.remove();
@@ -165,12 +162,6 @@ async function start() {
   const clock = createCampusClock();
   const initialTime = echoMode ? synchronizeClock(clock) : null;
   const skipNature = touchMode || (lowEnd && !echoMode) || q.get('nature') === 'original';
-  const slowTimer = setTimeout(() => {
-    document.getElementById('loading')?.classList.add('is-slow');
-    const note = document.getElementById('loading-note');
-    if (note) note.textContent = '校园场景仍在准备，可以继续等待或重新加载。';
-    document.getElementById('loading-retry').hidden=false;
-  }, 12000);
   const natureLoading = skipNature ? null : loadPureNature().catch(error => {
     console.error('Pure Nature 资源加载失败，已切回原版环境', error);
     return null;
@@ -181,8 +172,7 @@ async function start() {
     campus = await prepareCampus();
   } catch (err) {
     console.error(err);
-    clearTimeout(slowTimer);
-    openingError('校园模型加载中断', '请检查网络后重新加载。');
+    openingError('校园模型加载中断', '请检查网络连接。');
     return;
   }
   ui.stage(2);
@@ -488,7 +478,6 @@ async function start() {
   } catch (error) {
     console.warn('[shader] 预编译失败，改为首帧即时编译', error);
   }
-  clearTimeout(slowTimer);
 
   const aliases = { library: '01_library', stadium: 'sports_center' };
   const viewKey = q.get('view') === 'library-preview' ? '01_library' :
@@ -515,7 +504,7 @@ async function start() {
       });
     } catch (error) {
       console.error('[校园回声]', error);
-      openingError('校园剧情加载失败', '请重新加载后再试。');
+      openingError('校园剧情加载失败', '校园剧情暂时无法打开。');
       return;
     }
   } else {
@@ -705,7 +694,7 @@ function begin(mode, gesture = false) {
   ui.showLoading(mode);
   start().catch(error => {
     console.error('[start]', error);
-    openingError('校园暂时没能打开', '请检查网络后重新加载。');
+    openingError('校园暂时没能打开', '请检查网络连接。');
   });
 }
 if (touchMode) {
