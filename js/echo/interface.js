@@ -51,7 +51,7 @@ export function mountInterface(touchMode) {
         <button id="echo-calendar" class="echo-calendar" type="button" aria-label="打开时间与环境">${icon('clock')}
           <span><small id="echo-date"></small><small id="echo-clock-mode" hidden>夜骑演练</small><strong><span id="echo-clock">--:--</span><span id="echo-season"></span></strong></span>
         </button>
-        <button id="echo-profile" class="echo-icon-button echo-profile" type="button" title="我的头像 · 小狗设置" aria-label="我的头像">${icon('avatar')}</button>
+        ${touchMode?`<button id="echo-profile" class="echo-icon-button echo-profile" type="button" title="我的头像 · 小狗设置" aria-label="我的头像">${icon('avatar')}</button>`:''}
         <button id="echo-pause" class="echo-icon-button" type="button" title="设置（Esc）" aria-label="设置">${icon(touchMode?'settings':'menu')}<span>设置</span></button>
         <button id="echo-share" class="echo-icon-button" type="button" title="分享" aria-label="分享">${icon('share')}<span>分享</span></button>
         ${touchMode?`<button id="echo-mobile-menu" class="echo-icon-button" type="button" aria-label="快捷菜单" aria-expanded="false" aria-controls="echo-shortcuts">${icon('menu')}</button>`:''}
@@ -85,10 +85,10 @@ export function mountInterface(touchMode) {
       <button type="button" id="echo-bell" aria-label="响车铃" hidden><kbd>B</kbd> 车铃</button>
     </div>
     <nav class="echo-dock" id="echo-shortcuts" aria-label="游戏快捷入口">
-      <button type="button" data-tab="story" aria-label="任务" title="任务">${icon('log')}<span>任务</span><kbd>J</kbd></button>
-      <button type="button" data-tab="mine" aria-label="我的">${icon('avatar')}<span>我的</span></button>
+      ${touchMode?`<button type="button" data-tab="story" aria-label="任务" title="任务">${icon('log')}<span>任务</span><kbd>J</kbd></button>
+      <button type="button" data-tab="mine" aria-label="我的">${icon('avatar')}<span>我的</span></button>`:''}
       <button type="button" id="echo-photo-shortcut" aria-label="拍照" title="拍照">${icon('camera')}<span>拍照</span><kbd>P</kbd></button>
-      ${touchMode?'':`<button type="button" id="echo-attack">${icon('attack')}<span>攻击</span></button>`}
+      ${touchMode?'':`<button type="button" id="echo-film-shortcut">${icon('eye')}<span>自由运镜</span><kbd>I</kbd></button>`}
       ${touchMode?`<button type="button" data-tab="time">${icon('clock')}<span>时间环境</span></button>`:''}
     </nav>
     <section class="echo-camera-hud" id="echo-camera-hud" aria-label="自由视角" hidden>
@@ -104,11 +104,11 @@ export function mountInterface(touchMode) {
     <aside class="echo-film-tools" id="echo-film-tools" aria-label="自由视角快捷菜单" hidden>
       <strong>自由视角</strong>
       <p class="echo-film-keyboard">W / S 沿准心飞行 · A / D 平移</p>
-      <p class="echo-film-keyboard">空格 / Shift 升降 · 滚轮变焦</p>
-      <p class="echo-film-keyboard">右键锁定 / 释放 · 1–4 运镜 · V 退出</p>
+      <p class="echo-film-keyboard">空格上升 · C 下降 · Shift 双倍速 · 滚轮变焦</p>
+      <p class="echo-film-keyboard">右键锁定 / 释放 · 1–4 运镜 · I 退出</p>
       <div class="echo-row">
         <button type="button" data-film="target">选目标 <kbd>T</kbd></button>
-        <button type="button" data-film="manual">自由运镜 <kbd>G</kbd></button>
+        <button type="button" data-film="manual">手动飞行 <kbd>G</kbd></button>
         <button type="button" data-film="photo">拍照 <kbd>P</kbd></button>
         <button type="button" data-film="hide">隐藏界面 <kbd>H</kbd></button>
         <button type="button" data-film="close">退出自由视角</button>
@@ -142,7 +142,7 @@ export function mountInterface(touchMode) {
         <output role="status">WASD / 方向键移动 · 拖动转动视角 · Enter 拍照</output>
       </div>
     </section>
-    <p class="echo-control-tip" id="echo-control-tip">${touchMode?'':'WASD 移动 · F 操作 · E 交流 · 右键锁定视角'}</p>
+    <p class="echo-control-tip" id="echo-control-tip"></p>
     <p class="echo-season-note" id="echo-season-note" role="status" hidden></p>
     <p class="echo-toast" id="echo-toast" role="status" hidden></p>
     <dialog class="echo-dialog" id="echo-dialog" aria-labelledby="echo-dialog-title">

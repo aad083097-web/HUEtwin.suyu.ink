@@ -32,7 +32,7 @@ function motion(rig,part) {
 }
 const actions={
   natural:{idle:'A_idle',walk:'A_walk',run:'A_run',feed:'A_eat',treat:'A_eat',fish:'A_eat',
-    pet:'B_play',greet:'A_smell',sit:'B_idle',wash:'B_wash',sleep:'C_sleep',play:'B_play',call:'A_cry',fight:'A_punch_R',
+    pet:'B_play',greet:'A_smell',sit:'B_idle',lie:'C_idle',wash:'B_wash',sleep:'C_sleep',play:'B_play',call:'A_cry',fight:'A_punch_R',
     wag:'B_play',spin:'C_wiggle',bow:'A_smell',hop:'A_jump_start'},
   low:{idle:'Base',walk:'Walk_F',run:'Run_F',feed:'Eat_D',treat:'Eat_D',fish:'Eat_D',
     pet:'Pet',greet:'Look',sit:'Sit_Idle',wash:'Licking_sit',sleep:'Sleep_idle',play:'Stretching',call:'Yaw',fight:'Paw_R',jump:'InPlace'},
@@ -50,11 +50,12 @@ const motionLabels={
 
 export function makeCampusAnimal(kind,coat,{companion=false,requestRender=()=>{}}={}) {
   const dog=kind==='dog';
+  const dogActions={spin:'A_walk',hop:'A_jump_start'};
   const rig=!dog&&coat>=15?'low':'natural';
   const file=dog?'husky.fbx':rig==='low'?'Cat_L.fbx':'real-cat.fbx';
   const texture=dog?'cu_cat2_puppy_a.webp':rig==='low'?'Cat_'+variants[coat-15]+'.png':
     'cu_cat2_'+String.fromCharCode(97+coat)+'_low.webp';
-  const root=new T.Group();let mixer, source, actor, loading, playing, last, demo, retryAt=0;
+  const root=new T.Group();let mixer, source, actor, loading, playing, last, demo, extra, loadingExtra, retryAt=0;
   const compiled=new Map();
   async function prepare() {
     if(mixer||performance.now()<retryAt) return;
@@ -114,9 +115,14 @@ export function makeCampusAnimal(kind,coat,{companion=false,requestRender=()=>{}
   }
   function animate(now,_phase,speed,action) {
     if(!mixer) {void prepare();return;}
-    const wanted=demo&&now<demo.until?demo.key:actions[rig][action]||
-      actions[rig][speed>1.8?'run':speed>.12?'walk':'idle'];
-    const data=demo?.key===wanted?demo.data:source[wanted];
+    const gait=speed>1.8?'run':speed>.12?'walk':'idle';
+    const activeDemo=demo&&now<demo.until;
+    const requested=activeDemo?demo.key:(dog&&dogActions[action])||actions[rig][action];
+    if(dog&&requested==='A_jump_start'&&!extra&&!loadingExtra) {
+      loadingExtra=motion(rig,'extra').then(clips=>{extra=clips;requestRender();},()=>{}).finally(()=>{loadingExtra=null;});
+    }
+    const wanted=activeDemo||source[requested]||extra?.[requested]?requested:actions[rig][gait];
+    const data=activeDemo?demo.data:source[wanted]||extra?.[wanted];
     if(data&&wanted!==playing?.key) {
       const clip=compiledClip(wanted,data);
       const next=mixer.clipAction(clip).reset();
@@ -126,12 +132,17 @@ export function makeCampusAnimal(kind,coat,{companion=false,requestRender=()=>{}
       next.fadeIn(.16).play();
       playing={key:wanted,action:next};
     }
-    mixer.update(last===undefined?.05:Math.min((now-last)/1000,.1));
+    if(dog&&playing) {
+      const walking=playing.key==='A_walk',running=playing.key==='A_run';
+      const rate=speed>.12&&(walking||running)?T.MathUtils.clamp(speed/(walking?1.35:3.8),.65,1.85):1;
+      playing.action.setEffectiveTimeScale(rate);
+    }
+    mixer.update(last===undefined?.05:T.MathUtils.clamp((now-last)/1000,0,.1));
     last=now;
   }
   async function listActions() {
     const list=await cached('clips.json',async()=>(await fetchAsset('clips.json')).json());
-    const keys=dog?['A_idle','A_walk','A_run','A_eat','A_smell','A_cry']:list[rig];
+    const keys=dog?['A_idle','A_walk','A_run','A_eat','A_smell','A_cry','B_idle','B_play','B_wash','C_idle','C_sleep','A_jump_start']:list[rig];
     return keys.map(key=>({key,name:motionLabels[key]||key}));
   }
   async function showAction(key,now) {

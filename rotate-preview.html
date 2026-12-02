@@ -17,7 +17,7 @@
   <meta property="og:image:alt" content="校园回声游戏中的白天图书馆广场">
   <meta name="twitter:card" content="summary_large_image">
   <style>
-    :root {background:#6f7680}
+    :root {background:#f7f8f3;color-scheme:light}
     html,body {width:100%;height:100%;margin:0;overflow:hidden;overscroll-behavior:none}
     #screen {
       --screen-width:100vw;--screen-height:100vh;
@@ -29,10 +29,10 @@
       transform-origin:0 0;transform:rotate(90deg);
     }
     #screen-edge {position:absolute;visibility:hidden;pointer-events:none;padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left)}
-    #screen-loading {position:absolute;inset:0;z-index:1;display:grid;place-content:center;text-align:center;background:#17283c;color:#fff;font:16px/1.6 system-ui,sans-serif;padding:20px}
+    #screen-loading {position:absolute;inset:0;z-index:1;display:grid;place-content:center;text-align:center;background:#f7f8f3;color:#213746;font:16px/1.6 system-ui,sans-serif;padding:20px}
     #screen-loading[hidden] {display:none}
     #screen-retry {color:inherit}
-    noscript {display:block;padding:20px;color:white;font:16px system-ui,sans-serif}
+    noscript {display:block;padding:20px;color:#213746;font:16px system-ui,sans-serif}
   </style>
   <style>html {touch-action:pan-x pan-y}</style>
   <script defer src="./js/disable-zoom.js"></script>
@@ -87,7 +87,7 @@
     const gameUrl=new URL('./index-game.html',location.href);
     gameUrl.search=location.search;
     gameUrl.hash=location.hash;
-    gameUrl.searchParams.set('entry-build','20261202u');
+    gameUrl.searchParams.set('entry-build','20261203b');
     if(!gameUrl.searchParams.has('echo')&&!gameUrl.searchParams.has('view')) gameUrl.searchParams.set('echo','1');
     gameFrame.addEventListener('load',fitStage);
     gameFrame.src=gameUrl.href;

@@ -230,6 +230,7 @@ export async function startEcho(twin, { beginStory: startOnEntry = true } = {}) 
     live.setProfile(saved);
   }
   const social=createSocial({live,touchMode:twin.touchMode,mobileRail:twin.touchMode?worldControls:null,
+    onMe:twin.touchMode?null:()=>{if(!paused()&&!social.state.sheet) menus.open('mine');},
     onChatNotice:audio.notifyChat,canInteract:()=>!paused()&&!walk.passenger,viewCamera:actors.viewCamera});
   live.on(message=>{
     if(message.t!=='w'||!progress.uid||progress.get('play')?.publicVisited) return;
@@ -302,6 +303,14 @@ export async function startEcho(twin, { beginStory: startOnEntry = true } = {}) 
   }
   const filming=createFreeCamera(twin,byId('echo-camera-hud'),capturePhoto,actors);
   const paused=()=>entryProfilePending||dialog.open||walk.inputPaused||filming.active||filming.photoActive||document.hidden||twin.orientationBlocked();
+  function toggleFilm() {
+    if(filming.active) {filming.close();return;}
+    if(publicFlight||walk.actorFishing||social.state.sheet||filming.photoActive||entryProfilePending||twin.orientationBlocked()) return;
+    if(dialog.open) {dialog.close();walk.inputPaused=false;}
+    if(paused()) return;
+    touch?.reset();
+    filming.open(actors.viewCamera());
+  }
   const touch=twin.touchMode?bindTouchControls(walk,filming,()=>say(actors.cycleView()),actors.inspectTap):null;
   const clickTone=event=>{
     const button=event.target.closest?.('button, a, [role="button"], summary');
@@ -756,10 +765,8 @@ export async function startEcho(twin, { beginStory: startOnEntry = true } = {}) 
         say('已规划前往 '+place.name);
       }
     },
-    film() {
-      dialog.close();
-      if(!filming.active) filming.open(actors.viewCamera());
-    },
+    film:toggleFilm,
+    playerProfile:()=>({...live.profile, ...social.state.you, online:social.state.online}),
     taskGoal:story.goal,
     beginStory,
     travelToTask() {
@@ -896,19 +903,20 @@ export async function startEcho(twin, { beginStory: startOnEntry = true } = {}) 
   const fishButton=byId('echo-touch-fish');
   const canFish=()=>!paused()&&!inMission()&&!walk.riding&&!walk.passenger&&walk.grounded&&Boolean(world.fishingTarget());
   const startFishing=()=>{if(canFish()) menus.fish();};
-  attackButton.addEventListener('click',()=>{if(!paused()&&!filming.active) actors.attack();});
+  attackButton?.addEventListener('click',()=>{if(!paused()&&!filming.active) actors.attack();});
   fishButton.addEventListener('click',startFishing);
   byId('echo-pause').addEventListener('click',()=>menus.open('pause'));
   byId('echo-share').addEventListener('click',()=>menus.open('share'));
   byId('echo-calendar').addEventListener('click',()=>{if(!paused()) menus.open('time');});
-  byId('echo-profile').addEventListener('click',menus.pet);
+  byId('echo-profile')?.addEventListener('click',menus.pet);
+  byId('echo-film-shortcut')?.addEventListener('click',toggleFilm);
   byId('echo-photo-shortcut').addEventListener('click',()=>{touch?.reset();filming.togglePhone();});
   document.querySelectorAll('.echo-dock [data-tab]').forEach(button=>{
     button.addEventListener('click',()=>menus.open(button.dataset.tab));
   });
   const hint=byId('echo-control-tip');
   const controlHint=locked=>locked?'WASD 移动 · F 操作 · E 交流 · 右键释放鼠标':'WASD 移动 · F 操作 · E 交流 · 右键锁定视角';
-  let lastTaskHint;
+  let lastTaskHint,controlHintTimer;
   function showTaskHint(guidance, selectedDestination) {
     const text=selectedDestination
       ? '前往 '+(selectedDestination.name||selectedDestination.label)
@@ -928,7 +936,11 @@ export async function startEcho(twin, { beginStory: startOnEntry = true } = {}) 
     hint.replaceChildren(text.slice(0,start),emphasis,text.slice(start+focus.length));
   }
   walk.addEventListener('lock',event=>{
-    if (!twin.touchMode) hint.textContent=controlHint(event.locked);
+    if(twin.touchMode) return;
+    hint.textContent=controlHint(event.locked);
+    hint.classList.add('is-visible');
+    clearTimeout(controlHintTimer);
+    controlHintTimer=setTimeout(()=>hint.classList.remove('is-visible'),2180);
   });
   walk.addEventListener('lockfailed',()=>{
     if(!walk.actorFishing) say('暂时无法锁定鼠标。请在场景里再点一次右键，或用左键拖动视角。');
@@ -957,7 +969,7 @@ export async function startEcho(twin, { beginStory: startOnEntry = true } = {}) 
     }
     const handlers={
       Escape:()=>{if(!walk.locked) menus.open('pause');},
-      KeyP:filming.togglePhone,KeyV:()=>say(actors.cycleView()),
+      KeyP:filming.togglePhone,KeyI:toggleFilm,KeyV:()=>say(actors.cycleView()),
       KeyF:()=>{
         const action=aimedAction(walk.pose(),actions.filter(item=>item.id!=='fish'));
         if(action) activate(action);
@@ -1057,7 +1069,7 @@ export async function startEcho(twin, { beginStory: startOnEntry = true } = {}) 
         if(!braking) audio.bicycle(walk.bikeSpeed||0,(walk.bikeSpeed||0)>.16&&walk.axes().f>0&&!walk.keys.has('Space')&&!walk.bikeReversing,walk.bikeBoosting);
       }
     }
-    actors.tick(now,dt,{hours:time.hours,weather:weather.key});
+    actors.tick(now,dt,{hours:time.hours,weather:weather.key},publicFlight?.camera||(filming.active||filming.photoActive?filming.camera:null));
     tickPublicEntry(now,dt);
     live.tick(now,dt);
     storyPoints.tick(dt);
@@ -1103,7 +1115,7 @@ export async function startEcho(twin, { beginStory: startOnEntry = true } = {}) 
     const current=walk.pose();
     const fishingAvailable=canFish();
     fishButton.hidden=!twin.touchMode||!fishingAvailable;
-    attackButton.hidden=walk.swimming||walk.riding||walk.passenger||filming.active;
+    if(attackButton) attackButton.hidden=walk.swimming||walk.riding||walk.passenger||filming.active;
     const nearest=PLACES.reduce((a,b)=>dist(current,a)<dist(current,b)?a:b);
     state.closest=nearest;
     if(dist(current,nearest)<35&&!state.visited.has(nearest.id)) {
@@ -1140,13 +1152,13 @@ export async function startEcho(twin, { beginStory: startOnEntry = true } = {}) 
         ?atGoal?' · 已到附近':` · ${arrow} ${range} m`:'');
     }
     if (twin.touchMode) showTaskHint(guidance,!inMission()?destination:null);
+    else hint.classList.toggle('is-ride-hint',Boolean(services.passenger&&!isPaused));
     actions=[];
     const offer=(id,label,run,target=null,reach=5.8,conversation=false)=>actions.push({id,label,run,target,reach,conversation});
     if(services.passenger&&!isPaused) {
       services.check(current,offer);
       if (!twin.touchMode) hint.textContent=services.info()+' · A / D 左右移动 · 鼠标转视角 · F 下车';
     } else if(!current.flying&&!isPaused) {
-      if (!twin.touchMode) hint.textContent=controlHint(walk.locked);
       const station=PLACES.find(p=>p.bike&&Math.hypot(p.bike[0]-current.x,p.bike[1]-current.z)<6.5);
       if (state.bike) {
         const returning=!q&&station?.id===state.bike&&!coastSpeed();

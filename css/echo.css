@@ -68,6 +68,16 @@
 .echo-dock button {font-size:.79rem}
 .echo-dock button[aria-pressed="true"] svg {color:var(--gold)}
 .echo-control-tip {left:50%;bottom:var(--margin);transform:translateX(-50%);margin:0;font-size:.76rem;color:#fff;text-shadow:0 1px 3px #000,0 0 7px #000;white-space:nowrap;pointer-events:none}
+.echo-play:not(.touch-campus) .echo-control-tip {
+  opacity:0;
+  transition:opacity .24s ease-out;
+  bottom:calc(var(--margin) + 34px);
+}
+.echo-play:not(.touch-campus) .echo-control-tip.is-visible,
+.echo-play:not(.touch-campus) .echo-control-tip.is-ride-hint {opacity:1;transition-duration:.18s}
+@media (prefers-reduced-motion: reduce) {
+  .echo-play:not(.touch-campus) .echo-control-tip {transition:none}
+}
 .echo-session-notice {margin:0 0 10px;padding:8px 10px;border-radius:7px;background:#fbe6e7;color:#7e3445;font-size:.83rem}
 .echo-toast {top:calc(var(--margin) + 50px);left:50%;transform:translateX(-50%);margin:0;max-width:min(480px,55vw);padding:8px 13px;border:1px solid var(--rule);border-radius:5px;background:var(--hud);color:var(--paper);font-size:.83rem;text-align:center;z-index:4;pointer-events:none}
 
@@ -329,7 +339,7 @@
 .echo-camera-hud .echo-row {justify-content:center;margin-top:6px}
 .echo-camera-hud button {padding:5px 12px;min-height:34px;background:var(--raised);border:1px solid var(--rule);border-radius:7px}
 .echo-camera-hud button:hover {border-color:var(--blue);color:var(--blue)}
-:is(.echo-filming,.echo-camera-photo) :is(.echo-top,.echo-mission,.echo-minimap,.echo-prompt,.echo-drive,.echo-dock,.echo-aim,.echo-control-tip,.echo-toast,.echo-season-note,.echo-chapter-card,.fps) {display:none!important}
+:is(.echo-filming,.echo-camera-photo) :is(.echo-top,.echo-mission,.echo-minimap,.echo-prompt,.echo-drive,.echo-dock,.echo-aim,.echo-control-tip,.echo-toast,.echo-season-note,.echo-chapter-card,.social-chat,.social-toast,#echo-mobile-social,.fps) {display:none!important}
 
 /* Use the same palette even when a proxy returns an older copy of the map. */
 :is(.echo-vector-map,.echo-vector-full) rect {fill:#e6eddd}
@@ -1221,6 +1231,12 @@
 }
 
 .echo-mine-profile,.echo-mine-records {display:grid;gap:7px}
+.echo-mine-identity {display:flex;align-items:center;gap:14px}
+.echo-mine-identity>:last-child {min-width:0;overflow-wrap:anywhere}
+.echo-mine-portrait {display:block;flex:none;width:92px;height:124px;border:1px solid var(--rule);border-radius:10px;background:#e7eee7}
+.echo-mine-pet {border:1px solid var(--rule);border-radius:10px;padding:8px 12px}
+.echo-mine-pet>summary {cursor:pointer;font-weight:650}
+.echo-mine-pet>div {display:grid;gap:7px;padding-top:8px}
 .echo-mine-records {border-top:1px solid var(--rule);padding-top:8px}
 .echo-mine-achievements {padding-inline-start:18px;margin:0;color:var(--quiet);font-size:.82rem}
 .wx-fields select {width:100%;min-height:38px;border:1px solid var(--rule);border-radius:7px;background:#fff;color:var(--paper);font:inherit;padding:5px 8px}
@@ -1314,14 +1330,14 @@
 
 .story-figure {
   margin: 0 0 12px; border-radius: 14px; overflow: hidden;
-  background: #efe6d6; display: flex; align-items: center; justify-content: center;
+  position: relative; width: 100%; max-height: 44vh;
+  aspect-ratio: var(--story-photo-ratio, 4 / 3);
+  background: #efe6d6;
 }
-/* 原比例显示：宽高都不超过容器，不加 cover，免得把照片裁掉 */
+.story-figure[data-shape="tall"] { max-height: min(50vh, 420px); }
 .story-figure img {
-  display: block; width: auto; height: auto;
-  max-width: 100%; max-height: 44vh; object-fit: contain;
+  position: absolute; inset: 0; display: block; width: 100%; height: 100%; object-fit: cover;
 }
-.story-figure img[data-shape="tall"] { max-height: min(58vh, 460px); }
 
 .story-title {
   margin: 0 0 6px;
@@ -1417,7 +1433,7 @@
   }
   #story-ui[data-open="1"] .story-sheet { transform: none; }
   .story-sheet::before { display: none; }
-  .story-figure img { max-height: 300px; }
+  .story-figure:not([data-shape="tall"]) { max-height: min(44vh, 300px); }
   .story-title { font-size: 23px; }
 }
 
@@ -1434,8 +1450,8 @@
   .story-kicker { font-size: 11px; }
   .story-x { height: 28px; padding: 0 10px; }
   .story-figure { margin-bottom: 8px; border-radius: 10px; }
-  .story-figure img { max-height: 30vh; }
-  .story-figure img[data-shape="tall"] { max-height: 34vh; }
+  .story-figure { max-height: 30vh; }
+  .story-figure[data-shape="tall"] { max-height: 34vh; }
   .story-pick img { max-height: 26vh; }
   .story-pick { min-height: 64px; margin: 6px 0 8px; }
   .story-title { font-size: 17px; line-height: 1.3; margin-bottom: 4px; }
@@ -1450,10 +1466,10 @@
   .story-submit { height: 38px; margin-top: 6px; }
 }
 
-/* 竖屏（手机）：详情图别把正文顶出屏幕，仍保持原比例不裁切 */
+/* 竖屏也限制照片高度，给正文和底部操作留空间。 */
 @media (max-width: 640px) {
-  .story-figure img { max-height: 38vh; }
-  .story-figure img[data-shape="tall"] { max-height: min(46vh, 380px); }
+  .story-figure { max-height: 38vh; }
+  .story-figure[data-shape="tall"] { max-height: min(46vh, 380px); }
   .story-pick img { max-height: 30vh; }
 }
 
@@ -1461,13 +1477,10 @@
   box-sizing:border-box;width:min(300px,100%);padding:8px 10px 10px;border:0;border-radius:12px;
 }
 .touch-campus #story-ui[data-pane="read"] .story-figure {
-  position:relative;display:block;width:50%;max-height:48vh;
-  aspect-ratio:var(--story-photo-ratio, 3 / 4);
-  margin:0 auto 8px;background:transparent;border-radius:8px;
+  width:100%;max-height:48vh;margin:0 auto 8px;border-radius:8px;
 }
-.touch-campus #story-ui[data-pane="read"] .story-figure[data-panorama="true"] {width:100%}
-.touch-campus #story-ui[data-pane="read"] .story-figure img {
-  position:absolute;inset:0;width:100%;height:100%;max-height:none;object-fit:cover;object-position:center;
+.touch-campus #story-ui[data-pane="read"] .story-figure[data-shape="tall"] {
+  width:min(100%, 36vh);
 }
 .touch-campus #story-ui[data-pane="read"] .story-foot {margin-top:8px}
 .touch-campus #story-ui[data-pane="read"] :is(.story-like,.story-flag) {height:32px;padding-inline:11px}

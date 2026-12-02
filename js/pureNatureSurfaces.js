@@ -259,7 +259,8 @@ export function applyPureSurfaces(model, maps) {
       zones.push(zone);
       mesh.castShadow = false;
       mesh.material = new THREE.MeshStandardMaterial({
-        name: 'Pure Nature · ' + name, color: '#5a867c', roughness: .21, metalness: .20, envMapIntensity: 1.24,
+        name: 'Pure Nature · ' + name, color: model.userData.paperAppearance ? mats[0].color : '#5a867c',
+        roughness: .21, metalness: .20, envMapIntensity: 1.24,
         side: softLake ? THREE.DoubleSide : mesh.material.side ?? THREE.FrontSide,
         transparent:softLake,depthWrite:!softLake,forceSinglePass:softLake,
       });
@@ -270,9 +271,10 @@ export function applyPureSurfaces(model, maps) {
       }, WATER_COMMON, WATER_SURFACE);
       return;
     }
+    const paper=model.userData.paperAppearance;
     for (const material of mats) {
       if (!material.isMeshStandardMaterial || material.userData.pureSurface) continue;
-      if (/岸石材$|自然土石岸$/.test(name) && !/footbridge/.test(name)) {
+      if (!paper && /岸石材$|自然土石岸$/.test(name) && !/footbridge/.test(name)) {
         const finish = new THREE.MeshStandardMaterial({ name: 'Pure Nature · 岸石', color: '#83897a',
           side: material.side, roughness: .91 });
         patchMaterial(finish);

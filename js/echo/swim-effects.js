@@ -25,16 +25,17 @@ export function createSwimEffects({scene,scale,requestRender,audio}) {
 
   function update(dt,water,position,speed,phase,heading) {
     const wet=water?.surface!==undefined;
-    const beat=Math.floor(phase/Math.PI);
+    const beat=Math.floor((phase-Math.PI*.29)/Math.PI);
     if(wet&&(!wasWet||speed>.22&&beat!==lastBeat)) {
       const slot=slots[next++%slots.length];
-      const side=beat%2===0?1:-1;
+      const side=beat%2===0?-1:1;
       const offset=(.21+water.blend*.20)*side*scale;
       slot.age=0;
       slot.strength=T.MathUtils.clamp(.31+speed*.13+water.blend*.19,.3,1);
       slot.angle=heading*side+beat;
-      slot.wave.position.set(position.x+Math.cos(heading)*offset,water.surface+.025*scale,
-        position.z-Math.sin(heading)*offset);
+      const forward=wasWet&&speed>.22?.28*scale:0;
+      slot.wave.position.set(position.x+Math.cos(heading)*offset-Math.sin(heading)*forward,water.surface+.025*scale,
+        position.z-Math.sin(heading)*offset-Math.cos(heading)*forward);
       slot.spray.position.copy(slot.wave.position);
       audio?.swimSplash?.(slot.strength);
     }

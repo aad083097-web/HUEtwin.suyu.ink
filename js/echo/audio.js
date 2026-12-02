@@ -1,28 +1,34 @@
 const SCORE = [[130.81,196,261.63,329.63],[110,164.81,220,261.63],[87.31,130.81,174.61,220],[98,146.83,196,246.94]];
+const OPENING_SCORE = [[146.83,220,293.66,369.99,440],[123.47,185,246.94,293.66,369.99],
+  [98,146.83,196,246.94,293.66],[110,164.81,220,277.18,329.63]];
 const CAT_AUDIO_FILES = ['meow','fight','yowl'];
+const DOG_AUDIO_FILES = ['bark','whine'];
 const VOICES = { interact:[480,710], reward:[523.25,659.25,783.99] };
 
 export function createGameAudio() {
   let context, master, score, timer, ambience, filter, air, bikeNoise, nextTick=0, motor;
   let muted = false, chord = 0, lastWeather, lastChat = -Infinity;
+  let phase='opening', openingScore, hasStarted=false, arrivalUntil=0;
+  let playbackState=()=>{};
   try { muted = localStorage.getItem('campus-echo-muted') === '1'; } catch { /* current session */ }
 
   let wildlife, pendingClickUntil=0, lastClick=-Infinity;
-  const catBuffers=new Map();
+  const animalBuffers=new Map();
   const lastCatVoice={meow:-Infinity,fight:-Infinity};
+  let lastDogVoice=-Infinity;
 
-  function catBuffer(name) {
-    if(!catBuffers.has(name)) {
-      const task=fetch(new URL('../../assets/audio/cats/'+name+'.mp3',import.meta.url)).then(response=>{
+  function animalBuffer(path) {
+    if(!animalBuffers.has(path)) {
+      const task=fetch(new URL('../../assets/audio/'+path+'.mp3',import.meta.url)).then(response=>{
         if(!response.ok) throw Error('HTTP '+response.status);
         return response.arrayBuffer();
       }).then(bytes=>context.decodeAudioData(bytes)).catch(()=>{
-        catBuffers.delete(name);
+        animalBuffers.delete(path);
         return null;
       });
-      catBuffers.set(name,task);
+      animalBuffers.set(path,task);
     }
-    return catBuffers.get(name);
+    return animalBuffers.get(path);
   }
 
   function catVoice(kind,distance,pan,coat=0) {
@@ -33,22 +39,36 @@ export function createGameAudio() {
     if(distance>=range||now-lastCatVoice[kind]<(fighting?1700:1050)) return;
     lastCatVoice[kind]=now;
     const name=fighting?(Math.random()<.66?'fight':'yowl'):'meow';
-    void catBuffer(name).then(buffer=>{
-      if(!buffer||muted||document.hidden||context.state!=='running'||performance.now()-now>950) return;
-      const voice=context.createBufferSource();
-      const gain=context.createGain();
-      const stereo=context.createStereoPanner?.();
-      voice.buffer=buffer;
-      voice.playbackRate.value=(fighting ? .94 : 1)+(coat%7-3)*.026+(Math.random()-.5)*.09;
-      const strength=Math.max(0,1-distance/range)**1.55;
-      gain.gain.value=strength*(fighting ? .94 : .64);
-      voice.connect(gain);
-      if(stereo) {
-        stereo.pan.value=pan;
-        gain.connect(stereo).connect(master);
-      } else gain.connect(master);
-      voice.onended=()=>{voice.disconnect();gain.disconnect();stereo?.disconnect();};
-      voice.start();
+    const strength=Math.max(0,1-distance/range)**1.55;
+    playAnimalVoice('cats/'+name,pan,strength*(fighting?.94:.64),(fighting?.94:1)+(coat%7-3)*.026,now);
+  }
+
+  function dogVoice(kind,distance,pan) {
+    if(muted||document.hidden||context?.state!=='running'||distance>12) return;
+    const now=performance.now();
+    if(now-lastDogVoice<8500) return;
+    lastDogVoice=now;
+    const volume=(1-distance/12)**1.6*(kind==='bark'?.52:.42);
+    playAnimalVoice('dog/'+kind,pan,volume,1,now,kind==='bark'&&Math.random()<.34?2:1);
+  }
+
+  function playAnimalVoice(path,pan,volume,rate,now,count=1) {
+    void animalBuffer(path).then(buffer=>{
+      if(!buffer||muted||document.hidden||context?.state!=='running'||performance.now()-now>950) return;
+      for(let i=0;i<count;i++) {
+        const voice=context.createBufferSource(),gain=context.createGain();
+        const stereo=context.createStereoPanner?.();
+        voice.buffer=buffer;
+        voice.playbackRate.value=rate+(Math.random()-.5)*.09;
+        gain.gain.value=volume*(i?.72:1);
+        voice.connect(gain);
+        if(stereo) {
+          stereo.pan.value=pan;
+          gain.connect(stereo).connect(master);
+        } else gain.connect(master);
+        voice.onended=()=>{voice.disconnect();gain.disconnect();stereo?.disconnect();};
+        voice.start(context.currentTime+i*.29);
+      }
     });
   }
 
@@ -70,7 +90,7 @@ export function createGameAudio() {
   }
 
   function setNature(birds, crickets) {
-    if (!wildlife || muted || document.hidden || context.state!=='running') return;
+    if (phase!=='campus' || !wildlife || muted || document.hidden || context.state!=='running') return;
     const now=context.currentTime;
     [birds,crickets].forEach((level,index)=>{
       const layer=wildlife[index];
@@ -115,8 +135,18 @@ export function createGameAudio() {
   }
 
   function phrase() {
-    if (context.state !== 'running' || document.hidden) return;
+    if (context.state !== 'running' || document.hidden || muted || phase==='stopped') return;
     const start = context.currentTime + .02;
+    if(phase==='opening') {
+      const [bass, fifth, root, third, top]=OPENING_SCORE[chord++ % OPENING_SCORE.length];
+      note(openingScore,bass,start,5.7,.095,'sine',.8);
+      note(openingScore,fifth,start+.2,5.3,.035,'sine',.65);
+      [root,top,third,root*2,fifth*2].forEach((pitch,i)=>{
+        note(openingScore,pitch,start+.28+i*.64,2.15,.105-i*.011,'triangle',.022);
+        note(openingScore,pitch*2,start+.29+i*.64,.72,.018,'sine',.015);
+      });
+      return;
+    }
     const frequencies = SCORE[chord++ % SCORE.length];
     frequencies.forEach((frequency, i) => note(score, frequency, start + i * .18, 6.8, .040 - i * .004));
     note(score, frequencies[3] * 2, start + 2.12, 2.65, .021, 'triangle');
@@ -136,7 +166,9 @@ export function createGameAudio() {
         gain.connect(master);
         return {gain,level:0,next:0};
       });
-      score = context.createGain();score.gain.value = .30;score.connect(master);
+      score=context.createGain();score.gain.value=phase==='campus'?.48:0;score.connect(master);
+      openingScore=context.createGain();openingScore.gain.value=phase==='opening'?.66:0;openingScore.connect(master);
+      context.addEventListener('statechange',()=>{playbackState();onRunning();});
       const length = 4 * context.sampleRate;
       const buffer = context.createBuffer(1, length, context.sampleRate);
       const samples = buffer.getChannelData(0);
@@ -147,7 +179,7 @@ export function createGameAudio() {
       }
       ambience = context.createBufferSource();ambience.buffer = buffer;ambience.loop = true;
       filter = context.createBiquadFilter();filter.type = 'lowpass';filter.frequency.value = 620;
-      air = context.createGain();air.gain.value = .10;
+      air = context.createGain();air.gain.value = phase==='campus'?.12:0;
       ambience.connect(filter).connect(air).connect(master);
       ambience.start();
       bikeNoise=context.createBuffer(1,Math.ceil(context.sampleRate*.095),context.sampleRate);
@@ -162,12 +194,43 @@ export function createGameAudio() {
 
   function onRunning() {
     if(context.state!=='running'||document.hidden) return;
-    if(chord===0) {
-      phrase();
-      if(!muted) for(const name of CAT_AUDIO_FILES) void catBuffer(name);
+    if(!muted&&!hasStarted) {hasStarted=true;phrase();}
+    if(phase==='campus'&&!muted&&arrivalUntil) {
+      if(performance.now()<arrivalUntil) {
+        const at=context.currentTime+.02;
+        [392,493.88,587.33,783.99].forEach((pitch,i)=>note(master,pitch,at+.09*i,.58+i*.1,.12-i*.016,'sine',.015));
+        note(master,196,at,.48,.07,'triangle',.024);
+      }
+      arrivalUntil=0;
     }
     if(pendingClickUntil&&pendingClickUntil>=performance.now()) clickSound();
     pendingClickUntil=0;
+  }
+
+  function enterCampus() {
+    if(phase!=='opening') return;
+    phase='campus';
+    chord=0;
+    hasStarted=false;
+    arrivalUntil=muted?0:performance.now()+12000;
+    if(context) {
+      const at=context.currentTime;
+      openingScore.gain.setTargetAtTime(0,at,.16);
+      score.gain.setTargetAtTime(.48,at,.65);
+      air.gain.setTargetAtTime(.12,at,.45);
+      if(!muted&&context.state==='running') {
+        for(const name of CAT_AUDIO_FILES) void animalBuffer('cats/'+name);
+        for(const name of DOG_AUDIO_FILES) void animalBuffer('dog/'+name);
+      }
+      onRunning();
+    }
+  }
+
+  function stopOpening() {
+    if(phase!=='opening') return;
+    phase='stopped';
+    if(context) openingScore.gain.setTargetAtTime(0,context.currentTime,.15);
+    playbackState();
   }
 
   function clickSound() {
@@ -321,7 +384,7 @@ export function createGameAudio() {
   }
 
   function unlockFromInput(event) {
-    if(!event.isTrusted||muted||document.hidden) return;
+    if(!event.isTrusted||muted||document.hidden||event.target.closest?.('#opening-sound')) return;
     const directButton=event.target.closest?.('#echo-touch-jump:not([hidden]):not([disabled]),#echo-touch-boost:not([hidden]):not([disabled])');
     if(directButton&&(event.type==='touchend'||event.pointerType==='touch')) cue();
     else if(context?.state!=='running') unlock();
@@ -344,14 +407,18 @@ export function createGameAudio() {
     cue,
     notifyChat,
     catVoice,
+    dogVoice,
     bicycle,
     bicycleBrake,
     swimSplash,
     shuttle,
     setNature,
     unlock,
+    enterCampus,
+    stopOpening,
+    onPlaybackState(listener) {playbackState=listener;},
     setWeather(weather) {
-      if (!context || weather === lastWeather) return;
+      if (phase!=='campus' || !context || weather === lastWeather) return;
       lastWeather = weather;
       const rain = weather === 'rainy' || weather === 'snowy';
       filter.frequency.setTargetAtTime(rain ? 1800 : 620, context.currentTime, .35);
@@ -361,8 +428,9 @@ export function createGameAudio() {
       muted = !muted;
       try { localStorage.setItem('campus-echo-muted', muted ? '1' : '0'); } catch { /* optional */ }
       if (master) master.gain.setTargetAtTime(muted ? 0 : .58, context.currentTime, .035);
-      if (!muted) cue();
+      if (!muted) {unlock();cue();}
       else pendingClickUntil=0;
+      playbackState();
       return muted;
     },
     get muted() { return muted; },

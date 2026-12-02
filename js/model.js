@@ -5,7 +5,10 @@ import { DRACOLoader } from 'three/addons/loaders/DRACOLoader.js';
 import { patchMaterial } from './materialFx.js';
 import { BUILDINGS } from './data/buildings.js';
 
-export const MODEL_URL = './models/campus-blocks/manifest.json';
+export const MODEL_URL = './models/campus-blocks/manifest-ee1de61a38adafa9-paper.json';
+const CUSTOM_BRICK = '校园统一陶砖红棕 · 错缝砖纹';
+// 新 GLB 的砖纹在导出时已压暗，线性反射率约为原砖纹的 24%。
+const CUSTOM_BRICK_ALBEDO_GAIN = 4.18;
 const TARGET_SIZE = 1000;                     // 归一化后模型最大边长
 // 模型自带的 10km 浅色展示地面，会撑大包围盒，也和深色场景冲突，加载后移除，由 environment.js 提供地面
 const HIDDEN_NODES = new Set([
@@ -24,6 +27,28 @@ const LAWN_MATERIALS = new Set([
   '内环 · 绿化带草面', '内环 · 绿化带草面.001',
 ]);
 export const LIBRARY_MEADOW = 'library_flower_meadow__图书馆西南花草地';
+// 纸艺版调色抬高了亭子的暗色通道，保留纸纹并恢复原版瓦、木、石的底色。
+const PAVILION_BASE_COLORS = {
+  '亭 · 深色脊瓦': [0.055, 0.071, 0.09],
+  '亭 · 深青灰瓦面': [0.078, 0.102, 0.127],
+  '亭 · 青灰筒瓦': [0.102, 0.128, 0.156],
+  '思政亭 · 暖白立柱': [0.88, 0.81, 0.65],
+  '思政亭 · 木色边饰': [0.48, 0.17, 0.072],
+  '思政亭 · 朱红木构': [0.4, 0.065, 0.029],
+  '思政亭 · 浅白石台': [0.74, 0.76, 0.71],
+  '思政亭 · 金色宝顶': [0.87, 0.51, 0.083],
+  '知心亭 · 暖木檐板': [0.48, 0.149, 0.049],
+  '知心亭 · 深色梁枋': [0.22, 0.048, 0.02],
+  '知心亭 · 灰石基座': [0.49, 0.53, 0.52],
+  '知心亭 · 红棕木柱': [0.37, 0.101, 0.037],
+  '水岸木亭 · 蜜棕木柱': [0.34, 0.15, 0.066],
+  '水岸木亭 · 深棕檐梁': [0.24, 0.088, 0.034],
+  '水岸木亭 · 棕灰叠瓦': [0.18, 0.12, 0.074],
+  '水岸木亭 · 棕灰叠瓦背坡': [0.145, 0.093, 0.054],
+  '水岸木亭 · 瓦口': [0.23, 0.157, 0.088],
+  '水岸木亭 · 浅暖石台': [0.5, 0.44, 0.35],
+  '水岸木亭 · 深灰栏杆': [0.052, 0.054, 0.046],
+};
 const LIBRARY_GLAZING = '图书馆__图书馆蓝灰幕墙';
 const LIBRARY_MULLIONS = '图书馆__图书馆窗框';
 const CIVIC_NIGHT_GLASS = /^(?:(?:会议服务中心|综合服务中心).*__蓝灰玻璃|创新创业中心.*__(?:蓝灰玻璃|航拍玻璃|航拍窗扇))/;
@@ -34,6 +59,7 @@ function materialKind(mesh, m) {
   if (name === LIBRARY_GLAZING) return 'libraryGlass';
   if (CIVIC_NIGHT_GLASS.test(name)) return 'civicGlass';
   if (WATER.test(mesh.name) || WATER.test(m.name)) return 'water';
+  if (m.userData.paperLawn) return 'lawn';
   if (LAWN_MATERIALS.has(m.name)) return 'lawn';
   if (m.name === '裸地 · 土色') return 'lawn';
   if (/· veg$/.test(m.name)) return /grass|campus/.test(m.name) ? 'grass' : 'veg';   // 植被材质在压缩阶段已单独拆出
@@ -93,21 +119,86 @@ function assembleCampus(fragments) {
   return model;
 }
 
+function reuseTerrain(scene, fragments, blocks, applyPalette) {
+  const terrain = new Map();
+  for (let i = 1; i < fragments.length; i++) {
+    const names = new Set(blocks[i].nodes);
+    const source = fragments[i].scene;
+    source.updateMatrixWorld(true);
+    source.traverse(node => {
+      const name = node.userData.name || node.name;
+      if (names.has(name)) terrain.set(name, node);
+    });
+    if ([...names].some(name => !terrain.has(name))) throw new Error(`原版地形缺少节点：${blocks[i].name}`);
+  }
+  const replaced = [];
+  scene.traverse(node => {
+    const name = node.userData.name || node.name;
+    if (terrain.has(name) || /^植被 · (?:树冠 [ABC]|树干)$/.test(name) ||
+        (applyPalette && /^veg_(?:tree|hedge|shrub|tuft|flower|reed)$/.test(name))) replaced.push(node);
+  });
+  for (const node of replaced) node.removeFromParent();
+  for (const node of terrain.values()) {
+    if (applyPalette) node.traverse(applyPalette);
+    scene.attach(node);
+  }
+}
+
+// 已合批的窗台、窗框和玻璃横跨全校，Draco 量化使薄层相互穿插。
+function reuseFacadeDetails(scene, details, materials, applyPalette) {
+  const names = new Set(materials);
+  const outdated = [];
+  const owners = new Map();
+  const buildingByName = new Map(Object.entries(BUILDINGS).map(([id, building]) => [building.name, id]));
+  scene.traverse(node => {
+    if (node.isMesh && names.has(node.material.name)) outdated.push(node);
+    const id = node.userData.id || rootId(node);
+    if (Object.hasOwn(BUILDINGS, id) && !owners.has(id)) owners.set(id, node);
+  });
+  for (const mesh of outdated) mesh.removeFromParent();
+  details.updateMatrixWorld(true);
+  for (const part of [...details.children]) {
+    if (applyPalette) part.traverse(applyPalette);
+    const originalOwner = part.userData.facadeOwner?.split(' | ')[0];
+    const building = (part.userData.name || part.name).split(' · 实拍式窗台与百叶')[0];
+    const id = Object.hasOwn(BUILDINGS, originalOwner) ? originalOwner : buildingByName.get(building);
+    if (id && !owners.has(id)) {
+      const node = new THREE.Group();
+      node.name = BUILDINGS[id].name;
+      node.userData.id = id;
+      owners.set(id, node);
+      scene.add(node);
+    }
+    (owners.get(id) || scene).attach(part);
+  }
+}
+
 export async function loadCampus(onProgress, { mobile = false } = {}) {
   const manifestUrl = new URL(MODEL_URL, location.href);
   const response = await fetch(manifestUrl, { cache: 'no-cache' });
-  if (!response.ok) throw new Error(`分块清单 HTTP ${response.status}`);
-  const { version, blocks: primary } = await response.json();
-  const validAsset = asset => Number.isSafeInteger(asset.bytes) && asset.bytes > 0 && /^[a-f0-9]{16}$/.test(asset.revision);
-  if (version !== 1 || !Array.isArray(primary) || primary.length !== 34 ||
-      primary.some((b, i) => {
-        const filename = `block-${String(i + 1).padStart(2, '0')}`;
-        return b.id !== i + 1 || b.file !== `${filename}.glb` || !validAsset(b) ||
-          (b.mobile && (b.mobile.file !== `${filename}-mobile.glb` || !validAsset(b.mobile)));
-      })) {
-    throw new Error('校园分块清单无效');
+  if (!response.ok) throw new Error(`模型清单 HTTP ${response.status}`);
+  const { version, style, model: single, terrain = [], facades, blocks: primary } = await response.json();
+  const validAsset = asset => asset && Number.isSafeInteger(asset.bytes) && asset.bytes > 0 && /^[a-f0-9]{16}$/.test(asset.revision);
+  const blockFilename = id => `block-${String(id).padStart(2, '0')}.glb`;
+  const validFacades = !facades || (validAsset(facades) && facades.file === `facades-${facades.revision}.glb` &&
+    Array.isArray(facades.materials) && facades.materials.length > 0 &&
+    facades.materials.every(name => typeof name === 'string'));
+  let blocks;
+  if (version === 2 && validFacades && single && validAsset(single) && single.file === `campus-${single.revision}.glb` &&
+      Array.isArray(terrain) && terrain.every(block => validAsset(block) && Number.isInteger(block.id) &&
+        block.id >= 1 && block.id <= 34 && block.file === blockFilename(block.id) &&
+        Array.isArray(block.nodes) && block.nodes.length > 0 && block.nodes.every(name => typeof name === 'string'))) {
+    blocks = [{ ...single, id: 1 }, ...terrain];
+    if (facades) blocks.push({ ...facades, id: '窗户' });
+  } else if (version === 1 && Array.isArray(primary) && primary.length === 34 && primary.every((block, index) => {
+    const filename = blockFilename(index + 1);
+    return validAsset(block) && block.id === index + 1 && block.file === filename &&
+      (!block.mobile || (validAsset(block.mobile) && block.mobile.file === filename.replace('.glb', '-mobile.glb')));
+  })) {
+    blocks = primary.map(block => mobile && block.mobile ? { ...block, ...block.mobile } : block);
+  } else {
+    throw new Error('校园模型清单无效');
   }
-  const blocks = primary.map(block => mobile && block.mobile ? { ...block, ...block.mobile } : block);
 
   const total = blocks.reduce((sum, block) => sum + block.bytes, 0);
   const loaded = new Array(blocks.length).fill(0);
@@ -118,8 +209,8 @@ export async function loadCampus(onProgress, { mobile = false } = {}) {
   });
   const draco = new DRACOLoader().setDecoderPath('./libs/draco/');
   const manager = new THREE.LoadingManager();
-  if (mobile) {
-    draco.setWorkerLimit(1);
+  if (mobile) draco.setWorkerLimit(1);
+  if (mobile && version === 1) {
     const brickTexture = new URL('textures/003f542483893aa373e2.jpg', manifestUrl).href;
     const compactBrick = new URL('textures/003f542483893aa373e2-mobile.jpg', manifestUrl).href;
     manager.setURLModifier(url => url === brickTexture ? compactBrick : url);
@@ -151,16 +242,49 @@ export async function loadCampus(onProgress, { mobile = false } = {}) {
   const failure = results.find(result => result.status === 'rejected');
   if (failure) throw failure.reason;
 
-  const model = assembleCampus(fragments);
-  const stats = { ...fixModel(model), blocks: blocks.length };
+  const model = version === 2 ? fragments[0].scene : assembleCampus(fragments);
+  const paper = version === 2 && style === 'paper';
+  const applyPalette = paper ? modelPalette(model) : null;
+  if (version === 2 && terrain.length) reuseTerrain(model, fragments.slice(0, terrain.length + 1), blocks, applyPalette);
+  if (version === 2 && facades) reuseFacadeDetails(model, fragments.at(-1).scene, facades.materials, applyPalette);
+  model.userData.paperAppearance = paper;
+  const stats = { ...fixModel(model, version === 2 && !paper), blocks: blocks.length };
   const { box, scale } = normalize(model);
   const pick = buildPickMap(model);
   return { model, animations: [], box, scale, pick, stats };
 }
 
+// 精确地形和窗框沿用现有几何，颜色优先采用新模型的同名材质。
+function modelPalette(model) {
+  const byName = new Map();
+  const solid = new Map();
+  model.traverse(mesh => {
+    if (!mesh.isMesh) return;
+    for (const material of Array.isArray(mesh.material) ? mesh.material : [mesh.material]) {
+      if (!byName.has(material.name)) byName.set(material.name, material);
+    }
+  });
+  return mesh => {
+    if (!mesh.isMesh) return;
+    const pick = material => {
+      const next = byName.get(material.name);
+      if (!next) return material;
+      if (!next.map || mesh.geometry.hasAttribute('uv')) return next;
+      if (!solid.has(next)) {
+        const flat = next.clone();
+        flat.map = null;
+        solid.set(next, flat);
+      }
+      return solid.get(next);
+    };
+    mesh.material = Array.isArray(mesh.material) ? mesh.material.map(pick) : pick(mesh.material);
+  };
+}
+
 /** 修复：隐藏展示地面、清理空节点、补法线、开启阴影、修正缩放异常，并打上材质效果补丁 */
-function fixModel(model) {
+function fixModel(model, customModel) {
   const stats = { meshes: 0, removedEmpty: 0, fixedNormals: 0, fixedScale: 0 };
+  const paperLawn = new Map();
 
   const hidden = [];
   model.traverse(o => {
@@ -209,14 +333,33 @@ function fixModel(model) {
       o.material = Array.isArray(o.material) ? o.material.map(isolate) : isolate(o.material);
     }
     o.material = Array.isArray(o.material) ? o.material.map(litFromUnlit) : litFromUnlit(o.material);
+    if (model.userData.paperAppearance) {
+      const lawnNode=/草地|草坪|草坡|草面|绿篱底|地被种植带/.test(name);
+      const restoreGrass=material=>{
+        if (!lawnNode&&!LAWN_MATERIALS.has(material.name)&&material.name!=='裸地 · 土色') return material;
+        if (!paperLawn.has(material)) {
+          const lawn=material.clone();
+          lawn.map=null;
+          lawn.color.setRGB(.17,.32,.085);
+          Object.assign(lawn.userData,{fxPatched:false,paperLawn:true});
+          paperLawn.set(material,lawn);
+        }
+        return paperLawn.get(material);
+      };
+      o.material=Array.isArray(o.material)?o.material.map(restoreGrass):restoreGrass(o.material);
+    }
 
     const mats = Array.isArray(o.material) ? o.material : [o.material];
     for (const m of mats) {
       // 全金属但没有环境反射的材质会发黑；本模型里橙砖是纯自发光材质（底色黑），金属度清零即可
       if (m.metalness === 1 && !m.metalnessMap) m.metalness = 0;
       if (m.map) m.map.anisotropy = 4;
+      const pavilionColor = model.userData.paperAppearance && PAVILION_BASE_COLORS[m.name];
+      if (pavilionColor) m.color.setRGB(...pavilionColor);
+      // 只校准新模型共用的陶砖反射色，保留纹理及昼夜、天气对墙面的光照。
+      if (customModel && m.name === CUSTOM_BRICK && m.map) m.color.setScalar(CUSTOM_BRICK_ALBEDO_GAIN);
       // 几层几乎重合的地面（底座 1.80 / 校园草地 1.84 / 草坪 1.85 / 铺装 1.85）：越靠下的层往后推得越多，避免远看闪烁
-      if (m.name === '裸地 · 土色' || LAWN_MATERIALS.has(m.name)) m.color.setRGB(0.15, 0.27, 0.06);   // 草坪反照率：原值 (0.40, 0.69, 0.19) 比真实草地亮 3 倍，晴天会被晒成一片淡绿
+      if (!model.userData.paperAppearance && (m.name === '裸地 · 土色' || LAWN_MATERIALS.has(m.name))) m.color.setRGB(0.15, 0.27, 0.06);
       const offset = /^site_base/.test(o.name) ? 4 : /^landscape__/.test(o.userData.name || o.name) ? 2 : /· campus · veg$/.test(m.name) ? 2 : /· grass · veg$/.test(m.name) ? 1 : 0;
       if (offset) Object.assign(m, { polygonOffset: true, polygonOffsetFactor: offset, polygonOffsetUnits: offset * 2 });
       // Keep the glazing and its frames ahead of the backing surface when

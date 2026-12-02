@@ -25,7 +25,7 @@ function toast(text) {
 }
 
 export function createSocial({
-  live, viewCamera, canInteract = () => true,
+  live, viewCamera, onMe, canInteract = () => true,
   touchMode = matchMedia('(pointer:coarse)').matches, mobileRail, onChatNotice = () => {},
 }) {
   const state = {
@@ -95,7 +95,7 @@ export function createSocial({
     chip = document.createElement('button');
     chip.type = 'button';
     chip.className = 'social-me';
-    chip.title = '我的学生证（C）';
+    chip.title = onMe ? '我的校园（C）' : '我的学生证（C）';
     mark.appendChild(chip);
   }
   function paintChip() {
@@ -580,10 +580,12 @@ export function createSocial({
       if (peer) openPlayer(peer);
     }
   });
-  chip?.addEventListener('click', () => openSheet('me'));
+  const showMe=onMe||(()=>openSheet('me'));
+  chip?.addEventListener('click', showMe);
 
   addEventListener('keydown', event => {
-    if (event.defaultPrevented||event.ctrlKey||event.metaKey||event.altKey) return;
+    if (event.defaultPrevented||event.ctrlKey||event.metaKey||event.altKey||
+        document.body.matches('.echo-filming,.echo-camera-photo')) return;
     if (event.target.matches?.('input,textarea')) {
       if (event.key === 'Escape') event.target.blur();
       return;
@@ -592,7 +594,7 @@ export function createSocial({
     if (key === 'f') openSheet('friends');
     else if (key === 'b') openSheet('board');
     else if (key === 'n') openSheet('notice');
-    else if (key === 'c') openSheet('me');
+    else if (key === 'c') showMe();
     else if (key === 'enter' && !event.target.closest?.('button,a')) {
       event.preventDefault();
       if (chat.dataset.open !== '1') setChatOpen(true);

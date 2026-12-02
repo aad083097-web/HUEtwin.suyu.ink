@@ -19,7 +19,7 @@ import { Walk } from './walk.js';
 import { createCampusPhysics } from './campusPhysics.js';
 import { UI } from './ui.js';
 import { createCampusClock } from './campus-clock.mjs';
-import { createGameAudio } from './echo/audio.js';
+import { openingAudio, openingError } from './opening.js';
 import { installTapFallback } from './echo/tap.js';
 import { installWeChatHint } from './echo/wechat.js';
 import { createForestAudibility, nearbyGrass, wildlifeLevels } from './forest-audio.js';
@@ -127,28 +127,24 @@ let campusLoading;
 let modelProgress;
 const rotateProgress = document.getElementById('landscape-progress');
 const rotateStatus = document.getElementById('landscape-status');
-function paintModelProgress() {
-  if (!modelProgress) return;
-  const { fraction, loaded, total } = modelProgress;
-  ui.progress(fraction * .9, `校园模型 ${(loaded / 1048576).toFixed(1)} / ${(total / 1048576).toFixed(1)} MB`);
-}
 function prepareCampus() {
   if (campusLoading) return campusLoading;
+  ui.stage(1);
   rotateStatus.textContent = '正在加载校园模型…';
   rotateProgress.removeAttribute('value');
   campusLoading = loadCampus((fraction, meta) => {
-    modelProgress = { fraction, ...meta };
-    rotateProgress.value = Math.min(1, fraction);
-    if (started) paintModelProgress();
-  }, { mobile: touchMode }).then(campus => {
-    rotateProgress.value = 1;
-    rotateStatus.textContent = '模型已就绪，横屏后继续';
+    modelProgress=meta;
+    rotateProgress.value=Math.min(1,fraction);
+    ui.modelProgress(meta);
+  }, {mobile:touchMode}).then(campus=>{
+    rotateProgress.value=1;
+    rotateStatus.textContent='校园已就绪';
     return campus;
-  }).catch(error => {
-    campusLoading = null;
-    modelProgress = null;
-    rotateProgress.value = 0;
-    rotateStatus.textContent = '预加载中断，横屏后重试';
+  }).catch(error=>{
+    campusLoading=null;
+    modelProgress=null;
+    rotateProgress.value=0;
+    rotateStatus.textContent='预加载中断，横屏后重试';
     throw error;
   });
   return campusLoading;
@@ -170,20 +166,19 @@ async function start() {
   });
   let campus;
   try {
-    paintModelProgress();
+    if(modelProgress) ui.modelProgress(modelProgress);
     campus = await prepareCampus();
   } catch (err) {
     console.error(err);
     clearTimeout(slowTimer);
-    showFatal('校园模型没下下来', '多半是网络中断或者被浏览器拦了。检查一下网络，点「重新加载」再来一次。');
+    openingError('校园模型下载中断', '请检查网络后重新加载。');
     return;
   }
-  ui.stage('正在布置植被、道路和光照');
-  ui.progress(0.92, '正在准备场景');
+  ui.stage(2);
   const { model, animations, box, pick, stats } = campus;
   console.info('[model] 修复统计', stats);
   if (libraryPreview) applyLibraryPreview(model);
-  applyRoadSurfaces(model);
+  if (!model.userData.paperAppearance) applyRoadSurfaces(model);
   shapeCampusLake(model);
   scene.add(model);
   const flagWind=createLibraryFlagWind(model);
@@ -473,12 +468,12 @@ async function start() {
 
   for (const layer of plants) layer.update?.(camera.position, performance.now());
 
-  ui.stage('正在准备画面与材质');
-  ui.progress(.97,'正在准备首帧');
+  ui.stage(3);
   // 只预编译初始场景，避免白天页面先编译一套夜间灯光材质。
   // 显存不够时 compileAsync 会抛错，这时不该卡在「编译着色器」上，直接让首帧自己慢慢编译。
   try {
-    if (!touchMode) await renderer.compileAsync(scene, camera);
+    if (touchMode) await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
+    else await renderer.compileAsync(scene, camera);
   } catch (error) {
     console.warn('[shader] 预编译失败，改为首帧即时编译', error);
   }
@@ -496,9 +491,9 @@ async function start() {
   if (isDebug) window.twin = twin;
 
   let game = null;
+  ui.stage(4);
   if (echoMode) {
     try {
-      ui.stage('正在准备角色与校园任务');
       const { startEcho } = await import('./echo/game.js');
       game = await startEcho(twin);
       twin.echo = game;
@@ -508,7 +503,8 @@ async function start() {
       });
     } catch (error) {
       console.error('[校园回声]', error);
-      showFatal('校园剧情加载失败', '刷新后再试，或从开场进入校园模型。');
+      openingError('校园剧情加载失败', '请重新加载后再试。');
+      return;
     }
   } else {
     document.getElementById('gallery').hidden = false;
@@ -597,7 +593,10 @@ async function start() {
       } else renderer.render(scene, liveCamera);
       if(firstFrame) {
         firstFrame=false;
-        ui.hideLoading();
+        openingFinished=true;
+        syncOrientation();
+        ui.finishLoading();
+        gameAudio?.enterCampus();
         if (touchMode) {
           if (fallbackGrass) loadMobileGrass().then(parts=>{
             fallbackGrass.setDetail(parts);
@@ -649,18 +648,25 @@ const deepLink = ['board', 'trail', 'place', 'pose', 'pick', 'view', 'echo'].som
 const landing = document.getElementById('landing');
 const play = document.getElementById('landing-play');
 const browse = document.getElementById('landing-browse');
-let started=false, pendingMode;
+let started=false, pendingMode, openingFinished=false;
 const landscapeGate=document.getElementById('landscape-gate');
 landscapeGate.addEventListener('cancel',event=>event.preventDefault());
 function syncOrientation() {
-  if (orientationBlocked()) {
+  const blocked=orientationBlocked();
+  document.getElementById('opening-rotate').hidden=!blocked||openingFinished;
+  if (blocked&&openingFinished) {
     if (!landscapeGate.open) landscapeGate.showModal();
-    if (!started && !campusLoading) void prepareCampus().catch(() => {});
-  } else {
-    if (landscapeGate.open) landscapeGate.close();
-    if (pendingMode) {const mode=pendingMode;pendingMode=null;begin(mode);}
-  }
+  } else if (landscapeGate.open) landscapeGate.close();
+  if (blocked&&!openingFinished) {
+    ui.showLoading();
+    if (!started&&!campusLoading) void prepareCampus().catch(()=>{});
+  } else if (pendingMode) {
+    const mode=pendingMode;
+    pendingMode=null;
+    begin(mode);
+  } else if(!started&&!deepLink) ui.hideLoading();
 }
+
 if (touchMode) {
   document.body.classList.add('touch-campus');
   installTapFallback();                     // 按住摇杆时点按钮没有 click，靠这一层兜底
@@ -675,20 +681,19 @@ if (touchMode) {
 }
 function begin(mode, gesture = false) {
   if (started) return;
+  if(mode==='play') {
+    gameAudio=openingAudio();
+    if(gesture&&!gameAudio.muted) gameAudio.unlock();
+  }
   if (orientationBlocked()) {pendingMode=mode;syncOrientation();return;}
   started = true;
   echoMode = mode === 'play';
-  if(echoMode) {
-    gameAudio = createGameAudio();
-    if(gesture) gameAudio.unlock();
-  }
   track('enter', echoMode ? 'play' : 'browse');
   landing.hidden = true;
-  ui.showLoading();
-  if (lowEnd) document.getElementById('loading-note').textContent = '正在以流畅画质载入校园。';
+  ui.showLoading(mode);
   start().catch(error => {
     console.error('[start]', error);
-    showFatal('校园没能加载起来', '请检查网络后重新加载。');
+    openingError('校园暂时没能打开', '请检查网络后重新加载。');
   });
 }
 if (touchMode) {

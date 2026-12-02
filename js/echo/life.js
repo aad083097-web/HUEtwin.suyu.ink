@@ -1,4 +1,5 @@
 import { chooseFish, restoreFish } from './fish-catalog.mjs';
+import { CAST_SECONDS, RETRIEVE_SECONDS } from './shore-cast.mjs';
 const day=()=>new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Shanghai',year:'numeric',month:'2-digit',day:'2-digit'}).format();
 export const activities=[['pet','陪麦芽玩一下'],['fish','在精工湖钓一条鱼'],['bike','从校园车架借一次自行车']];
 export const lakeBank={id:'lake',name:'精工湖南岸钓点',x:-36,z:-52};
@@ -56,7 +57,7 @@ export function fishingRound({panel,action,hold,status,meter,marker,band,score,c
   const {signal}=controls;
   const half=.19;
   const clamp=(x,min,max)=>Math.max(min,Math.min(max,x));
-  let phase='ready',timer,frame,pointer=null,space=false,mouse=false;
+  let phase='ready',timer,frame,pointer=null,space=false,mouse=false,exitAfter=false;
   let position=.43,velocity=0,fish=.48,target=.48,progress=.32,elapsed=0,changeAt=0,last=0;
   const active=()=>!signal.aborted&&panel.isConnected;
   const clearHold=()=>{pointer=null;space=mouse=false;};
@@ -74,28 +75,35 @@ export function fishingRound({panel,action,hold,status,meter,marker,band,score,c
   showFight(false);
   setPhase('ready');
 
-  function finish(success) {
+  function retrieve(result,leave=false) {
+    clearTimeout(timer);
+    cancelAnimationFrame(frame);
+    exitAfter=leave;
     setPhase('landing');
     clearHold();
     showFight(false);
     castEffect(false);
     action.disabled=true;
-    action.textContent=success?'正在收鱼…':'鱼跑了';
-    if(success) {
-      const caught=catchFish();
-      motion('catch',caught);
-      status.textContent='已放入背包 · '+caught.name+(caught.first?' · 图鉴已解锁':'');
-    } else {
-      motion('ready');
-      status.textContent='鱼脱钩了，可以再抛一次';
-    }
+    const caught=result==='caught'?catchFish():null;
+    motion(caught?'catch':'retrieve',caught);
+    action.textContent=caught?'正在收鱼…':'正在收线…';
+    status.textContent=caught?'上鱼了 · '+caught.name:result==='lost'?'鱼脱钩了，正在收回鱼线':'正在收回鱼线';
     timer=setTimeout(()=>{
       if(!active()) return;
+      if(exitAfter) {exit();return;}
       motion('ready');
       setPhase('ready');
       action.disabled=false;
       action.textContent='再钓一次';
-    },1700);
+      status.textContent=caught?'已放入背包 · '+caught.name+(caught.first?' · 图鉴已解锁':''):
+        result==='lost'?'鱼脱钩了 · 鱼线已收回':'鱼线已收回';
+    },RETRIEVE_SECONDS*1000);
+  }
+
+  function requestExit() {
+    if(phase==='ready') exit();
+    else if(phase==='landing') exitAfter=true;
+    else retrieve('cancelled',true);
   }
 
   function tick(now) {
@@ -114,7 +122,7 @@ export function fishingRound({panel,action,hold,status,meter,marker,band,score,c
     const hit=Math.abs(position-fish)<=half;
     progress=clamp(progress+(hit?.125:-.085)*dt,0,1);
     draw();
-    if(progress===1||progress===0||elapsed>=32) {finish(progress===1);return;}
+    if(progress===1||progress===0||elapsed>=32) {retrieve(progress===1?'caught':'lost');return;}
     frame=requestAnimationFrame(tick);
   }
 
@@ -130,12 +138,12 @@ export function fishingRound({panel,action,hold,status,meter,marker,band,score,c
   }
   window.addEventListener('keydown',event=>{
     if(event.altKey||event.ctrlKey||event.metaKey) return;
-    if(event.code==='KeyQ'&&!event.repeat) {event.preventDefault();exit();return;}
+    if(event.code==='KeyQ'&&!event.repeat) {event.preventDefault();requestExit();return;}
     if(event.code!=='Space') return;
     event.preventDefault();
     if(event.repeat) return;
-    if(phase==='ready') {lock?.();cast();}
-    else if(phase==='reel') {lock?.();space=true;motion('reel');}
+    if(phase==='reel') {lock?.();space=true;motion('reel');}
+    else primary();
   },{signal});
   window.addEventListener('keyup',event=>{if(event.code==='Space') space=false;},{signal});
   window.addEventListener('blur',clearHold,{signal});
@@ -151,38 +159,49 @@ export function fishingRound({panel,action,hold,status,meter,marker,band,score,c
   canvas.addEventListener('mousedown',event=>{
     if(!lock||event.button!==0) return;
     event.preventDefault();
-    lock();
-    if(phase==='ready') cast();
-    else if(phase==='reel'&&!mouse) {mouse=true;motion('reel');}
+    if(phase==='reel'&&!mouse) {lock();mouse=true;motion('reel');}
+    else primary();
   },{signal});
   window.addEventListener('mouseup',event=>{if(event.button===0) mouse=false;},{signal});
 
   function cast() {
-    if(phase!=='ready') return;
-    setPhase('waiting');
+    setPhase('casting');
     action.disabled=true;
-    action.textContent='等待咬钩…';
-    status.textContent='浮标已入水，等鱼咬钩';
-    castEffect(true);
+    action.textContent='正在抛竿…';
+    status.textContent='把鱼饵抛向水里';
     motion('cast');
     timer=setTimeout(()=>{
       if(!active()) return;
-      setPhase('reel');
-      position=.43;velocity=0;fish=target=.48;progress=.32;elapsed=0;changeAt=1;last=performance.now();
-      castEffect(true,true);
+      setPhase('waiting');
+      action.disabled=false;
+      action.textContent='收回鱼线';
+      status.textContent='浮标已入水，等鱼咬钩';
+      castEffect(true);
       motion('wait');
-      status.textContent='鱼咬钩了 · 让鱼留在绿区';
-      showFight(true);
-      draw();
-      frame=requestAnimationFrame(tick);
-    },9000+Math.random()*9000);
+      timer=setTimeout(bite,9000+Math.random()*9000);
+    },CAST_SECONDS*1000);
   }
-  action.addEventListener('click',()=>{lock?.();cast();},{signal});
-  return ()=>{
+  function bite() {
+    if(!active()) return;
+    setPhase('reel');
+    position=.43;velocity=0;fish=target=.48;progress=.32;elapsed=0;changeAt=1;last=performance.now();
+    castEffect(true,true);
+    status.textContent='鱼咬钩了 · 让鱼留在绿区';
+    showFight(true);
+    draw();
+    frame=requestAnimationFrame(tick);
+  }
+  function primary() {
+    if(phase==='ready') {lock?.();cast();}
+    else if(phase==='waiting') retrieve('cancelled');
+  }
+  action.addEventListener('click',primary,{signal});
+  function stop() {
     controls.abort();
     clearTimeout(timer);
     cancelAnimationFrame(frame);
     castEffect(false);
     motion('ready');
-  };
+  }
+  return {stop,requestExit};
 }

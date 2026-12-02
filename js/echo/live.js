@@ -380,7 +380,7 @@ export function createLive({ scene, walk, requestRender, onNotice = toast, onApp
     if (state.on) { disconnect(); connect(); } else setStatus('offline');
   }
   function editProfile() {
-    openChooser({
+    return openChooser({
       profile,
       onSave: saved => {
         applyProfile(saved);

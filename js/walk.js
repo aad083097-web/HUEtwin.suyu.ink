@@ -79,7 +79,7 @@ export class Walk extends THREE.EventDispatcher {
         }
         return;
       }
-      if (!KEYS.has(e.code)) return;
+      if (!KEYS.has(e.code) || (e.code==='KeyC' && !this.flying)) return;
       if (this.photoYaw!==undefined && e.code==='Space' && e.target.closest?.('button')) return;
       if (e.target.closest?.('input, textarea, select, [contenteditable]')) return;
       e.preventDefault();

@@ -56,15 +56,11 @@ export function createStoryPoints(twin, controls, setMapPoints) {
   group.scale.copy(walk.model.scale);
   scene.add(group);
 
-  // 几何尺寸用模型局部单位：模型整体 scale≈0.57，所以数值看起来偏大，落地约半人高
-  const shellGeo = new T.OctahedronGeometry(.55, 0);
+  const markerHeight = .56;
+  const shellGeo = new T.OctahedronGeometry(.20, 0);
   const shellMat = new T.MeshBasicMaterial({ color: 0xf6a733, transparent: true, opacity: 1, depthWrite: false });
   const coreMat = new T.MeshBasicMaterial({ color: 0xffe3a3, transparent: true, opacity: .92, depthWrite: false });
-  const haloGeo = new T.CircleGeometry(3.2, 48).rotateX(-Math.PI / 2);
-  const haloMat = new T.MeshBasicMaterial({
-    color: 0xf0b95f, transparent: true, opacity: .22, depthWrite: false,
-    blending: T.AdditiveBlending, side: T.DoubleSide,
-  });
+  const haloGeo = new T.PlaneGeometry(1.9, 1.9).rotateX(-Math.PI / 2);
 
   // 给远处一个能认出来的光团：径向渐变贴图的 Sprite，加法混合
   const glowTex = (() => {
@@ -83,6 +79,9 @@ export function createStoryPoints(twin, controls, setMapPoints) {
     tex.colorSpace = T.SRGBColorSpace;
     return tex;
   })();
+  const haloMat = new T.MeshBasicMaterial({
+    map: glowTex, transparent: true, opacity: .22, depthWrite: false, blending: T.AdditiveBlending,
+  });
   const glowSpriteMat = new T.SpriteMaterial({
     map: glowTex, color: 0xffffff, transparent: true, opacity: .85,
     depthWrite: false, blending: T.AdditiveBlending,
@@ -97,16 +96,28 @@ export function createStoryPoints(twin, controls, setMapPoints) {
 
   function node(point) {
     const holder = new T.Group();
-    holder.position.set(point.x, .05, point.z);
+    const {x,z}=point;
+    const scale=walk.scale;
+    const surfaceAt=(dx,dz)=>walk.surfaceAt(group.position.x+(x+dx)*scale,group.position.z+(z+dz)*scale);
+    const surface=surfaceAt(0,0);
+    const elevation=(surface??group.position.y)-group.position.y;
+    holder.position.set(x,elevation/scale+.05,z);
     const shell = new T.Mesh(shellGeo, shellMat);
-    shell.position.y = 1.5;
+    shell.position.y = markerHeight;
     const core = new T.Mesh(shellGeo, coreMat);
-    core.position.y = 1.5; core.scale.setScalar(.42);
+    core.position.y = markerHeight; core.scale.setScalar(.42);
     const glow = new T.Sprite(glowSpriteMat.clone());
-    glow.position.y = 1.5;
-    glow.scale.setScalar(4.2);
+    glow.position.y = markerHeight;
+    glow.scale.setScalar(1.15);
     const halo = new T.Mesh(haloGeo, haloMat.clone());
-    halo.position.y = .1;
+    halo.position.y = .015;
+    if(surface!==undefined&&surface!==null) {
+      const slopeX=((surfaceAt(.5,0)??surface)-(surfaceAt(-.5,0)??surface))/scale;
+      const slopeZ=((surfaceAt(0,.5)??surface)-(surfaceAt(0,-.5)??surface))/scale;
+      if(Math.hypot(slopeX,slopeZ)<1) {
+        halo.quaternion.setFromUnitVectors(halo.up,new T.Vector3(-slopeX,1,-slopeZ).normalize());
+      }
+    }
     halo.renderOrder = 1;
     holder.add(shell, core, glow, halo);
     holder.userData = { point, shell, core, glow, halo, phase: Math.random() * Math.PI * 2 };
@@ -115,7 +126,11 @@ export function createStoryPoints(twin, controls, setMapPoints) {
   }
 
   function rebuild() {
-    for (const [, item] of nodes) group.remove(item);
+    for (const [, item] of nodes) {
+      group.remove(item);
+      item.userData.glow.material.dispose();
+      item.userData.halo.material.dispose();
+    }
     nodes.clear();
     for (const point of points) nodes.set(point.id, node(point));
     requestRender?.(2);
@@ -131,16 +146,16 @@ export function createStoryPoints(twin, controls, setMapPoints) {
       const wave = Math.sin(clock * 1.9 * speed + phase);
       const breath = .5 + .5 * wave;
       shell.rotation.y += (dt || 0) * .9;
-      shell.position.y = 1.5 + wave * .18;
+      shell.position.y = markerHeight + wave * .055;
       shell.scale.setScalar(1 + breath * .16);
       core.rotation.y -= (dt || 0) * 1.4;
       core.position.y = shell.position.y;
       core.scale.setScalar(.44 + breath * .12);
       sprite.position.y = shell.position.y;
-      sprite.scale.setScalar((3.4 + breath * 1.6) * glow);
-      sprite.material.opacity = (.5 + breath * .35) * Math.min(1.2, glow);
-      halo.scale.setScalar((.85 + breath * .35) * glow);
-      halo.material.opacity = (.16 + breath * .2) * (glow > 1 ? 1 : .95);
+      sprite.scale.setScalar((.85 + breath * .35) * glow);
+      sprite.material.opacity = (.36 + breath * .24) * Math.min(1, glow);
+      halo.scale.setScalar((.86 + breath * .14) * Math.min(1.35, glow));
+      halo.material.opacity = .16 + breath * .08;
     }
     requestRender?.(1);
   }
@@ -292,9 +307,8 @@ export function createStoryPoints(twin, controls, setMapPoints) {
     function fit() {
       if (!shot.naturalWidth || !shot.naturalHeight) return;
       const ratio = shot.naturalWidth / shot.naturalHeight;
-      shot.dataset.shape = ratio < 1 / 1.15 ? 'tall' : 'wide';
-      shot.parentElement.dataset.panorama = String(ratio >= 2);
-      shot.parentElement.style.setProperty('--story-photo-ratio', Math.max(.75, ratio));
+      shot.parentElement.dataset.shape = ratio < 1 / 1.15 ? 'tall' : 'wide';
+      shot.parentElement.style.setProperty('--story-photo-ratio', Math.max(.75, Math.min(2, ratio)));
     }
     shot.addEventListener('load', fit, {once:true});
     if (shot.complete) fit();
