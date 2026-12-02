@@ -2,7 +2,7 @@
   "id": "/model-v2/",
   "name": "校园回声 · 河北工程大学",
   "short_name": "校园回声",
-  "description": "在河北工程大学的数字孪生校园里找线索、修广播、夜骑送件。",
+  "description": "在河北工程大学的 3D 校园里，循着旧磁带找线索。可以骑车穿过教学区、到精工湖钓鱼，也能和路边的猫狗打招呼。",
   "lang": "zh-CN",
   "dir": "ltr",
   "start_url": "/model-v2/?echo=1",

@@ -449,7 +449,7 @@ function staticFile(req,res,pathname) {
       "object-src 'none'",
       "base-uri 'self'",
       "form-action 'self'",
-      "frame-ancestors 'none'",
+      relative==='/index-game.html' ? "frame-ancestors 'self'" : "frame-ancestors 'none'",
     ].join('; ');
     headers['x-frame-options']='SAMEORIGIN';
   }

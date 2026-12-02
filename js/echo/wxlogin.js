@@ -215,17 +215,14 @@ export function openLogin() {
 
     box.querySelector('.wx-x').addEventListener('click', () => { alive = false; close(); resolve(false); });
     box.querySelector('.wx-refresh').addEventListener('click', start);
-    // 微信一键登录：带上来路，授权完直接回游戏页，不绕「欢迎回到校园」
-    // 回跳地址只带同源的相对路径：既不会被当成开放重定向，换域名也不用改
+    // 微信授权使用整个网页，完成后经正式入口重新建立横屏游戏画布。
     const goOauth = () => {
-      // 跳去微信授权是「主动离开」，不是 3D 加载崩了：先拆掉启动中断标记，
-      // 否则授权回来会被兜底逻辑当成上次没加载完，一脚踹到校园平面图。
-      try {
-        sessionStorage.removeItem('campus-mobile-start');
-        sessionStorage.setItem('wx-oauth-leaving', '1');
-      } catch { /* 无痕模式拿不到 storage */ }
-      const next = location.pathname + location.search;
-      location.href = API + 'oauth?next=' + encodeURIComponent(next);
+      const embedded=window.parent!==window;
+      const entry=embedded?new URL('./',location.href):new URL(location.href);
+      entry.search=location.search;
+      const url=API+'oauth?next='+encodeURIComponent(entry.pathname+entry.search);
+      if(embedded) window.top.location.assign(url);
+      else location.assign(url);
     };
     box.querySelector('.wx-wechat')?.addEventListener('click', event => {
       event.preventDefault();

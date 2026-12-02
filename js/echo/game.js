@@ -831,6 +831,7 @@ export async function startEcho(twin, { beginStory: startOnEntry = true } = {}) 
   attackButton.addEventListener('click',()=>{if(!paused()&&!filming.active) actors.attack();});
   fishButton.addEventListener('click',()=>{if(!paused()&&world.fishingTarget()) menus.fish();});
   byId('echo-pause').addEventListener('click',()=>menus.open('pause'));
+  byId('echo-calendar').addEventListener('click',()=>{if(!paused()) menus.open('time');});
   byId('echo-profile').addEventListener('click',menus.pet);
   byId('echo-photo-shortcut').addEventListener('click',()=>{touch?.reset();filming.togglePhone();});
   document.querySelectorAll('.echo-dock [data-tab]').forEach(button=>{

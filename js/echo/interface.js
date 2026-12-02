@@ -45,9 +45,9 @@ export function mountInterface(touchMode) {
         <span aria-hidden="true">· · ┊ · ·</span><output id="echo-bearing">北 · 000°</output><span aria-hidden="true">· · ┊ · ·</span>
       </div>
       <div class="echo-top-actions">
-        <div class="echo-calendar" aria-label="校园时间">${icon('clock')}
-          <div><small id="echo-date"></small><small id="echo-clock-mode" hidden>夜骑演练</small><strong><span id="echo-clock">--:--</span><span id="echo-season"></span></strong></div>
-        </div>
+        <button id="echo-calendar" class="echo-calendar" type="button" aria-label="打开时间与环境">${icon('clock')}
+          <span><small id="echo-date"></small><small id="echo-clock-mode" hidden>夜骑演练</small><strong><span id="echo-clock">--:--</span><span id="echo-season"></span></strong></span>
+        </button>
         <button id="echo-profile" class="echo-icon-button echo-profile" type="button" title="我的头像 · 小狗设置" aria-label="我的头像">${icon('avatar')}</button>
         <button id="echo-pause" class="echo-icon-button" type="button" title="设置（Esc）" aria-label="设置">${icon(touchMode?'settings':'menu')}<span>设置</span></button>
         ${touchMode?`<button id="echo-mobile-menu" class="echo-icon-button" type="button" aria-label="快捷菜单" aria-expanded="false" aria-controls="echo-shortcuts">${icon('menu')}</button>`:''}

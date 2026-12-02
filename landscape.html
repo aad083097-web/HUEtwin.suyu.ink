@@ -1,0 +1,89 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <title>校园回声 · 河北工程大学</title>
+  <meta name="description" content="在河北工程大学的 3D 校园里，循着旧磁带找线索。可以骑车穿过教学区、到精工湖钓鱼，也能和路边的猫狗打招呼。">
+  <link rel="canonical" href="https://twin.suyu.ink/model-v2/">
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="校园回声">
+  <meta property="og:title" content="校园回声 · 河北工程大学">
+  <meta property="og:description" content="在河北工程大学的 3D 校园里，循着旧磁带找线索。可以骑车穿过教学区、到精工湖钓鱼，也能和路边的猫狗打招呼。">
+  <meta property="og:url" content="https://twin.suyu.ink/model-v2/">
+  <meta property="og:image" content="https://twin.suyu.ink/model-v2/assets/campus-echo-cover-v2.jpg">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:alt" content="校园回声游戏中的白天图书馆广场">
+  <meta name="twitter:card" content="summary_large_image">
+  <style>
+    :root {background:#6f7680}
+    html,body {width:100%;height:100%;margin:0;overflow:hidden;overscroll-behavior:none}
+    #screen {
+      --screen-width:100vw;--screen-height:100vh;
+      position:fixed;inset:0;overflow:hidden;isolation:isolate;
+    }
+    #game {position:absolute;left:0;top:0;width:100%;height:100%;border:0;display:block}
+    #screen[data-rotated] #game {
+      left:var(--screen-width);width:var(--screen-height);height:var(--screen-width);
+      transform-origin:0 0;transform:rotate(90deg);
+    }
+    #screen-edge {position:absolute;visibility:hidden;pointer-events:none;padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left)}
+    noscript {display:block;padding:20px;color:white;font:16px system-ui,sans-serif}
+  </style>
+</head>
+<body>
+  <main id="screen">
+    <iframe id="game" title="校园回声游戏" allow="autoplay; fullscreen" allowfullscreen></iframe>
+    <div id="screen-edge" aria-hidden="true"></div>
+    <noscript>打开 JavaScript 后才能运行校园回声。</noscript>
+  </main>
+  <script>
+    const screenStage=document.getElementById('screen');
+    const gameFrame=document.getElementById('game');
+    const screenEdge=document.getElementById('screen-edge');
+    const portrait=matchMedia('(orientation: portrait)');
+    const touch=/Android|iPhone|iPad|iPod/i.test(navigator.userAgent)||navigator.maxTouchPoints>0||matchMedia('(pointer: coarse)').matches;
+    let ready=!touch||!portrait.matches, rotateTimer;
+
+    function fitStage() {
+      if(!portrait.matches) {
+        clearTimeout(rotateTimer);
+        ready=true;
+      }
+      const rotated=touch&&portrait.matches&&ready;
+      const changed=rotated!==screenStage.hasAttribute('data-rotated');
+      screenStage.style.setProperty('--screen-width',screenStage.clientWidth+'px');
+      screenStage.style.setProperty('--screen-height',screenStage.clientHeight+'px');
+      screenStage.toggleAttribute('data-rotated',rotated);
+      const {paddingTop,paddingRight,paddingBottom,paddingLeft}=getComputedStyle(screenEdge);
+      const insets=rotated?[paddingRight,paddingBottom,paddingLeft,paddingTop]:
+        [paddingTop,paddingRight,paddingBottom,paddingLeft];
+      const style=gameFrame.contentDocument?.documentElement?.style;
+      ['top','right','bottom','left'].forEach((edge,i)=>style?.setProperty('--preview-safe-'+edge,insets[i]));
+      if(changed) gameFrame.contentWindow?.postMessage('campus-preview-viewport-change',location.origin);
+    }
+
+    addEventListener('message',event=>{
+      if(event.source!==gameFrame.contentWindow||event.origin!==location.origin||
+         event.data!=='campus-rotation-guide-visible'||ready||rotateTimer) return;
+      rotateTimer=setTimeout(()=>{ready=true;fitStage();},2000);
+    });
+    portrait.addEventListener('change',fitStage);
+    new ResizeObserver(fitStage).observe(screenStage);
+    gameFrame.addEventListener('load',fitStage);
+    fitStage();
+    const gameUrl=new URL('./index-game.html',location.href);
+    gameUrl.search=location.search;
+    gameUrl.hash=location.hash;
+    if(!gameUrl.searchParams.has('echo')&&!gameUrl.searchParams.has('view')) gameUrl.searchParams.set('echo','1');
+    if(new URLSearchParams(location.search).has('wx_session')||new URLSearchParams(location.hash.slice(1)).has('handoff')) {
+      const clean=new URL(location.href);
+      clean.searchParams.delete('wx_session');
+      if(new URLSearchParams(clean.hash.slice(1)).has('handoff')) clean.hash='';
+      history.replaceState(null,'',clean);
+    }
+    gameFrame.src=gameUrl.href;
+  </script>
+</body>
+</html>

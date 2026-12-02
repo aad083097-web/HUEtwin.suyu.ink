@@ -47,23 +47,10 @@ const lowEnd = touchMode || (!isDebug && (saveData || (isMobile && (navigator.de
 const libraryPreview = q.get('view') === 'library-preview' && q.get('library') !== 'original';
 let echoMode = false;
 let gameAudio;
-const startupKey = 'campus-mobile-start';
-let loadingWatchdog;
-function watchMobileStartup() {
-  if (!touchMode) return;
-  clearTimeout(loadingWatchdog);
-  loadingWatchdog = setTimeout(() => location.replace('./map.html?reason=slow'), 40000);
-}
-function clearStartupMarker() {
-  try { sessionStorage.removeItem(startupKey); } catch { /* storage can be unavailable */ }
-}
-
-// ---------- 打不开 3D 时的兜底：给一张图和一条出路，不要停在 0% ----------
+// ---------- 3D 加载出错时保留当前入口，等待手动重试 ----------
 function showFatal(title, detail, temporary = false) {
   if (document.querySelector('.fatal')) return;
   if (!temporary) {
-    clearTimeout(loadingWatchdog);
-    if (touchMode) clearStartupMarker();
     document.querySelectorAll('dialog[open]').forEach(dialog => dialog.close());
     if (document.pointerLockElement) document.exitPointerLock();
     ui.hideLoading();
@@ -71,12 +58,11 @@ function showFatal(title, detail, temporary = false) {
   }
   document.body.insertAdjacentHTML('beforeend', `
     <div class="fatal" role="alert">
-      <img src="./assets/cover.webp" alt="校园俯瞰" />
+      <img src="./assets/campus-echo-cover-v2.jpg" alt="河北工程大学图书馆" />
       <div class="fatal-body">
         <h2></h2><p></p>
         <p class="fatal-actions">
           <button type="button" onclick="location.reload()">重新加载</button>
-          <a href="./map.html">看校园平面图</a>
         </p>
       </div>
     </div>`);
@@ -93,7 +79,7 @@ try {
   renderer = new THREE.WebGLRenderer({ canvas, antialias: libraryPreview && !isMobile && q.get('quality') === 'high', powerPreference: touchMode ? 'low-power' : 'high-performance' });
 } catch (error) {
   console.error('[webgl] 初始化失败', error);
-  showFatal('这台设备暂时打不开 3D 校园', '浏览器没有可用的 WebGL。可以更新浏览器、关掉省电模式后重试，或者先看平面图和照片。');
+  showFatal('这台设备暂时打不开 3D 校园', '浏览器没有可用的 WebGL。可以更新浏览器或关闭省电模式后重试。');
   throw error;
 }
 let contextNotice;
@@ -152,10 +138,7 @@ function prepareCampus() {
   campusLoading = loadCampus((fraction, meta) => {
     modelProgress = { fraction, ...meta };
     rotateProgress.value = Math.min(1, fraction);
-    if (started) {
-      watchMobileStartup();
-      paintModelProgress();
-    }
+    if (started) paintModelProgress();
   }, { mobile: touchMode }).then(campus => {
     rotateProgress.value = 1;
     rotateStatus.textContent = '模型已就绪，横屏后继续';
@@ -177,8 +160,9 @@ async function start() {
   const slowTimer = setTimeout(() => {
     document.getElementById('loading')?.classList.add('is-slow');
     const note = document.getElementById('loading-note');
-    if (note) note.textContent = '校园正在加载，也可以先打开平面图。';
-  }, 7000);
+    if (note) note.textContent = '首次加载可能需要一点时间，可以继续等待或重新加载。';
+    document.getElementById('loading-retry').hidden=false;
+  }, 12000);
   const natureLoading = skipNature ? null : loadPureNature().catch(error => {
     console.error('Pure Nature 资源加载失败，已切回原版环境', error);
     return null;
@@ -593,9 +577,7 @@ async function start() {
       if(firstFrame) {
         firstFrame=false;
         ui.hideLoading();
-        clearTimeout(loadingWatchdog);
         if (touchMode) {
-          setTimeout(clearStartupMarker, 12000);
           if (fallbackGrass) loadMobileGrass().then(parts=>{
             fallbackGrass.setDetail(parts);
             requestRender();
@@ -673,10 +655,6 @@ function begin(mode, gesture = false) {
   if (started) return;
   if (orientationBlocked()) {pendingMode=mode;syncOrientation();return;}
   started = true;
-  if (touchMode) {
-    try { sessionStorage.setItem(startupKey, String(Date.now())); } catch { /* storage can be unavailable */ }
-    watchMobileStartup();
-  }
   echoMode = mode === 'play';
   if(echoMode) {
     gameAudio = createGameAudio();
@@ -688,7 +666,7 @@ function begin(mode, gesture = false) {
   if (lowEnd) document.getElementById('loading-note').textContent = '正在以流畅画质载入校园。';
   start().catch(error => {
     console.error('[start]', error);
-    showFatal('校园没能加载起来', '网络中断或浏览器限制。刷新重试，或先看校园平面图。');
+    showFatal('校园没能加载起来', '请检查网络后重新加载。');
   });
 }
 if (touchMode) {
