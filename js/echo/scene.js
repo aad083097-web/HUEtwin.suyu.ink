@@ -8,6 +8,7 @@ import {
   STEER_PIVOT_Z, GRIP_SIDE, GRIP_Y, GRIP_Z,
 } from '../ride-tuning.mjs';
 import { lakeBank } from './life.js';
+import { createFishingGear } from './fishing-gear.js';
 import { addContactShadow, addContactShadows, SHADOW_LIFT } from './contact-shadow.js';
 
 const wood = new T.MeshStandardMaterial({color:0x845034,roughness:.86});
@@ -481,21 +482,48 @@ export function createWorld({scene, camera, walk, requestRender}) {
   const ripple=new T.Mesh(new T.RingGeometry(.50,.56,32),new T.MeshBasicMaterial({color:0xfee6a1,side:T.DoubleSide,transparent:true,opacity:.85,depthWrite:false}));
   ripple.rotation.x=-Math.PI/2;ripple.position.y=.035;float.add(ripple);
   float.visible=false;group.add(float);
-  let floatChecked=false,floatLocation=null,floatBiting=false;
-  function fishingPoint() {
-    if(!floatChecked) {
-      floatChecked=true;
-      for(const offset of [10,14,22,31]) {
-        const x=lakeBank.x+2,z=lakeBank.z-offset;
-        const wx=group.position.x+x*walk.scale,wz=group.position.z+z*walk.scale;
-        if(walk.waterAt(wx,wz,-Infinity)) {
-          const surface=walk.hits[0].point.y;
-          float.position.set(x,(surface-group.position.y)/walk.scale+.08,z);
-          floatLocation=new T.Vector3(wx,surface,wz);break;
-        }
+  const fishingGear=createFishingGear(scene,walk.scale);
+  let floatLocation=null,floatBiting=false, fishingPhase='ready', fishingSince=0, species;
+  let searchedAt='',bankTarget;
+  function fishingTarget() {
+    const p=walk.pose(), s=walk.scale;
+    if(walk.swimming||walk.flying||walk.riding||Math.hypot(p.x-lakeBank.x,p.z-lakeBank.z)>135) return null;
+    const key=Math.floor(p.x/2)+':'+Math.floor(p.z/2);
+    if(key===searchedAt) return bankTarget;
+    searchedAt=key;
+    bankTarget=null;
+    for(const radius of [4,8,12,18,24,30]) {
+      for(let i=0;i<8;i++) {
+        const angle=i*Math.PI/4;
+        const x=group.position.x+(p.x+Math.cos(angle)*radius)*s;
+        const z=group.position.z+(p.z+Math.sin(angle)*radius)*s;
+        const y=walk.physics.water(x,z,walk.camera.position.y+s,12*s);
+        if(y===undefined) continue;
+        bankTarget=new T.Vector3(x,y+.08*s,z);
+        return bankTarget;
       }
     }
-    return floatLocation;
+    return null;
+  }
+  function setFishingTarget(target) {
+    floatLocation=target;
+    fishingPhase='ready';
+    if(target) float.position.copy(group.worldToLocal(target.clone()));
+  }
+  function fishingPoint() {return floatLocation;}
+  function fishingMotion(phase,caught) {
+    fishingPhase=phase;
+    fishingSince=performance.now();
+    species=caught?.id;
+    requestRender();
+  }
+  function fishingPose(now) {
+    return walk.actorFishing?{phase:fishingPhase,elapsed:(now-fishingSince)/1000}:null;
+  }
+  function tickFishing(now,hand) {
+    const pose=fishingPose(now);
+    fishingGear.update({now,hand:pose&&hand,target:floatLocation,phase:pose?.phase,elapsed:pose?.elapsed,species,active:float.visible});
+    if(pose) requestRender();
   }
   function fishingCast(active,biting=false) {
     if(!active) {
@@ -608,5 +636,5 @@ export function createWorld({scene, camera, walk, requestRender}) {
     const floor=walk.surfaceAt(worldX,worldZ);
     return floor!==undefined && !walk.waterAt(worldX,worldZ,floor) && walk.physics.clearAt(worldX,floor,worldZ);
   }
-  return {updateBoards, preview, rider, nearbyRoadside, pickRoadside, parkRoadside, updateRide, pedalAngle:()=>movingBike.visible?pedalPhase:undefined, bikeFloor:()=>rideFloor, bikePitch:()=>ridePitch, bikeLean:()=>movingBike.rotation.z, target, detail, canPlace, fishingCast, fishingPoint, updatePostcards, postcardWalls};
+  return {updateBoards, preview, rider, nearbyRoadside, pickRoadside, parkRoadside, updateRide, pedalAngle:()=>movingBike.visible?pedalPhase:undefined, bikeFloor:()=>rideFloor, bikePitch:()=>ridePitch, bikeLean:()=>movingBike.rotation.z, target, detail, canPlace, fishingCast, fishingPoint, fishingTarget, setFishingTarget, fishingMotion, fishingPose, tickFishing, updatePostcards, postcardWalls};
 }

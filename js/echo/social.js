@@ -25,7 +25,7 @@ function toast(text) {
 
 export function createSocial({
   live, viewCamera, canInteract = () => true,
-  touchMode = matchMedia('(pointer:coarse)').matches, onChatNotice = () => {},
+  touchMode = matchMedia('(pointer:coarse)').matches, mobileRail, onChatNotice = () => {},
 }) {
   const state = {
     you: null,
@@ -81,7 +81,11 @@ export function createSocial({
       </div>
     </section>
     <div class="social-sheet" hidden><div class="social-card" role="dialog" aria-modal="true"></div></div>`;
-  document.body.appendChild(root);
+  if (mobileRail) {
+    mobileRail.before(root);
+    root.append(mobileRail);
+    mobileRail.insertBefore(root.querySelector('.social-chat'),mobileRail.querySelector('.story-tools'));
+  } else document.body.appendChild(root);
 
   // 左上角个人信息：塞进现有的校名牌子
   const mark = document.querySelector('.echo-mark');

@@ -589,11 +589,13 @@ export function createMenus(game) {
   function fish() {
     if(pause()) return;
     const p=show('精工湖垂钓','fish');
-    if(game.fishingRange()>24||state.bike||twin.walk.flying) {
+    const spot=world.fishingTarget();
+    if(!spot||state.bike||twin.walk.flying) {
       p.append(caption('走到精工湖南岸，停好车再抛竿。'),
         row(button('导航到精工湖南岸',()=>game.navigate(lakeBank),'echo-primary'),button('返回手账',campusLife)));
       return;
     }
+    world.setFishingTarget(spot);
     twin.walk.actorFishing=true;
     twin.requestRender();
     const meter=el('div',undefined,'echo-reel');meter.hidden=true;meter.setAttribute('aria-hidden','true');
@@ -604,11 +606,42 @@ export function createMenus(game) {
     const action=button('抛竿',()=>{},'echo-primary');
     p.append(status,meter,row(action,progress),button('查看观察记录',campusLife));
     fishingRound({panel:p,dialog,action,status,meter,marker,band,score:progress,
-      castEffect:world.fishingCast,catchFish:()=>{
+      castEffect:world.fishingCast,motion:world.fishingMotion,catchFish:()=>{
         const caught=life.catchFish(twin.time.hours);
         story?.notify('fish',caught);
         return caught;
       }});
+  }
+  function wallet() {
+    const p=show('校园钱包','wallet');
+    const {data}=game.vitals;
+    p.append(subhead(data.coins+' 校园币'),caption('生命 '+Math.ceil(data.health)+' / 100 · 饱腹 '+Math.ceil(data.hunger)+' / 100'));
+    const status=caption('');
+    status.setAttribute('role','status');
+    p.append(button('买份简餐 · 6 校园币',()=>{
+      if(data.hunger>=95) {status.textContent='现在还很饱。';return;}
+      if(!game.vitals.eat()) {status.textContent='校园币不足。';return;}
+      wallet();
+    },'echo-primary'),status);
+    if(data.history.length) {
+      const list=el('ul',undefined,'echo-wallet-history');
+      for(const entry of data.history) list.append(el('li',entry.label+' · '+(entry.amount>0?'+':'')+entry.amount+' 校园币'));
+      p.append(subhead('最近收支'),list);
+    }
+  }
+  function animal(creature) {
+    const p=show(creature.name,'animal');
+    const status=caption(creature.kind==='cat'?'这只猫在附近闲逛。':'这只狗守着它熟悉的活动范围。');
+    status.setAttribute('role','status');
+    const act=kind=>{
+      const result=game.animalAction(creature,kind);
+      if(result) status.textContent=result;
+      else {
+        dialog.close();
+        say(kind==='feed'?creature.name+'开始吃东西了。':creature.name+'蹭了蹭你的手。');
+      }
+    };
+    p.append(status,row(button('摸摸',()=>act('pet'),'echo-primary'),button('喂食 · 2 校园币',()=>act('feed'))));
   }
   function survival() {
     const p=show('校园挑战','survival');
@@ -1539,5 +1572,5 @@ export function createMenus(game) {
     const tab=event.target.closest('[data-panel]');
     if(tab) views[tab.dataset.panel]?.();
   });
-  return {open:kind=>views[kind]?.(),handleDialogueKey:code=>dialogueKey?.(code),closeKey:()=>closeKey,setCloseKey:key=>{closeKey=key;},dispatch,completed,fork,route,board,npc,pet,fish,placeDetails,photoPreview,toggleLamp:game.lamp,storyScene,storyChoice,storyPuzzle,storyBroadcast,storyEnding,challengeEnd,wall,postcardEditor};
+  return {open:kind=>views[kind]?.(),handleDialogueKey:code=>dialogueKey?.(code),closeKey:()=>closeKey,setCloseKey:key=>{closeKey=key;},dispatch,completed,fork,route,board,npc,pet,fish,wallet,animal,placeDetails,photoPreview,toggleLamp:game.lamp,storyScene,storyChoice,storyPuzzle,storyBroadcast,storyEnding,challengeEnd,wall,postcardEditor};
 }

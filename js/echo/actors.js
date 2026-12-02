@@ -5,25 +5,13 @@ import { nameTag, WORLD_HUD_LAYER } from './scene.js';
 import { makePackCharacter } from './packCharacter.js';
 import { addContactShadow, SHADOW_LIFT } from './contact-shadow.js';
 import { loadProfile } from './appearance.js';
+import { makeCampusAnimal } from './campus-animal-model.js';
 
 const npcModels={he:'man-cyclist',lin:'woman-casual',zhao:'woman-business',wen:'man-skate',
   xu:'man-basketball-player',lan:'woman-cyclist',song:'woman-skate',qiao:'man-lumberjack'};
 
 const sphereGeometry = new T.SphereGeometry(1, 12, 9);
-const coneGeometry = new T.ConeGeometry(1,1,5);
 const material = color => new T.MeshStandardMaterial({color,roughness:.86});
-const ivory=material(0xece1c8);
-
-function mesh(parent,geometry,paint,x,y,z,dx,dy,dz) {
-  const item=new T.Mesh(geometry,paint);
-  item.position.set(x,y,z);item.scale.set(dx,dy,dz);parent.add(item);
-  return item;
-}
-const ball=(parent,paint,x,y,z,dx,dy,dz)=>mesh(parent,sphereGeometry,paint,x,y,z,dx,dy,dz);
-function joint(parent,x,y,z) {
-  const root=new T.Group();
-  root.position.set(x,y,z);parent.add(root);return root;
-}
 function makeStoryMarker() {
   const canvas=document.createElement('canvas');
   canvas.width=canvas.height=96;
@@ -50,61 +38,8 @@ function makeStoryMarker() {
 }
 
 const PET_TRICKS={wag:2.1,spin:1.65,bow:1.8,hop:1.55};
-function puppy() {
-  const root=new T.Group();
-  const fur=material(0xc48a4b), underside=material(0xf3d6a4), nose=material(0x252525), collar=material(0x438882);
-  const tag=material(0xe5b34e);
-  const pose=joint(root,0,0,0);
-  const body=joint(pose,0,.34,0);
-  ball(body,fur,0,0,.034,.18,.165,.344);
-  ball(body,underside,0,-.034,-.162,.144,.128,.162);
-  const head=joint(body,0,.106,-.239);
-  ball(head,fur,0,.055,-.024,.163,.151,.179);
-  ball(head,underside,0,.004,-.147,.119,.085,.093);
-  ball(head,nose,0,.023,-.225,.053,.034,.038);
-  ball(head,underside,-.087,.017,-.113,.063,.069,.058);
-  ball(head,underside,.087,.017,-.113,.063,.069,.058);
-  for(const side of [-1,1]) {
-    const ear=mesh(head,coneGeometry,fur,side*.106,.167,-.014,.071,.177,.052);
-    ear.rotation.z=side*-.32;
-    mesh(head,coneGeometry,underside,side*.11,.173,-.053,.044,.116,.018).rotation.z=side*-.32;
-    ball(head,nose,side*.077,.078,-.159,.023,.025,.016);
-    ball(head,ivory,side*.077-.005,.085,-.173,.007,.008,.004);
-  }
-  ball(body,collar,0,.046,-.210,.112,.136,.046);
-  ball(body,tag,0,-.053,-.245,.031,.035,.018);
-  const tail=joint(body,0,.049,.24);
-  ball(tail,fur,0,.07,.080,.056,.072,.166).rotation.x=-.66;
-  ball(tail,underside,0,.175,.143,.060,.146,.074).rotation.x=.15;
-  ball(tail,underside,0,.283,.090,.054,.052,.087);
-  const legs=[];
-  for(const x of [-.119,.119]) for(const z of [-.178,.204]) {
-    const leg=joint(pose,x,.309,z);
-    ball(leg,fur,0,-.119,0,.054,.149,.063);
-    ball(leg,underside,0,-.267,-.019,.058,.045,.072);
-    legs.push(leg);
-  }
-  function animate(phase,speed,dt,action) {
-    const kind=action?.kind,t=action?.progress??0;
-    const ease=t*t*(3-2*t),pulse=Math.sin(Math.PI*t);
-    const bow=kind==='bow'?Math.sin(Math.PI*ease)**1.4:0;
-    const spin=kind==='spin';
-    pose.rotation.y=spin&&t<1?ease*Math.PI*2:0;
-    pose.position.y=kind==='hop'?Math.max(0,Math.sin(t*Math.PI*2))*.29*pulse:0;
-    body.rotation.x=-.46*bow;
-    const amplitude=spin?.43*pulse:Math.min(.72,speed*.39);
-    legs.forEach((leg,i)=>{
-      const a=i===0||i===3?phase:phase+Math.PI;
-      leg.rotation.x=T.MathUtils.damp(leg.rotation.x,Math.sin(a)*amplitude+(i%2===0?.57:0)*bow,13,dt);
-    });
-    body.position.y=.34+Math.abs(Math.sin(phase))*amplitude*.061-.11*bow;
-    tail.rotation.y=T.MathUtils.damp(tail.rotation.y,Math.sin(phase*1.4)*(.25+(kind ? .52*pulse : 0)),10,dt);
-    head.rotation.x=T.MathUtils.damp(head.rotation.x,-.14*(kind?pulse:0)+bow*.28,8,dt);
-  }
-  return {root,animate};
-}
 const distance=(a,b)=>Math.hypot(a.x-b.x,a.z-b.z);
-export function createActors({scene,camera,walk,requestRender}, world, {onPet,onBike,onPeer,onNpc,onSelf,petData,showPet=()=>true}) {
+export function createActors({scene,camera,walk,requestRender}, world, {onPet,onBike,onPeer,onNpc,onSelf,onAnimal,petData,showPet=()=>true}) {
   const group=new T.Group();
   group.name='校园回声人物';
   group.position.copy(walk.model.position);group.scale.copy(walk.model.scale);
@@ -115,6 +50,15 @@ export function createActors({scene,camera,walk,requestRender}, world, {onPet,on
   let playerModel=profile.model;
   const punchSeconds=.53;
   let punchStarted=-Infinity;
+  const fishingHand=new T.Vector3();
+  function attack() {
+    const now=performance.now();
+    if(walk.riding||walk.passenger||walk.actorFishing||walk.swimming||walk.inputPaused||
+       now-punchStarted<punchSeconds*1000) return false;
+    punchStarted=now;
+    requestRender();
+    return true;
+  }
   const firstPersonArm=new T.Group();
   firstPersonArm.name='第一人称挥拳';
   const forearm=new T.Mesh(new T.CapsuleGeometry(.048,.25,4,8),material(0xdca683));
@@ -127,7 +71,7 @@ export function createActors({scene,camera,walk,requestRender}, world, {onPet,on
   firstPersonArm.scale.setScalar(walk.scale);
   firstPersonArm.visible=false;
   camera.add(firstPersonArm);
-  const dog=puppy();dog.root.name='小狗麦芽';dog.root.visible=false;
+  const dog=makeCampusAnimal('dog',0,{companion:true});dog.root.name='小狗麦芽';dog.root.visible=false;
   let dogLabel;
   function updatePetName() {
     if (dogLabel) {
@@ -406,7 +350,7 @@ export function createActors({scene,camera,walk,requestRender}, world, {onPet,on
     lastPose=p;
     const visible=activeChase();
     const phase=(now-punchStarted)/(punchSeconds*1000);
-    const punch=phase<1&&!walk.riding&&!walk.passenger&&!walk.cameraMode&&!walk.inputPaused?Math.max(0,phase):undefined;
+    const punch=phase<1&&!walk.riding&&!walk.passenger&&!walk.swimming&&!walk.cameraMode&&!walk.inputPaused?Math.max(0,phase):undefined;
     firstPersonArm.visible=viewIndex===2&&punch!==undefined&&!walk.actorFishing;
     if (firstPersonArm.visible) {
       const reach=T.MathUtils.smoothstep(punch,.14,.42)*(1-T.MathUtils.smoothstep(punch,.48,1));
@@ -422,11 +366,13 @@ export function createActors({scene,camera,walk,requestRender}, world, {onPet,on
       if(prior!==undefined&&Math.abs(chaseHeight-prior)>.001*s) requestRender(1);
       const onSeat=walk.passenger||walk.riding;
       const pedals=world.pedalAngle();
-      const footY=pedals!==undefined?(world.bikeFloor()??walk.rideFloor):walk.passenger?(walk.passengerSeatY??p.height-1.7):p.height-(walk.eyeHeight??1.68);
+      const eyeHeight=walk.swimming ? .82 : walk.eyeHeight??1.68;
+      const footY=pedals!==undefined?(world.bikeFloor()??walk.rideFloor):walk.passenger?(walk.passengerSeatY??p.height-1.7):p.height-eyeHeight;
       player.root.position.set(p.x,footY,p.z);
       const cameraYaw=-T.MathUtils.degToRad(p.bearing);
       if(!wasVisible||relocated||facing===undefined||walk.actorFishing) {
-        facing=cameraYaw;
+        const target=walk.actorFishing?world.fishingPoint():null;
+        facing=target?Math.atan2(walk.camera.position.x-target.x,walk.camera.position.z-target.z):cameraYaw;
         player.root.rotation.y=facing;
       }
       // 镜头不跟着转身；用碰撞求解后的移动方向更新人物朝向。
@@ -439,15 +385,17 @@ export function createActors({scene,camera,walk,requestRender}, world, {onPet,on
         else player.root.quaternion.rotateTowards(headingTarget,16*dt);
         requestRender(1);
       }
-      walkPhase+=Math.min(10,speed)*2.7*dt;
-      airborne=!onSeat&&!walk.grounded&&walk.lift>(airborne?.07:.13);
+      walkPhase+=(walk.swimming?Math.max(1.3,speed*2.7):Math.min(10,speed)*2.7)*dt;
+      airborne=!onSeat&&!walk.swimming&&!walk.grounded&&walk.lift>(airborne?.07:.13);
+      const fishing=world.fishingPose(now);
       if(player.animate(walkPhase,onSeat?0:speed,dt,{seated:Boolean(onSeat),bike:pedals,reverse:walk.bikeReversing,
         bikeSteer:walk.bikeSteer||0,bikeLean:world.bikeLean(),bikePitch:world.bikePitch(),boost:walk.bikeBoosting,
         bikeSpeed:walk.bikeSpeed||0,
         bikeGrounded:walk.grounded && ((walk.bikeSpeed||0)<.24||walk.bikeReversing),physics:walk.physics,airborne,
-        reading:walk.actorReading&&walk.grounded&&!onSeat,
+        swimming:walk.swimming,fishing,reading:walk.actorReading&&walk.grounded&&!onSeat,
         idle:!walk.actorFishing&&!walk.inputPaused&&walk.grounded&&!onSeat,punch,jump:T.MathUtils.smoothstep(walk.lift,.05,.58)})) requestRender(1);
       if (pedals===undefined) player.groundFeet(walk.physics,walk.grounded&&!onSeat);
+      world.tickFishing(now,fishing?player.handPosition(fishingHand):null);
 
       const eye=walk.camera.position;
       const floor=walk.physics.support(eye.x,eye.z,group.position.y+(footY+.24)*s,.90*s);
@@ -477,7 +425,7 @@ export function createActors({scene,camera,walk,requestRender}, world, {onPet,on
         if (modeChanged) placeActor(dog.root,spot,p.bearing);
         petPhase+=(action?11:0)*dt;
         if (modeChanged||action) {
-          dog.animate(petPhase,0,dt,action);
+          dog.animate(now,petPhase,0,action?.kind,action?.progress??0);
           requestRender();
         }
       }
@@ -507,7 +455,7 @@ export function createActors({scene,camera,walk,requestRender}, world, {onPet,on
           const facePlayer=Math.atan2(p.x-dogPos.x,dogPos.z-p.z)*180/Math.PI;
           placeActor(dog.root,dogPos,gap>.6?direction:speed<.6?facePlayer:p.bearing);
           petPhase+=(action?11:velocity*3.3)*dt;
-          dog.animate(petPhase,action?0:velocity,dt,action);
+          dog.animate(now,petPhase,action?0:velocity,action?.kind,action?.progress??0);
           requestRender();
         } else blockedUntil=now+380;
       }
@@ -586,14 +534,11 @@ export function createActors({scene,camera,walk,requestRender}, world, {onPet,on
       if(npc) {onNpc?.(npc);return;}
     }
     if (!walk.riding&&onPeer?.(ray)) return;
+    if (!walk.riding&&onAnimal?.(ray)) return;
     if (!walk.riding&&onBike(ray.ray,point)) return;
     if (event.pointerType==='touch'&&player.root.visible&&ray.intersectObject(player.root,true).length) {
       onSelf?.();
       return;
-    }
-    if (!walk.riding&&!walk.actorFishing&&performance.now()-punchStarted>punchSeconds*1000) {
-      punchStarted=performance.now();
-      requestRender();
     }
   }
   document.addEventListener('mousemove',event=>{
@@ -627,6 +572,6 @@ export function createActors({scene,camera,walk,requestRender}, world, {onPet,on
     requestRender();
   }
 
-  return {tick,nearby,inspectTap,setStoryActor,focusSpeaker,faceInteraction,viewCamera,cycleView,cast:assigned,pet:dog.root,setAppearance,appearance:()=>playerModel,
+  return {tick,nearby,inspectTap,attack,setStoryActor,focusSpeaker,faceInteraction,viewCamera,cycleView,cast:assigned,pet:dog.root,setAppearance,appearance:()=>playerModel,
     petSpot:()=>dogPos&&{...dogPos},canPet:()=>petData.petMode!=='hidden'&&petNearby(walk.pose()),updatePetName,playWithPet,storySpot:goal=>goal&&storyLocation===storyKey(goal)?storyActor?.pos:undefined,get player(){return player.root;}};
 }

@@ -6,6 +6,8 @@ import { createActors } from './actors.js';
 import { createMinimap } from './minimap.js';
 import { createMenus } from './menus.js';
 import { createLife, lakeBank } from './life.js';
+import { createCampusVitals } from './campus-vitals.js';
+import { createCampusAnimals } from './campus-animals.js';
 import { createStory } from './story.js';
 import { SPEAKERS } from './story-data.js';
 import { mountInterface, pages } from './interface.js';
@@ -66,6 +68,12 @@ export async function startEcho(twin, { beginStory: startOnEntry = true } = {}) 
   document.title='校园回声 · 河北工程大学';
   mountInterface(twin.touchMode);
   let onlineIntent=false;
+  let publicFlight;
+  const transferNotice=document.createElement('div');
+  transferNotice.className='echo-world-transfer';
+  transferNotice.setAttribute('role','status');
+  transferNotice.hidden=true;
+  document.body.append(transferNotice);
   function restoreAccount() {
     if(onlineIntent) {
       const url=new URL(location.href);
@@ -102,10 +110,11 @@ export async function startEcho(twin, { beginStory: startOnEntry = true } = {}) 
     progress.setPhotos(state.photos);
     return progress.set('play',{collected:[...state.collected],visited:[...state.visited],
       resources:state.resources,best:state.best,challengeRecords:state.challengeRecords,
-      routeDraft:state.routeDraft,life:state.life,fieldwork:state.fieldwork});
+      routeDraft:state.routeDraft,life:state.life,fieldwork:state.fieldwork,
+      publicVisited:progress.get('play')?.publicVisited===true});
   };
   function savePosition() {
-    if(!walk.active||walk.flying||state.quest||state.route) return;
+    if(!walk.active||walk.flying||state.quest||state.route||publicFlight) return;
     const {x,z,bearing,pitch}=walk.pose();
     if(![x,z,bearing,pitch].every(Number.isFinite)) return;
     const position={x:Math.round(x*10)/10,z:Math.round(z*10)/10,bearing:Math.round(bearing),pitch:Math.round(pitch)};
@@ -120,13 +129,21 @@ export async function startEcho(twin, { beginStory: startOnEntry = true } = {}) 
     return true;
   }
   function saveOnExit() {
+    persist();
     savePosition();
     void progress.flush(true);
   }
   addEventListener('pagehide',saveOnExit);
   document.addEventListener('visibilitychange',()=>{if(document.hidden) saveOnExit();});
   window.addEventListener('online',()=>void progress.flush());
-  const life=createLife(state.life,persist);
+  const vitals=createCampusVitals(state.life,persist);
+  function reward(label,coins,key) {
+    if(vitals.reward(label,coins,key)) audio.cue('reward');
+  }
+  const life=createLife(state.life,persist,(action,day)=>{
+    const item={pet:['照料麦芽',3],fish:['精工湖垂钓',5],bike:['校园骑行',2]}[action];
+    if(item) reward(...item,'daily:'+day+':'+action);
+  });
   const postcards=createPostcards();
   const world=createWorld(twin);
   async function refreshPostcards() {
@@ -144,18 +161,34 @@ export async function startEcho(twin, { beginStory: startOnEntry = true } = {}) 
       return bike ? mount(bike) : false;
     },
     onPeer(ray) {return social.interactWithPeer(ray);},
+    onAnimal(ray) {
+      if(paused()||walk.riding||walk.swimming) return false;
+      const animal=animals.pick(ray,walk.pose());
+      if(!animal) return false;
+      menus.animal(animal);
+      return true;
+    },
     onNpc(npc) {if(!paused()&&!state.bike&&!state.utility) menus.npc(npc);},
     onSelf() {if(!paused()&&!state.bike&&!state.utility) menus.open('mine');},
     onPet() {if(!paused()&&!inMission()&&!state.bike&&!state.utility) menus.pet();},
   });
   const minimap=createMinimap(()=>menus.open('explore'),byId('echo-mobile-left'));
-  const live=createLive({scene,walk,requestRender,worldHost:minimap.element,onAppearance:model=>actors.setAppearance(model),
+  minimap.element.insertAdjacentHTML('beforeend',`
+    <section class="echo-vitals" aria-label="角色状态">
+      <label>生命 <progress id="echo-health" max="100" value="100"></progress><span id="echo-health-value">100</span></label>
+      <label>饱腹 <progress id="echo-hunger" max="100" value="100"></progress><span id="echo-hunger-value">100</span></label>
+      <button type="button" id="echo-wallet">钱包 <b>24</b></button>
+    </section>`);
+  const worldHost=byId('echo-mobile-social')||minimap.element;
+  const live=createLive({scene,walk,requestRender,worldHost,onAppearance:model=>actors.setAppearance(model),
     beforeOnline:async()=>{
+      audio.unlock();
       onlineIntent=true;
-      try {return await auth.ensure()&&await adoptAccount(auth.getUser());}
+      try {return await auth.ensure()&&await adoptAccount(auth.getUser())&&await preparePublicEntry();}
       finally {onlineIntent=false;}
     }});
-  const storyPoints=createStoryPoints(twin,minimap.element.querySelector('.echo-world-controls'),minimap.setStoryPoints);
+  const worldControls=worldHost.querySelector('.echo-world-controls');
+  const storyPoints=createStoryPoints(twin,worldControls,minimap.setStoryPoints);
   auth.attach(live,model=>actors.setAppearance(model),adoptAccount);
   let entryProfilePending=false;
   if(firstUser?.profileDone) {
@@ -163,10 +196,16 @@ export async function startEcho(twin, { beginStory: startOnEntry = true } = {}) 
     actors.setAppearance(saved.model);
     live.setProfile(saved);
   }
-  const social=createSocial({live,touchMode:twin.touchMode,onChatNotice:audio.notifyChat,canInteract:()=>!paused()&&!walk.passenger,viewCamera:actors.viewCamera});
-  if(onlineEntry) onlineGate.then(async ok=>{if(ok&&await adoptAccount(auth.getUser())) live.connect();});
+  const social=createSocial({live,touchMode:twin.touchMode,mobileRail:twin.touchMode?worldControls:null,
+    onChatNotice:audio.notifyChat,canInteract:()=>!paused()&&!walk.passenger,viewCamera:actors.viewCamera});
+  if(onlineEntry) onlineGate.then(async ok=>{if(ok&&await adoptAccount(auth.getUser())&&await preparePublicEntry()) live.connect();});
+  live.on(message=>{
+    if(message.t!=='w'||!progress.uid||progress.get('play')?.publicVisited) return;
+    progress.set('play',{...progress.get('play'),publicVisited:true});
+  });
   if(new URLSearchParams(location.search).has('debug')){window.__live=live;window.__social=social;}
   const atlasPlaces=mapPlaces(twin);
+  const animals=createCampusAnimals(twin,atlasPlaces,minimap);
   let destination=null;
   function mapLanding(place) {
     const [x,z]=place.approach||[place.x,place.z];
@@ -275,6 +314,7 @@ export async function startEcho(twin, { beginStory: startOnEntry = true } = {}) 
   const resync=async()=>{syncedAt=0;state.boards=[];state.routes=[];state.journal=[];return sync();};
   const services=createServices(twin,state,{
     persist,say,reward:()=>audio.cue('reward'),
+    campusReward:reward,
     close:()=>dialog.close(),
     dispatch:()=>menus.dispatch(),
     mountCart() {
@@ -344,8 +384,73 @@ export async function startEcho(twin, { beginStory: startOnEntry = true } = {}) 
     walk.landAt({x,z,bearing:place.bearing||0,pitch:place.pitch||0});
     dialog.close();requestRender();
   };
+
+  function preparePublicEntry() {
+    if(publicFlight||filming.active||filming.photoActive||services.passenger||inMission()) {
+      say('请先结束当前活动，再进入公共世界');
+      return false;
+    }
+    const visited=progress.get('play')?.publicVisited===true;
+    const plaza={...PLACE.library,x:0,z:285,bearing:0};
+    const arrival=visited?null:(walk.canLandAt(plaza)?plaza:mapLanding(PLACE.library));
+    walk.releaseLock();
+    walk.keys.clear();
+    touch?.reset();
+    walk.inputPaused=true;
+    transferNotice.hidden=false;
+    transferNotice.textContent='即将进入公共世界 · 3 秒';
+    document.body.classList.add('echo-transferring');
+    return new Promise(resolve=>{
+      publicFlight={deadline:performance.now()+3000,arrival,resolve};
+    });
+  }
+
+  function tickPublicEntry(now,dt) {
+    if(!publicFlight||twin.orientationBlocked()||document.hidden) return;
+    const flight=publicFlight;
+    if(!flight.camera) {
+      const remaining=Math.ceil((flight.deadline-now)/1000);
+      if(remaining>0) {
+        const label='即将进入公共世界 · '+remaining+' 秒';
+        if(transferNotice.textContent!==label) transferNotice.textContent=label;
+        return;
+      }
+      const source=actors.viewCamera();
+      flight.origin=source.clone();
+      flight.camera=source.clone();
+      flight.elapsed=0;
+      flight.duration=matchMedia('(prefers-reduced-motion: reduce)').matches?0:2.4;
+      if(flight.arrival) go(flight.arrival);
+      flight.resolve(true);
+      transferNotice.textContent=flight.arrival?'前往图书馆广场':'正在切换世界';
+      if(flight.duration) audio.cue('world-flight');
+    }
+    const t=flight.duration?Math.min(1,flight.elapsed/flight.duration):1;
+    flight.elapsed+=dt;
+    if(t===1) {
+      publicFlight=null;
+      walk.inputPaused=false;
+      transferNotice.hidden=true;
+      document.body.classList.remove('echo-transferring');
+      savePosition();
+      requestRender();
+      return;
+    }
+    const destinationCamera=actors.viewCamera();
+    const travel=THREE.MathUtils.smootherstep(t,0,1);
+    const rise=Math.sin(Math.PI*travel)**1.4;
+    const view=flight.camera;
+    view.position.lerpVectors(flight.origin.position,destinationCamera.position,travel);
+    view.position.y+=rise*(95*walk.scale+flight.origin.position.distanceTo(destinationCamera.position)*.28);
+    const overhead=new THREE.Quaternion().setFromEuler(new THREE.Euler(-Math.PI*.46,0,0,'YXZ'));
+    view.quaternion.copy(flight.origin.quaternion).slerp(destinationCamera.quaternion,travel)
+      .slerp(overhead,Math.min(1,rise*1.14));
+    view.aspect=destinationCamera.aspect;
+    view.updateProjectionMatrix();
+    requestRender();
+  }
   // 剧情引擎：主线、支线、随机事件、属性都归它管
-  const story=createStory({state,say,persist,progress,lakeBank,touchMode:twin.touchMode,isDialogOpen:()=>dialog.open});
+  const story=createStory({state,say,persist,progress,lakeBank,reward,touchMode:twin.touchMode,isDialogOpen:()=>dialog.open});
 
   const beginStory=()=>{
     if(story.state.started) {dialog.close();story.resume();return;}
@@ -364,6 +469,7 @@ export async function startEcho(twin, { beginStory: startOnEntry = true } = {}) 
   const taskButton=byId('echo-task-action');
   const jumpLink=byId('echo-task-jump');
   jumpLink.addEventListener('click',quickJump);
+  byId('echo-mobile-task')?.addEventListener('click',()=>menus.open('story'));
   const missionDisplay=()=>{
     const q=state.quest, route=state.route, hud=story.hud();
     const tracked=story.goal();
@@ -513,6 +619,7 @@ export async function startEcho(twin, { beginStory: startOnEntry = true } = {}) 
     if(!q && state.route) {
       const g=state.route;
       if(++g.index>=g.stops.length) {
+        if(!g.unpublished) reward('校园寻宝',8,'route:'+(g.id||g.title));
         stopMission();
         menus.completed('寻宝完成',g.ending||'你找完了三站。',arrived,g.unpublished===true);
         return;
@@ -528,7 +635,7 @@ export async function startEcho(twin, { beginStory: startOnEntry = true } = {}) 
     }
     if(++q.index>3) {
       const result=challengeResult(q,state.challengeRecords);
-      if(result.first) {state.resources.wood++;state.resources.parts++;}
+      if(result.first) {state.resources.wood++;state.resources.parts++;reward('骑行挑战',10,'challenge:'+q.kind);}
       if(q.race) state.best=state.challengeRecords.race.course;
       persist();
       story.notify('mission',q.kind);
@@ -555,7 +662,17 @@ export async function startEcho(twin, { beginStory: startOnEntry = true } = {}) 
   }
   const menus=createMenus({
     state,dialog,world,api,sync,resync,say,reportError,go,startMission,startRoute,stopMission,persist,twin,minimap,life,story,
-    postcards,refreshPostcards,progress,
+    postcards,refreshPostcards,progress,vitals,
+    animalAction(animal,action) {
+      if(action==='feed') {
+        const now=performance.now();
+        if(now<(animal.fedAt??-Infinity)+90000) return '它刚吃过，过一会儿再喂。';
+        if(!vitals.buy('投喂'+animal.name,2)) return '需要 2 校园币购买一份饲料。';
+        animal.fedAt=now;
+      }
+      animals.interact(animal,action);
+      return '';
+    },
     saveProgress(){savePosition();return progress.flush();},
     focusSpeaker:actors.focusSpeaker,
     suspendInteraction() {
@@ -580,7 +697,6 @@ export async function startEcho(twin, { beginStory: startOnEntry = true } = {}) 
       dialog.close();
       if(!filming.active) filming.open(actors.viewCamera());
     },
-    fishingRange:()=>dist(walk.pose(),lakeBank),
     taskGoal:story.goal,
     beginStory,
     travelToTask() {
@@ -708,6 +824,12 @@ export async function startEcho(twin, { beginStory: startOnEntry = true } = {}) 
   });
   interact.addEventListener('click',()=>activate(shownAction));
   byId('echo-bell').addEventListener('click',ringBell);
+  const walletButton=byId('echo-wallet');
+  walletButton.addEventListener('click',()=>menus.wallet());
+  const attackButton=byId('echo-attack');
+  const fishButton=byId('echo-touch-fish');
+  attackButton.addEventListener('click',()=>{if(!paused()&&!filming.active) actors.attack();});
+  fishButton.addEventListener('click',()=>{if(!paused()&&world.fishingTarget()) menus.fish();});
   byId('echo-pause').addEventListener('click',()=>menus.open('pause'));
   byId('echo-profile').addEventListener('click',menus.pet);
   byId('echo-photo-shortcut').addEventListener('click',()=>{touch?.reset();filming.togglePhone();});
@@ -741,7 +863,7 @@ export async function startEcho(twin, { beginStory: startOnEntry = true } = {}) 
   walk.addEventListener('lockfailed',()=>say('暂时无法锁定鼠标。请在场景里再点一次右键，或用左键拖动视角。'));
   walk.addEventListener('notice',event=>say(event.text));
   document.addEventListener('keydown',event=>{
-    if(entryProfilePending||event.defaultPrevented||!walk.active||event.repeat||event.ctrlKey||event.metaKey||event.altKey||
+    if(publicFlight||entryProfilePending||event.defaultPrevented||!walk.active||event.repeat||event.ctrlKey||event.metaKey||event.altKey||
       event.target.closest?.('input, textarea, select, [contenteditable]')) return;
     audio.unlock();
     if(filming.active||filming.photoActive||twin.orientationBlocked()) return;
@@ -804,7 +926,7 @@ export async function startEcho(twin, { beginStory: startOnEntry = true } = {}) 
     if(!shared && sharedPlace) {
       go(sharedPlace);
       menus.placeDetails(sharedPlace);
-    } else if(!shared && !story.state.started && startOnEntry && !installed.has('panel')) beginStory();
+    } else if(!onlineEntry && !shared && !story.state.started && startOnEntry && !installed.has('panel')) beginStory();
 
     const initialPanel=installed.get('panel');
     if(['pause','mine'].includes(initialPanel)&&!dialog.open) menus.open(initialPanel);
@@ -823,6 +945,7 @@ export async function startEcho(twin, { beginStory: startOnEntry = true } = {}) 
   } else openEntryPanel();
   if(auth.getHandoffMessage()) say(auth.getHandoffMessage());
   let nextPositionSave=0;
+  let nextVitalsSave=0;
   function tick(now,dt) {
     filming.tick(dt);
     touch?.update();
@@ -833,10 +956,19 @@ export async function startEcho(twin, { beginStory: startOnEntry = true } = {}) 
       if (!ridingPaused) audio.bicycle(walk.bikeSpeed||0,(walk.bikeSpeed||0)>.16&&walk.axes().f>0&&!walk.keys.has('Space')&&!walk.bikeReversing,walk.bikeBoosting);
     }
     actors.tick(now,dt,{hours:time.hours,weather:weather.key});
+    tickPublicEntry(now,dt);
     live.tick(now,dt);
     storyPoints.tick(dt);
     const q=state.quest;
     const isPaused=paused();
+    const pose=walk.pose();
+    animals.tick(now,dt,pose,isPaused);
+    if(!isPaused&&dt>0) {
+      const axes=walk.axes();
+      if(vitals.tick(dt,Boolean(axes.f||axes.r),walk.swimming)&&!inMission()&&!walk.passenger) {
+        go(PLACE.gate);vitals.recover();say('体力耗尽，已在南门恢复。');
+      }
+    }
     const bikeSpeed=walk.bikeSpeed||0;
     walk.bikeBoostDisabled=Boolean(q&&!q.race&&q.energy<=BIKE_POWER.lowEnergy);
     walk.storySprintDisabled=Boolean(!q&&story.state.tired);
@@ -856,9 +988,20 @@ export async function startEcho(twin, { beginStory: startOnEntry = true } = {}) 
       nextPositionSave=now+3000;
       savePosition();
     }
+    if(now>=nextVitalsSave) {nextVitalsSave=now+15000;persist();}
+    for(const key of ['health','hunger']) {
+      const value=Math.ceil(vitals.data[key]);
+      const bar=byId('echo-'+key), text=byId('echo-'+key+'-value');
+      if(bar.value!==value) {bar.value=value;text.textContent=value;}
+    }
+    const balance=walletButton.querySelector('b');
+    if(balance.textContent!==String(vitals.data.coins)) balance.textContent=vitals.data.coins;
     if(!document.hidden&&now-lastRefresh>60000) {lastRefresh=now;sync().catch(()=>{});}
     audio.setWeather(weather.key);
     const current=walk.pose();
+    const fishingAvailable=!isPaused&&!inMission()&&!walk.riding&&!walk.passenger&&Boolean(world.fishingTarget());
+    fishButton.hidden=!twin.touchMode||!fishingAvailable;
+    attackButton.hidden=walk.swimming||walk.riding||walk.passenger||filming.active;
     const nearest=PLACES.reduce((a,b)=>dist(current,a)<dist(current,b)?a:b);
     state.closest=nearest;
     if(dist(current,nearest)<35&&!state.visited.has(nearest.id)) {
@@ -929,7 +1072,12 @@ export async function startEcho(twin, { beginStory: startOnEntry = true } = {}) 
             offer(bike.id,bike.red?'骑上小红车':'骑上小黄车',()=>mount(bike),bike,4.5);
           }
           for(const {npc,pos} of actors.nearby(current)) offer(npc.id,'与 '+npc.name+' 交谈',()=>menus.npc(npc),pos,5.5,true);
-          if(dist(current,lakeBank)<(goal?.step?.t==='fish'?22:19)) offer('fish','在精工湖垂钓',menus.fish,lakeBank,8);
+          if(!walk.swimming) {
+            const nearbyAnimals=animals.nearby(current).sort((a,b)=>dist(a,current)-dist(b,current));
+            const closest=nearbyAnimals[0];
+            if(closest) offer('campus-animal','互动 · '+closest.name,()=>menus.animal(closest));
+          }
+          if(fishingAvailable&&!twin.touchMode) offer('fish','在精工湖垂钓',menus.fish);
         }
         services.check(current,offer);
         const boards=state.boards.filter(board=>dist(current,board)<9).sort((a,b)=>dist(current,a)-dist(current,b));
@@ -946,5 +1094,5 @@ export async function startEcho(twin, { beginStory: startOnEntry = true } = {}) 
     paintActions();
   }
   missionDisplay();
-  return {tick,paused,state,viewCamera:()=>filming.camera||actors.viewCamera(),actors,minimap,story,services,audio,postcards,refreshPostcards,storyPoints};
+  return {tick,paused,state,viewCamera:()=>publicFlight?.camera||filming.camera||actors.viewCamera(),actors,minimap,story,services,audio,postcards,refreshPostcards,storyPoints,animals};
 }

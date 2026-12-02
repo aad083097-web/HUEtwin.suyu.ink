@@ -343,7 +343,9 @@ export function createServices(twin, state, tools) {
           if (record.archiveDone) {tools.say('已归档：精工湖与体育中心的校园声景');return;}
           if (!record.recording) {record.recording=true;reward('录音机已领取。去精工湖和体育中心各录一段。');return;}
           if (!record.lake || !record.stadium) {tools.say('还缺'+(!record.lake?'精工湖 ':'')+(!record.stadium?'体育中心':'')+'的录音');return;}
-          record.archiveDone=true;state.resources.parts++;reward('声景已归档 · 零件 +1');
+          record.archiveDone=true;state.resources.parts++;
+          tools.campusReward?.('声景归档',8,'fieldwork:archive');
+          reward('声景已归档 · 零件 +1');
         });
       }
       if ((id==='lake'||id==='stadium') && record.recording && !record[id] && !state.bike && !state.utility) {
@@ -365,6 +367,7 @@ export function createServices(twin, state, tools) {
       if (id==='delivery' && state.utility && record.cargo && !record.deliveryDone) {
         interact('delivery','交接车上的器材',()=>{
           record.cargo=false;record.deliveryDone=true;state.resources.wood++;
+          tools.campusReward?.('图书馆补给',8,'fieldwork:delivery');
           reward('补给已签收 · 木料 +1');
         });
       }

@@ -18,6 +18,8 @@ const paths = {
   arrow: '<path d="M5 12h14m-5-5 5 5-5 5"/>',
   world: '<circle cx="12" cy="12" r="9"/><ellipse cx="12" cy="12" rx="4" ry="9"/><path d="M3 12h18"/>',
   swap: '<path d="M4 8h15l-3-3m4 11H5l3 3"/>',
+  attack: '<path d="m4 20 5-5m-3-3 6 6m-4-4L18 4l2 2-10 10"/>',
+  fish: '<path d="M17 5v10a4 4 0 1 1-4-4m-3 3 3-3 3 3m1-9V3"/>',
 };
 
 export function icon(name) {
@@ -57,9 +59,10 @@ export function mountInterface(touchMode) {
       <h2 id="echo-mission-title"></h2><p id="echo-objective"></p>
       <button type="button" id="echo-task-jump" hidden>快速跳转</button>
       <button type="button" id="echo-task-action" hidden><kbd>J</kbd><span>任务详情</span></button>
+      ${touchMode?'<button type="button" id="echo-mobile-task" aria-label="打开任务"></button>':''}
       <div class="echo-progress"><span id="echo-track"></span><output id="echo-resources"></output></div>
     </aside>
-    ${touchMode?'</div>':''}
+    ${touchMode?'</div><div id="echo-mobile-social"></div>':''}
     <span class="echo-aim" aria-hidden="true"></span>
     <div class="echo-prompt">
       <button type="button" id="echo-interact" hidden><kbd>F</kbd><span></span></button>
@@ -67,6 +70,8 @@ export function mountInterface(touchMode) {
     <div class="echo-touch-controls" aria-label="触屏操作">
       <div class="echo-touch-stick" id="echo-touch-stick" aria-label="移动摇杆"><i aria-hidden="true"></i></div>
       <div class="echo-touch-actions">
+        <button type="button" id="echo-touch-fish" hidden>${icon('fish')}<span>钓鱼</span></button>
+        ${touchMode?`<button type="button" id="echo-attack">${icon('attack')}<span>攻击</span></button>`:''}
         <button type="button" id="echo-touch-view" aria-label="切换视角">${icon('eye')}</button>
         <button type="button" id="echo-touch-boost" hidden>加速</button>
         <button type="button" id="echo-touch-jump" aria-label="跳跃">${icon('jump')}<span>跳跃</span></button>
@@ -79,6 +84,7 @@ export function mountInterface(touchMode) {
       <button type="button" data-tab="story" aria-label="任务" title="任务">${icon('log')}<span>任务</span><kbd>J</kbd></button>
       <button type="button" data-tab="mine" aria-label="我的">${icon('avatar')}<span>我的</span></button>
       <button type="button" id="echo-photo-shortcut" aria-label="拍照" title="拍照">${icon('camera')}<span>拍照</span><kbd>P</kbd></button>
+      ${touchMode?'':`<button type="button" id="echo-attack">${icon('attack')}<span>攻击</span></button>`}
       ${touchMode?`<button type="button" data-tab="time">${icon('clock')}<span>时间环境</span></button>`:''}
     </nav>
     <section class="echo-camera-hud" id="echo-camera-hud" aria-label="自由视角" hidden>

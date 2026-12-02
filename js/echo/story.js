@@ -231,6 +231,7 @@ export function createStory(ctx) {
     const chapterBonus = inChapter[inChapter.length - 1] === q.id ? 1 : 0;
     if (chapterBonus) s.stats.credits += chapterBonus;
     s.done[q.id] = true;
+    ctx.reward?.(q.title,12,'main:'+q.id);
     log('完成 · ' + q.title);
     const frag = q.reward?.frag ? ECHO_FRAGMENTS.find(f => f.id === q.reward.frag) : null;
     const reward = [effectText(q.reward), frag ? '回声 · ' + frag.title : '', broadcastBonus ? '加场声望+8' : '', chapterBonus ? '学分+1' : ''].filter(Boolean).join(' · ');
@@ -424,6 +425,7 @@ export function createStory(ctx) {
       prog.done = true; s.sideDone++;
       s.activeSide = null; s.tracking = 'main';
       applyEffect(data.reward);
+      ctx.reward?.(data.title,8,'side:'+id);
       const frag = data.reward?.frag ? ECHO_FRAGMENTS.find(f => f.id === data.reward.frag) : null;
       const reward = [effectText(data.reward), frag ? '回声 · ' + frag.title : ''].filter(Boolean).join(' · ');
       say('支线完成：' + data.title + (reward ? ' · ' + reward : ''));

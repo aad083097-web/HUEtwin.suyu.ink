@@ -8,7 +8,7 @@ const day=()=>new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Shanghai',year:'nu
 export const activities=[['pet','陪麦芽玩一下'],['fish','在精工湖做一次观察记录'],['bike','从校园车架借一次自行车']];
 export const lakeBank={id:'lake',name:'精工湖南岸钓点',x:-36,z:-52};
 
-export function createLife(data,persist) {
+export function createLife(data,persist,reward) {
   data.bond=Number.isFinite(data.bond)?data.bond:0;
   data.petName=typeof data.petName==='string'&&data.petName.trim()?data.petName.trim().slice(0,12):'麦芽';
   data.petMode=['follow','stay','home','hidden'].includes(data.petMode)?data.petMode:'follow';
@@ -23,7 +23,11 @@ export function createLife(data,persist) {
     return data.daily;
   }
   function record(action) {
-    today().done[action]=true;
+    const daily=today();
+    if(!daily.done[action]) {
+      daily.done[action]=true;
+      reward?.(action,daily.date);
+    }
     persist();
   }
   function pet() {
@@ -54,13 +58,13 @@ export function createLife(data,persist) {
 }
 
 // The reel timing animation is driven only while the fishing dialog is in use.
-export function fishingRound({panel,dialog,action,status,meter,marker,band,score,castEffect,catchFish}) {
+export function fishingRound({panel,dialog,action,status,meter,marker,band,score,castEffect,motion,catchFish}) {
   const width=.26;
   let phase='ready',attempts=0,matches=0,starts=0,target=0,position=0;
   const feedback=text=>{status.textContent=text;};
   const active=()=>panel.isConnected&&dialog.open;
   function tick(now) {
-    if(!active()||phase!=='reel') {castEffect(false);return;}
+    if(!active()||phase!=='reel') return;
     if(now-starts>6900) {finish(false);return;}
     const progress=((now-starts)%2300)/1150;
     position=progress<=1?progress:2-progress;
@@ -73,25 +77,39 @@ export function fishingRound({panel,dialog,action,status,meter,marker,band,score
     band.style.left=(target*100)+'%';band.style.width=(width*100)+'%';
   }
   function finish(success) {
-    phase='ready';action.textContent='再抛一次';meter.hidden=true;castEffect(false);
+    phase=success?'landing':'ready';action.textContent=success?'正在放流…':'再抛一次';meter.hidden=true;castEffect(false);
     if(success) {
       const fish=catchFish();
-      feedback('记录到'+fish.name+'。'+fish.detail+' 观察完毕，已放回湖里。');
-    } else feedback('浮标沉下去了。留意亮起的区间，再试一次。');
+      motion('catch',fish);
+      action.disabled=true;
+      feedback('上鱼了！'+fish.name+' · '+fish.detail);
+      setTimeout(()=>{
+        if(!active()) return;
+        motion('ready');
+        feedback(fish.name+'已放回湖里，观察记录已保存。');
+        phase='ready';action.disabled=false;action.textContent='再抛一次';
+      },1800);
+    } else {
+      motion('ready');
+      feedback('浮标沉下去了。留意亮起的区间，再试一次。');
+    }
   }
   action.addEventListener('click',()=>{
     if(phase==='ready') {
       phase='waiting';action.disabled=true;attempts=0;matches=0;
       score.textContent='等鱼靠近';action.textContent='等待咬钩…';meter.hidden=true;
       feedback('鱼线入水，留意浮标。');castEffect(true);
+      motion('cast');
       setTimeout(()=>{
-        if(!active()) {castEffect(false);return;}
+        if(!active()) return;
         phase='reel';setTarget();starts=performance.now();
+        motion('wait');
         score.textContent='0 / 2';action.textContent='收线';action.disabled=false;meter.hidden=false;
         feedback('游标进入亮色区间时收线。三次里对准两次，就能记录到鱼。');
         requestAnimationFrame(tick);
       },930+Math.random()*730);
     } else if(phase==='reel') {
+      motion('reel');
       attempts++;
       if(position>=target&&position<=target+width) {
         matches++;feedback('稳住了，继续等游标进入亮色区间。');
