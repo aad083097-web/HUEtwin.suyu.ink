@@ -47,6 +47,7 @@ export function createSocial({
   // ---------------- 骨架 ----------------
   const root = document.createElement('div');
   root.id = 'social-ui';
+  root.dataset.world = 'personal';
   root.innerHTML = `
     <section class="social-chat" data-open="1" aria-label="聊天">
       <header>
@@ -264,7 +265,7 @@ export function createSocial({
         </dl>
       </div>
       <p class="sc-quote">“${esc(p.quote || '今天也要加油')}”</p>
-      <footer class="sc-foot"><span>在线 ${state.online} 人</span><span>入学 ${new Date().getFullYear()}</span></footer>
+      <footer class="sc-foot"><span>${root.dataset.world==='public'?`在线 ${state.online} 人`:'个人世界'}</span><span>入学 ${new Date().getFullYear()}</span></footer>
       <div class="sc-actions">
         <button type="button" data-act="edit">修改资料</button>
         <button type="button" data-act="skin">换个形象</button>
@@ -476,6 +477,7 @@ export function createSocial({
   // ---------------- 服务器消息 ----------------
   live.on(msg => {
     if (msg.t === 'world-status') {
+      root.dataset.world = msg.connected ? 'public' : 'personal';
       if (!msg.connected) {
         setOnline(0);
         hideChatPreview();

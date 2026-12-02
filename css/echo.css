@@ -964,6 +964,11 @@
 #live-toggle svg {display:block;width:15px;height:15px}
 .touch-campus #live-toggle {justify-content:center;gap:3px;padding:0 4px;font-size:.68rem}
 .touch-campus #live-toggle svg {width:12px;height:12px}
+/* 世界开关：个人世界只有你自己，不报人数；公共世界才显示人数 */
+#live-toggle[data-world="personal"] {color:var(--paper)}
+#live-toggle[data-world="personal"] svg {opacity:.85}
+#live-toggle[data-world="public"] {background:#eaf3fa;color:#254f74;border-color:#a8c1d5}
+#social-ui[data-world="personal"] .social-online {display:none}
 .live-toast {
   position:fixed;left:50%;bottom:112px;transform:translateX(-50%);z-index:61;
   background:#121a22d1;color:#eef3f6;font:13px/1.4 system-ui,sans-serif;
@@ -1378,4 +1383,47 @@
   .wx-note { display: none; }
   .wx-profile .wx-avatar { width: 92px; height: 120px; }
   .wx-avatar canvas { height: 100px; }
+}
+
+@media (min-width: 900px) and (pointer: fine) {
+  .echo-play:not(.touch-campus) {
+    --margin: clamp(16px, 1.55vw, 28px);
+    --hud: #fffdf5ed;
+    --rule: #b9c7c4;
+    --paper: #24362e;
+    --quiet: #495e54;
+  }
+  .echo-play:not(.touch-campus) :is(.echo-mark, .echo-calendar, .echo-compass, .echo-mission, .social-chat) {
+    box-shadow: 0 5px 18px #10221924;
+  }
+  .echo-play:not(.touch-campus) .echo-mission {width: min(264px, 29vw);padding: 12px 14px}
+  .echo-play:not(.touch-campus) .echo-mission h2 {font-size: 1.08rem;overflow-wrap: anywhere}
+  .echo-play:not(.touch-campus) .echo-minimap {width: clamp(104px, 23dvh, 180px)}
+  .echo-play:not(.touch-campus) .echo-dock {
+    gap: 3px;padding: 4px;border: 1px solid #dbe7dd64;border-radius: 13px;background: #172a23db;
+  }
+  .echo-play:not(.touch-campus) .echo-dock button {
+    min-height: 36px;gap: 6px;padding: 5px 8px;border-radius: 8px;box-shadow: none;
+  }
+  .echo-play:not(.touch-campus) .echo-control-tip {
+    padding: 5px 10px;border-radius: 7px;background: #172a23e0;text-shadow: none;
+  }
+  .echo-play:not(.touch-campus) .social-chat {
+    right: var(--margin);bottom: calc(var(--margin) + 56px);
+    width: clamp(248px, 24vw, 344px);
+  }
+  .echo-play:not(.touch-campus) .social-chat[data-open="0"] {width: 188px}
+  .echo-play:not(.touch-campus) .social-chat[data-open="0"] header {border-bottom: 0}
+  .echo-play:not(.touch-campus) .social-log {height: min(185px, 28dvh)}
+  .echo-play:not(.touch-campus) .echo-drive:has(button:not([hidden])) {right: auto;left: calc(var(--margin) + clamp(104px, 23dvh, 180px) + 12px)}
+  .echo-play:not(.touch-campus) .echo-dialog {max-height: min(84dvh, 840px)}
+  .echo-play:not(.touch-campus) .echo-dialog[data-view="explore"] {width: min(1000px, 90vw)}
+  .echo-play:not(.touch-campus) .echo-dialog>header {background: #f3f3e9;padding-block: 12px}
+  .echo-play:not(.touch-campus) .echo-dialog>header h2 {font-size: 1.35rem}
+  .echo-play:not(.touch-campus) .echo-tabs {padding-block: 5px}
+  .echo-play:not(.touch-campus) .echo-map-layout {grid-template-columns: minmax(0, 1fr) minmax(220px, 29%)}
+}
+
+@media (900px <= width < 1120px) and (pointer: fine) {
+  .echo-play:not(.touch-campus) .echo-control-tip {bottom: calc(var(--margin) + 55px)}
 }

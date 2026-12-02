@@ -392,7 +392,8 @@ export function createLive({ scene, walk, requestRender, onNotice = toast, onApp
   const toggle=document.createElement('button');
   toggle.id='live-toggle';
   toggle.type='button';
-  toggle.innerHTML=`<span class="live-world-icon">${icon('world')}</span><span data-world-label>—</span>`;
+  toggle.innerHTML=`<span class="live-world-icon"></span><span data-world-label>个人世界</span>`;
+  const worldIcon=toggle.querySelector('.live-world-icon');
   worldHost.append(toggle);
   let onlineCount=null,lastCountFetch=-Infinity;
   const worldLabel=toggle.querySelector('[data-world-label]');
@@ -405,11 +406,22 @@ export function createLive({ scene, walk, requestRender, onNotice = toast, onApp
   }
   function updateOnlineCount(next=onlineCount) {
     onlineCount=next;
-    const label=next===null?'在线人数暂未知':next+' 人在线';
-    const action=state.on?'切换到个人世界':'进入公共世界';
     const waiting=toggle.dataset.status==='connecting'||toggle.dataset.status==='reconnecting';
-    worldLabel.textContent=waiting?'…':next===null?'—':String(next);
-    toggle.setAttribute('aria-label',label+'，'+action);
+    const isPublic=state.on&&!waiting;
+    const count=Number.isInteger(next)?next:null;
+    toggle.dataset.world=isPublic?'public':'personal';
+    if(waiting) {
+      worldLabel.textContent='公共世界…';
+      toggle.setAttribute('aria-label','正在进入公共世界，请稍等');
+    } else if(!state.on) {
+      // 个人世界：只有你自己，不显示在线人数
+      worldLabel.textContent='个人世界';
+      toggle.setAttribute('aria-label','当前在个人世界（没有其他人，也不统计人数），点这里进公共世界');
+    } else {
+      worldLabel.textContent=count===null?'公共世界':'公共世界 '+count;
+      toggle.setAttribute('aria-label','当前在公共世界'+(count===null?'，人数暂未知':('，'+count+' 人在线'))+'，点这里回个人世界');
+    }
+    worldIcon.innerHTML=icon(state.on?'world':'avatar');
     toggle.title=toggle.getAttribute('aria-label');
   }
   function refreshOnlineCount(now) {
