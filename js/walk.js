@@ -340,6 +340,11 @@ export class Walk extends THREE.EventDispatcher {
     p.z += result.z;
     if (!flight) {
       this.grounded = result.grounded;
+      if (!this.grounded && dy < 0 && Math.abs(result.y) < .002 * s) {
+        const foot = p.y - eyeHeight * s;
+        const support = this.physics.support(p.x, p.z, foot + .045 * s, .085 * s);
+        this.grounded = support !== undefined;
+      }
       if (this.grounded) {
         this.floor = p.y - eyeHeight * s;
         if (this.velocity < 0) this.velocity = 0;
@@ -355,7 +360,11 @@ export class Walk extends THREE.EventDispatcher {
   }
 
   update(dt) {
-    if (this.inputPaused || (this.cameraMode && this.photoYaw===undefined) || this.passenger) return false;
+    if ((this.cameraMode && this.photoYaw===undefined) || this.passenger) return false;
+    if (this.inputPaused) {
+      if (dt<=0 || this.flying || this.grounded) return false;
+      return this.gravityStep(dt,0,0,this.eyeHeight);
+    }
     if (this.riding) return this.updateBike(dt);
     return this.flying ? this.updateFlight(dt) : this.updateWalk(dt);
   }

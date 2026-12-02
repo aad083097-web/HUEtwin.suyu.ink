@@ -128,7 +128,6 @@ export async function startEcho(twin, { beginStory: startOnEntry = true } = {}) 
   window.addEventListener('online',()=>void progress.flush());
   const life=createLife(state.life,persist);
   const postcards=createPostcards();
-  const storyPoints=createStoryPoints(twin);
   const world=createWorld(twin);
   async function refreshPostcards() {
     const cards=[];
@@ -145,6 +144,8 @@ export async function startEcho(twin, { beginStory: startOnEntry = true } = {}) 
       return bike ? mount(bike) : false;
     },
     onPeer(ray) {return social.interactWithPeer(ray);},
+    onNpc(npc) {if(!paused()&&!state.bike&&!state.utility) menus.npc(npc);},
+    onSelf() {if(!paused()&&!state.bike&&!state.utility) menus.open('mine');},
     onPet() {if(!paused()&&!inMission()&&!state.bike&&!state.utility) menus.pet();},
   });
   const minimap=createMinimap(()=>menus.open('explore'),byId('echo-mobile-left'));
@@ -154,13 +155,13 @@ export async function startEcho(twin, { beginStory: startOnEntry = true } = {}) 
       try {return await auth.ensure()&&await adoptAccount(auth.getUser());}
       finally {onlineIntent=false;}
     }});
+  const storyPoints=createStoryPoints(twin,minimap.element.querySelector('.echo-world-controls'),minimap.setStoryPoints);
   auth.attach(live,model=>actors.setAppearance(model),adoptAccount);
-  if(firstUser) {
+  let entryProfilePending=false;
+  if(firstUser?.profileDone) {
     const saved=saveProfile(firstUser);
     actors.setAppearance(saved.model);
     live.setProfile(saved);
-  } else if(!onlineEntry) {
-    ensureProfile({onSave:profile=>{actors.setAppearance(profile.model);live.setProfile(profile);}});
   }
   const social=createSocial({live,touchMode:twin.touchMode,onChatNotice:audio.notifyChat,canInteract:()=>!paused()&&!walk.passenger,viewCamera:actors.viewCamera});
   if(onlineEntry) onlineGate.then(async ok=>{if(ok&&await adoptAccount(auth.getUser())) live.connect();});
@@ -225,8 +226,8 @@ export async function startEcho(twin, { beginStory: startOnEntry = true } = {}) 
     return twin.touchMode?mobileReview('已保存到校园相册。'):null;
   }
   const filming=createFreeCamera(twin,byId('echo-camera-hud'),capturePhoto,actors);
-  const paused=()=>dialog.open||walk.inputPaused||filming.active||filming.photoActive||document.hidden||twin.orientationBlocked();
-  const touch=twin.touchMode?bindTouchControls(walk,filming,()=>say(actors.cycleView())):null;
+  const paused=()=>entryProfilePending||dialog.open||walk.inputPaused||filming.active||filming.photoActive||document.hidden||twin.orientationBlocked();
+  const touch=twin.touchMode?bindTouchControls(walk,filming,()=>say(actors.cycleView()),actors.inspectTap):null;
   const clickTone=event=>{
     const button=event.target.closest?.('button, a');
     if(button&&!button.disabled&&button!==interact&&button.id!=='echo-bell') audio.cue();
@@ -657,6 +658,7 @@ export async function startEcho(twin, { beginStory: startOnEntry = true } = {}) 
     const takingPhoto=document.body.classList.contains('echo-camera-photo');
     if (!takingPhoto) walk.inputPaused=false;
     walk.actorFishing=false;
+    walk.actorReading=false;
     actors.focusSpeaker(null);
     world.preview(null);world.fishingCast(false);
     if (!takingPhoto) walk.canvas.focus();
@@ -688,7 +690,9 @@ export async function startEcho(twin, { beginStory: startOnEntry = true } = {}) 
   }
   function activate(current=aimedAction()) {
     if(paused()||!current) return;
-    shownAction=null;interact.hidden=true;actions=[];audio.cue('interact');current.run();
+    shownAction=null;interact.hidden=true;actions=[];audio.cue('interact');
+    actors.faceInteraction(current.target);
+    current.run();
     restoreConversationMouse();
   }
   function paintActions() {
@@ -737,7 +741,7 @@ export async function startEcho(twin, { beginStory: startOnEntry = true } = {}) 
   walk.addEventListener('lockfailed',()=>say('暂时无法锁定鼠标。请在场景里再点一次右键，或用左键拖动视角。'));
   walk.addEventListener('notice',event=>say(event.text));
   document.addEventListener('keydown',event=>{
-    if(event.defaultPrevented||!walk.active||event.repeat||event.ctrlKey||event.metaKey||event.altKey||
+    if(entryProfilePending||event.defaultPrevented||!walk.active||event.repeat||event.ctrlKey||event.metaKey||event.altKey||
       event.target.closest?.('input, textarea, select, [contenteditable]')) return;
     audio.unlock();
     if(filming.active||filming.photoActive||twin.orientationBlocked()) return;
@@ -785,24 +789,38 @@ export async function startEcho(twin, { beginStory: startOnEntry = true } = {}) 
     const savedPlace=PLACE[story.goal()?.place];
     if(savedPlace) go(savedPlace);
   }
-  const shared=installed.get('board')||installed.get('trail');
-  sync().then(async()=>{
-    if(!shared||!/^[a-f0-9]{20}$/.test(shared)) return;
-    const data=await api('item/'+shared);
-    if(data.item.type==='route') menus.route(data.item);
-    else if(data.item.type==='board') {
-      go({...PLACE[data.item.place],x:data.item.x,z:data.item.z+4});
-      menus.board(data.item);
-    }
-  }).catch(reportError);
-  const sharedPlace=PLACES.find(place=>place.id===installed.get('place'));
-  if(!shared && sharedPlace) {
-    go(sharedPlace);
-    menus.placeDetails(sharedPlace);
-  } else if(!shared && !story.state.started && startOnEntry && !installed.has('panel')) beginStory();
+  function openEntryPanel() {
+    const shared=installed.get('board')||installed.get('trail');
+    sync().then(async()=>{
+      if(!shared||!/^[a-f0-9]{20}$/.test(shared)) return;
+      const data=await api('item/'+shared);
+      if(data.item.type==='route') menus.route(data.item);
+      else if(data.item.type==='board') {
+        go({...PLACE[data.item.place],x:data.item.x,z:data.item.z+4});
+        menus.board(data.item);
+      }
+    }).catch(reportError);
+    const sharedPlace=PLACES.find(place=>place.id===installed.get('place'));
+    if(!shared && sharedPlace) {
+      go(sharedPlace);
+      menus.placeDetails(sharedPlace);
+    } else if(!shared && !story.state.started && startOnEntry && !installed.has('panel')) beginStory();
 
-  const initialPanel=installed.get('panel');
-  if(['pause','mine'].includes(initialPanel)&&!dialog.open) menus.open(initialPanel);
+    const initialPanel=installed.get('panel');
+    if(['pause','mine'].includes(initialPanel)&&!dialog.open) menus.open(initialPanel);
+  }
+  if(!onlineEntry) {
+    entryProfilePending=true;
+    walk.inputPaused=true;
+    const setup=firstUser&&!firstUser.profileDone
+      ? auth.openProfile(firstUser,{required:true})
+      : ensureProfile({onSave:profile=>{actors.setAppearance(profile.model);live.setProfile(profile);}});
+    void setup.then(()=>{
+      entryProfilePending=false;
+      if(!dialog.open) walk.inputPaused=false;
+      openEntryPanel();
+    });
+  } else openEntryPanel();
   if(auth.getHandoffMessage()) say(auth.getHandoffMessage());
   let nextPositionSave=0;
   function tick(now,dt) {

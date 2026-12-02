@@ -1,5 +1,5 @@
 // Movement and camera gestures track different pointers so both thumbs can work together.
-export function bindTouchControls(walk,filming,cycleView) {
+export function bindTouchControls(walk,filming,cycleView,inspectTap) {
   const stick=document.getElementById('echo-touch-stick');
   const knob=stick.querySelector('i');
   const boost=document.getElementById('echo-touch-boost');
@@ -9,11 +9,13 @@ export function bindTouchControls(walk,filming,cycleView) {
   const view=document.getElementById('echo-touch-view');
   const axes=walk.touchAxes;
   let gesture, previousMode;
+  const inputBlocked=()=>walk.inputPaused||Boolean(document.querySelector('dialog[open], .social-sheet:not([hidden]), .wx-gate, .appearance-gate'));
 
   function steer(event) {
     const dx=event.clientX-gesture.x, dy=event.clientY-gesture.y;
     const radius=gesture.size*.34;
     const length=Math.hypot(dx,dy);
+    if(length>8) gesture.moved=true;
     const scale=Math.max(radius,length);
     const magnitude=length>radius*.14?1:0;
     axes.r=dx/scale*magnitude;
@@ -25,7 +27,9 @@ export function bindTouchControls(walk,filming,cycleView) {
   function center() {
     const active=gesture;
     gesture=null;
-    if (active&&stick.hasPointerCapture(active.id)) stick.releasePointerCapture(active.id);
+    if (active&&stick.hasPointerCapture(active.id)) {
+      try {stick.releasePointerCapture(active.id);} catch { /* The browser already ended this pointer. */ }
+    }
     axes.r=axes.f=0;
     axes.sprint=false;
     knob.style.transform='';
@@ -34,37 +38,44 @@ export function bindTouchControls(walk,filming,cycleView) {
     stick.classList.remove('is-floating','is-sprinting');
   }
   function start(event) {
-    if (event.button!==0||walk.inputPaused||document.querySelector('dialog[open]')) return;
+    if (event.button!==0||inputBlocked()) return;
     if (event.currentTarget===walk.canvas) {
-      if (event.pointerType!=='touch'||filming.active||filming.photoActive||event.clientX>=innerWidth/2) return;
-      // Reserve left-side scene gestures before the camera can capture them.
+      if (event.pointerType!=='touch'||filming.active||filming.photoActive||
+          event.clientX>=innerWidth/2||event.clientY<innerHeight*.55) return;
+      if (gesture) return;
       event.stopImmediatePropagation();
     }
     event.preventDefault();
     if (gesture) return;
     const size=stick.getBoundingClientRect().width;
-    gesture={id:event.pointerId,x:event.clientX,y:event.clientY,size};
+    gesture={id:event.pointerId,x:event.clientX,y:event.clientY,size,scene:event.currentTarget===walk.canvas};
     stick.style.setProperty('--stick-x',`${event.clientX}px`);
     stick.style.setProperty('--stick-y',`${event.clientY}px`);
     stick.classList.add('is-floating');
-    stick.setPointerCapture(event.pointerId);
+    try {stick.setPointerCapture(event.pointerId);} catch {center();}
   }
   walk.canvas.addEventListener('pointerdown',start,true);
   stick.addEventListener('pointerdown',start);
   stick.addEventListener('pointermove',event=>{if(event.pointerId===gesture?.id) steer(event);});
-  for (const type of ['pointerup','pointercancel','lostpointercapture']) {
-    stick.addEventListener(type,event=>{if(event.pointerId===gesture?.id) center();});
+  function finish(event) {
+    if(event.pointerId!==gesture?.id) return;
+    const {scene,moved,x,y}=gesture;
+    center();
+    if(event.type==='pointerup'&&scene&&!moved&&Math.hypot(event.clientX-x,event.clientY-y)<=8) inspectTap(event);
   }
+  for (const type of ['pointerup','pointercancel','lostpointercapture']) window.addEventListener(type,finish,true);
 
   for (const [button,code] of [[boost,'ShiftLeft'],[jump,'Space']]) {
     button.addEventListener('pointerdown',e=>{
-      if(e.button!==0) return;
+      if(e.button!==0||inputBlocked()) return;
       e.preventDefault();
-      button.setPointerCapture(e.pointerId);
+      try {button.setPointerCapture(e.pointerId);} catch {return;}
       if (!filming.active&&button===jump&&!walk.riding&&!walk.passenger) walk.jump();
       walk.keys.add(code);
     });
-    button.addEventListener('lostpointercapture',()=>walk.keys.delete(code));
+    for(const type of ['pointerup','pointercancel','lostpointercapture']) {
+      button.addEventListener(type,()=>walk.keys.delete(code));
+    }
   }
   view.addEventListener('click',cycleView);
   function reset() {
@@ -73,6 +84,15 @@ export function bindTouchControls(walk,filming,cycleView) {
     walk.keys.delete('Space');
   }
   window.addEventListener('blur',reset);
+  window.addEventListener('pagehide',reset);
+  window.addEventListener('pointerdown',event=>{
+    if(event.pointerType==='touch'&&event.isPrimary&&gesture) reset();
+  },true);
+  for(const type of ['touchend','touchcancel']) {
+    window.addEventListener(type,event=>{
+      if(!event.touches.length&&gesture) reset();
+    },{capture:true,passive:true});
+  }
   matchMedia('(orientation: portrait)').addEventListener('change',reset);
   document.addEventListener('visibilitychange',()=>{if(document.hidden) reset();});
   return {
@@ -80,7 +100,7 @@ export function bindTouchControls(walk,filming,cycleView) {
     update() {
       const flying=filming.active;
       const mode=filming.photoActive?'photo':flying?'free':'play';
-      if (mode!==previousMode) reset();
+      if (mode!==previousMode||(gesture&&inputBlocked())) reset();
       previousMode=mode;
       const flightOrRide=Boolean(flying||walk.riding);
       const nextBoost=flying?'下降':'加速';

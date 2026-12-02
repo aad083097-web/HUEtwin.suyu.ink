@@ -394,7 +394,10 @@ export function createLive({ scene, walk, requestRender, onNotice = toast, onApp
   toggle.type='button';
   toggle.innerHTML=`<span class="live-world-icon"></span><span data-world-label>个人世界</span>`;
   const worldIcon=toggle.querySelector('.live-world-icon');
-  worldHost.append(toggle);
+  const controls=document.createElement('div');
+  controls.className='echo-world-controls';
+  controls.append(toggle);
+  worldHost.append(controls);
   let onlineCount=null,lastCountFetch=-Infinity;
   const worldLabel=toggle.querySelector('[data-world-label]');
   function setStatus(status) {

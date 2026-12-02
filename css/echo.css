@@ -602,7 +602,7 @@
 .touch-campus .echo-controls {gap:5px 8px}
 
 .touch-campus .echo-dialog[data-view="explore"] {
-  width:min(560px,86vw);--map-height:min(216px,calc(var(--dialog-height) - 60px));
+  width:min(560px,86vw);--map-height:min(216px,calc(var(--dialog-height) - 48px));border-radius:10px;
 }
 .touch-campus .echo-dialog[data-view="explore"]>header {
   position:absolute;z-index:2;top:0;right:0;padding:2px 5px;
@@ -611,18 +611,23 @@
 .touch-campus .echo-dialog[data-view="explore"]>header h2 {
   position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap;
 }
-.touch-campus .echo-dialog[data-view="explore"]>.echo-tabs {padding-right:47px}
+.touch-campus .echo-dialog[data-view="explore"]>.echo-tabs {padding:2px 42px 2px 5px}
+.touch-campus .echo-dialog[data-view="explore"] #echo-close {border-radius:7px}
+.touch-campus .echo-dialog[data-view="explore"] #echo-close:focus-visible {outline-offset:-3px}
+.touch-campus .echo-dialog[data-view="explore"]>.echo-content {padding:5px 7px 6px}
+.touch-campus .echo-mobile-atlas+.echo-form-status:empty,
+.touch-campus .echo-location-list>[role="status"]:empty {display:none}
 .touch-campus .echo-map-layout {
-  grid-template-columns:minmax(0,calc(var(--map-height) * 9 / 7 + 12px)) minmax(120px,1fr);
+  grid-template-columns:minmax(0,calc(var(--map-height) * 9 / 7 + 2px)) minmax(120px,1fr);
   align-items:start;gap:8px;
 }
-.touch-campus .echo-atlas {padding:3px;border-radius:9px;box-shadow:none}
+.touch-campus .echo-atlas {padding:0;border:0;border-radius:8px;box-shadow:none}
 .touch-campus .echo-map-viewport {
-  --atlas-width:calc(var(--map-height) * 9 / 7 - 6px);
-  height:var(--map-height);max-height:none;padding:2px;
+  --atlas-width:calc(var(--map-height) * 9 / 7 - 2px);
+  height:var(--map-height);max-height:none;padding:0;border-radius:8px;
 }
 .touch-campus .echo-location-list {
-  max-height:calc(var(--map-height) + 8px);
+  max-height:var(--map-height);
   overflow-y:auto;overscroll-behavior-y:contain;gap:6px;padding-inline-end:2px;
 }
 .touch-campus .echo-map-destination {padding:7px;gap:4px}
@@ -1140,8 +1145,6 @@
 
 /* ── 校园故事点：地上的金色呼吸光点 + 移动优先读/写面板 ───────────────── */
 #story-fab {
-  position: fixed; z-index: 58;
-  left: 50%; top: calc(env(safe-area-inset-top) + 8px); transform: translateX(-50%);
   display: inline-flex; align-items: center; gap: 6px;
   height: 34px; padding: 0 12px 0 9px;
   border: 1px solid rgba(228, 190, 126, .75);
@@ -1154,7 +1157,7 @@
   -webkit-tap-highlight-color: transparent;
 }
 #story-fab:hover { background: #fff; border-color: #d8a95c; color: #7a4f14; }
-#story-fab:active { transform: translateX(-50%) translateY(1px); }
+#story-fab:active { transform: translateY(1px); }
 #story-fab i {
   width: 9px; height: 9px; border-radius: 2px;
   background: linear-gradient(140deg, #ffd99a, #d79a3f);
@@ -1162,19 +1165,22 @@
   box-shadow: 0 0 8px rgba(240, 185, 95, .85);
 }
 #story-fab[hidden] { display: none; }
-/* 竖屏手机：顶部被品牌卡/罗盘/季节卡占满，底部条又被聊天面板挤着，
-   收成右下角一枚圆形菱形钮，落在面板右侧的空白里 */
-@media (max-width: 640px) {
-  #story-fab {
-    left: auto; right: 10px; transform: none;
-    top: auto; bottom: calc(env(safe-area-inset-bottom) + 88px);
-    width: 40px; height: 40px; padding: 0; gap: 0; border-radius: 50%;
-    justify-content: center;
-  }
-  #story-fab span { display: none; }
-  #story-fab i { width: 11px; height: 11px; }
-  #story-fab:active { transform: translateY(1px); }
+.echo-world-controls,.story-tools {display:flex;align-items:center;gap:4px;width:max-content;pointer-events:auto}
+.echo-world-controls {margin-top:5px}
+.echo-world-controls #live-toggle {margin:0}
+#story-actions {
+  position:fixed;inset:auto auto calc(var(--margin) + 40px) var(--margin);margin:0;
+  padding:4px;border:1px solid var(--rule);border-radius:10px;background:var(--panel);
+  color:var(--paper);box-shadow:0 5px 20px #11201535;
 }
+#story-actions button {
+  display:flex;align-items:center;gap:6px;width:100%;min-height:36px;padding:4px 10px;
+  border:0;border-radius:6px;background:transparent;color:inherit;font:inherit;font-size:.8rem;cursor:pointer;
+}
+#story-actions button:hover {background:#e8f0e5}
+.touch-campus #story-actions {inset:calc(var(--safe-top) + var(--minimap-size) + 42px) auto auto var(--safe-left)}
+.story-visibility svg {width:16px;height:16px}
+.touch-campus #story-fab {padding:0 6px;gap:4px;font-size:.68rem;white-space:nowrap}
 
 #story-ui {
   position: fixed; inset: 0; z-index: 70;
@@ -1319,10 +1325,6 @@
 }
 
 @media (min-width: 768px) and (pointer: fine) {
-  #story-fab {
-    left: 250px; top: auto; bottom: 22px; transform: none;
-  }
-  #story-fab:active { transform: translateY(1px); }
   #story-ui { justify-content: center; align-items: center; }
   .story-sheet {
     width: min(460px, calc(100vw - 64px));
@@ -1372,6 +1374,21 @@
   .story-figure img[data-shape="tall"] { max-height: min(46vh, 380px); }
   .story-pick img { max-height: 30vh; }
 }
+
+.touch-campus #story-ui[data-pane="read"] .story-sheet {
+  box-sizing:border-box;width:min(300px,100%);padding:8px 10px 10px;border:0;border-radius:12px;
+}
+.touch-campus #story-ui[data-pane="read"] .story-figure {
+  position:relative;display:block;width:50%;max-height:48vh;
+  aspect-ratio:var(--story-photo-ratio, 3 / 4);
+  margin:0 auto 8px;background:transparent;border-radius:8px;
+}
+.touch-campus #story-ui[data-pane="read"] .story-figure[data-panorama="true"] {width:100%}
+.touch-campus #story-ui[data-pane="read"] .story-figure img {
+  position:absolute;inset:0;width:100%;height:100%;max-height:none;object-fit:cover;object-position:center;
+}
+.touch-campus #story-ui[data-pane="read"] .story-foot {margin-top:8px}
+.touch-campus #story-ui[data-pane="read"] :is(.story-like,.story-flag) {height:32px;padding-inline:11px}
 
 /* 横屏手机：登录卡先保住二维码和按钮，别整块顶出屏幕 */
 @media (max-height: 520px) {

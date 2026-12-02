@@ -91,6 +91,7 @@ export function createMenus(game) {
     twin.walk.releaseLock();twin.walk.keys.clear();twin.walk.inputPaused=true;
     game.suspendInteraction();
     twin.walk.actorFishing=false;
+    twin.walk.actorReading=['wall','board','postcard-view','place','journal'].includes(kind);
     game.focusSpeaker(kind==='scene'&&!twin.touchMode?true:null);
     twin.requestRender();
     world.preview(null);
@@ -1450,7 +1451,7 @@ export function createMenus(game) {
   }
 
   function storyChoice(prompt,options,onPick) {
-    const p=show('作出选择','choice');
+    const p=show('剧情对话','choice');
     let picked=false;
     const choices=[];
     p.append(el('p',prompt,'echo-story'));

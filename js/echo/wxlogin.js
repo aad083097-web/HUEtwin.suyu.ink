@@ -253,13 +253,13 @@ export function openLogin() {
 }
 
 // ---------- 首次完善资料 ----------
-export function openProfile(initial = {}) {
+export function openProfile(initial = {}, {required=false} = {}) {
   return new Promise(resolve => {
-    const base = { ...loadProfile(), ...initial };
+    const base = required ? {model:initial.model,dorm:initial.dorm} : { ...loadProfile(), ...initial };
     let model = PRESETS.some(p => p.id === base.model) ? base.model : 'man-casual';
     const box = mount(`
       <div class="wx-card wx-profile" role="dialog" aria-modal="true" aria-label="完善资料">
-        <button type="button" class="wx-x" aria-label="关闭">×</button>
+        ${required?'':'<button type="button" class="wx-x" aria-label="关闭">×</button>'}
         <header class="wx-head"><b>我的资料</b><span>昵称、游戏形象与宿舍</span></header>
         <div class="wx-form-body">
           <div class="wx-avatar">
@@ -268,9 +268,9 @@ export function openProfile(initial = {}) {
           </div>
           <div class="wx-fields">
             <label>昵称<input name="name" maxlength="10" value="${esc(base.name || '')}" placeholder="别人看到的名字"></label>
-            <label>学院<input name="college" maxlength="12" value="${esc(base.college || '水利水电学院')}"></label>
-            <label>专业<input name="major" maxlength="14" value="${esc(base.major || '智慧水利')}"></label>
-            <label>签名<input name="quote" maxlength="24" value="${esc(base.quote || '今天也要加油')}"></label>
+            <label>学院<input name="college" maxlength="12" value="${esc(base.college || '')}"></label>
+            <label>专业<input name="major" maxlength="14" value="${esc(base.major || '')}"></label>
+            <label>签名<input name="quote" maxlength="24" value="${esc(base.quote || '')}"></label>
             <label>我的宿舍<select name="dorm"></select></label>
           </div>
         </div>
@@ -285,7 +285,7 @@ export function openProfile(initial = {}) {
     const preview = createPreview(box.querySelector('canvas'));
     preview.show(model);
     const stateNode = box.querySelector('.wx-state');
-    box.querySelector('.wx-x').addEventListener('click',()=>{preview.dispose();close();resolve(false);});
+    box.querySelector('.wx-x')?.addEventListener('click',()=>{preview.dispose();close();resolve(false);});
 
     box.querySelectorAll('.wx-model').forEach(button => button.addEventListener('click', () => {
       model = button.dataset.model;
@@ -323,14 +323,14 @@ export async function ensure() {
   if (session) {
     const me = user || await refresh();
     if (me) {
-      if (!me.profileDone&&!await openProfile(me)) return false;
+      if (!me.profileDone&&!await openProfile(me,{required:true})) return false;
       return true;
     }
   }
   const ok = await openLogin();
   if (!ok) return false;
   if (user && !user.profileDone) {
-    const saved = await openProfile(user);
+    const saved = await openProfile(user,{required:true});
     if (!saved) return false;
   }
   return true;

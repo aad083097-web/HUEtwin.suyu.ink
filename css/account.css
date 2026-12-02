@@ -56,8 +56,24 @@ input:not([type=checkbox]),select {
 .transfer .section {margin-top:20px}
 .transfer-url {margin-top:8px}
 @media (min-width:850px) {
-  .account {width:min(100% - 48px,850px);display:grid;grid-template-columns:minmax(0,1fr) minmax(0,.9fr);gap:16px 22px}
-  .mast,.account-nav,.scenes,.transfer .section {grid-column:1/-1}
-  .mast,.account-nav,.section {margin-bottom:0}
-  .intro {align-self:center;padding:0}
+  .account:not(.transfer) {
+    width:min(100% - 64px,1180px);display:grid;gap:16px 20px;
+    grid-template-columns:minmax(0,1.2fr) minmax(0,1fr);
+    grid-template-areas:"mast mast" "hero intro" "nav nav" "progress profile" "settings profile" "scenes scenes";
+    padding:24px 0 48px;
+  }
+  .mast {grid-area:mast;margin:0;border-bottom:1px solid var(--border);padding-bottom:12px}
+  .hero {grid-area:hero}
+  .hero img {height:clamp(240px,27vw,345px)}
+  .intro {grid-area:intro;align-self:center;padding:12px 4px 12px 16px}
+  .intro h1 {font-size:clamp(2.4rem,4.3vw,3.8rem)}
+  .account-nav {grid-area:nav;margin:0;gap:24px}
+  #progress {grid-area:progress}
+  #profile {grid-area:profile}
+  #settings {grid-area:settings}
+  .scenes {grid-area:scenes}
+  .section {margin:0;padding:20px}
+  .transfer .section {margin-top:20px}
+  .fields,.stats,.scenes-grid {gap:12px}
+  .scenes-grid img {aspect-ratio:16/9}
 }

@@ -136,6 +136,40 @@ async function synchronizeClock(clock) {
   } catch { /* use the fixed epoch with the device clock until the server is reachable */ }
 }
 
+let campusLoading;
+let modelProgress;
+const rotateProgress = document.getElementById('landscape-progress');
+const rotateStatus = document.getElementById('landscape-status');
+function paintModelProgress() {
+  if (!modelProgress) return;
+  const { fraction, loaded, total } = modelProgress;
+  ui.progress(fraction * .9, `校园模型 ${(loaded / 1048576).toFixed(1)} / ${(total / 1048576).toFixed(1)} MB`);
+}
+function prepareCampus() {
+  if (campusLoading) return campusLoading;
+  rotateStatus.textContent = '正在加载校园模型…';
+  rotateProgress.removeAttribute('value');
+  campusLoading = loadCampus((fraction, meta) => {
+    modelProgress = { fraction, ...meta };
+    rotateProgress.value = Math.min(1, fraction);
+    if (started) {
+      watchMobileStartup();
+      paintModelProgress();
+    }
+  }, { mobile: touchMode }).then(campus => {
+    rotateProgress.value = 1;
+    rotateStatus.textContent = '模型已就绪，横屏后继续';
+    return campus;
+  }).catch(error => {
+    campusLoading = null;
+    modelProgress = null;
+    rotateProgress.value = 0;
+    rotateStatus.textContent = '预加载中断，横屏后重试';
+    throw error;
+  });
+  return campusLoading;
+}
+
 async function start() {
   const clock = createCampusClock();
   const initialTime = echoMode ? synchronizeClock(clock) : null;
@@ -151,10 +185,8 @@ async function start() {
   });
   let campus;
   try {
-    campus = await loadCampus((p, meta) => {
-      watchMobileStartup();
-      ui.progress(p * 0.9, `校园模型 ${(meta.loaded / 1048576).toFixed(1)} / ${(meta.total / 1048576).toFixed(1)} MB`);
-    }, { mobile: touchMode });
+    paintModelProgress();
+    campus = await prepareCampus();
   } catch (err) {
     console.error(err);
     clearTimeout(slowTimer);
@@ -620,6 +652,7 @@ landscapeGate.addEventListener('cancel',event=>event.preventDefault());
 function syncOrientation() {
   if (orientationBlocked()) {
     if (!landscapeGate.open) landscapeGate.showModal();
+    if (!started && !campusLoading) void prepareCampus().catch(() => {});
   } else {
     if (landscapeGate.open) landscapeGate.close();
     if (pendingMode) {const mode=pendingMode;pendingMode=null;begin(mode);}

@@ -76,7 +76,6 @@ export function mountInterface(touchMode) {
       <button type="button" id="echo-bell" aria-label="响车铃" hidden><kbd>B</kbd> 车铃</button>
     </div>
     <nav class="echo-dock" id="echo-shortcuts" aria-label="游戏快捷入口">
-      <button type="button" data-tab="explore" aria-label="地图" title="地图">${icon('map')}<span>地图</span><kbd>M</kbd></button>
       <button type="button" data-tab="story" aria-label="任务" title="任务">${icon('log')}<span>任务</span><kbd>J</kbd></button>
       <button type="button" data-tab="mine" aria-label="我的">${icon('avatar')}<span>我的</span></button>
       <button type="button" id="echo-photo-shortcut" aria-label="拍照" title="拍照">${icon('camera')}<span>拍照</span><kbd>P</kbd></button>

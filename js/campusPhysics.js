@@ -200,7 +200,7 @@ export async function createCampusPhysics(campus, treeRows = [], groundAt) {
           break;
         }
       }
-      if (mode === 'ride' && (grounded||wasGrounded) && dy <= 0 && distanceSq > .000025 &&
+      if ((mode === 'ride' || mode === 'walk') && (grounded||wasGrounded) && dy <= 0 && distanceSq > .000025 &&
           progress < distanceSq * .8 && onlyFloorContacts()) {
         // 接触法线全朝上时，接缝的微小误差也可能清掉一整步的水平位移。
         // 从接缝上方重算，向上先扫胶囊，最后仍须落回原来高度附近。

@@ -472,15 +472,7 @@ export function createStory(ctx) {
     s.log = s.log.slice(0, 30);
     if (ev.effect) applyEffect(ev.effect);
     const lines = ev.lines || [];
-    if (ev.options) {
-      menus?.storyChoice(lines.map(l => l.text).join('\n'), ev.options, pick => {
-        if (pick.effect) applyEffect(pick.effect);
-        if (pick.reply) say(pick.reply);
-        saveNow();
-      });
-    } else {
-      say(lines.map(l => l.text).join(' '));
-    }
+    say(lines.map(l => l.text).join(' '));
     if (ev.quest) {
       s.eventTasks.unshift({ ...ev.quest, until: Date.now() + ev.quest.seconds * 1000, done: false });
       s.eventTasks = s.eventTasks.slice(0, 3);

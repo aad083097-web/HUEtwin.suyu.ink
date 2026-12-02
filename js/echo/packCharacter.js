@@ -320,9 +320,11 @@ export function makePackCharacter(model, {colors,style,backpack,bike=false}, req
     idleOverlay=false;
   }
 
-  function idleMotion(active,dt) {
+  let readingWeight=0;
+  function idleMotion(active,dt,reading) {
     idleWeight=T.MathUtils.damp(idleWeight,active?1:0,5,dt);
-    if (idleWeight<.002) {idleTime=0;return;}
+    readingWeight=T.MathUtils.damp(readingWeight,reading?1:0,9,dt);
+    if (idleWeight<.002&&readingWeight<.002) {idleTime=0;return;}
     idleTime+=active?dt:0;
     const moment=idleTime%25;
     const pulse=(start,end)=>moment>start&&moment<end?Math.sin(Math.PI*(moment-start)/(end-start))**2:0;
@@ -336,6 +338,8 @@ export function makePackCharacter(model, {colors,style,backpack,bike=false}, req
     const look=(pulse(4.2,8.2)-pulse(10.3,14.7))*idleWeight;
     rotateFromRider(neck,directionY,look*.085);
     rotateFromRider(head,directionY,look*.16);
+    rotateFromRider(neck,directionX,-.16*readingWeight);
+    rotateFromRider(spine,directionX,-.09*readingWeight);
     rotateFromRider(spine,directionX,pulse(17,21)*idleWeight*.025);
   }
 
@@ -430,7 +434,7 @@ export function makePackCharacter(model, {colors,style,backpack,bike=false}, req
     mixer.update(dt);
     if (pose.seated) seatedPose(pose.steering);
     else {
-      idleMotion(Boolean(pose.idle)&&name==='idle'&&pose.punch===undefined,dt);
+      idleMotion(Boolean(pose.idle)&&name==='idle'&&pose.punch===undefined,dt,pose.reading);
       if (pose.punch!==undefined) punchMotion(pose.punch);
     }
     return true;

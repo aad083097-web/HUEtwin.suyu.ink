@@ -104,7 +104,7 @@ function puppy() {
   return {root,animate};
 }
 const distance=(a,b)=>Math.hypot(a.x-b.x,a.z-b.z);
-export function createActors({scene,camera,walk,requestRender}, world, {onPet,onBike,onPeer,petData,showPet=()=>true}) {
+export function createActors({scene,camera,walk,requestRender}, world, {onPet,onBike,onPeer,onNpc,onSelf,petData,showPet=()=>true}) {
   const group=new T.Group();
   group.name='校园回声人物';
   group.position.copy(walk.model.position);group.scale.copy(walk.model.scale);
@@ -311,6 +311,11 @@ export function createActors({scene,camera,walk,requestRender}, world, {onPet,on
   const headingTarget=new T.Quaternion();
   const up=new T.Vector3(0,1,0);
   let facing, wasVisible=false, playerOccluded=false, airborne=false;
+  function faceInteraction(target) {
+    if (!target || walk.riding || walk.passenger) return;
+    const {x,z}=walk.pose();
+    if (Math.hypot(target.x-x,target.z-z)>.1) facing=Math.atan2(x-target.x,z-target.z);
+  }
   const cursor=new T.Vector2();
   const ray=new T.Raycaster();
   ray.layers.enable(WORLD_HUD_LAYER);
@@ -440,6 +445,7 @@ export function createActors({scene,camera,walk,requestRender}, world, {onPet,on
         bikeSteer:walk.bikeSteer||0,bikeLean:world.bikeLean(),bikePitch:world.bikePitch(),boost:walk.bikeBoosting,
         bikeSpeed:walk.bikeSpeed||0,
         bikeGrounded:walk.grounded && ((walk.bikeSpeed||0)<.24||walk.bikeReversing),physics:walk.physics,airborne,
+        reading:walk.actorReading&&walk.grounded&&!onSeat,
         idle:!walk.actorFishing&&!walk.inputPaused&&walk.grounded&&!onSeat,punch,jump:T.MathUtils.smoothstep(walk.lift,.05,.58)})) requestRender(1);
       if (pedals===undefined) player.groundFeet(walk.physics,walk.grounded&&!onSeat);
 
@@ -551,13 +557,20 @@ export function createActors({scene,camera,walk,requestRender}, world, {onPet,on
   }
   function inspectPointer(event) {
     if(walk.inputPaused||walk.cameraMode||walk.passenger||!walk.active||walk.flying||event.button!==0) return;
-    if(event.type==='pointerdown') {input={id:event.pointerId,x:event.clientX,y:event.clientY,locked:Boolean(walk.locked),travel:0};return;}
+    if(event.type==='pointerdown') {
+      input??={id:event.pointerId,x:event.clientX,y:event.clientY,locked:Boolean(walk.locked),travel:0};return;
+    }
     const press=input;
+    if(press?.id!==event.pointerId) return;
     input=null;
-    if(!press||press.id!==event.pointerId||press.travel>8||Math.hypot(event.clientX-press.x,event.clientY-press.y)>8) return;
+    if(press.travel>8||Math.hypot(event.clientX-press.x,event.clientY-press.y)>8) return;
+    inspectTap(event,press.locked);
+  }
+  function inspectTap(event,locked=false) {
+    if(walk.inputPaused||walk.cameraMode||walk.passenger||!walk.active||walk.flying) return;
     const point=walk.pose();
     const cam=viewCamera();
-    if(press.locked) cursor.set(0,0);
+    if(locked) cursor.set(0,0);
     else {
       const box=walk.canvas.getBoundingClientRect();
       cursor.set((event.clientX-box.left)/box.width*2-1,1-(event.clientY-box.top)/box.height*2);
@@ -570,10 +583,14 @@ export function createActors({scene,camera,walk,requestRender}, world, {onPet,on
       while(root.parent&&root.parent!==group) root=root.parent;
       if(root===dog.root) {onPet();return;}
       const npc=contacts.find(r=>r.actor.root===root)?.npc;
-      if(npc) return;
+      if(npc) {onNpc?.(npc);return;}
     }
     if (!walk.riding&&onPeer?.(ray)) return;
     if (!walk.riding&&onBike(ray.ray,point)) return;
+    if (event.pointerType==='touch'&&player.root.visible&&ray.intersectObject(player.root,true).length) {
+      onSelf?.();
+      return;
+    }
     if (!walk.riding&&!walk.actorFishing&&performance.now()-punchStarted>punchSeconds*1000) {
       punchStarted=performance.now();
       requestRender();
@@ -582,7 +599,9 @@ export function createActors({scene,camera,walk,requestRender}, world, {onPet,on
   document.addEventListener('mousemove',event=>{
     if (input) input.travel+=Math.hypot(event.movementX,event.movementY);
   });
-  walk.canvas.addEventListener('pointercancel',()=>{input=null;});
+  for(const type of ['pointercancel','lostpointercapture','pointerup']) {
+    window.addEventListener(type,event=>{if(input?.id===event.pointerId) input=null;});
+  }
   walk.canvas.addEventListener('pointerdown',inspectPointer);
   walk.canvas.addEventListener('pointerup',inspectPointer);
   const playWithPet=(kind='wag')=>{
@@ -608,6 +627,6 @@ export function createActors({scene,camera,walk,requestRender}, world, {onPet,on
     requestRender();
   }
 
-  return {tick,nearby,setStoryActor,focusSpeaker,viewCamera,cycleView,cast:assigned,pet:dog.root,setAppearance,appearance:()=>playerModel,
+  return {tick,nearby,inspectTap,setStoryActor,focusSpeaker,faceInteraction,viewCamera,cycleView,cast:assigned,pet:dog.root,setAppearance,appearance:()=>playerModel,
     petSpot:()=>dogPos&&{...dogPos},canPet:()=>petData.petMode!=='hidden'&&petNearby(walk.pose()),updatePetName,playWithPet,storySpot:goal=>goal&&storyLocation===storyKey(goal)?storyActor?.pos:undefined,get player(){return player.root;}};
 }

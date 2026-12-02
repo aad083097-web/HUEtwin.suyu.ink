@@ -17,6 +17,12 @@ export const PRESETS = [
 
 const KEY = 'campus-live-profile';
 const DEFAULT_MODEL = 'man-casual';
+const COLLEGES = ['建筑与艺术学院','土木工程学院','能源与环境工程学院','机械与装备工程学院',
+  '信息与电气工程学院','矿业与测绘工程学院','地球科学与工程学院','材料科学与工程学院',
+  '管理工程与商学院','文法学院','数理科学与工程学院','水利水电学院','医学院',
+  '园林与生态工程学院','生命科学与食品工程学院','体育与健康工程学院','马克思主义学院','科信学院'];
+const randomName = () => ['银杏','麦芽','晚风','小满','湖畔','纸飞机'][Math.floor(Math.random()*6)] +
+  String(Math.floor(Math.random()*90)+10);
 
 export function isPreset(id) {
   return PRESETS.some(p => p.id === id);
@@ -25,12 +31,13 @@ export function isPreset(id) {
 export function loadProfile() {
   let saved = null;
   try { saved = JSON.parse(localStorage.getItem(KEY) || 'null'); } catch { /* 隐私模式 */ }
-  const name = typeof saved?.name === 'string' && saved.name.trim() ? saved.name.trim().slice(0, 10) : randomName();
+  const name = typeof saved?.name === 'string' ? saved.name.trim().slice(0, 10) : '';
   const model = isPreset(saved?.model) ? saved.model : DEFAULT_MODEL;
   return {
     name, model,
-    college: String(saved?.college || '水利水电学院').slice(0, 12),
-    major: String(saved?.major || '智慧水利').slice(0, 14),
+    college: String(saved?.college || '').slice(0, 12),
+    major: String(saved?.major || '').slice(0, 14),
+    year: /^\d{4}$/.test(saved?.year) ? saved.year : '',
     quote: String(saved?.quote || '').slice(0, 24)
   };
 }
@@ -38,10 +45,11 @@ export function loadProfile() {
 export function saveProfile(profile) {
   const prev = loadProfile();
   const clean = {
-    name: String(profile.name || '').trim().slice(0, 10) || prev.name || randomName(),
+    name: String(profile.name || '').trim().slice(0, 10) || prev.name,
     model: isPreset(profile.model) ? profile.model : prev.model,
     college: String(profile.college ?? prev.college).slice(0, 12),
     major: String(profile.major ?? prev.major).slice(0, 14),
+    year: /^\d{4}$/.test(profile.year ?? prev.year) ? profile.year ?? prev.year : '',
     quote: String(profile.quote ?? prev.quote).slice(0, 24)
   };
   try { localStorage.setItem(KEY, JSON.stringify(clean)); } catch { /* 隐私模式 */ }
@@ -49,11 +57,8 @@ export function saveProfile(profile) {
 }
 
 export function hasProfile() {
-  try { return Boolean(JSON.parse(localStorage.getItem(KEY) || 'null')?.name); } catch { return false; }
-}
-
-function randomName() {
-  return `路过的${Math.floor(Math.random() * 90 + 10)}`;
+  const {name,college,major}=loadProfile();
+  return Boolean(name&&!(/^路过的\d*$/.test(name)&&college==='水利水电学院'&&major==='智慧水利'));
 }
 
 function colorsFor(preset) {
@@ -128,14 +133,23 @@ export function openChooser({ profile = loadProfile(), onSave, first = false } =
     gate.className = 'appearance-gate';
     gate.innerHTML = `
       <div class="appearance-card" role="dialog" aria-modal="true">
-        <h2>${first ? '先给自己起个名字' : '换个样子'}</h2>
-        <p class="appearance-note">昵称和形象会显示给同一时间在线的人。随时能改。</p>
+        <h2>${first ? '创建校园角色' : '角色资料'}</h2>
         <div class="appearance-main">
           <canvas class="appearance-preview"></canvas>
           <div class="appearance-side">
-            <label class="appearance-field">昵称
-              <input maxlength="10" autocomplete="off" spellcheck="false" value="">
-            </label>
+            <div class="appearance-name"><label class="appearance-field">昵称
+              <input name="name" maxlength="10" autocomplete="off" spellcheck="false" required>
+            </label><button type="button" data-act="random">随机昵称</button></div>
+            <div class="appearance-field appearance-college">
+              <label for="appearance-college">学院（选填）</label>
+              <input id="appearance-college" name="college" maxlength="12" autocomplete="off" placeholder="输入学院关键词">
+              <button type="button" data-act="college" hidden></button>
+            </div>
+            <div class="appearance-details">
+              <label class="appearance-field">专业（选填）<input name="major" maxlength="14"></label>
+              <label class="appearance-field">入学年级<select name="year"><option value="">未选择</option>${Array.from({length:16},(_,i)=>new Date().getFullYear()-i).map(year=>`<option value="${year}">${year} 级</option>`).join('')}</select></label>
+            </div>
+            <p class="appearance-note" role="status" hidden>请填写或随机生成昵称。</p>
             <div class="appearance-grid">
               ${PRESETS.map(p => `<button type="button" class="appearance-item" data-model="${p.id}">
                 <span class="appearance-dot" style="--tone:#${p.color.toString(16).padStart(6, '0')}"></span>
@@ -145,43 +159,75 @@ export function openChooser({ profile = loadProfile(), onSave, first = false } =
           </div>
         </div>
         <footer class="appearance-actions">
-          <button type="button" class="ghost" data-act="random">换个名字</button>
           ${first ? '' : '<button type="button" class="ghost" data-act="cancel">取消</button>'}
-          <button type="button" class="primary" data-act="ok">就这个</button>
+          <button type="button" class="primary" data-act="ok">${first?'进入校园':'保存资料'}</button>
         </footer>
       </div>`;
     document.body.appendChild(gate);
     const style = document.getElementById('appearance-style') || document.createElement('style');
     style.id = 'appearance-style';
     style.textContent = `
-      .appearance-gate{position:fixed;inset:0;z-index:90;display:grid;place-items:center;padding:18px;background:rgba(12,18,24,.62);backdrop-filter:blur(6px);font:14px/1.5 system-ui,"PingFang SC",sans-serif;color:#eef3f6}
-      .appearance-card{width:min(760px,100%);max-height:92vh;overflow:auto;background:linear-gradient(160deg,rgba(30,42,52,.97),rgba(20,28,36,.97));border:1px solid rgba(255,255,255,.14);border-radius:20px;padding:22px 22px 16px;box-shadow:0 24px 60px rgba(0,0,0,.45)}
-      .appearance-card h2{margin:0 0 4px;font-size:19px;font-weight:600}
-      .appearance-note{margin:0 0 16px;color:#a9b7c2;font-size:12.5px}
-      .appearance-main{display:flex;gap:18px;align-items:stretch}
-      .appearance-preview{width:220px;height:260px;flex:0 0 220px;border-radius:16px;background:radial-gradient(60% 60% at 50% 35%,rgba(120,150,170,.28),rgba(20,28,36,.1));border:1px solid rgba(255,255,255,.08)}
-      .appearance-side{flex:1;min-width:0;display:flex;flex-direction:column;gap:12px}
-      .appearance-field{display:flex;flex-direction:column;gap:6px;font-size:12.5px;color:#a9b7c2}
-      .appearance-field input{background:rgba(255,255,255,.08);border:1px solid rgba(255,255,255,.16);border-radius:10px;color:#f2f6f8;padding:9px 11px;font:inherit;outline:none}
-      .appearance-field input:focus{border-color:rgba(150,200,220,.7)}
-      .appearance-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:7px}
-      .appearance-item{display:flex;align-items:center;gap:7px;padding:8px 9px;border-radius:10px;border:1px solid rgba(255,255,255,.1);background:rgba(255,255,255,.05);color:#dde7ec;font:12.5px/1.2 system-ui,sans-serif;cursor:pointer;text-align:left}
-      .appearance-item[aria-pressed="true"]{border-color:#9ec8d8;background:rgba(158,200,216,.18);color:#fff}
+      .appearance-gate{position:fixed;inset:0;z-index:90;display:grid;place-items:center;padding:10px;background:#202d364d;backdrop-filter:blur(3px);font:14px/1.35 system-ui,sans-serif;color:#25382e}
+      .appearance-card{box-sizing:border-box;width:min(500px,100%);max-height:calc(100dvh - 20px);overflow:auto;overscroll-behavior:contain;background:#fffdf6;border:1px solid #c8d4c9;border-radius:15px;padding:14px;box-shadow:0 16px 50px #16271e42;color-scheme:light}
+      .appearance-card h2{margin:0 0 10px;font-size:18px}
+      .appearance-note{margin:0;color:#9a3543;font-size:.8rem}
+      .appearance-main{display:grid;grid-template-columns:100px minmax(0,1fr);gap:10px}
+      .appearance-preview{width:100%;height:158px;border-radius:9px;background:#e9efe4}
+      .appearance-side{min-width:0;display:grid;gap:6px}
+      .appearance-name,.appearance-details{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:6px;align-items:end}
+      .appearance-field{display:grid;gap:3px;min-width:0;font-size:.76rem;color:#465a4d}
+      .appearance-card :is(input,select,button){border:1px solid #bccbbf;border-radius:7px;background:#fff;color:#25382e}
+      .appearance-card :is(input,select){box-sizing:border-box;width:100%;min-width:0;min-height:36px;padding:4px 7px;font:16px/1.2 system-ui,sans-serif}
+      .appearance-card button{min-height:34px;padding:4px 8px;font:inherit;font-size:.76rem;cursor:pointer}
+      .appearance-card :focus-visible{outline:2px solid #356649;outline-offset:1px}
+      .appearance-college button{justify-self:start;background:#edf4e9;color:#28563d}
+      .appearance-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:4px}
+      .appearance-card .appearance-item{display:flex;align-items:center;gap:4px;padding:4px;font-size:.71rem;text-align:left}
+      .appearance-card .appearance-item[aria-pressed="true"]{border-color:#42795a;background:#e2efe1;color:#254d35}
       .appearance-dot{width:9px;height:9px;border-radius:50%;background:var(--tone);flex:0 0 9px}
-      .appearance-actions{display:flex;justify-content:flex-end;gap:8px;margin-top:16px}
-      .appearance-actions button{border-radius:10px;padding:9px 18px;font:13px system-ui,sans-serif;cursor:pointer;border:1px solid transparent}
-      .appearance-actions .ghost{background:transparent;border-color:rgba(255,255,255,.18);color:#c6d2da}
-      .appearance-actions .primary{background:#dfe9ee;color:#1b2830;font-weight:600}
-      @media (max-width:620px){
-        .appearance-main{flex-direction:column}
-        .appearance-preview{width:100%;height:190px;flex:none}
-        .appearance-grid{grid-template-columns:repeat(2,1fr)}
+      .appearance-actions{display:flex;justify-content:flex-end;gap:6px;margin-top:8px}
+      .appearance-actions .primary{background:#28553b;color:#fff;font-weight:700;padding-inline:13px}
+      @media (max-width:420px){
+        .appearance-card{padding:10px}
+        .appearance-main{grid-template-columns:64px minmax(0,1fr);gap:6px}
+        .appearance-preview{height:122px}
+        .appearance-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
+      }
+      @media (pointer:coarse) and (max-height:500px){
+        .appearance-card h2{margin-bottom:5px}
+        .appearance-card{padding:9px}
+        .appearance-preview{height:125px}
       }`;
     if (!style.parentNode) document.head.appendChild(style);
 
     const input = gate.querySelector('input');
     const preview = createPreview(gate.querySelector('.appearance-preview'));
-    input.value = profile.name;
+    input.value = first ? '' : profile.name;
+    const college=gate.querySelector('[name=college]');
+    const major=gate.querySelector('[name=major]');
+    const year=gate.querySelector('[name=year]');
+    if(!first) {
+      college.value=profile.college||'';
+      major.value=profile.major||'';
+      year.value=profile.year||'';
+    }
+    const suggestion=gate.querySelector('[data-act=college]');
+    function collegeMatches() {
+      const value=college.value.trim();
+      return value ? COLLEGES.filter(name=>name.includes(value)) : [];
+    }
+    function suggest() {
+      const [match]=collegeMatches();
+      suggestion.textContent=match||'';
+      suggestion.hidden=!match||match===college.value.trim();
+    }
+    college.addEventListener('input',event=>{if(!event.isComposing) suggest();});
+    college.addEventListener('compositionend',suggest);
+    college.addEventListener('change',()=>{
+      const matches=collegeMatches();
+      if(matches.length===1) college.value=matches[0];
+      suggest();
+    });
     preview.show(picked);
 
     const paint = () => {
@@ -201,18 +247,25 @@ export function openChooser({ profile = loadProfile(), onSave, first = false } =
       const item = event.target.closest('.appearance-item');
       if (item) { picked = item.dataset.model; preview.show(picked); paint(); return; }
       const act = event.target.closest('[data-act]')?.dataset.act;
-      if (act === 'random') { input.value = randomName(); input.focus(); return; }
+      if (act === 'random') {input.value=randomName();return;}
+      if (act === 'college') {college.value=suggestion.textContent;suggest();college.focus();return;}
       if (act === 'cancel') { close(null); return; }
       if (act === 'ok') {
-        const saved = saveProfile({ name: input.value, model: picked });
+        if(!input.value.trim()) {gate.querySelector('[role=status]').hidden=false;input.focus();return;}
+        const matches=collegeMatches();
+        const saved = saveProfile({name:input.value,college:matches.length===1?matches[0]:college.value.trim(),
+          major:major.value.trim(),year:year.value,model:picked});
         onSave?.(saved);
         close(saved);
       }
     });
     gate.addEventListener('keydown', event => {
-      if (event.key === 'Enter' && document.activeElement === input) gate.querySelector('[data-act="ok"]').click();
+      if (event.key !== 'Enter' || event.isComposing || !event.target.matches('input')) return;
+      event.preventDefault();
+      if(event.target===college&&!suggestion.hidden) suggestion.click();
+      else gate.querySelector('[data-act="ok"]').click();
     });
-    setTimeout(() => input.focus(), 80);
+    if (matchMedia('(pointer: fine)').matches) input.focus({preventScroll:true});
   });
 }
 

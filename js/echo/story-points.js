@@ -2,6 +2,7 @@
 // 玩家在某处放一张照片和一段话，地上就长出一个会呼吸的金色菱形光点；
 // 别人走近能看见提示，点开读到这段故事。图片与文字走后端，AI 初审 + 管理端复核。
 import * as T from 'three';
+import { icon } from './interface.js';
 
 const API = new URL('./echo-api/story/', document.baseURI);
 const MEDIA_BASE = new URL('./', document.baseURI);
@@ -47,7 +48,7 @@ const timeText = value => {
   return new Date(value).toLocaleDateString('zh-CN', { month: 'numeric', day: 'numeric' });
 };
 
-export function createStoryPoints(twin) {
+export function createStoryPoints(twin, controls, setMapPoints) {
   const { walk, scene, requestRender } = twin;
   const group = new T.Group();
   group.name = 'story-points';
@@ -145,7 +146,7 @@ export function createStoryPoints(twin) {
   }
 
   function nearby(pose = walk.pose()) {
-    if (!config.enabled || !points.length) return [];
+    if (!config.enabled || !group.visible || !points.length) return [];
     const reach = config.reach || 6.5;
     const out = [];
     for (const point of points) {
@@ -177,11 +178,36 @@ export function createStoryPoints(twin) {
     const fab = document.createElement('button');
     fab.type = 'button';
     fab.id = 'story-fab';
-    fab.innerHTML = '<i aria-hidden="true"></i><span>留个故事</span>';
-    fab.title = '在这里留一个故事';
-    fab.setAttribute('aria-label', '留个故事');
-    fab.addEventListener('click', () => compose());
-    document.body.appendChild(fab);
+    fab.innerHTML = '<i aria-hidden="true"></i><span>留个故事</span><span aria-hidden="true">▾</span>';
+    fab.setAttribute('popovertarget', 'story-actions');
+    const menu=document.createElement('div');
+    menu.id='story-actions';
+    menu.setAttribute('popover','auto');
+    const writeButton=document.createElement('button');
+    writeButton.type='button';
+    writeButton.textContent='写故事';
+    writeButton.addEventListener('click',()=>{menu.hidePopover();compose();});
+    const visibility = document.createElement('button');
+    visibility.type = 'button';
+    visibility.className = 'story-visibility';
+    function paintVisibility() {
+      visibility.innerHTML = icon('eye')+(group.visible?'隐藏故事点':'显示故事点');
+      visibility.setAttribute('aria-pressed', String(group.visible));
+      visibility.title = group.visible ? '隐藏故事点' : '显示故事点';
+    }
+    visibility.addEventListener('click', () => {
+      group.visible = !group.visible;
+      paintVisibility();
+      setMapPoints(group.visible ? points : []);
+      twin.requestRender();
+      menu.hidePopover();
+    });
+    paintVisibility();
+    const tools = document.createElement('div');
+    tools.className = 'story-tools';
+    menu.append(writeButton,visibility);
+    tools.append(fab,menu);
+    controls.append(tools);
 
     root.addEventListener('click', event => {
       if (event.target.closest('[data-close]')) close();
@@ -190,12 +216,16 @@ export function createStoryPoints(twin) {
       if (event.key === 'Escape' && !root.hidden) { event.stopPropagation(); close(); }
     }, true);
 
-    ui = { root, fab, read: root.querySelector('[data-pane="read"]'), write: root.querySelector('[data-pane="write"]') };
+    ui = { root, fab, tools, read: root.querySelector('[data-pane="read"]'), write: root.querySelector('[data-pane="write"]') };
     return ui;
   }
 
   function show(pane = 'read') {
     const { root, read, write, fab } = ensureUi();
+    root.dataset.pane = pane;
+    walk.releaseLock();
+    walk.keys.clear();
+    walk.inputPaused = true;
     read.hidden = pane !== 'read';
     write.hidden = pane !== 'write';
     root.hidden = false;
@@ -208,6 +238,7 @@ export function createStoryPoints(twin) {
     ui.root.dataset.open = '';
     ui.root.hidden = true;
     ui.fab.hidden = false;
+    walk.inputPaused = false;
     if (twin.walk?.canvas) twin.walk.canvas.focus?.();
   }
 
@@ -219,6 +250,7 @@ export function createStoryPoints(twin) {
       <h2 class="story-title" id="story-heading">${point.title}</h2>
       <p class="story-meta">${timeText(point.created)} 放在这里</p>
       <div class="story-text story-loading">正在取回这段故事…</div>`;
+    fitStoryFigure(read);
     try {
       const data = await call(`points/${point.id}`);
       const detail = data.point;
@@ -231,10 +263,7 @@ export function createStoryPoints(twin) {
           <button type="button" class="story-like" data-like="${detail.id}">留个赞 <b>${detail.likes}</b></button>
           <button type="button" class="story-flag" data-flag="${detail.id}">举报</button>
         </footer>`;
-      const shot = read.querySelector('[data-shape]');
-      shot?.addEventListener('load', () => {
-        shot.dataset.shape = shot.naturalHeight > shot.naturalWidth * 1.15 ? 'tall' : 'wide';
-      });
+      fitStoryFigure(read);
       read.querySelector('[data-like]')?.addEventListener('click', async event => {
         const button = event.currentTarget;
         button.disabled = true;
@@ -256,6 +285,19 @@ export function createStoryPoints(twin) {
     } catch (error) {
       read.querySelector('.story-text').textContent = error.message;
     }
+  }
+
+  function fitStoryFigure(pane) {
+    const shot = pane.querySelector('.story-figure img');
+    function fit() {
+      if (!shot.naturalWidth || !shot.naturalHeight) return;
+      const ratio = shot.naturalWidth / shot.naturalHeight;
+      shot.dataset.shape = ratio < 1 / 1.15 ? 'tall' : 'wide';
+      shot.parentElement.dataset.panorama = String(ratio >= 2);
+      shot.parentElement.style.setProperty('--story-photo-ratio', Math.max(.75, ratio));
+    }
+    shot.addEventListener('load', fit, {once:true});
+    if (shot.complete) fit();
   }
 
   function compose() {
@@ -345,6 +387,7 @@ export function createStoryPoints(twin) {
       const data = await call('points');
       points = Array.isArray(data.points) ? data.points : [];
       rebuild();
+      setMapPoints(config.enabled && group.visible ? points : []);
     } catch { /* 离线时保持已有点位，不打断游戏 */ }
   }
 
@@ -353,7 +396,7 @@ export function createStoryPoints(twin) {
       const conf = await call('config');
       config = { ...config, ...conf };
     } catch { /* 用默认参数 */ }
-    ensureUi().fab.hidden = !config.enabled;
+    ensureUi().tools.hidden = !config.enabled;
     await refresh();
     // 别人的故事隔一会儿刷新一次，避免一直停在旧列表
     setInterval(refresh, 90000);

@@ -8,23 +8,24 @@ const TAP_TARGET = 'button:not([disabled]), [role="button"]:not([aria-disabled="
 const ECHO_WINDOW = 400;      // 毫秒：这段时间内到达的真实 click 算作同一次按下的回声
 
 let synthesizing = false;     // 正在派发我们自己合成的 click
-let echoUntil = 0;            // 这段之间到达的真实 click 要被吞掉
+const echoes = new WeakMap();
 
 export function installTapFallback() {
   document.addEventListener('pointerdown', event => {
     if (event.pointerType !== 'touch' || event.button !== 0) return;
     const target = event.target.closest?.(TAP_TARGET);
-    if (!target || !target.isConnected) return;
+    if (!target || !target.isConnected || target.matches('#echo-touch-jump,#echo-touch-boost')) return;
     event.preventDefault();                 // 别让浏览器再把这一下算成滚动或长按
-    echoUntil = performance.now() + ECHO_WINDOW;
+    echoes.set(target,performance.now() + ECHO_WINDOW);
     synthesizing = true;
     try { target.click(); } finally { synthesizing = false; }
   }, true);
 
   document.addEventListener('click', event => {
     if (synthesizing) return;               // 上面那次合成 click 放行，让按钮自己的逻辑收到
-    if (performance.now() > echoUntil) return;
-    echoUntil = 0;
+    const target=event.target.closest?.(TAP_TARGET);
+    if(!target||event.detail===0||performance.now()>(echoes.get(target)??0)) return;
+    echoes.delete(target);
     event.stopImmediatePropagation();      // 连 document 上的点击音一起挡掉，否则一次点击响两下
     event.preventDefault();
   }, true);

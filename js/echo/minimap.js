@@ -25,6 +25,7 @@ export function createMinimap(onOpen, host) {
   let layers=null,bounds=originalBounds,pose=null,goal=null,route=null;
   let pattern='',series=0,sent=0,since=0,origin,pending=false;
   const views=[];
+  let storyPoints=[];
   let worker, grid;
   function attach(host,overview=false) {
     const map=toSvg('svg',{viewBox:bounds.join(' '),'aria-hidden':'true',class:overview?'echo-vector-full':'echo-vector-map',preserveAspectRatio:overview?'xMidYMid meet':'xMidYMid slice'});
@@ -37,13 +38,25 @@ export function createMinimap(onOpen, host) {
     const pointer=toSvg('g',{visibility:'hidden'});
     pointer.append(toSvg('circle',{class:'echo-map-radar',r:7}),toSvg('path',{class:'echo-map-player',d:'M0,-6 4.3,4 0,2 -4.3,4Z','vector-effect':'non-scaling-stroke'}));
     const mark=toSvg('circle',{class:'echo-map-selection',r:12,visibility:'hidden','vector-effect':'non-scaling-stroke'});
-    plane.append(land,lineBack,line,target,pointer,mark);map.append(plane);
+    const stories=toSvg('g',{'pointer-events':'none'});
+    plane.append(land,lineBack,line,stories,target,pointer,mark);map.append(plane);
     host.prepend(map);
-    const view={map,land,lineBack,line,target,pointer,mark,overview};
+    const view={map,land,lineBack,line,target,pointer,mark,overview,stories};
     if(layers) paint(view);
     views.push(view);
+    paintStories(view);
     draw(view);
     return map;
+  }
+  function paintStories(view) {
+    view.stories.replaceChildren(...storyPoints.map(({x,z})=>toSvg('path',{
+      d:'M0,-4 4,0 0,4 -4,0Z',fill:'#a76417',stroke:'#fff7df','stroke-width':1,
+      transform:`translate(${x} ${z}) scale(${view.overview?2.4:1})`,
+    })));
+  }
+  function setStoryPoints(points) {
+    storyPoints=points;
+    for(const view of views) paintStories(view);
   }
   function paint(v) {
     v.land.replaceChildren(...layers.map(layer=>layer.cloneNode(true)));
@@ -200,5 +213,5 @@ export function createMinimap(onOpen, host) {
     upper.addEventListener('contextmenu',event=>{event.preventDefault();dropMark(event);});
     upper.addEventListener('click',dropMark);
   }
-  return {element:section,update,turn,placePins,walkableNear,routeDistance:()=>route?.distance};
+  return {element:section,update,turn,placePins,walkableNear,setStoryPoints,routeDistance:()=>route?.distance};
 }
