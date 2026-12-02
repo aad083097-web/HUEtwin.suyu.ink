@@ -200,5 +200,5 @@ export function createMinimap(onOpen, host) {
     upper.addEventListener('contextmenu',event=>{event.preventDefault();dropMark(event);});
     upper.addEventListener('click',dropMark);
   }
-  return {update,turn,placePins,walkableNear,routeDistance:()=>route?.distance};
+  return {element:section,update,turn,placePins,walkableNear,routeDistance:()=>route?.distance};
 }

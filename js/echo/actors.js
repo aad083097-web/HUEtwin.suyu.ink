@@ -104,7 +104,7 @@ function puppy() {
   return {root,animate};
 }
 const distance=(a,b)=>Math.hypot(a.x-b.x,a.z-b.z);
-export function createActors({scene,camera,walk,requestRender}, world, {onPet,onBike,petData}) {
+export function createActors({scene,camera,walk,requestRender}, world, {onPet,onBike,onPeer,petData}) {
   const group=new T.Group();
   group.name='校园回声人物';
   group.position.copy(walk.model.position);group.scale.copy(walk.model.scale);
@@ -572,6 +572,7 @@ export function createActors({scene,camera,walk,requestRender}, world, {onPet,on
       const npc=contacts.find(r=>r.actor.root===root)?.npc;
       if(npc) return;
     }
+    if (!walk.riding&&onPeer?.(ray)) return;
     if (!walk.riding&&onBike(ray.ray,point)) return;
     if (!walk.riding&&!walk.actorFishing&&performance.now()-punchStarted>punchSeconds*1000) {
       punchStarted=performance.now();

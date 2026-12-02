@@ -3,13 +3,14 @@
 import * as T from 'three';
 import { makePackCharacter } from './packCharacter.js';
 import { nameTag } from './scene.js';
+import { icon } from './interface.js';
 import { PRESETS, loadProfile, saveProfile, openChooser, isPreset } from './appearance.js';
 
 const FRIEND_KEY = 'campus-live-friends';
 const TOKEN_KEY = 'campus-live-token';
 const DEFAULT_MODEL = 'man-casual';
-const WORDS = ['一起走？', '这边', '谢谢', '等一下', '看上面', '再见'];
-const EMOTES = [
+export const WORDS = ['一起走？', '这边', '谢谢', '等一下', '看上面', '再见'];
+export const EMOTES = [
   { id: 'wave', label: '挥手', icon: '🙋' },
   { id: 'bow', label: '鞠躬', icon: '🙇' },
   { id: 'sit', label: '坐下', icon: '🪑' },
@@ -61,7 +62,7 @@ function bubble(text, big = false) {
   return sprite;
 }
 
-export function createLive({ scene, walk, requestRender, onNotice = toast, onAppearance = null, beforeOnline = null }) {
+export function createLive({ scene, walk, requestRender, onNotice = toast, onAppearance = null, beforeOnline = null, worldHost = document.body }) {
   const group = new T.Group();
   group.name = '在线玩家';
   scene.add(group);
@@ -154,17 +155,19 @@ export function createLive({ scene, walk, requestRender, onNotice = toast, onApp
   }
 
   // ---------- 服务器 ----------
+  let retryTimer;
   function connect() {
+    clearTimeout(retryTimer);
     if (state.socket && state.socket.readyState <= 1) return;
     state.on = true;
-    setStatus('连接中…');
+    setStatus('connecting');
     let socket;
-    try { socket = new WebSocket(url()); } catch { state.on = false; setStatus('连不上'); return; }
+    try { socket = new WebSocket(url()); } catch { state.on = false; setStatus('offline'); onNotice('公共世界暂时连不上'); return; }
     state.socket = socket;
     socket.onopen = () => {
+      if (state.socket !== socket) return;
       state.retry = 0;
-      setStatus('在线');
-      onNotice('已进入在线模式，路上会遇到别人');
+      setStatus('public');
       try {
         socket.send(JSON.stringify({
           t: 'profile', name: profile.name, model: profile.model,
@@ -173,33 +176,38 @@ export function createLive({ scene, walk, requestRender, onNotice = toast, onApp
       } catch { /* ignore */ }
     };
     socket.onmessage = event => {
+      if (state.socket !== socket) return;
       let msg;
       try { msg = JSON.parse(event.data); } catch { return; }
       handle(msg);
     };
     socket.onclose = event => {
+      if (state.socket !== socket) return;
       state.socket = null;
       if (event?.code === 4001) {
         state.on = false;
-        setStatus('其他窗口已接管');
+        setStatus('offline');
+        onNotice('公共世界已在另一窗口打开');
         for (const id of [...characters.keys()]) remove(id);
         return;
       }
       if (!state.on) return;
       for (const id of [...characters.keys()]) remove(id);
-      setStatus('已断开，正在重连…');
+      setStatus('reconnecting');
       state.retry = Math.min(state.retry + 1, 6);
-      setTimeout(() => { if (state.on) connect(); }, 1200 * state.retry);
+      retryTimer = setTimeout(() => { if (state.on) connect(); }, 1200 * state.retry);
     };
     socket.onerror = () => { try { socket.close(); } catch { /* ignore */ } };
   }
 
   function disconnect() {
+    clearTimeout(retryTimer);
     state.on = false;
+    state.retry = 0;
     try { state.socket?.close(); } catch { /* ignore */ }
     state.socket = null;
     for (const id of [...characters.keys()]) remove(id);
-    setStatus('个人模式');
+    setStatus('offline');
   }
 
   function handle(msg) {
@@ -337,28 +345,12 @@ export function createLive({ scene, walk, requestRender, onNotice = toast, onApp
       try { state.socket.send(JSON.stringify({ t: 's', text })); } catch { /* ignore */ }
     }
   }
-  function nearest() {
-    const pose = walk.pose();
-    let best = null, bestD = 6;
-    for (const [id, peer] of state.peers) {
-      const d = Math.hypot(peer.x - pose.x, peer.z - pose.z);
-      if (d < bestD) { bestD = d; best = id; }
-    }
-    return best;
-  }
-  function addFriend() {
-    const id = nearest();
-    if (!id) { onNotice('走近一点再加好友'); return; }
-    state.friends.add(id);
-    save(FRIEND_KEY, [...state.friends]);
-    onNotice(`已记住 ${state.peers.get(id)?.name || '对方'}，下次遇到会告诉你`);
-  }
   function applyProfile(next) {
     profile = saveProfile({
       name: next.name, model: next.model,
       college: next.college, major: next.major, quote: next.quote
     });
-    if (state.on) { disconnect(); connect(); } else setStatus('个人模式');
+    if (state.on) { disconnect(); connect(); } else setStatus('offline');
   }
   function editProfile() {
     openChooser({
@@ -370,84 +362,44 @@ export function createLive({ scene, walk, requestRender, onNotice = toast, onApp
     });
   }
 
-  // ---------- 小界面（自己注入，不动原有菜单） ----------
-  const ui = document.createElement('div');
-  ui.id = 'live-ui';
-  ui.innerHTML = `
-    <button id="live-toggle" type="button">个人模式</button>
-    <div id="live-bar" hidden>
-      ${EMOTES.map(e => `<button type="button" data-emote="${e.id}" title="${e.label}">${e.icon}</button>`).join('')}
-      <span class="live-sep"></span>
-      ${WORDS.slice(0, 3).map(w => `<button type="button" data-word="${w}">${w}</button>`).join('')}
-      <span class="live-sep"></span>
-      <button type="button" data-act="avatar">形象</button>
-      <button type="button" data-act="friend">加好友<span class="live-key"> G</span></button>
-    </div>`;
-  const style = document.createElement('style');
-  style.textContent = `
-    .live-toast{position:fixed;left:50%;bottom:112px;transform:translateX(-50%);z-index:61;background:rgba(18,26,34,.82);color:#eef3f6;font:13px/1.4 system-ui,sans-serif;padding:8px 14px;border-radius:999px;pointer-events:none;transition:opacity .5s,transform .5s;max-width:min(86vw,440px);text-align:center}
-    .live-toast.out{opacity:0;transform:translate(-50%,8px)}
-    #live-ui{position:fixed;right:14px;bottom:calc(14px + env(safe-area-inset-bottom));z-index:60;font:13px/1.4 system-ui,sans-serif;display:flex;flex-direction:row;align-items:center;gap:8px}
-    #live-toggle{border:1px solid rgba(255,255,255,.35);background:rgba(18,26,34,.72);color:#eef3f6;border-radius:999px;padding:7px 14px;backdrop-filter:blur(6px);cursor:pointer;max-width:100%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-    #live-bar{display:flex;gap:6px;flex-wrap:nowrap;justify-content:flex-end;max-width:min(92vw,700px);overflow-x:auto;overflow-y:hidden;scrollbar-width:none;background:rgba(18,26,34,.72);border:1px solid rgba(255,255,255,.16);border-radius:14px;padding:8px;backdrop-filter:blur(6px);-webkit-mask-image:linear-gradient(90deg,#000 0,#000 calc(100% - 14px),transparent);mask-image:linear-gradient(90deg,#000 0,#000 calc(100% - 14px),transparent)}
-    #live-bar[hidden]{display:none}
-    #live-bar::-webkit-scrollbar{display:none}
-    #live-bar button{flex:none;border:0;background:rgba(255,255,255,.12);color:#eef3f6;border-radius:9px;padding:6px 9px;cursor:pointer}
-    #live-bar button:active{transform:scale(.95)}
-    .live-sep{width:1px;background:rgba(255,255,255,.18);margin:2px 2px}
-    /* 触屏：压成底部一条窄条，左侧让出摇杆、右侧让出视角与跳跃键，单行横滑不再折行 */
-    @media (pointer:coarse){
-      #live-ui{left:calc(env(safe-area-inset-left) + 132px);right:calc(env(safe-area-inset-right) + 88px);bottom:calc(env(safe-area-inset-bottom) + 8px);flex-direction:row;align-items:flex-end;gap:6px;max-width:none}
-      #live-toggle{flex:none;max-width:84px;height:36px;padding:0 11px;font-size:12px;border-radius:999px}
-      #live-bar{flex:1;min-width:0;max-width:none;flex-wrap:nowrap;overflow-x:auto;overflow-y:hidden;justify-content:flex-start;padding:4px;border-radius:12px;scrollbar-width:none;-webkit-overflow-scrolling:touch;-webkit-mask-image:linear-gradient(90deg,#000 calc(100% - 16px),transparent);mask-image:linear-gradient(90deg,#000 calc(100% - 16px),transparent)}
-      #live-bar::-webkit-scrollbar{display:none}
-      #live-bar button{flex:none;min-width:40px;height:36px;padding:0 8px;border-radius:10px;font-size:15px}
-      .live-sep{flex:none;height:18px;margin:0 1px}
-      .live-key{display:none}
-      .live-toast{top:calc(env(safe-area-inset-top) + 46px);bottom:auto;transform:translate(-50%,-6px);max-width:min(42vw,320px);font-size:12px;padding:7px 12px}
-      .live-toast.out{transform:translate(-50%,-10px)}
-    }`;
-  document.head.appendChild(style);
-  document.body.appendChild(ui);
-  const toggle = ui.querySelector('#live-toggle');
-  const bar = ui.querySelector('#live-bar');
-  function setStatus(text) { toggle.textContent = text; }
-  setStatus('个人模式');
-  let turningOn = false;
-  toggle.addEventListener('click', async () => {
-    if (state.on) { disconnect(); bar.hidden = true; return; }
-    if (turningOn) return;
-    turningOn = true;
+  // 世界入口只负责连接切换，动作从人物卡发起。
+  const toggle=document.createElement('button');
+  toggle.id='live-toggle';
+  toggle.type='button';
+  toggle.innerHTML=`<span class="live-world-icon">${icon('world')}</span><span data-world-label></span><span class="live-world-swap">${icon('swap')}</span>`;
+  worldHost.append(toggle);
+  const worldLabel=toggle.querySelector('[data-world-label]');
+  function setStatus(status) {
+    toggle.dataset.status=status;
+    worldLabel.textContent=({public:'公共世界',connecting:'连接中…',reconnecting:'重连中…'})[status]||'个人世界';
+    toggle.setAttribute('aria-pressed',String(state.on));
+    toggle.setAttribute('aria-label',state.on?'切换到个人世界':'切换到公共世界');
+    toggle.title=toggle.getAttribute('aria-label');
+    for(const listener of listeners) listener({t:'world-status',connected:status==='public'});
+  }
+  setStatus('offline');
+  toggle.addEventListener('click',async()=>{
+    if(state.on) {disconnect();return;}
+    toggle.disabled=true;
     try {
-      if (beforeOnline) {
-        const ok = await beforeOnline();
-        if (!ok) return;
-      }
+      if(beforeOnline&&!await beforeOnline()) return;
       connect();
-      bar.hidden = false;
-    } finally { turningOn = false; }
-  });
-  ui.addEventListener('click', event => {
-    const button = event.target.closest('button[data-emote],button[data-word],button[data-act]');
-    if (!button) return;
-    if (button.dataset.emote) emote(button.dataset.emote);
-    else if (button.dataset.word) say(button.dataset.word);
-    else if (button.dataset.act === 'avatar') editProfile();
-    else if (button.dataset.act === 'friend') addFriend();
-  });
-  addEventListener('keydown', event => {
-    if (!state.on || event.repeat) return;
-    if (event.target.matches?.('input,textarea')) return;
-    const index = Number(event.key) - 1;
-    if (index >= 0 && index < EMOTES.length) { emote(EMOTES[index].id); return; }
-    if (event.key.toLowerCase() === 'g') addFriend();
+    } catch {
+      onNotice('暂时无法进入公共世界，请重试');
+    } finally {
+      toggle.disabled=false;
+    }
   });
 
-  if (override) setTimeout(() => { connect(); bar.hidden = false; }, 600);
+  if (override) setTimeout(connect,600);
 
   // 点人：从射线里认出是哪个在线玩家
   function pick(raycaster) {
-    const roots = [...characters.values()].map(record => record.root);
+    if (!state.on) return null;
+    const pose=walk.pose();
+    const roots=[...characters.values()]
+      .filter(record=>Math.hypot(record.x-pose.x,record.z-pose.z)<=7)
+      .map(record=>record.root);
     const hits = raycaster.intersectObjects(roots, true);
     if (!hits.length) return null;
     let node = hits[0].object;
@@ -463,7 +415,7 @@ export function createLive({ scene, walk, requestRender, onNotice = toast, onApp
 
   return {
     state, me, group, token, on, send: sendRaw, pick, setSession,
-    connect, disconnect, tick, emote, say, addFriend, editProfile, setProfile: applyProfile,
+    connect, disconnect, tick, emote, say, editProfile, setProfile: applyProfile,
     get profile() { return profile; },
     get online() { return state.on && state.socket?.readyState === 1; },
     get count() { return characters.size; }

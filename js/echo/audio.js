@@ -3,7 +3,7 @@ const VOICES = { click:[610], interact:[480,710], reward:[523.25,659.25,783.99] 
 
 export function createGameAudio() {
   let context, master, score, timer, ambience, filter, air, bikeNoise, nextTick=0, motor;
-  let muted = false, chord = 0, lastWeather;
+  let muted = false, chord = 0, lastWeather, lastChat = -Infinity;
   try { muted = localStorage.getItem('campus-echo-muted') === '1'; } catch { /* current session */ }
 
   let wildlife;
@@ -131,6 +131,15 @@ export function createGameAudio() {
     VOICES[kind].forEach((freq, i) => note(master, freq, context.currentTime + i * .066, duration, kind === 'click' ? .055 : .10));
   }
 
+  function notifyChat() {
+    if (!context || muted || document.hidden || context.state !== 'running') return;
+    const time = context.currentTime;
+    if (time - lastChat < 3) return;
+    lastChat = time;
+    note(master, 660, time, .11, .043);
+    note(master, 880, time + .075, .16, .032);
+  }
+
   function bicycle(speed,pedaling,boosting=false) {
     if (!context||muted||context.state!=='running'||document.hidden) return;
     const time=context.currentTime;
@@ -192,6 +201,7 @@ export function createGameAudio() {
   });
   return {
     cue,
+    notifyChat,
     bicycle,
     shuttle,
     setNature,

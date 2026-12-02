@@ -82,7 +82,7 @@ export function createMenus(game) {
     const tabKey=menuPages.find(([id])=>id===kind)?.[3];
     closeKey=tabKey?(/^[0-9]$/.test(tabKey)?'Digit':'Key')+tabKey
       : ({place:'KeyM'})[kind]||null;
-    tabs.hidden=!dialog.classList.contains('echo-dialog-pages');
+    tabs.hidden=!dialog.classList.contains('echo-dialog-pages')||(twin.touchMode&&kind==='partner');
     for(const tab of tabs.querySelectorAll('button')) {
       if(tab.dataset.panel===kind) tab.setAttribute('aria-current','page');
       else tab.removeAttribute('aria-current');
@@ -90,7 +90,7 @@ export function createMenus(game) {
     twin.walk.releaseLock();twin.walk.keys.clear();twin.walk.inputPaused=true;
     game.suspendInteraction();
     twin.walk.actorFishing=false;
-    game.focusSpeaker(kind==='scene'?true:null);
+    game.focusSpeaker(kind==='scene'&&!twin.touchMode?true:null);
     twin.requestRender();
     world.preview(null);
     world.fishingCast(false);
@@ -263,17 +263,18 @@ export function createMenus(game) {
     });
     if (twin.touchMode) {
       const look=el('input');
-      look.type='range';look.min='0.6';look.max='2.4';look.step='0.1';
-      look.value=String(twin.walk?.touchLook ?? 1.5);
+      look.type='range';look.min='0.5';look.max='2';look.step='0.05';
+      look.value=String(twin.walk?.touchLook ?? 1);
       look.setAttribute('aria-label','右手转视角灵敏度');
-      const mark=el('span',`×${Number(look.value).toFixed(1)}`,'echo-range-value');
+      const formatLook=value=>Number(value).toFixed(2).replace(/0$/,'')+'×';
+      const mark=el('span',formatLook(look.value),'echo-range-value');
       look.addEventListener('input',()=>{
         const v=twin.walk?.setTouchLook(look.value) ?? Number(look.value);
-        mark.textContent=`×${v.toFixed(1)}`;
+        mark.textContent=formatLook(v);
       });
       const slider=el('div',undefined,'echo-range');
       slider.append(look,mark);
-      session.append(field('右手转视角灵敏度',slider),caption('越大，同样的手指滑动转得越多，默认 ×1.5。'));
+      session.append(field('右手转视角灵敏度',slider),caption('默认 1.0×，可调范围 0.5×–2.0×。'));
     }
     session.append(field('画质',quality),caption('所选画质会在下次打开时沿用。'),row(sound,button('自由视角',game.film),
       twin.touchMode&&button('便携手电',game.lamp)),gallery);
@@ -368,7 +369,7 @@ export function createMenus(game) {
     selected.append(subhead('选择目的地'),caption(twin.touchMode?'点建筑或地图空白处标点。':'点建筑标记，或在图上右键标点。'));
     locations.append(selected,status,row(zoomOut,scale,zoomIn),
       caption('共 '+game.atlasPlaces.length+' 处标记 · 放大可看密集楼名'));
-    locations.prepend(nowCard());
+    if(!twin.touchMode) locations.prepend(nowCard());
     const atlas=el('section',undefined,'echo-atlas');
     const legend=el('ul',undefined,'echo-map-legend');
     legend.setAttribute('aria-label','地图图例');
@@ -383,11 +384,18 @@ export function createMenus(game) {
     (twin.touchMode?locations:atlas).append(legend);
     layout.append(atlas,locations);p.append(layout);
     game.minimap.placePins(map,game.atlasPlaces,pickDestination,atlasSelection);
-    const extras=twin.touchMode?locations:p;
+    const routeControls=twin.touchMode?locations:p;
+    if(!pause()&&game.destination()) routeControls.append(button('结束导航',()=>{game.navigate(null);explore();}));
+    if(state.route) routeControls.append(row(button('显示下一站提示',game.routeHint),button('结束路线',()=>{stopMission('已回到探索');dialog.close();})));
+    let extras=p;
+    if(twin.touchMode) {
+      const tools=el('details',undefined,'echo-map-tools');
+      extras=el('div',undefined,'echo-map-tools-body');
+      tools.append(el('summary','更多校园功能'),extras);
+      locations.append(tools);
+    }
     if(!pause()) extras.append(row(button('校园手账',campusLife),button(life.data.petName,pet),button('精工湖垂钓',fish),
       button('追踪接驳站台',()=>game.markHub('dispatch'))));
-    if(!pause()&&game.destination()) extras.append(button('结束导航',()=>{game.navigate(null);explore();}));
-    if(state.route) extras.append(row(button('显示下一站提示',game.routeHint),button('结束路线',()=>{stopMission('已回到探索');dialog.close();})));
     const collect=button('拾取附近材料',()=>{
       const here=state.closest;
       const pose=twin.walk.pose();
@@ -811,9 +819,7 @@ export function createMenus(game) {
   }
   function partner() {
     const p=show('AI 搭档','partner');
-    const [left,right]=columns(p,'聊天记录','发给搭档');
-    left.append(caption('在这里和校园里的 AI 搭档聊聊见闻，也可以只说说今天的心情。'));
-    if(state.provider==='aliyun') left.append(caption('AI 生成 · 阿里云百炼。内容为虚构角色即兴回复，不代表学校或真实同学。'));
+    p.append(caption('AI 角色回复 · 内容为虚构'));
     const log=el('div',undefined,'echo-chat');
     log.setAttribute('role','log');
     const draw=()=>{
@@ -824,8 +830,7 @@ export function createMenus(game) {
     const talk=entry('textarea',800);talk.placeholder='跟搭档说说今天的事';
     const listen=el('input');listen.type='checkbox';
     const check=el('label','只想说说','echo-check');check.prepend(listen);
-    left.append(log);
-    right.append(field('你想说的话',talk),check,
+    p.append(log,field('你想说的话',talk),
       row(action('发给搭档',async()=>{
         await ready();
         if(!talk.value.trim()) throw Error('先写下你想说的那一句');
@@ -840,7 +845,7 @@ export function createMenus(game) {
           talk.value='';draw();convey('');
           if(result.memory) {
             const m=state.journal.find(item=>item.id===result.memory.id);
-            if(m) left.append(button('查看这次带入的记忆 · '+date(m.date),()=>readJournal(m),'echo-list-item'));
+            if(m) log.after(button('查看这次带入的记忆 · '+date(m.date),()=>readJournal(m),'echo-list-item'));
           }
         } catch(error) {
           const index=state.conversation.findLastIndex(line=>line.role==='user'&&line.content===original);
@@ -848,13 +853,14 @@ export function createMenus(game) {
           if(stamp===view) draw();
           throw error;
         }
-      },'echo-primary'),button('整理成日记',()=>writeJournal(talk.value||state.conversation.filter(m=>m.role==='user').slice(-2).map(m=>m.content).join('\n')))));
+      },'echo-primary'),button('整理成日记',()=>writeJournal(talk.value||state.conversation.filter(m=>m.role==='user').slice(-2).map(m=>m.content).join('\n'))),check));
   }
   function npc(character) {
     const p=show(character.name,'npc');
-    game.focusSpeaker(character.id);
-    p.append(caption(character.job+' · '+PLACE[character.place].name));
-    if(state.provider==='aliyun') p.append(caption('AI 生成 · 阿里云百炼。内容为虚构角色即兴回复，不代表学校或真实同学。'));
+    if(!twin.touchMode) game.focusSpeaker(character.id);
+    const context=[character.job,PLACE[character.place].name];
+    if(state.ai) context.push('AI 角色回复');
+    p.append(caption(context.join(' · ')));
     const log=el('div',undefined,'echo-chat');
     log.setAttribute('role','log');
     if(!npcHistory.has(character.id)) npcHistory.set(character.id,[]);
@@ -892,7 +898,7 @@ export function createMenus(game) {
     if(!state.ai) return;
     const ask=entry('textarea',800);
     ask.placeholder='想和 '+character.name+' 聊什么？';
-    p.append(field('对 '+character.name+' 说',ask),action('发送',async()=>{
+    const send=action('发送',async()=>{
       await ready();
       if(!ask.value.trim()) throw Error('先写下想聊的话');
       const text=ask.value,stamp=view;
@@ -908,7 +914,10 @@ export function createMenus(game) {
         if(view===stamp) draw();
         throw error;
       }
-    },'echo-primary'));
+    },'echo-primary');
+    const composer=row(field('对 '+character.name+' 说',ask),send);
+    composer.classList.add('echo-npc-composer');
+    p.append(composer);
   }
   // 把当前机位拍成一张卡片：上面是画面，下面是地点、季节、天气和时间
   function makePoster(shot) {
@@ -1325,6 +1334,12 @@ export function createMenus(game) {
       if(index>=lines.length) return done();
       render();
     },'echo-primary');
+    const previous=button('上一步',()=>{
+      if(fired||index===0) return;
+      index--;
+      render();
+      if(index===0) next.focus();
+    });
     const skip=button('跳过对话',done);
     const render=()=>{
       const line=lines[index]||{who:'sys',text:'……'};
@@ -1333,10 +1348,11 @@ export function createMenus(game) {
       hint.textContent=(index+1)+' / '+lines.length;
       next.textContent=index+1>=lines.length?'结束':'继续';
       speaker.classList.toggle('is-you',line.who==='you');
-      p.scrollTop=0;
+      previous.disabled=index===0;
+      contents.scrollTop=0;
     };
     const footer=el('div',undefined,'echo-dialogue-footer');
-    footer.append(hint,row(skip,next));
+    footer.append(hint,row(previous,skip,next));
     p.append(identity,text,footer);
     dialogueButtons(p,[next]);
     render();

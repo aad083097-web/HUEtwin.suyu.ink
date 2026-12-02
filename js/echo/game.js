@@ -120,9 +120,11 @@ export function startEcho(twin, { beginStory: startOnEntry = true } = {}) {
       const bike=world.pickRoadside(ray,player);
       return bike ? mount(bike) : false;
     },
+    onPeer(ray) {return social.interactWithPeer(ray);},
     onPet() {if(!paused()&&!inMission()&&!state.bike&&!state.utility) menus.pet();},
   });
-  const live=createLive({scene,walk,requestRender,onAppearance:model=>actors.setAppearance(model),beforeOnline:()=>auth.ensure()});
+  const minimap=createMinimap(()=>menus.open('explore'),byId('echo-mobile-left'));
+  const live=createLive({scene,walk,requestRender,worldHost:minimap.element,onAppearance:model=>actors.setAppearance(model),beforeOnline:()=>auth.ensure()});
   auth.attach(live, model=>actors.setAppearance(model));
   auth.refresh().then(user=>{
     if(user){
@@ -133,10 +135,9 @@ export function startEcho(twin, { beginStory: startOnEntry = true } = {}) {
       ensureProfile({onSave:profile=>{actors.setAppearance(profile.model);live.setProfile(profile);}});
     }
   });
-  const social=createSocial({live,scene,camera,walk,requestRender});
+  const social=createSocial({live,touchMode:twin.touchMode,onChatNotice:audio.notifyChat,canInteract:()=>!paused()&&!walk.passenger,viewCamera:actors.viewCamera});
   if(onlineEntry) onlineGate.then(ok=>{ if(!ok) return; live.connect(); });
   if(new URLSearchParams(location.search).has('debug')){window.__live=live;window.__social=social;}
-  const minimap=createMinimap(()=>menus.open('explore'),byId('echo-mobile-left'));
   const atlasPlaces=mapPlaces(twin);
   let destination=null;
   function mapLanding(place) {
@@ -641,11 +642,11 @@ export function startEcho(twin, { beginStory: startOnEntry = true } = {}) {
     dialog.close();
     restoreConversationMouse();
   });
-  function aimedAction(p=walk.pose()) {
+  function aimedAction(p=walk.pose(), candidates=actions) {
     const angle=THREE.MathUtils.degToRad(p.bearing);
     const x=Math.sin(angle),z=-Math.cos(angle);
     let closest, fallback, best=Infinity;
-    for(const action of actions) {
+    for(const action of candidates) {
       if (!action.target) {fallback??=action;continue;}
       const dx=action.target.x-p.x,dz=action.target.z-p.z;
       const range=Math.hypot(dx,dz);
@@ -683,7 +684,7 @@ export function startEcho(twin, { beginStory: startOnEntry = true } = {}) {
     button.addEventListener('click',()=>menus.open(button.dataset.tab));
   });
   const hint=byId('echo-control-tip');
-  const controlHint=locked=>locked?'WASD 移动 · F 互动 · 右键释放鼠标':'WASD 移动 · F 互动 · 右键锁定视角';
+  const controlHint=locked=>locked?'WASD 移动 · F 操作 · E 交流 · 右键释放鼠标':'WASD 移动 · F 操作 · E 交流 · 右键锁定视角';
   let lastTaskHint;
   function showTaskHint(guidance, selectedDestination) {
     const text=selectedDestination
@@ -733,6 +734,12 @@ export function startEcho(twin, { beginStory: startOnEntry = true } = {}) {
       Escape:()=>{if(!walk.locked) menus.open('pause');},
       KeyP:filming.togglePhone,KeyV:()=>say(actors.cycleView()),
       KeyF:activate,KeyB:ringBell,
+      KeyE:()=>{
+        if(twin.touchMode||paused()||social.state.sheet) return;
+        if(social.interactAhead()) return;
+        const conversation=aimedAction(walk.pose(),actions.filter(action=>action.conversation));
+        if(conversation) activate(conversation);
+      },
       KeyM:()=>menus.open('explore'),KeyJ:openTasks,
       KeyL:menus.toggleLamp,
     };
@@ -741,7 +748,7 @@ export function startEcho(twin, { beginStory: startOnEntry = true } = {}) {
     if(handler) {
       event.preventDefault();
       handler();
-      if(dialog.open && !['Escape','KeyF','KeyL','KeyB'].includes(event.code)) menus.setCloseKey(event.code);
+      if(dialog.open && !['Escape','KeyE','KeyF','KeyL','KeyB'].includes(event.code)) menus.setCloseKey(event.code);
     }
   });
   walk.flightDisabled=true;
@@ -840,7 +847,7 @@ export function startEcho(twin, { beginStory: startOnEntry = true } = {}) {
     }
     if (twin.touchMode) showTaskHint(guidance,!inMission()?destination:null);
     actions=[];
-    const offer=(id,label,run,target=null,reach=5.8)=>actions.push({id,label,run,target,reach});
+    const offer=(id,label,run,target=null,reach=5.8,conversation=false)=>actions.push({id,label,run,target,reach,conversation});
     if(services.passenger&&!isPaused) {
       services.check(current,offer);
       if (!twin.touchMode) hint.textContent=services.info()+' · A / D 左右移动 · 鼠标转视角 · F 下车';
@@ -872,7 +879,7 @@ export function startEcho(twin, { beginStory: startOnEntry = true } = {}) {
           for (const bike of world.nearbyRoadside(current)) {
             offer(bike.id,bike.red?'骑上小红车':'骑上小黄车',()=>mount(bike),bike,4.5);
           }
-          for(const {npc,pos} of actors.nearby(current)) offer(npc.id,'与 '+npc.name+' 交谈',()=>menus.npc(npc),pos,5.5);
+          for(const {npc,pos} of actors.nearby(current)) offer(npc.id,'与 '+npc.name+' 交谈',()=>menus.npc(npc),pos,5.5,true);
           if(dist(current,lakeBank)<(goal?.step?.t==='fish'?22:19)) offer('fish','在精工湖垂钓',menus.fish,lakeBank,8);
         }
         services.check(current,offer);

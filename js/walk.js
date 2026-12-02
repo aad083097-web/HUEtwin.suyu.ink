@@ -13,14 +13,19 @@ const towards=(value,target,maxDelta)=>value+THREE.MathUtils.clamp(target-value,
 const FLY_SPEED = 16, FLY_BOOST = 35;                   // 米/秒
 const FLY_CEILING = 160;                                // 飞行高度上限（米，相对校园地面）
 const EYE_HEIGHT = 1.68;
-const TOUCH_LOOK_KEY='echo-touch-look';
-const TOUCH_LOOK_BASE=.0028;          // 触屏拖动转视角的基准系数
-const TOUCH_LOOK_DEFAULT=1.5;        // 默认再放大 1.5 倍
+const TOUCH_LOOK_KEY='echo-touch-look-v2';
+const OLD_TOUCH_LOOK_KEY='echo-touch-look';
+const TOUCH_LOOK_BASE=.0056;
+const TOUCH_LOOK_DEFAULT=1;
+const clampTouchLook=value=>THREE.MathUtils.clamp(Math.round(value*20)/20,.5,2);
+
 function readTouchLook(){
-  try{
-    const v=Number(localStorage.getItem(TOUCH_LOOK_KEY));
-    if(Number.isFinite(v)&&v>0) return THREE.MathUtils.clamp(v,.6,2.4);
-  }catch{}
+  try {
+    const saved=Number(localStorage.getItem(TOUCH_LOOK_KEY));
+    if(Number.isFinite(saved)&&saved>0) return clampTouchLook(saved);
+    const old=Number(localStorage.getItem(OLD_TOUCH_LOOK_KEY));
+    if(Number.isFinite(old)&&old>0) return clampTouchLook(old/2);
+  } catch { /* Storage can be unavailable. */ }
   return TOUCH_LOOK_DEFAULT;
 }
 
@@ -229,9 +234,9 @@ export class Walk extends THREE.EventDispatcher {
     this.onChange();
   }
 
-  /** 触屏（右手拖动）转视角灵敏度，倍数 0.6~2.4，写入本地后下次沿用 */
+  /** 触屏（右手拖动）转视角灵敏度，倍数 0.5~2.0，写入本地后下次沿用 */
   setTouchLook(scale) {
-    const v=THREE.MathUtils.clamp(Number(scale)||TOUCH_LOOK_DEFAULT,.6,2.4);
+    const v=clampTouchLook(Number(scale)||TOUCH_LOOK_DEFAULT);
     this.touchLook=v;
     try{ localStorage.setItem(TOUCH_LOOK_KEY,String(v)); }catch{}
     return v;

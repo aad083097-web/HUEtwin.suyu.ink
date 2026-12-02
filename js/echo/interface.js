@@ -16,6 +16,8 @@ const paths = {
   camera: '<rect x="3" y="6" width="18" height="13" rx="2"/><path d="m8 6 2-3h4l2 3"/><circle cx="12" cy="12" r="3"/>',
   sound: '<path d="M3 9h4l5-4v14l-5-4H3zm13 0a4.5 4.5 0 0 1 0 6m2-8a7 7 0 0 1 0 10"/>',
   arrow: '<path d="M5 12h14m-5-5 5 5-5 5"/>',
+  world: '<circle cx="12" cy="12" r="9"/><ellipse cx="12" cy="12" rx="4" ry="9"/><path d="M3 12h18"/>',
+  swap: '<path d="M4 8h15l-3-3m4 11H5l3 3"/>',
 };
 
 export function icon(name) {
@@ -129,7 +131,7 @@ export function mountInterface(touchMode) {
         <output role="status">WASD / 方向键移动 · 拖动转动视角 · Enter 拍照</output>
       </div>
     </section>
-    <p class="echo-control-tip" id="echo-control-tip">${touchMode?'':'WASD 移动 · F 互动 · 右键锁定视角'}</p>
+    <p class="echo-control-tip" id="echo-control-tip">${touchMode?'':'WASD 移动 · F 操作 · E 交流 · 右键锁定视角'}</p>
     <p class="echo-season-note" id="echo-season-note" role="status" hidden></p>
     <p class="echo-toast" id="echo-toast" role="status" hidden></p>
     <dialog class="echo-dialog" id="echo-dialog" aria-labelledby="echo-dialog-title">
