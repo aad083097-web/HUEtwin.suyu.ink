@@ -203,6 +203,8 @@ async function start() {
   const waterAt = natureSurfaces?.waterAt ?? createSurfaceHeight(model, mesh =>
     PURE_WATER.test(mesh.userData.name || mesh.name) ||
     (Array.isArray(mesh.material) ? mesh.material : [mesh.material]).some(material => PURE_WATER.test(material.name)));
+  // 北广场是连续铺装，不保留树木。原始树木采样点和后续数据更新都必须避开这块范围。
+  const PLAZA_TREE_KEEP_OUT = [[-57, 86, -30, 110]];
   const hardscapeAt = createSurfaceHeight(model, mesh => {
     const name = mesh.userData.name || mesh.name;
     if (/^(校园道路[ ·]|校园车行路网|校园支路|roads__|.*_(?:earth|concrete)_path__|.*boardwalk__)|步道|土径|人行道|屋盖|屋面|台阶|桥面/.test(name)) return true;
@@ -234,6 +236,8 @@ async function start() {
   };
   Object.assign(plantQuery, { pavement: pavementAt, treeGround: treeGroundAt });
   function treeOnLand([x,z]) {
+    if (PLAZA_TREE_KEEP_OUT.some(([left,right,north,south]) =>
+      x >= left && x <= right && z >= north && z <= south)) return false;
     const radius=.48;
     for (const [dx,dz] of [[0,0],[radius,0],[-radius,0],[0,radius],[0,-radius]]) {
       const tx=x+dx,tz=z+dz,ground=plantHeight(tx,tz);
@@ -244,6 +248,7 @@ async function start() {
     }
     return true;
   }
+  Object.assign(plantQuery, { treeOnLand, treeKeepOut: PLAZA_TREE_KEEP_OUT });
   let purePlants = null, treeRows = [], forestAudibility, meadowLayer;
   try {
     const response = await fetch(new URL('./data/trees.json', import.meta.url));

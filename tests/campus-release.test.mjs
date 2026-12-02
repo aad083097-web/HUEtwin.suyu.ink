@@ -166,6 +166,9 @@ test('snow success cannot claim a rain side quest', () => {
 test('the north plaza base layer cannot cover its lawn and paving pattern', () => {
   const source = readFileSync(new URL('../js/model.js', import.meta.url), 'utf8');
   assert.match(source, /HIDDEN_NODES\s*=\s*new Set\(\[[\s\S]*?'central_square__浅色铺装'/);
+  const main = readFileSync(new URL('../js/main.js', import.meta.url), 'utf8');
+  assert.match(main, /PLAZA_TREE_KEEP_OUT\s*=\s*\[\[-57,\s*86,\s*-30,\s*110\]\]/);
+  assert.match(main, /function treeOnLand\(\[x,z\]\)\s*\{\s*if \(PLAZA_TREE_KEEP_OUT\.some/);
 });
 
 test('the timed routes have a real distance and resource trade-off', () => {
