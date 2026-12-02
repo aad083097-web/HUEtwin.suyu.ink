@@ -1,12 +1,12 @@
 const SCORE = [[130.81,196,261.63,329.63],[110,164.81,220,261.63],[87.31,130.81,174.61,220],[98,146.83,196,246.94]];
-const VOICES = { click:[610], interact:[480,710], reward:[523.25,659.25,783.99] };
+const VOICES = { interact:[480,710], reward:[523.25,659.25,783.99] };
 
 export function createGameAudio() {
   let context, master, score, timer, ambience, filter, air, bikeNoise, nextTick=0, motor;
   let muted = false, chord = 0, lastWeather, lastChat = -Infinity;
   try { muted = localStorage.getItem('campus-echo-muted') === '1'; } catch { /* current session */ }
 
-  let wildlife;
+  let wildlife, pendingClickUntil=0, lastClick=-Infinity;
 
   function chirp(parent, at, duration, points, volume, partial) {
     const tone=context.createOscillator(), envelope=context.createGain();
@@ -111,14 +111,34 @@ export function createGameAudio() {
       for (let i=0;i<grit.length;i++) grit[i]=Math.random()*2-1;
       timer = setInterval(phrase, 6100);
     }
-    if (context.state === 'suspended' && !document.hidden) {
-      context.resume().then(() => { if (chord === 0) phrase(); }).catch(() => {});
-    } else if (chord === 0) phrase();
+    if (context.state !== 'running' && context.state !== 'closed' && !document.hidden) {
+      context.resume().then(onRunning).catch(() => {});
+    } else onRunning();
+  }
+
+  function onRunning() {
+    if(context.state!=='running'||document.hidden) return;
+    if(chord===0) phrase();
+    if(pendingClickUntil&&pendingClickUntil>=performance.now()) clickSound();
+    pendingClickUntil=0;
+  }
+
+  function clickSound() {
+    const now=performance.now();
+    if(muted||now-lastClick<65) return;
+    lastClick=now;
+    note(master,730,context.currentTime,.085,.095,'sine',.006);
   }
 
   function cue(kind = 'click',durationSeconds=2.4) {
+    if(muted) return;
+    if(kind==='click') {
+      pendingClickUntil=performance.now()+550;
+      unlock();
+      return;
+    }
     unlock();
-    if (!context || muted) return;
+    if (context?.state!=='running') return;
     if (kind==='world-flight') {
       const time=context.currentTime;
       const pace=durationSeconds/2.4;
@@ -146,8 +166,7 @@ export function createGameAudio() {
       }
       return;
     }
-    const duration = kind === 'click' ? .08 : .22;
-    VOICES[kind].forEach((freq, i) => note(master, freq, context.currentTime + i * .066, duration, kind === 'click' ? .055 : .10));
+    VOICES[kind].forEach((freq, i) => note(master, freq, context.currentTime + i * .066, .22, .10));
   }
 
   function notifyChat() {
@@ -211,9 +230,22 @@ export function createGameAudio() {
     motor.roll.gain.setTargetAtTime(near*speedRatio*.19,now,.18);
   }
 
+  function unlockFromInput(event) {
+    if(!event.isTrusted||muted||document.hidden) return;
+    const directButton=event.target.closest?.('#echo-touch-jump:not([hidden]):not([disabled]),#echo-touch-boost:not([hidden]):not([disabled])');
+    if(directButton&&(event.type==='touchend'||event.pointerType==='touch')) cue();
+    else if(context?.state!=='running') unlock();
+  }
+  // A synthetic click on pointerdown may run before iOS grants audio activation.
+  // Retrying directly on the real touch release also covers held-joystick multitouch.
+  for(const type of ['touchend','pointerup','keydown']) {
+    window.addEventListener(type,unlockFromInput,{capture:true,passive:true});
+  }
   document.addEventListener('visibilitychange', () => {
-    if (document.hidden && context) context.suspend().catch(() => {});
-    else if (context) unlock();
+    if (document.hidden && context) {
+      pendingClickUntil=0;
+      context.suspend().catch(() => {});
+    } else if (context && !muted) unlock();
   });
   window.addEventListener('pagehide', event => {
     if (!event.persisted && timer) clearInterval(timer);
@@ -235,9 +267,9 @@ export function createGameAudio() {
     toggle() {
       muted = !muted;
       try { localStorage.setItem('campus-echo-muted', muted ? '1' : '0'); } catch { /* optional */ }
-      unlock();
       if (master) master.gain.setTargetAtTime(muted ? 0 : .58, context.currentTime, .035);
       if (!muted) cue();
+      else pendingClickUntil=0;
       return muted;
     },
     get muted() { return muted; },
