@@ -9,6 +9,7 @@ export function createCampusVitals(life, persist) {
     history:Array.isArray(saved.history)?saved.history.slice(0,10):[],
     claimed:Array.isArray(saved.claimed)?saved.claimed.slice(0,160):[],
   };
+  let starvingSeconds=0;
   function record(label,amount) {
     data.coins+=amount;
     data.history.unshift({label,amount});
@@ -30,17 +31,29 @@ export function createCampusVitals(life, persist) {
     return true;
   }
   function eat() {
-    if(data.hunger>=95||data.coins<6) return false;
+    if((data.hunger>=95&&data.health>=95)||data.coins<6) return false;
     data.hunger=Math.min(100,data.hunger+38);
+    starvingSeconds=0;
     data.health=Math.min(100,data.health+8);
     return buy('食堂简餐',6);
   }
   function tick(dt,moving,swimming) {
-    data.hunger=Math.max(0,data.hunger-dt*(swimming?.125:moving?.070:.028));
-    if(data.hunger===0) data.health=Math.max(0,data.health-dt*.52);
-    else if(!moving&&data.hunger>=65) data.health=Math.min(100,data.health+dt*.17);
+    const rate=swimming?.060:moving?.034:.013;
+    const untilEmpty=data.hunger/rate;
+    data.hunger=Math.max(0,data.hunger-dt*rate);
+    if(data.hunger===0) {
+      starvingSeconds+=Math.max(0,dt-untilEmpty);
+      const damage=Math.floor((starvingSeconds+1e-9)/5);
+      if(damage) {
+        starvingSeconds=Math.max(0,starvingSeconds-damage*5);
+        data.health=Math.max(0,data.health-damage);
+      }
+    } else {
+      starvingSeconds=0;
+      if(!moving&&data.hunger>=65) data.health=Math.min(100,data.health+dt*.17);
+    }
     return data.health===0;
   }
-  function recover() {data.health=70;data.hunger=40;persist();}
+  function recover() {data.health=70;data.hunger=40;starvingSeconds=0;persist();}
   return {data,reward,buy,eat,tick,recover};
 }

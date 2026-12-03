@@ -858,7 +858,7 @@ export function createMenus(game) {
       historyHeading.hidden=history.hidden=!data.history.length;
     }
     const eat=button('买份简餐 · 6 校园币',()=>{
-      if(data.hunger>=95) {feedback.textContent='现在还很饱。';return;}
+      if(data.hunger>=95&&data.health>=95) {feedback.textContent='生命和饱腹已接近满值。';return;}
       if(!game.vitals.eat()) {feedback.textContent='校园币不足。';return;}
       refresh();
       feedback.textContent='已吃完简餐。';

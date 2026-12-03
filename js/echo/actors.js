@@ -40,7 +40,7 @@ function makeStoryMarker() {
 }
 
 const distance=(a,b)=>Math.hypot(a.x-b.x,a.z-b.z);
-export function createActors({scene,camera,walk,requestRender,audio}, world, {onPet,onBike,onPeer,onNpc,onSelf,onAnimal,petData,showPet=()=>true}) {
+export function createActors({scene,camera,walk,requestRender,audio}, world, {onPet,onBike,onPeer,onNpc,onSelf,onAnimal,petData}) {
   const group=new T.Group();
   group.name='校园回声人物';
   group.position.copy(walk.model.position);group.scale.copy(walk.model.scale);
@@ -445,7 +445,7 @@ export function createActors({scene,camera,walk,requestRender,audio}, world, {on
       }
     } else chaseHeight=undefined;
     wasVisible=visible;
-    companion.tick(now,dt,p,speed,showPet()?petData.petMode:'hidden',petData.petSpot,()=>externalCamera||viewCamera());
+    companion.tick(now,dt,p,speed,petData.petMode,petData.petSpot,()=>externalCamera||viewCamera());
     if(moved) requestRender();
     if(walk.active&&!walk.flying) {
       for(const {actor,pos} of assigned) {

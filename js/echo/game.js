@@ -185,7 +185,6 @@ export async function startEcho(twin, { beginStory: startOnEntry = true } = {}) 
   const boats=createLakeBoats(twin,message=>say(message));
   const actors=createActors(twin,world,{
     petData:life.data,
-    showPet:()=>!live.online,
     onBike(ray,player) {
       if (paused()||inMission()||state.bike||state.utility||boats.active) return false;
       const bike=world.pickRoadside(ray,player);
@@ -206,6 +205,7 @@ export async function startEcho(twin, { beginStory: startOnEntry = true } = {}) 
   const minimap=createMinimap(()=>menus.open('explore'),byId('echo-mobile-left'));
   minimap.element.insertAdjacentHTML('beforeend',`
     <section class="echo-vitals" aria-label="角色状态">
+      <p id="echo-vitals-warning" role="status" hidden></p>
       <label>生命 <progress id="echo-health" max="100" value="100"></progress><span id="echo-health-value">100</span></label>
       <label>饱腹 <progress id="echo-hunger" max="100" value="100"></progress><span id="echo-hunger-value">100</span></label>
       <button type="button" id="echo-wallet">钱包 <b>24</b></button>
@@ -1122,6 +1122,8 @@ export async function startEcho(twin, { beginStory: startOnEntry = true } = {}) 
   if(auth.getHandoffMessage()) say(auth.getHandoffMessage());
   let nextPositionSave=0;
   let nextVitalsSave=0;
+  let lastVitalsAt, nextHeartbeat=0, nextHungerSound=0;
+  document.addEventListener('visibilitychange',()=>{lastVitalsAt=undefined;});
   function tick(now,dt) {
     filming.tick(dt);
     touch?.update();
@@ -1157,11 +1159,24 @@ export async function startEcho(twin, { beginStory: startOnEntry = true } = {}) 
     const isPaused=paused();
     const pose=walk.pose();
     animals.tick(now,dt,pose,isPaused);
-    if(!isPaused&&dt>0) {
+    const activeVitals=!isPaused&&dt>0;
+    const vitalsElapsed=activeVitals&&lastVitalsAt!==undefined?Math.max(0,(now-lastVitalsAt)/1000):0;
+    lastVitalsAt=activeVitals?now:undefined;
+    if(activeVitals) {
       const axes=walk.axes();
-      if(vitals.tick(dt,Boolean(axes.f||axes.r),walk.swimming)&&!inMission()&&!walk.passenger) {
+      if(vitals.tick(vitalsElapsed,Boolean(axes.f||axes.r),walk.swimming)&&!inMission()&&!walk.passenger) {
         go(PLACE.gate);vitals.recover();say('体力耗尽，已在南门恢复。');
       }
+    }
+    if(vitals.data.health>=20) nextHeartbeat=0;
+    else if(activeVitals&&now>=nextHeartbeat) {
+      nextHeartbeat=now+1120;
+      audio.vitalsSound('heartbeat');
+    }
+    if(vitals.data.hunger>=20) nextHungerSound=0;
+    else if(activeVitals&&now>=nextHungerSound) {
+      nextHungerSound=now+12500;
+      audio.vitalsSound('hunger');
     }
     const bikeSpeed=walk.bikeSpeed||0;
     walk.bikeBoostDisabled=Boolean(q&&!q.race&&q.energy<=BIKE_POWER.lowEnergy);
@@ -1183,10 +1198,17 @@ export async function startEcho(twin, { beginStory: startOnEntry = true } = {}) 
       savePosition();
     }
     if(now>=nextVitalsSave) {nextVitalsSave=now+15000;persist();}
+    const lowHealth=vitals.data.health<20, lowHunger=vitals.data.hunger<20;
+    const warning=byId('echo-vitals-warning');
+    const warningText=lowHealth&&lowHunger?'生命和饱腹偏低，请补充食物'
+      :lowHealth?'生命偏低，请及时恢复':lowHunger?'饱腹偏低，请及时进食':'';
+    if(warning.textContent!==warningText) warning.textContent=warningText;
+    warning.hidden=!warningText;
     for(const key of ['health','hunger']) {
       const value=Math.ceil(vitals.data[key]);
       const bar=byId('echo-'+key), text=byId('echo-'+key+'-value');
       if(bar.value!==value) {bar.value=value;text.textContent=value;}
+      bar.toggleAttribute('data-low',vitals.data[key]<20);
     }
     const balance=walletButton.querySelector('b');
     if(balance.textContent!==String(vitals.data.coins)) balance.textContent=vitals.data.coins;
