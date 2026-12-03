@@ -311,28 +311,40 @@ export function createActors({scene,camera,walk,requestRender,audio}, world, {on
     return dialogueCamera;
   }
   function roamingCamera() {
-    if(!activeChase()) {player.root.visible=false;return camera;}
+    if(!activeChase()) {player.root.visible=false;player.setFirstPerson(false);return camera;}
     const p=lastPose||walk.pose();
     const heading=T.MathUtils.degToRad(p.bearing);
     const a=Math.sin(heading),b=Math.cos(heading),s=walk.scale;
     const origin=camera.position;
     chasePivot.copy(origin).y-=.30*s;
     if (viewIndex===2&&!walk.actorFishing) {
-      player.root.visible=false;
+      const cycling=world.pedalAngle()!==undefined;
+      player.root.visible=cycling;
+      player.setFirstPerson(cycling);
       firstPerson.position.copy(camera.position);
       firstPerson.quaternion.copy(camera.quaternion);
+      if(cycling) {
+        // Follow the actual rider frame so leaning does not push one arm
+        // offscreen. The player's look direction still controls the view.
+        firstPerson.position.set(0,1.65,-.09);
+        player.root.localToWorld(firstPerson.position);
+        firstPerson.rotateX(-.53);
+      }
       firstPerson.layers.mask=camera.layers.mask;
-      if(firstPerson.fov!==firstPersonFov||firstPerson.aspect!==camera.aspect||
-        firstPerson.near!==camera.near||firstPerson.far!==camera.far) {
-        firstPerson.fov=firstPersonFov;
+      const fov=cycling?T.MathUtils.clamp(firstPersonFov+20,59,78):firstPersonFov;
+      const near=cycling?Math.min(camera.near,.065*s):camera.near;
+      if(firstPerson.fov!==fov||firstPerson.aspect!==camera.aspect||
+        firstPerson.near!==near||firstPerson.far!==camera.far) {
+        firstPerson.fov=fov;
         firstPerson.aspect=camera.aspect;
-        firstPerson.near=camera.near;
+        firstPerson.near=near;
         firstPerson.far=camera.far;
         firstPerson.updateProjectionMatrix();
       }
       firstPerson.updateMatrixWorld();
       return firstPerson;
     }
+    player.setFirstPerson(false);
     const near=viewIndex===1&&!walk.actorFishing;
     // Orbit the head and aim just above it to leave more room ahead of the player.
     const pivotY=(chaseHeight??origin.y)+.43*s;
@@ -548,6 +560,7 @@ export function createActors({scene,camera,walk,requestRender,audio}, world, {on
     next.root.visible = old.visible;
     if(catTitle) next.root.add(catTitle);
     group.add(next.root);
+    player.disposeFirstPerson();
     old.removeFromParent();
     playerShadow?.removeFromParent();
     playerShadow = addContactShadow(next.root, 1.36, 1.14);

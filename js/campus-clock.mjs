@@ -23,7 +23,9 @@ export function seasonProgress(day) {
 }
 
 const WARM_WEATHER = ['sunny', 'sunny', 'sunny', 'sunny', 'sunny', 'clear', 'clear', 'clouds', 'cloudy', 'rainy'];
-const WINTER_WEATHER = ['sunny', 'sunny', 'sunny', 'sunny', 'clear', 'clouds', 'cloudy', 'snowy', 'snowy', 'rainy'];
+const SUMMER_WEATHER = ['sunny', 'sunny', 'clear', 'clouds', 'cloudy', 'rainy', 'rainy', 'rainy', 'rainy', 'rainy'];
+const WINTER_WEATHER = ['sunny', 'sunny', 'clear', 'cloudy', 'snowy', 'snowy', 'snowy', 'snowy', 'snowy', 'snowy'];
+const WEATHER_POOLS = {summer:SUMMER_WEATHER,winter:WINTER_WEATHER};
 const CLEAR_SKIES = new Set(['sunny', 'clear']);
 
 export function dailyForecast(seed, day) {
@@ -32,13 +34,14 @@ export function dailyForecast(seed, day) {
   n = Math.imul(n ^ (n >>> 16), 0x21f0aaad);
   n = Math.imul(n ^ (n >>> 15), 0x735a2d97);
   n = (n ^ (n >>> 15)) >>> 0;
-  const pool = season === 'winter' ? WINTER_WEATHER : WARM_WEATHER;
-  const forecastWeather = pool[n % pool.length];
-  // A rain forecast is a brief passing shower, lasting one to two in-game hours.
-  const rainStart = 7 * 60 + ((n >>> 8) % (12 * 60));
-  const rainDuration = 60 + ((n >>> 20) % 61);
-  return { season, weather: forecastWeather === 'rainy' ? 'sunny' : forecastWeather,
-    hasShower: forecastWeather === 'rainy', rainStart, rainDuration };
+  const pool=WEATHER_POOLS[season]??WARM_WEATHER;
+  const forecastWeather=pool[n%pool.length];
+  const precipitation=forecastWeather==='rainy'||forecastWeather==='snowy'?forecastWeather:null;
+  if(!precipitation) return {season,weather:forecastWeather,precipitation,startsAt:0,duration:0};
+  const long=season==='summer'||season==='winter';
+  const duration=long?180+((n>>>15)%1261):60+((n>>>20)%61);
+  const startsAt=long?(n>>>3)%(MINUTES_PER_DAY-duration+1):7*60+((n>>>8)%(12*60));
+  return {season,weather:'sunny',precipitation,startsAt,duration};
 }
 
 export function createCampusClock({ now = Date.now } = {}) {
@@ -53,8 +56,8 @@ export function createCampusClock({ now = Date.now } = {}) {
       forecast = dailyForecast(WORLD_SEED, day);
     }
     const minuteOfDay = minute % MINUTES_PER_DAY;
-    const weather = forecast.hasShower && minuteOfDay >= forecast.rainStart &&
-      minuteOfDay < forecast.rainStart + forecast.rainDuration ? 'rainy' : forecast.weather;
+    const weather=forecast.precipitation&&minuteOfDay>=forecast.startsAt&&
+      minuteOfDay<forecast.startsAt+forecast.duration?forecast.precipitation:forecast.weather;
     return { day, season: forecast.season, weather, hours: minuteOfDay / 60, ...drill };
   }
   function waitForStars() {
@@ -65,7 +68,7 @@ export function createCampusClock({ now = Date.now } = {}) {
     for (let d = currentDay; d < currentDay + 32; d++) {
       const night = (d - 1) * MINUTES_PER_DAY + FIRST_NIGHT;
       const forecast = dailyForecast(WORLD_SEED, d);
-      if (night > minute && CLEAR_SKIES.has(forecast.weather) && !forecast.hasShower) {
+      if (night > minute && CLEAR_SKIES.has(forecast.weather) && !forecast.precipitation) {
         privateOffset = night - world;
         return true;
       }
