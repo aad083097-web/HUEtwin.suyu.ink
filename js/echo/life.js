@@ -1,7 +1,7 @@
 import { chooseFish, restoreFish } from './fish-catalog.mjs';
 import { CAST_SECONDS, RETRIEVE_SECONDS } from './shore-cast.mjs';
 const day=()=>new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Shanghai',year:'numeric',month:'2-digit',day:'2-digit'}).format();
-export const activities=[['pet','陪麦芽玩一下'],['fish','在精工湖钓一条鱼'],['bike','从校园车架借一次自行车']];
+export const activities=[['pet','陪麦芽玩一下'],['fish','在校园水边钓一条鱼'],['bike','从校园车架借一次自行车']];
 export const lakeBank={id:'lake',name:'精工湖南岸钓点',x:-36,z:-52};
 
 export function createLife(data,persist,reward) {
@@ -51,26 +51,33 @@ export function createLife(data,persist,reward) {
   return {data,today,record,pet,namePet,setPetMode,catchFish};
 }
 
-// A fresh cast gives the lake time to settle before the fish starts pulling.
-export function fishingRound({panel,action,hold,status,meter,marker,band,score,canvas,lock,exit,castEffect,motion,catchFish}) {
+// A fresh cast gives the water time to settle before the fish starts pulling.
+export function fishingRound({panel,action,actionLabel=action,hold=action,status,meter,marker,band,score,canvas,lock,ignoreInitialUnlock=false,exit,prepareCast,castEffect,motion,catchFish}) {
   const controls=new AbortController();
   const {signal}=controls;
   const half=.19;
   const clamp=(x,min,max)=>Math.max(min,Math.min(max,x));
+  let hadLock=!ignoreInitialUnlock&&document.pointerLockElement===canvas;
   let phase='ready',timer,frame,pointer=null,space=false,mouse=false,exitAfter=false;
   let position=.43,velocity=0,fish=.48,target=.48,progress=.32,elapsed=0,changeAt=0,last=0;
   const active=()=>!signal.aborted&&panel.isConnected;
   const clearHold=()=>{pointer=null;space=mouse=false;};
   const setPhase=value=>{panel.dataset.phase=phase=value;};
   function draw() {
-    band.style.height=(half*200)+'%';
-    band.style.bottom=((position-half)*100)+'%';
-    marker.style.bottom=(fish*100)+'%';
+    band.style.width=(half*200)+'%';
+    band.style.left=((position-half)*100)+'%';
+    marker.style.left=(fish*100)+'%';
     score.value=progress;
   }
   function showFight(value) {
-    meter.hidden=score.hidden=hold.hidden=!value;
-    action.hidden=value;
+    meter.hidden=score.hidden=!value;
+    if(hold===action) {
+      action.toggleAttribute('data-hold',value);
+      if(value) actionLabel.textContent='按住收线';
+    } else {
+      hold.hidden=!value;
+      action.hidden=value;
+    }
   }
   showFight(false);
   setPhase('ready');
@@ -86,7 +93,7 @@ export function fishingRound({panel,action,hold,status,meter,marker,band,score,c
     action.disabled=true;
     const caught=result==='caught'?catchFish():null;
     motion(caught?'catch':'retrieve',caught);
-    action.textContent=caught?'正在收鱼…':'正在收线…';
+    actionLabel.textContent=caught?'正在收鱼…':'正在收线…';
     status.textContent=caught?'上鱼了 · '+caught.name:result==='lost'?'鱼脱钩了，正在收回鱼线':'正在收回鱼线';
     timer=setTimeout(()=>{
       if(!active()) return;
@@ -94,7 +101,7 @@ export function fishingRound({panel,action,hold,status,meter,marker,band,score,c
       motion('ready');
       setPhase('ready');
       action.disabled=false;
-      action.textContent='再钓一次';
+      actionLabel.textContent='再钓一次';
       status.textContent=caught?'已放入背包 · '+caught.name+(caught.first?' · 图鉴已解锁':''):
         result==='lost'?'鱼脱钩了 · 鱼线已收回':'鱼线已收回';
     },RETRIEVE_SECONDS*1000);
@@ -138,11 +145,11 @@ export function fishingRound({panel,action,hold,status,meter,marker,band,score,c
   }
   window.addEventListener('keydown',event=>{
     if(event.altKey||event.ctrlKey||event.metaKey) return;
-    if(event.code==='KeyQ'&&!event.repeat) {event.preventDefault();requestExit();return;}
+    if((event.code==='KeyQ'||event.code==='Escape')&&!event.repeat) {event.preventDefault();requestExit();return;}
     if(event.code!=='Space') return;
     event.preventDefault();
     if(event.repeat) return;
-    if(phase==='reel') {lock?.();space=true;motion('reel');}
+    if(phase==='reel') {space=true;motion('reel');}
     else primary();
   },{signal});
   window.addEventListener('keyup',event=>{if(event.code==='Space') space=false;},{signal});
@@ -152,29 +159,39 @@ export function fishingRound({panel,action,hold,status,meter,marker,band,score,c
   }
   document.addEventListener('pointerlockchange',()=>{
     showUnlocked();
-    if(lock&&document.pointerLockElement!==canvas) clearHold();
+    if(!lock) return;
+    const locked=document.pointerLockElement===canvas;
+    if(!locked) {
+      clearHold();
+      // Some browsers consume Escape before issuing a key event under pointer lock.
+      if(hadLock&&!document.hidden) requestExit();
+    }
+    hadLock=locked;
   },{signal});
   document.addEventListener('pointerlockerror',showUnlocked,{signal});
+  showUnlocked();
   document.addEventListener('visibilitychange',()=>{if(document.hidden) clearHold();},{signal});
   canvas.addEventListener('mousedown',event=>{
     if(!lock||event.button!==0) return;
     event.preventDefault();
-    if(phase==='reel'&&!mouse) {lock();mouse=true;motion('reel');}
+    if(phase==='reel'&&!mouse) {mouse=true;motion('reel');}
     else primary();
   },{signal});
   window.addEventListener('mouseup',event=>{if(event.button===0) mouse=false;},{signal});
 
   function cast() {
+    const blocked=prepareCast?.();
+    if(blocked) {status.textContent=blocked;return;}
     setPhase('casting');
     action.disabled=true;
-    action.textContent='正在抛竿…';
+    actionLabel.textContent='正在抛竿…';
     status.textContent='把鱼饵抛向水里';
     motion('cast');
     timer=setTimeout(()=>{
       if(!active()) return;
       setPhase('waiting');
       action.disabled=false;
-      action.textContent='收回鱼线';
+      actionLabel.textContent='收回鱼线';
       status.textContent='浮标已入水，等鱼咬钩';
       castEffect(true);
       motion('wait');
@@ -192,7 +209,7 @@ export function fishingRound({panel,action,hold,status,meter,marker,band,score,c
     frame=requestAnimationFrame(tick);
   }
   function primary() {
-    if(phase==='ready') {lock?.();cast();}
+    if(phase==='ready') cast();
     else if(phase==='waiting') retrieve('cancelled');
   }
   action.addEventListener('click',primary,{signal});

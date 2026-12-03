@@ -77,3 +77,11 @@ export function restoreFish(raw) {
     return caught?[[id,{count,caught,stamp}]]:[];
   }));
 }
+
+// A fish may have been consumed or sold; the HUD uses lifetime catches, not the bag.
+export function fishingTotals(records) {
+  const history=restoreFish(records);
+  const species=fishTypes.flatMap(({id,name})=>history[id]?.caught
+    ? [{id,name,count:history[id].caught}] : []);
+  return {species,total:species.reduce((sum,row)=>sum+row.count,0)};
+}

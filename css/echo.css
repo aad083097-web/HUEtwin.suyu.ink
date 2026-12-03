@@ -327,28 +327,69 @@
 .echo-chat,.echo-replies {display:grid;gap:8px;max-height:42vh;overflow:auto;padding:10px;border:1px solid var(--rule);background:#f0f5fa;border-radius:5px}
 .echo-chat-user,.echo-chat-assistant {width:fit-content;max-width:90%;padding:7px 12px;border-radius:5px;background:#e1edf9;white-space:pre-wrap;font-size:.87rem}
 .echo-chat-user {justify-self:end;background:#f9e2e5}
+/* Dock fishing UI low, leaving the angler and the waterline visible. */
 .echo-fishing {
-  position:fixed;left:50%;top:max(12px,var(--safe-top,0px),env(safe-area-inset-top));transform:translateX(-50%);
-  width:max-content;max-width:calc(100% - 28px);z-index:46;display:grid;justify-items:center;gap:6px;
-  pointer-events:none;color:#fff;text-align:center;
+  --fish-bottom:max(12px,var(--safe-bottom,0px),env(safe-area-inset-bottom));
+  --fish-left:max(12px,var(--safe-left,0px),env(safe-area-inset-left));
+  --fish-right:max(12px,var(--safe-right,0px),env(safe-area-inset-right));
+  position:fixed;inset:0;z-index:46;pointer-events:none;color:#fff;
+}
+.echo-fishing-center {
+  position:absolute;left:50%;bottom:var(--fish-bottom);transform:translateX(-50%);
+  display:grid;justify-items:center;gap:10px;width:max-content;max-width:calc(100% - 28px);
+}
+.echo-fishing-stage,.echo-fishing-footer {
+  display:grid;justify-items:center;max-width:100%;gap:6px;text-align:center;
 }
 .echo-fishing-heading {display:flex;align-items:center;justify-content:center;gap:6px}
 .echo-fishing svg {width:18px;height:18px;color:inherit}
-.echo-fishing-mark {flex:none;display:grid;place-items:center;width:31px;height:31px;border-radius:50%;background:#21354ae8;border:1px solid #ffffff68}
-.echo-fishing[data-phase="reel"] .echo-fishing-mark {background:#ad5d28}
-.echo-fishing p {margin:0;background:#142438e8;padding:3px 9px;border-radius:6px;font-size:13px}
-.echo-fishing button {pointer-events:auto;min-height:36px;border:1px solid #bccde0;border-radius:8px;padding:4px 12px;background:#fffffa;color:#23364b;touch-action:none}
-.echo-fishing [data-hold] {background:#dff3e7;font-weight:700}
-.echo-fishing [data-hold]:active {background:#a7d5b8}
-.echo-fishing .echo-fishing-exit {background:#142438e8;color:#fff;border-color:#ffffff68}
-.echo-fishing-keys {display:flex;flex-wrap:wrap;align-items:center;justify-content:center;gap:5px;padding:4px 8px;border-radius:6px;background:#142438e8;font-size:.76rem}
+.echo-fishing-mark {flex:none;display:grid;place-items:center;width:30px;height:30px;border-radius:50%;background:#21354a;border:1px solid #ffffff68}
+.echo-fishing[data-phase="reel"] .echo-fishing-mark {background:#995021}
+.echo-fishing p {margin:0}
+.echo-fishing :is([role="status"],.echo-fishing-unlocked,.echo-fishing-keys) {
+  background:#142438f0;padding:4px 9px;border-radius:7px;font-size:.76rem;line-height:1.45;
+}
+.echo-fishing button {pointer-events:auto;touch-action:none;font:inherit;cursor:pointer}
+.echo-fishing button:focus-visible {outline:2px solid #f8dda0;outline-offset:3px}
+.echo-fishing .echo-fishing-action {
+  position:absolute;right:var(--fish-right);bottom:calc(var(--fish-bottom) + 44px);display:grid;place-content:center;
+  justify-items:center;gap:3px;width:82px;height:82px;text-align:center;border:1px solid #bfd6e8;border-radius:50%;
+  padding:6px;background:#f6fbff;color:#132b40;box-shadow:0 3px 12px #050e22a0;font-size:.72rem;font-weight:750;line-height:1.1;
+}
+.echo-fishing-action svg {width:23px;height:23px}
+.echo-fishing .echo-fishing-action[data-hold] {background:#dff3e7}
+.echo-fishing .echo-fishing-action[data-hold]:active {background:#a7d5b8}
+.echo-fishing-action:disabled {opacity:.72;cursor:default}
+.echo-fishing .echo-fishing-exit {
+  background:#142438f5;color:#fff;border:1px solid #ffffff68;border-radius:7px;
+  min-height:36px;padding:4px 12px;font-size:.78rem;
+}
+.echo-fishing-keys {display:flex;flex-wrap:wrap;align-items:center;justify-content:center;gap:5px}
 .echo-fishing-keys span {display:inline-flex;align-items:center;gap:3px}
-.echo-fishing-keys kbd {padding:1px 4px;border:1px solid #ffffff68;border-radius:4px;font:inherit}
+.echo-fishing-keys kbd {padding:1px 4px;border:1px solid #ffffff68;border-radius:4px;font:inherit;line-height:1.2}
 .echo-fishing:not([data-unlocked]) .echo-fishing-unlocked {display:none}
-.echo-fishing-track {position:relative;width:30px;height:min(100px,27dvh);border:1px solid #ffffff85;border-radius:12px;background:#244263;overflow:hidden}
-.echo-fishing-bar {position:absolute;inset-inline:2px;background:#83c89b;border-radius:8px}
-.echo-fishing-target {position:absolute;left:50%;width:11px;height:7px;border-radius:50%;transform:translate(-50%,50%);background:#ffe49a;border:1px solid #794d21}
-.echo-fishing progress {width:80px;height:6px;accent-color:#83c89b}
+.echo-fishing-track {position:relative;width:min(310px,42vw);height:26px;border:1px solid #ffffff85;border-radius:13px;background:#244263;overflow:hidden}
+.echo-fishing-bar {position:absolute;inset-block:2px;background:#83c89b;border-radius:8px}
+.echo-fishing-target {position:absolute;top:50%;width:10px;height:17px;border-radius:50%;transform:translate(-50%,-50%);background:#ffe49a;border:1px solid #794d21}
+.echo-fishing progress {width:min(310px,42vw);height:7px;accent-color:#83c89b}
+.echo-fishing-history {
+  position:absolute;left:var(--fish-left);bottom:calc(var(--fish-bottom) + 44px);width:min(178px,25vw);
+  padding:9px 12px;border:1px solid #ffffff4f;border-radius:10px;background:#142438ee;font-size:.76rem;
+  overflow-wrap:anywhere;pointer-events:auto;
+}
+.echo-fishing-history h3 {margin:0 0 4px;font-size:.84rem}
+.echo-fishing-total {font-weight:700;color:#f8dda0}
+.echo-fishing-catches {max-height:min(30dvh,210px);overflow:auto;overscroll-behavior:contain;touch-action:pan-y;list-style:none;padding:0;margin:5px 0 0}
+.echo-fishing-catches li {display:flex;justify-content:space-between;gap:5px;padding:2px 0}
+.echo-fishing-catches li :last-child {color:#bfdfd8;flex:none;font-variant-numeric:tabular-nums}
+.touch-campus .echo-fishing-action {width:64px;height:64px;bottom:calc(var(--fish-bottom) + 10px)}
+.touch-campus .echo-fishing-exit {min-height:40px}
+.touch-campus .echo-fishing-history {bottom:calc(var(--fish-bottom) + 10px);padding:6px 8px}
+@media (max-width:620px), (max-height:330px) {
+  .echo-fishing-history {max-width:112px;bottom:calc(var(--fish-bottom) + 10px);padding:6px 8px}
+  .echo-fishing .echo-fishing-action {width:62px;height:62px;bottom:calc(var(--fish-bottom) + 10px)}
+  .echo-fishing-center {max-width:calc(100% - 250px)}
+}
 .echo-fish-cards {list-style:none;padding:0;margin:6px 0 0;grid-template-columns:repeat(auto-fit,minmax(min(100%,205px),1fr))}
 .echo-fish-cards .echo-species-card {display:flex;gap:10px;align-items:flex-start}
 .echo-fish-cards .echo-caption {margin:3px 0}
@@ -678,6 +719,8 @@
   place-content:center;gap:2px;font-weight:750;line-height:1;
 }
 .touch-campus #echo-touch-jump svg {width:25px;height:25px}
+.echo-touch-vertical {position:relative;display:grid;align-items:end}
+.touch-campus #echo-touch-fish {position:absolute;left:50%;bottom:calc(100% + 14px);transform:translateX(-50%)}
 .touch-campus :is(#echo-attack,#echo-touch-fish) {
   align-self:center;min-width:42px;min-height:42px;border-radius:50%;font-size:.67rem;line-height:1;
   display:grid;place-content:center;gap:3px;
@@ -1114,6 +1157,15 @@
 #live-toggle svg {display:block;width:15px;height:15px}
 .touch-campus #live-toggle {justify-content:center;gap:3px;padding:0 4px;font-size:.68rem}
 .touch-campus #live-toggle svg {width:12px;height:12px}
+.echo-dialog.echo-world-confirm {width:min(430px,calc(100vw - 32px));overflow:auto}
+.echo-world-confirm form {display:grid;gap:11px;padding:20px 22px}
+.echo-world-confirm h2 {margin:0 0 3px;font:800 1.3rem/1.2 var(--display)}
+.echo-world-confirm p {margin:0;color:var(--quiet);font-size:.88rem;line-height:1.55}
+.echo-world-confirm footer {display:flex;justify-content:flex-end;flex-wrap:wrap;gap:8px;margin-top:6px}
+.touch-campus .echo-dialog.echo-world-confirm {width:min(410px,86vw)}
+.touch-campus .echo-world-confirm form {gap:8px;padding:13px 16px}
+.touch-campus .echo-world-confirm h2 {font-size:1rem}
+.touch-campus .echo-world-confirm p {font-size:.8rem}
 /* 世界开关：个人世界只有你自己，不报人数；公共世界才显示人数 */
 #live-toggle[data-world="personal"] {color:var(--paper)}
 #live-toggle[data-world="personal"] svg {opacity:.85}

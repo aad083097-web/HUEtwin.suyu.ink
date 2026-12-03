@@ -18,6 +18,7 @@ import { createFreeCamera } from './free-camera.js';
 import { bindTouchControls } from './touch-controls.js';
 import { createServices } from './services.js';
 import { createLive } from './live.js';
+import { confirmWorldSwitch, entryWorldMode } from './world-mode.mjs';
 import { ensureProfile, saveProfile } from './appearance.js';
 import { createSocial } from './social.js';
 import * as auth from './wxlogin.js';
@@ -29,8 +30,7 @@ const directions=['北','东北','东','东南','南','西南','西','西北'];
 const dist=(a,b)=>Math.hypot(a.x-b.x,a.z-b.z);
 const timed=(seconds)=>[Math.floor(seconds/60),Math.floor(seconds%60)].map(n=>String(n).padStart(2,'0')).join(':');
 const installed=(new URL(location.href)).searchParams;
-const onlineEntry=installed.get('online')==='1';
-const resumePublic=installed.get('resume-public')==='1';
+const initialWorld=entryWorldMode(installed);
 const loginEntry=installed.get('login')==='1';
 const seed={id:'intro',place:'lake',kind:'clue',...STORY_SITES.lakeBoard,angle:180,title:'试游路标',text:'找见倒映在水里的那一小片天空。下一站去有红砖步桥的教学楼。',author:'校园回声 · 试玩',type:'board'};
 const byId=id=>document.getElementById(id);
@@ -71,12 +71,13 @@ export async function startEcho(twin, { beginStory: startOnEntry = true } = {}) 
   const {closeMenu}=mountInterface(twin.touchMode);
   let onlineIntent=false;
   let publicFlight;
-  let isPublicWorld=()=>false;
-  if(onlineEntry||resumePublic||loginEntry||installed.has('panel')) {
+  let isPublicWorld=()=>false, wantsPublic=()=>false;
+  if(['online','resume-public','login','world','panel'].some(key=>installed.has(key))) {
     const url=new URL(location.href);
     url.searchParams.delete('online');
     url.searchParams.delete('resume-public');
     url.searchParams.delete('login');
+    url.searchParams.delete('world');
     url.searchParams.delete('panel');
     history.replaceState(history.state,'',url);
   }
@@ -88,7 +89,8 @@ export async function startEcho(twin, { beginStory: startOnEntry = true } = {}) 
   function restoreAccount({panel}={}) {
     const url=new URL(location.href);
     if(onlineIntent) url.searchParams.set('online','1');
-    else if(isPublicWorld()) url.searchParams.set('resume-public','1');
+    else if(wantsPublic()) url.searchParams.set('resume-public','1');
+    else url.searchParams.set('world','personal');
     if(panel==='mine') url.searchParams.set('panel','mine');
     location.replace(url.href);
   }
@@ -175,13 +177,13 @@ export async function startEcho(twin, { beginStory: startOnEntry = true } = {}) 
     return granted;
   }
   const life=createLife(state.life,persist,(action,day)=>{
-    const item={pet:['照料麦芽',3],fish:['精工湖垂钓',5],bike:['校园骑行',2]}[action];
+    const item={pet:['照料麦芽',3],fish:['水边垂钓',5],bike:['校园骑行',2]}[action];
     if(item) reward(...item,'daily:'+day+':'+action);
   });
   const world=createWorld(twin);
   const actors=createActors(twin,world,{
     petData:life.data,
-    showPet:()=>!live.state.on,
+    showPet:()=>!live.online,
     onBike(ray,player) {
       if (paused()||inMission()||state.bike||state.utility) return false;
       const bike=world.pickRoadside(ray,player);
@@ -207,14 +209,44 @@ export async function startEcho(twin, { beginStory: startOnEntry = true } = {}) 
       <button type="button" id="echo-wallet">钱包 <b>24</b></button>
     </section>`);
   const worldHost=byId('echo-mobile-social')||minimap.element;
+  async function authorizePublicEntry({automatic=false}={}) {
+    if(!automatic) audio.unlock();
+    const previousPause=walk.inputPaused;
+    walk.inputPaused=true;
+    onlineIntent=true;
+    try {return await auth.ensure({online:true,autoWechat:!automatic})&&await adoptAccount(auth.getUser());}
+    finally {
+      onlineIntent=false;
+      if(!dialog.open) walk.inputPaused=previousPause;
+    }
+  }
   const live=createLive({scene,walk,requestRender,worldHost,onAppearance:model=>actors.setAppearance(model),
-    beforeOnline:async()=>{
-      audio.unlock();
-      onlineIntent=true;
-      try {return await auth.ensure({online:true})&&await adoptAccount(auth.getUser())&&await preparePublicEntry();}
-      finally {onlineIntent=false;}
+    beforeOnline:async()=>await authorizePublicEntry()&&await preparePublicEntry(),
+    confirmSwitch:async target=>{
+      if(paused()||publicFlight||filming.active||filming.photoActive||services.passenger||inMission()) {
+        say('请先结束当前活动，再切换世界');
+        return false;
+      }
+      walk.releaseLock();
+      walk.keys.clear();
+      touch?.reset();
+      walk.inputPaused=true;
+      try {
+        const approved=await confirmWorldSwitch(target,{
+          signedIn:auth.isLogged(),firstPublic:progress.get('play')?.publicVisited!==true,
+        });
+        if(approved) {
+          persist();
+          savePosition();
+          void progress.flush();
+        }
+        return approved;
+      } finally {
+        if(!dialog.open) walk.inputPaused=false;
+      }
     }});
-  isPublicWorld=()=>live.state.on;
+  wantsPublic=()=>live.state.on;
+  isPublicWorld=()=>live.online;
   const worldControls=worldHost.querySelector('.echo-world-controls');
   const storyPoints=createStoryPoints(twin,worldControls,minimap.setStoryPoints);
   auth.attach(live,model=>actors.setAppearance(model),adoptAccount);
@@ -227,9 +259,17 @@ export async function startEcho(twin, { beginStory: startOnEntry = true } = {}) 
   const social=createSocial({live,touchMode:twin.touchMode,mobileRail:twin.touchMode?worldControls:null,
     onMe:twin.touchMode?null:()=>{if(!paused()&&!social.state.sheet) menus.open('mine');},
     onChatNotice:audio.notifyChat,canInteract:()=>!paused()&&!walk.passenger,viewCamera:actors.viewCamera});
+  let announcedPublic=false;
   live.on(message=>{
-    if(message.t!=='w'||!progress.uid||progress.get('play')?.publicVisited) return;
-    progress.set('play',{...progress.get('play'),publicVisited:true});
+    if(message.t==='world-status'&&!live.state.on) announcedPublic=false;
+    if(message.t!=='w') return;
+    if(!announcedPublic) {
+      announcedPublic=true;
+      say('已进入公共世界 · 联机已开启，沿用当前账号进度');
+    }
+    if(progress.uid&&!progress.get('play')?.publicVisited) {
+      progress.set('play',{...progress.get('play'),publicVisited:true});
+    }
   });
   if(new URLSearchParams(location.search).has('debug')){window.__live=live;window.__social=social;}
   const atlasPlaces=mapPlaces(twin);
@@ -741,6 +781,7 @@ export async function startEcho(twin, { beginStory: startOnEntry = true } = {}) 
       if(animals.wearTitle(id)) actors.setCatTitle(animals.title()?.name);
     },
     saveProgress(){savePosition();return progress.flush();},
+    confirmLogout:()=>!wantsPublic()||confirmWorldSwitch('personal',{signingOut:true}),
     focusSpeaker:actors.focusSpeaker,
     suspendInteraction() {
       touch?.reset();
@@ -895,7 +936,8 @@ export async function startEcho(twin, { beginStory: startOnEntry = true } = {}) 
   const walletButton=byId('echo-wallet');
   walletButton.addEventListener('click',()=>menus.open('status'));
   const fishButton=byId('echo-touch-fish');
-  const canFish=()=>!paused()&&!inMission()&&!walk.riding&&!walk.passenger&&walk.grounded&&Boolean(world.fishingTarget());
+  const canFish=()=>!paused()&&!inMission()&&!walk.riding&&!walk.passenger&&!walk.flying&&!walk.swimming&&walk.grounded
+    &&(world.fishingIceNearby()||Boolean(world.fishingTarget()));
   const startFishing=()=>{if(canFish()) menus.fish();};
   fishButton.addEventListener('click',startFishing);
   byId('echo-share').addEventListener('click',()=>menus.open('share'));
@@ -970,8 +1012,8 @@ export async function startEcho(twin, { beginStory: startOnEntry = true } = {}) 
   });
   walk.addEventListener('notice',event=>say(event.text));
   document.addEventListener('keydown',event=>{
-    if(walk.actorFishing||publicFlight||entryProfilePending||event.defaultPrevented||!walk.active||event.repeat||event.ctrlKey||event.metaKey||event.altKey||
-      event.target.closest?.('input, textarea, select, [contenteditable]')) return;
+    if(walk.actorFishing||publicFlight||onlineIntent||entryProfilePending||event.defaultPrevented||!walk.active||event.repeat||event.ctrlKey||event.metaKey||event.altKey||
+      event.target.closest?.('.echo-world-confirm, input, textarea, select, [contenteditable]')) return;
     audio.unlock();
     if(filming.active||filming.photoActive||twin.orientationBlocked()) return;
     if(dialog.open) {
@@ -1041,32 +1083,38 @@ export async function startEcho(twin, { beginStory: startOnEntry = true } = {}) 
     if(!shared && sharedPlace) {
       go(sharedPlace);
       menus.placeDetails(sharedPlace);
-    } else if(!onlineEntry && !shared && !story.state.started && startOnEntry && installed.get('panel')!=='pause') beginStory();
+    } else if(!shared && !story.state.started && startOnEntry && installed.get('panel')!=='pause') beginStory();
 
     if(installed.get('panel')==='pause'&&!dialog.open) menus.open('pause');
   }
-  if(loginEntry&&!onlineEntry&&!firstUser) {
-    void auth.ensure({panel:'mine'}).then(ok=>{if(ok) menus.open('mine');}).catch(reportError);
-  } else if(!onlineEntry) {
-    entryProfilePending=true;
-    walk.inputPaused=true;
-    const setup=firstUser?Promise.resolve()
-      : ensureProfile({onSave:profile=>{actors.setAppearance(profile.model);live.setProfile(profile);}});
-    void setup.then(()=>{
+  // Starting the game targets the public world; choosing personal here is an
+  // explicit fallback (e.g. a player who signs out or cancels WeChat access).
+  entryProfilePending=true;
+  walk.inputPaused=true;
+  void (async()=>{
+    let showMine=false;
+    try {
+      if(loginEntry&&!firstUser) showMine=await auth.ensure({panel:'mine',resumePublic:initialWorld==='public'});
+      let joined=false;
+      if(initialWorld==='public') {
+        try {
+          if((!loginEntry||auth.isLogged())&&await authorizePublicEntry({automatic:true})) {
+            live.connect();
+            joined=true;
+          }
+        } catch(error) {reportError(error);}
+        if(!joined) say('未进入公共世界 · 你可以先在个人世界游玩，或从地图旁重试登录。');
+      }
+      if(!joined&&!auth.getUser()) {
+        await ensureProfile({onSave:profile=>{actors.setAppearance(profile.model);live.setProfile(profile);}});
+      }
+    } finally {
       entryProfilePending=false;
       if(!dialog.open) walk.inputPaused=false;
       openEntryPanel();
-    });
-  } else {
-    openEntryPanel();
-    void (async()=>{
-      onlineIntent=true;
-      try {
-        if(await auth.ensure({online:true})&&await adoptAccount(auth.getUser())&&await preparePublicEntry()) live.connect();
-      } finally {onlineIntent=false;}
-    })().catch(reportError);
-  }
-  if(resumePublic&&firstUser?.profileDone) live.connect();
+      if(showMine) menus.open('mine');
+    }
+  })().catch(reportError);
   if(auth.getHandoffMessage()) say(auth.getHandoffMessage());
   let nextPositionSave=0;
   let nextVitalsSave=0;
@@ -1219,7 +1267,7 @@ export async function startEcho(twin, { beginStory: startOnEntry = true } = {}) 
             const closest=nearbyAnimals[0];
             if(closest) offer('campus-animal','互动 · '+closest.name,()=>menus.animal(closest));
           }
-          if(fishingAvailable&&!twin.touchMode) offer('fish','在精工湖垂钓',menus.fish);
+          if(fishingAvailable&&!twin.touchMode) offer('fish',world.fishingIceNearby()?'冰钓':'水边垂钓',menus.fish);
         }
         services.check(current,offer);
         const boards=state.boards.filter(board=>dist(current,board)<9).sort((a,b)=>dist(current,a)-dist(current,b));

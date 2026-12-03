@@ -143,7 +143,7 @@ function mount(html, cls = '') {
 }
 
 // ---------- 扫码登录 ----------
-export function openLogin({online=false, resumePublic=false, panel}={}) {
+export function openLogin({online=false, resumePublic=false, panel, autoWechat=true}={}) {
   if (pending) return pending;
   pending = new Promise(resolve => {
     let alive = true;
@@ -157,6 +157,7 @@ export function openLogin({online=false, resumePublic=false, panel}={}) {
     entry.searchParams.set('echo','1');
     if(online) entry.searchParams.set('online','1');
     else if(resumePublic) entry.searchParams.set('resume-public','1');
+    else if(panel==='mine') entry.searchParams.set('world','personal');
     if(panel==='mine') entry.searchParams.set('panel','mine');
     const next=encodeURIComponent(entry.pathname+entry.search);
     const oauthUrl=API+'oauth?next='+next;
@@ -178,11 +179,12 @@ export function openLogin({online=false, resumePublic=false, panel}={}) {
             <ul><li>好友、私聊、公屏要用</li><li>单机剧情不用登录</li></ul>
           </div>
         </div>
-        <p class="wx-state" role="status">${wechat?'正在打开微信授权，完成后会回到当前校园。':'等待扫码…'}</p>
+        <p class="wx-state" role="status">${wechat?'完成微信授权后会回到校园。':'等待扫码…'}</p>
         <div class="wx-actions">
           <button type="button" class="wx-refresh" ${wechat?'hidden':''}>刷新二维码</button>
           ${wechat ? '<a class="wx-wechat" target="_top">继续微信授权</a>' : ''}
           <button type="button" class="wx-dev" hidden>模拟扫码（开发）</button>
+          ${online?'<button type="button" class="wx-personal">先玩个人世界</button>':''}
         </div>
         <p class="wx-note">登录状态只存在这台设备上；换设备需要重新扫码。</p>
       </div>`);
@@ -241,15 +243,19 @@ export function openLogin({online=false, resumePublic=false, panel}={}) {
       }
     }
 
-    box.querySelector('.wx-x').addEventListener('click', () => { alive = false; close(); resolve(false); });
+    const cancel=()=>{alive=false;close();resolve(false);};
+    box.querySelector('.wx-x').addEventListener('click',cancel);
+    box.querySelector('.wx-personal')?.addEventListener('click',cancel);
     box.querySelector('.wx-refresh').addEventListener('click', start);
     if (wechat) {
       const link=box.querySelector('.wx-wechat');
       link.href=oauthUrl;
       // WeChat can present script-opened blank windows as an empty webview.
       // Enter its OAuth flow via the current top-level webview instead.
-      try {window.top.location.assign(oauthUrl);}
-      catch {link.focus();}
+      if(autoWechat) {
+        try {window.top.location.assign(oauthUrl);}
+        catch {link.focus();}
+      } else link.focus();
       return;
     }
     devButton.addEventListener('click', async () => {

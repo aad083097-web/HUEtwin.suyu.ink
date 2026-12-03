@@ -12,7 +12,8 @@ export function createGameAudio() {
   let playbackState=()=>{};
   try { muted = localStorage.getItem('campus-echo-muted') === '1'; } catch { /* current session */ }
 
-  let wildlife, pendingClickUntil=0, lastClick=-Infinity;
+  let wildlife, pendingClickUntil=0, lastClick=-Infinity, pendingFishing;
+  let lastReelSound=-Infinity;
   const animalBuffers=new Map();
   const lastCatVoice={meow:-Infinity,fight:-Infinity};
   let lastDogVoice=-Infinity;
@@ -205,6 +206,9 @@ export function createGameAudio() {
     }
     if(pendingClickUntil&&pendingClickUntil>=performance.now()) clickSound();
     pendingClickUntil=0;
+    const fishing=pendingFishing;
+    pendingFishing=undefined;
+    if(fishing && fishing.until>=performance.now()) fishingSound(fishing.kind);
   }
 
   function enterCampus() {
@@ -288,6 +292,23 @@ export function createGameAudio() {
     note(master, 880, time + .075, .16, .032);
   }
 
+  function iceCrack(broken) {
+    if (!context||muted||context.state!=='running'||document.hidden) return;
+    for (let i=0;i<(broken?4:2);i++) {
+      const at=context.currentTime+i*(broken?.032:.026);
+      const source=context.createBufferSource(), band=context.createBiquadFilter(), gain=context.createGain();
+      source.buffer=bikeNoise;
+      band.type='bandpass';band.Q.value=1.4;
+      band.frequency.setValueAtTime((broken?2400:4200)*(.84+Math.random()*.3),at);
+      band.frequency.exponentialRampToValueAtTime(broken?320:1350,at+.064);
+      gain.gain.setValueAtTime(i===0?(broken?.48:.25):.14,at);
+      gain.gain.exponentialRampToValueAtTime(.001,at+.07);
+      source.connect(band).connect(gain).connect(master);
+      source.start(at);source.stop(at+.075);
+      source.onended=()=>{source.disconnect();band.disconnect();gain.disconnect();};
+    }
+  }
+
   function bicycle(speed,pedaling,boosting=false) {
     if (!context||muted||context.state!=='running'||document.hidden) return;
     const time=context.currentTime;
@@ -355,6 +376,55 @@ export function createGameAudio() {
     source.onended=()=>{source.disconnect();water.disconnect();gain.disconnect();};
   }
 
+  function fishingNoise(at,duration,filterType,startHz,endHz,volume,q=.85,rate=1) {
+    const noise=context.createBufferSource();
+    const filter=context.createBiquadFilter(), gain=context.createGain();
+    noise.buffer=bikeNoise;
+    noise.loop=duration>.080;
+    noise.playbackRate.value=rate;
+    filter.type=filterType;
+    filter.Q.value=q;
+    filter.frequency.setValueAtTime(startHz,at);
+    filter.frequency.exponentialRampToValueAtTime(endHz,at+duration);
+    gain.gain.setValueAtTime(.0001,at);
+    gain.gain.linearRampToValueAtTime(volume,at+duration*.17);
+    gain.gain.exponentialRampToValueAtTime(.0001,at+duration);
+    noise.connect(filter).connect(gain).connect(master);
+    noise.start(at);
+    noise.stop(at+duration);
+    noise.onended=()=>{noise.disconnect();filter.disconnect();gain.disconnect();};
+  }
+
+  function fishingSound(kind) {
+    if(muted||document.hidden||!['cast','wait','reel','retrieve','catch'].includes(kind)) return;
+    if(context?.state!=='running') {
+      // iOS can unlock on the real touch release just after a synthesized press.
+      pendingFishing={kind,until:performance.now()+550};
+      if(kind==='cast'||kind==='reel'||kind==='retrieve') unlock();
+      return;
+    }
+    const now=context.currentTime+.008;
+    if(kind==='cast') {
+      fishingNoise(now,.24,'bandpass',730,3400,.22,.9,1.2);
+      fishingNoise(now+.084,.11,'bandpass',2200,720,.11,2,1.3);
+    } else if(kind==='wait') {
+      fishingNoise(now,.125,'lowpass',2100,400,.19);
+      chirp(master,now,.097,[430,310,135],.055,.14);
+    } else if(kind==='catch') {
+      fishingNoise(now,.29,'lowpass',2700,360,.35,.85,.83);
+      fishingNoise(now+.096,.16,'lowpass',1850,310,.18,.76,1.05);
+      note(master,523.25,now+.20,.23,.045,'triangle',.01);
+      note(master,783.99,now+.28,.28,.041,'sine',.009);
+    } else {
+      const reeling=kind==='reel';
+      if(reeling&&now-lastReelSound<.16) return;
+      if(reeling) lastReelSound=now;
+      for(let i=0;i<(reeling?3:7);i++) {
+        fishingNoise(now+i*(reeling?.044:.062),.034,'bandpass',2600+i*90,850,.15-i*.010,2.1,1.12);
+      }
+    }
+  }
+
   function shuttle(speed,proximity) {
     if (!context) return;
     const motion=Math.min(1,speed/8);
@@ -397,6 +467,7 @@ export function createGameAudio() {
   document.addEventListener('visibilitychange', () => {
     if (document.hidden && context) {
       pendingClickUntil=0;
+      pendingFishing=undefined;
       context.suspend().catch(() => {});
     } else if (context && !muted) unlock();
   });
@@ -408,6 +479,8 @@ export function createGameAudio() {
     notifyChat,
     catVoice,
     dogVoice,
+    iceCrack,
+    fishingSound,
     bicycle,
     bicycleBrake,
     swimSplash,
@@ -429,7 +502,7 @@ export function createGameAudio() {
       try { localStorage.setItem('campus-echo-muted', muted ? '1' : '0'); } catch { /* optional */ }
       if (master) master.gain.setTargetAtTime(muted ? 0 : .58, context.currentTime, .035);
       if (!muted) {unlock();cue();}
-      else pendingClickUntil=0;
+      else {pendingClickUntil=0;pendingFishing=undefined;}
       playbackState();
       return muted;
     },
