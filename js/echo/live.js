@@ -92,9 +92,9 @@ export function createLive({ scene, walk, requestRender, onNotice = toast, onApp
 
   const characters = new Map();
 
-  const override = new URLSearchParams(location.search).get('live');
   function url() {
-    const base = override ? new URL(override) : new URL('echo-api/live', location.href);
+    const prefix=location.pathname.startsWith('/rotate-preview/')?'/model-v2/':'';
+    const base = new URL(prefix+'echo-api/live', location.href);
     base.protocol = base.protocol === 'https:' ? 'wss:' : 'ws:';
     base.searchParams.set('id', me.id);
     base.searchParams.set('name', profile.name);
@@ -471,6 +471,16 @@ export function createLive({ scene, walk, requestRender, onNotice = toast, onApp
     }
   });
 
+  function nearbyPeers(pose) {
+    if(!state.on) return [];
+    const nearby=[];
+    for(const [id,record] of characters) {
+      const peer=state.peers.get(id);
+      if(peer&&Math.hypot(record.x-pose.x,record.z-pose.z)<=7) nearby.push({peer,position:record});
+    }
+    return nearby;
+  }
+
   // 点人：从射线里认出是哪个在线玩家
   function pick(raycaster) {
     if (!state.on) return null;
@@ -493,7 +503,7 @@ export function createLive({ scene, walk, requestRender, onNotice = toast, onApp
 
   return {
     state, me, group, token, on, send: sendRaw, pick, setSession,
-    connect, disconnect, tick, emote, say, editProfile, setProfile: applyProfile,
+    connect, disconnect, tick, emote, say, editProfile, setProfile: applyProfile, nearbyPeers,
     get profile() { return profile; },
     get online() { return state.connected && state.socket?.readyState === 1; },
     get count() { return characters.size; }

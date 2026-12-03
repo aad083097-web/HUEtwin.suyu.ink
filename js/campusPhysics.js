@@ -265,6 +265,7 @@ export async function createCampusPhysics(campus, treeRows = [], groundAt, onIce
     stats: { colliders, triangles, trunks },
     terrain(x, z, top) { return rayY(x, z, top, top - origin.y + 60 * scale, c => floors.has(c.handle)); },
     support(x, z, top, depth = 240 * scale) { return rayY(x, z, top, depth, solidAt(x,z), true); },
+    topSolid(x,z,top,depth) { return rayY(x,z,top,depth,solidAt(x,z)); },
     water(x, z, top, depth) { return rayY(x, z, top, depth, waterFilterAt(x,z)); },
     stepSurface(x,z,foot) {
       const ray=new RAPIER.Ray({x:toX(x),y:toY(foot)+.18,z:toZ(z)},{x:0,y:-1,z:0});

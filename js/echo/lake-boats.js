@@ -184,9 +184,9 @@ export function createLakeBoats({scene,walk,requestRender}, say) {
     if(levelChanged||oldYaw!==b.yaw||f||r||Math.abs(b.speed)>.015) requestRender();
   }
   function check(p,offer) {
-    if(aboard) {offer('leave-boat','下船',leave);return;}
+    if(aboard) {offer('leave-boat','下船',leave,null,0,'exit-vehicle');return;}
     for(const b of boats) if(Math.hypot(b.x-p.x,b.z-p.z)<=BOARD_REACH) {
-      offer('board-boat-'+b.boat.id,'登上划艇',()=>board(b),b,BOARD_REACH);
+      offer('board-boat-'+b.boat.id,'登上划艇',()=>board(b),b,BOARD_REACH,'board');
     }
   }
   return {tick,check,release,get active(){return Boolean(aboard);},get count(){return boats.length;}};

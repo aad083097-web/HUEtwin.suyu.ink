@@ -29,20 +29,35 @@ function workshopCart() {
   const width=1.42,depth=2.47,paint=yellow;
   box(root,paint,0,.59,0,width,.48,depth);
   box(root,seat,0,.91,.62,width * .84,.18,.88);
-  box(root,seat,0,1.03,.25,width * .83,.45,.16);
+  box(root,seat,0,1.10,.98,width * .83,.45,.16);
   box(root,paint,0,1.14,-depth * .42,width,.33,.43);
   box(root,bright,0,.78,-depth*.51,width*.77,.12,.035);
+  const column=new T.Group(),steering=new T.Group();
+  column.position.set(0,1.16,-.31);
+  column.rotation.x=-.38;
+  box(column,metal,0,.03,.14,.071,.39,.085);
+  steering.name='巡检车方向盘';
+  steering.position.set(0,.19,.24);
+  steering.add(new T.Mesh(wheelRing,rubber));
+  box(steering,metal,0,0,0,.34,.035,.026);
+  box(steering,seat,0,-.07,0,.057,.18,.036);
+  column.add(steering);
+  root.add(column);
+  const wheels=[];
   for (const side of [-1,1]) {
     for (const z of [-depth*.36,depth*.36]) {
       const tyre = new T.Mesh(new T.CylinderGeometry(.34,.34,.22,14),rubber);
-      tyre.rotation.z = Math.PI/2;
-      tyre.position.set(side*width*.46,.33,z);
-      root.add(tyre);
+      const pivot=new T.Group();
+      tyre.geometry.rotateZ(Math.PI/2);
+      pivot.position.set(side*width*.46,.33,z);
+      pivot.add(tyre);
+      root.add(pivot);
+      wheels.push({pivot,tyre,front:z<0});
     }
     for (const z of [-depth*.36,depth*.34]) box(root,metal,side*width*.46,1.48,z,.08,1.12,.08);
   }
   box(root,paint,0,2.04,-.04,width + .1,.12,depth * .78);
-  return root;
+  return {root,steering,wheels};
 }
 
 const SHUTTLE_SIZE={axle:1.43,wheel:.33,seatZ:1.09,seatRoot:.135,eye:1.85};
@@ -125,8 +140,9 @@ export function createServices(twin, state, tools) {
   const group = new T.Group();
   group.name = '校园服务点与交通';
   group.position.copy(walk.model.position);group.scale.copy(walk.model.scale);scene.add(group);
-  const cart=workshopCart();
-  cart.name='工坊巡检车';
+  const {root:cart,steering:cartWheel,wheels:cartWheels}=workshopCart();
+  const cartCabin={grips:[new T.Vector3(),new T.Vector3()],seat:new T.Vector3()};
+  let cartSteer=0,cartLoaned=false;
   addContactShadow(cart,1.93,3.15);
   group.add(cart);
   const record=state.fieldwork;
@@ -194,13 +210,28 @@ export function createServices(twin, state, tools) {
     requestRender();
   } catch { loadingError = true; }
 
+  function syncCart() {
+    const p=walk.pose();
+    cart.position.set(p.x,walk.rideFloor,p.z);
+    cart.rotation.y=walk.bikeYaw;
+  }
+
   function tick(dt, paused) {
     if (state.utility) {
-      const p=walk.pose();
-      cart.position.set(p.x,walk.rideFloor,p.z);
-      cart.rotation.y=-T.MathUtils.degToRad(walk.bicycleBearing);
+      syncCart();
+      cartSteer=T.MathUtils.damp(cartSteer,paused?0:walk.axes().r,10,dt);
+      cartCabin.wheelTurn=cartWheel.rotation.z=-cartSteer*1.17;
+      for(const {pivot,tyre,front} of cartWheels) {
+        if(front) pivot.rotation.y=-cartSteer*.38;
+        if(!paused) tyre.rotation.x-=(walk.bikeSpeed||0)*dt/.34;
+      }
+      cartWheel.localToWorld(cartCabin.grips[0].set(-.16,.10,.085));
+      cartWheel.localToWorld(cartCabin.grips[1].set(.16,.10,.085));
+      cartCabin.seat.set(0,.10,.45).applyMatrix4(cart.matrix);
+      walk.cartCabin=cartCabin;
       requestRender();
     }
+    audio.cartDrive(walk.bikeSpeed||0,state.utility&&!paused);
     const point=walk.pose();
     for(const {hub,badge} of markers) badge.visible=Math.hypot(point.x-hub.x,point.z-hub.z)<24;
     if (!fleet.length) return;
@@ -331,8 +362,12 @@ export function createServices(twin, state, tools) {
 
   function check(p, offer) {
     if (passenger) {
-      offer('leave-shuttle','下接驳车',leave);
+      offer('leave-shuttle','下接驳车',leave,null,0,'exit-vehicle');
       return;
+    }
+    const parked=cartPose();
+    if(cartLoaned&&!state.bike&&!state.utility&&!walk.swimming) {
+      offer('parked-cart','开巡检车',()=>tools.mountCart(parked),parked,4.5,'board');
     }
     for (const [id,hub] of Object.entries(HUBS)) {
       const interact=(action,label,run)=>offer(action,label,run,hub);
@@ -354,15 +389,15 @@ export function createServices(twin, state, tools) {
         });
       }
       if (id==='workshop' && !state.bike) {
-        if (!state.utility) offer('cart','向器材员借巡检车',()=>{
-          tools.mountCart();
+        if (!state.utility&&!cartLoaned) offer('cart','向器材员借巡检车',()=>{
+          if(!tools.mountCart(parked)) return;
+          cartLoaned=true;
           if (!record.deliveryDone) {
             record.cargo = true;
             tools.persist();
             tools.say('巡检车已装好器材。送到图书馆广场收货点。');
           }
-        });
-        else offer('return-cart','归还巡检车',tools.returnCart);
+        },hub,7.5,'board');
       }
       if (id==='delivery' && state.utility && record.cargo && !record.deliveryDone) {
         interact('delivery','交接车上的器材',()=>{
@@ -374,13 +409,25 @@ export function createServices(twin, state, tools) {
     }
     const bus=nearest(p);
     if (!state.bike&&!state.utility&&bus&&Math.hypot(p.x-bus.track.position.x,p.z-bus.track.position.z)<4.6) {
-      offer('board-shuttle','乘坐校园接驳车',()=>board(bus),bus.track.position,4.6);
+      offer('board-shuttle','乘坐校园接驳车',()=>board(bus),bus.track.position,4.6,'board');
     }
   }
 
-  function parkCart() {
-    place(cart,cartParking);
+  function cartPose() {
+    if(state.utility) syncCart();
+    return {x:cart.position.x,z:cart.position.z,bearing:-T.MathUtils.radToDeg(cart.rotation.y)};
+  }
+
+  function parkCart(returning) {
+    if(returning) {
+      place(cart,cartParking);
+      cartLoaned=false;
+    }
+    cartSteer=cartWheel.rotation.z=0;
+    for(const {pivot} of cartWheels) pivot.rotation.y=0;
+    walk.cartCabin=undefined;
     requestRender();
   }
-  return {tick,check,info,board,leave,parkCart,get passenger(){return Boolean(passenger);},get transit(){return (passenger||nearest())?.track;}};
+  return {tick,check,info,board,leave,parkCart,cartPose,
+    atWorkshop:({x,z})=>Math.hypot(x-HUBS.workshop.x,z-HUBS.workshop.z)<7.5,get passenger(){return Boolean(passenger);},get transit(){return (passenger||nearest())?.track;}};
 }

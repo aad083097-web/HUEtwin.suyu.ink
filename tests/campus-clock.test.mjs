@@ -96,3 +96,14 @@ test('summer rain and winter snow both arrive in frequent 3–24 hour windows',(
     assert.ok(new Set(durations).size>20);
   }
 });
+
+test('allowance season follows shared time across scenario and personal time overrides',()=>{
+  let now=atMinute(14399);
+  const clock=createCampusClock({now:()=>now});
+  assert.equal(clock.worldSeason(),0);
+  clock.waitForStars();
+  clock.startDrill('snow');
+  assert.equal(clock.worldSeason(),0);
+  now+=500;
+  assert.equal(clock.worldSeason(),1);
+});

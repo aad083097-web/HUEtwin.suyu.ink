@@ -39,8 +39,8 @@ export function applyRoadSurfaces(model) {
       if (libraryStone) {
         const accent = name.includes('深灰铺装');
         material.polygonOffset = accent;
-        material.polygonOffsetFactor = -.5;
-        material.polygonOffsetUnits = -2;
+        material.polygonOffsetFactor = source.polygonOffsetFactor;
+        material.polygonOffsetUnits = source.polygonOffsetUnits;
       }
       // MeshStandardMaterial.clone does not copy shader callbacks.
       if (kind !== 'plaza' && source.customProgramCacheKey().startsWith('library-preview-')) {

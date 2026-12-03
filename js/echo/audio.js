@@ -6,8 +6,8 @@ const DOG_AUDIO_FILES = ['bark','whine'];
 const VOICES = { interact:[480,710], reward:[523.25,659.25,783.99] };
 
 export function createGameAudio() {
-  let context, master, score, timer, ambience, filter, air, bikeNoise, nextTick=0, motor;
-  let muted = false, chord = 0, lastWeather, lastChat = -Infinity;
+  let context, master, campusMix, transferMix, score, timer, ambience, filter, air, bikeNoise, nextTick=0, motor, cartMotor;
+  let muted = false, transferring=false, chord = 0, lastWeather, lastChat = -Infinity;
   let phase='opening', openingScore, hasStarted=false, arrivalUntil=0;
   let playbackState=()=>{};
   try { muted = localStorage.getItem('campus-echo-muted') === '1'; } catch { /* current session */ }
@@ -65,8 +65,8 @@ export function createGameAudio() {
         voice.connect(gain);
         if(stereo) {
           stereo.pan.value=pan;
-          gain.connect(stereo).connect(master);
-        } else gain.connect(master);
+          gain.connect(stereo).connect(campusMix);
+        } else gain.connect(campusMix);
         voice.onended=()=>{voice.disconnect();gain.disconnect();stereo?.disconnect();};
         voice.start(context.currentTime+i*.29);
       }
@@ -136,7 +136,7 @@ export function createGameAudio() {
   }
 
   function phrase() {
-    if (context.state !== 'running' || document.hidden || muted || phase==='stopped') return;
+    if (context.state !== 'running' || document.hidden || muted || transferring || phase==='stopped') return;
     const start = context.currentTime + .02;
     if(phase==='opening') {
       const [bass, fifth, root, third, top]=OPENING_SCORE[chord++ % OPENING_SCORE.length];
@@ -161,14 +161,24 @@ export function createGameAudio() {
       master = context.createGain();
       master.gain.value = muted ? 0 : .58;
       master.connect(context.destination);
+      campusMix=context.createGain();
+      campusMix.gain.value=transferring?0:1;
+      campusMix.connect(master);
+      transferMix=context.createDynamicsCompressor();
+      transferMix.threshold.value=-13;
+      transferMix.knee.value=14;
+      transferMix.ratio.value=3;
+      transferMix.attack.value=.006;
+      transferMix.release.value=.18;
+      transferMix.connect(master);
       wildlife=Array.from({length:2},()=>{
         const gain=context.createGain();
         gain.gain.value=0;
-        gain.connect(master);
+        gain.connect(campusMix);
         return {gain,level:0,next:0};
       });
-      score=context.createGain();score.gain.value=phase==='campus'?.48:0;score.connect(master);
-      openingScore=context.createGain();openingScore.gain.value=phase==='opening'?.66:0;openingScore.connect(master);
+      score=context.createGain();score.gain.value=phase==='campus'?.48:0;score.connect(campusMix);
+      openingScore=context.createGain();openingScore.gain.value=phase==='opening'?.66:0;openingScore.connect(campusMix);
       context.addEventListener('statechange',()=>{playbackState();onRunning();});
       const length = 4 * context.sampleRate;
       const buffer = context.createBuffer(1, length, context.sampleRate);
@@ -181,7 +191,7 @@ export function createGameAudio() {
       ambience = context.createBufferSource();ambience.buffer = buffer;ambience.loop = true;
       filter = context.createBiquadFilter();filter.type = 'lowpass';filter.frequency.value = 620;
       air = context.createGain();air.gain.value = phase==='campus'?.12:0;
-      ambience.connect(filter).connect(air).connect(master);
+      ambience.connect(filter).connect(air).connect(campusMix);
       ambience.start();
       bikeNoise=context.createBuffer(1,Math.ceil(context.sampleRate*.095),context.sampleRate);
       const grit=bikeNoise.getChannelData(0);
@@ -199,8 +209,8 @@ export function createGameAudio() {
     if(phase==='campus'&&!muted&&arrivalUntil) {
       if(performance.now()<arrivalUntil) {
         const at=context.currentTime+.02;
-        [392,493.88,587.33,783.99].forEach((pitch,i)=>note(master,pitch,at+.09*i,.58+i*.1,.12-i*.016,'sine',.015));
-        note(master,196,at,.48,.07,'triangle',.024);
+        [392,493.88,587.33,783.99].forEach((pitch,i)=>note(campusMix,pitch,at+.09*i,.58+i*.1,.12-i*.016,'sine',.015));
+        note(campusMix,196,at,.48,.07,'triangle',.024);
       }
       arrivalUntil=0;
     }
@@ -241,10 +251,56 @@ export function createGameAudio() {
     const now=performance.now();
     if(muted||now-lastClick<65) return;
     lastClick=now;
-    note(master,730,context.currentTime,.085,.095,'sine',.006);
+    note(campusMix,730,context.currentTime,.085,.095,'sine',.006);
   }
 
-  function cue(kind = 'click',durationSeconds=2.4) {
+  function setTransferActive(active) {
+    transferring=Boolean(active);
+    if(!campusMix) return;
+    const now=context.currentTime;
+    const gain=campusMix.gain;
+    if(gain.cancelAndHoldAtTime) gain.cancelAndHoldAtTime(now);
+    else {
+      const value=gain.value;
+      gain.cancelScheduledValues(now);
+      gain.setValueAtTime(value,now);
+    }
+    if(transferring) gain.linearRampToValueAtTime(0,now+.032);
+    else {
+      gain.setValueAtTime(0,now+.36);
+      gain.linearRampToValueAtTime(1,now+.80);
+    }
+  }
+
+  function transferImpact(when,from,to,duration,level) {
+    const hit=context.createOscillator(),gain=context.createGain();
+    hit.frequency.setValueAtTime(from,when);
+    hit.frequency.exponentialRampToValueAtTime(to,when+duration*.58);
+    gain.gain.setValueAtTime(.0001,when);
+    gain.gain.exponentialRampToValueAtTime(level,when+.009);
+    gain.gain.exponentialRampToValueAtTime(.0001,when+duration);
+    hit.connect(gain).connect(transferMix);
+    hit.start(when);
+    hit.stop(when+duration+.02);
+    hit.onended=()=>{hit.disconnect();gain.disconnect();};
+  }
+
+  function transferRush(when,from,to,duration,peak,level) {
+    const noise=context.createBufferSource(),band=context.createBiquadFilter(),gain=context.createGain();
+    noise.buffer=ambience.buffer;
+    band.type='bandpass';
+    band.Q.value=.8;
+    band.frequency.setValueAtTime(from,when);
+    band.frequency.exponentialRampToValueAtTime(to,when+duration);
+    gain.gain.setValueAtTime(.0001,when);
+    gain.gain.exponentialRampToValueAtTime(level,when+peak);
+    gain.gain.exponentialRampToValueAtTime(.0001,when+duration);
+    noise.connect(band).connect(gain).connect(transferMix);
+    noise.start(when,.21,duration);
+    noise.onended=()=>{noise.disconnect();band.disconnect();gain.disconnect();};
+  }
+
+  function cue(kind = 'click',beat=0) {
     if(muted) return;
     if(kind==='click') {
       pendingClickUntil=performance.now()+550;
@@ -253,34 +309,36 @@ export function createGameAudio() {
     }
     unlock();
     if (context?.state!=='running') return;
-    if (kind==='world-flight') {
-      const time=context.currentTime;
-      const pace=durationSeconds/2.4;
-      const sweep=context.createOscillator(), envelope=context.createGain();
-      sweep.type='sine';
-      sweep.frequency.setValueAtTime(118,time);
-      sweep.frequency.exponentialRampToValueAtTime(340,time+.85*pace);
-      sweep.frequency.exponentialRampToValueAtTime(82,time+2.35*pace);
-      envelope.gain.setValueAtTime(.0001,time);
-      envelope.gain.exponentialRampToValueAtTime(.065,time+.4*pace);
-      envelope.gain.exponentialRampToValueAtTime(.0001,time+2.35*pace);
-      sweep.connect(envelope).connect(master);
-      sweep.start(time);
-      sweep.stop(time+durationSeconds);
-      sweep.onended=()=>{sweep.disconnect();envelope.disconnect();};
-      note(master,392,time+1.98*pace,.4,.035);
-      note(master,523.25,time+2.08*pace,.44,.032);
+    const at=context.currentTime;
+    if(kind==='world-flight-start') {
+      transferRush(at,340,2800,.35,.12,.77);
+      transferImpact(at+.044,146,42,.55,.40);
+      note(transferMix,183,at+.044,.17,.12,'triangle',.012);
+      return;
+    }
+    if(kind==='world-flight-beat') {
+      const weight=1+(beat%3)*.14;
+      transferImpact(at,111+beat%3*9,44,.41,.33*weight);
+      transferRush(at,1350,290,.20,.013,.67*weight);
+      note(transferMix,165+beat%3*14,at+.003,.14,.105*weight,'triangle',.005);
+      return;
+    }
+    if(kind==='world-flight-end') {
+      transferRush(at,2300,310,.44,.045,.83);
+      transferImpact(at+.038,133,39,.59,.47);
+      note(transferMix,196,at+.045,.20,.14,'triangle',.008);
+      note(transferMix,94,at+.058,.40,.14,'sine',.018);
       return;
     }
     if (kind==='bell') {
       const time=context.currentTime;
       for (const [frequency,decay,volume] of [[1720,.56,.105],[2360,.37,.035],[3510,.24,.04],[4935,.15,.020]]) {
-        note(master,frequency,time,decay,volume,'sine',.003);
-        note(master,frequency*.997,time+.086,decay*.86,volume*.75,'sine',.003);
+        note(campusMix,frequency,time,decay,volume,'sine',.003);
+        note(campusMix,frequency*.997,time+.086,decay*.86,volume*.75,'sine',.003);
       }
       return;
     }
-    VOICES[kind].forEach((freq, i) => note(master, freq, context.currentTime + i * .066, .22, .10));
+    VOICES[kind].forEach((freq, i) => note(campusMix, freq, context.currentTime + i * .066, .22, .10));
   }
 
   function notifyChat() {
@@ -288,8 +346,8 @@ export function createGameAudio() {
     const time = context.currentTime;
     if (time - lastChat < 3) return;
     lastChat = time;
-    note(master, 660, time, .11, .043);
-    note(master, 880, time + .075, .16, .032);
+    note(campusMix, 660, time, .11, .043);
+    note(campusMix, 880, time + .075, .16, .032);
   }
 
   function iceCrack(broken) {
@@ -303,7 +361,7 @@ export function createGameAudio() {
       band.frequency.exponentialRampToValueAtTime(broken?320:1350,at+.064);
       gain.gain.setValueAtTime(i===0?(broken?.48:.25):.14,at);
       gain.gain.exponentialRampToValueAtTime(.001,at+.07);
-      source.connect(band).connect(gain).connect(master);
+      source.connect(band).connect(gain).connect(campusMix);
       source.start(at);source.stop(at+.075);
       source.onended=()=>{source.disconnect();band.disconnect();gain.disconnect();};
     }
@@ -326,7 +384,7 @@ export function createGameAudio() {
     gain.gain.setValueAtTime(.0001,time);
     gain.gain.linearRampToValueAtTime(pedaling?(boosting?.19:.14):.035+strength*.05,time+.003);
     gain.gain.exponentialRampToValueAtTime(.0001,time+length);
-    source.connect(band).connect(gain).connect(master);
+    source.connect(band).connect(gain).connect(campusMix);
     source.start(time);
     source.stop(time+length);
     source.onended=()=>{source.disconnect();band.disconnect();gain.disconnect();};
@@ -349,7 +407,7 @@ export function createGameAudio() {
     gain.gain.setValueAtTime(.0001,time);
     gain.gain.linearRampToValueAtTime(.11+strength*.19,time+.025);
     gain.gain.exponentialRampToValueAtTime(.0001,time+length);
-    source.connect(band).connect(gain).connect(master);
+    source.connect(band).connect(gain).connect(campusMix);
     source.start(time);
     source.stop(time+length);
     source.onended=()=>{source.disconnect();band.disconnect();gain.disconnect();};
@@ -370,7 +428,7 @@ export function createGameAudio() {
     gain.gain.setValueAtTime(.0001,time);
     gain.gain.linearRampToValueAtTime(.09+strength*.24,time+.016);
     gain.gain.exponentialRampToValueAtTime(.0001,time+length);
-    source.connect(water).connect(gain).connect(master);
+    source.connect(water).connect(gain).connect(campusMix);
     source.start(time);
     source.stop(time+length);
     source.onended=()=>{source.disconnect();water.disconnect();gain.disconnect();};
@@ -389,7 +447,7 @@ export function createGameAudio() {
     gain.gain.setValueAtTime(.0001,at);
     gain.gain.linearRampToValueAtTime(volume,at+duration*.17);
     gain.gain.exponentialRampToValueAtTime(.0001,at+duration);
-    noise.connect(filter).connect(gain).connect(master);
+    noise.connect(filter).connect(gain).connect(campusMix);
     noise.start(at);
     noise.stop(at+duration);
     noise.onended=()=>{noise.disconnect();filter.disconnect();gain.disconnect();};
@@ -399,8 +457,8 @@ export function createGameAudio() {
     if(!context||muted||document.hidden||context.state!=='running') return;
     const at=context.currentTime;
     if(kind==='heartbeat') {
-      note(master,56,at,.17,.18,'sine',.021);
-      note(master,48,at+.19,.20,.115,'sine',.024);
+      note(campusMix,56,at,.17,.18,'sine',.021);
+      note(campusMix,48,at+.19,.20,.115,'sine',.024);
       fishingNoise(at,.11,'lowpass',180,100,.12);
       return;
     }
@@ -415,7 +473,7 @@ export function createGameAudio() {
     envelope.gain.linearRampToValueAtTime(.027,at+.36);
     envelope.gain.linearRampToValueAtTime(.08,at+.49);
     envelope.gain.exponentialRampToValueAtTime(.0001,at+.80);
-    tone.connect(envelope).connect(master);
+    tone.connect(envelope).connect(campusMix);
     tone.start(at);
     tone.stop(at+.82);
     tone.onended=()=>{tone.disconnect();envelope.disconnect();};
@@ -431,7 +489,7 @@ export function createGameAudio() {
     }
     if(kind==='jump') {
       fishingNoise(at,.13,'bandpass',460*variation,1350,.16*strength,1.05);
-      note(master,109*variation,at,.09,.050*strength,'sine',.012);
+      note(campusMix,109*variation,at,.09,.050*strength,'sine',.012);
       return;
     }
     const landing=kind==='land';
@@ -442,7 +500,7 @@ export function createGameAudio() {
     } else if(surface==='ice') {
       fishingNoise(at,.047,'bandpass',4350*variation,2650,.24*power,2.2);
       fishingNoise(at+.018,.11,'bandpass',2150*variation,960,.14*power,1.35);
-      note(master,780*variation,at,.10,.04*power,'sine',.007);
+      note(campusMix,780*variation,at,.10,.04*power,'sine',.007);
     } else if(surface==='asphalt') {
       fishingNoise(at,.085,'bandpass',1550*variation,730,.23*power,1.1);
       fishingNoise(at+.012,.11,'highpass',1180,2320,.07*power);
@@ -450,7 +508,7 @@ export function createGameAudio() {
       fishingNoise(at,.054,'bandpass',1950*variation,860,.22*power,1.6);
       fishingNoise(at+.014,.075,'lowpass',740,250,.11*power);
     }
-    note(master,(landing?66:surface==='grass'?81:103)*variation,at,.095,.096*power,'sine',.009);
+    note(campusMix,(landing?66:surface==='grass'?81:103)*variation,at,.095,.096*power,'sine',.009);
   }
 
   function fishingSound(kind) {
@@ -467,12 +525,12 @@ export function createGameAudio() {
       fishingNoise(now+.084,.11,'bandpass',2200,720,.11,2,1.3);
     } else if(kind==='wait') {
       fishingNoise(now,.125,'lowpass',2100,400,.19);
-      chirp(master,now,.097,[430,310,135],.055,.14);
+      chirp(campusMix,now,.097,[430,310,135],.055,.14);
     } else if(kind==='catch') {
       fishingNoise(now,.29,'lowpass',2700,360,.35,.85,.83);
       fishingNoise(now+.096,.16,'lowpass',1850,310,.18,.76,1.05);
-      note(master,523.25,now+.20,.23,.045,'triangle',.01);
-      note(master,783.99,now+.28,.28,.041,'sine',.009);
+      note(campusMix,523.25,now+.20,.23,.045,'triangle',.01);
+      note(campusMix,783.99,now+.28,.28,.041,'sine',.009);
     } else {
       const reeling=kind==='reel';
       if(reeling&&now-lastReelSound<.16) return;
@@ -494,8 +552,8 @@ export function createGameAudio() {
       road.loop=true;
       roadFilter.type='lowpass';
       hum.gain.value=roll.gain.value=0;
-      tone.connect(hum).connect(master);
-      road.connect(roadFilter).connect(roll).connect(master);
+      tone.connect(hum).connect(campusMix);
+      road.connect(roadFilter).connect(roll).connect(campusMix);
       tone.start();road.start();
       motor={tone,hum,roadFilter,roll,last:[]};
     }
@@ -509,6 +567,28 @@ export function createGameAudio() {
     motor.hum.gain.setTargetAtTime(near*speedRatio*.075,now,.16);
     motor.roadFilter.frequency.setTargetAtTime(360+speedRatio*910,now,.18);
     motor.roll.gain.setTargetAtTime(near*speedRatio*.19,now,.18);
+  }
+
+  function cartDrive(speed,driving) {
+    if(!context) return;
+    if(driving&&!cartMotor) {
+      const motor=context.createOscillator(),gain=context.createGain();
+      const filter=context.createBiquadFilter();
+      motor.type='sawtooth';
+      filter.type='lowpass';
+      gain.gain.value=0;
+      motor.connect(filter).connect(gain).connect(campusMix);
+      motor.start();
+      cartMotor={motor,filter,gain,level:-1};
+    }
+    if(!cartMotor) return;
+    const level=driving?Math.max(0,Math.min(20,Math.round(speed*2))):-1;
+    if(level===cartMotor.level) return;
+    cartMotor.level=level;
+    const now=context.currentTime, motion=Math.max(0,level)/20;
+    cartMotor.motor.frequency.setTargetAtTime(47+motion*86,now,.15);
+    cartMotor.filter.frequency.setTargetAtTime(160+motion*350,now,.18);
+    cartMotor.gain.gain.setTargetAtTime(driving?.023+motion*.046:0,now,.09);
   }
 
   function unlockFromInput(event) {
@@ -545,7 +625,9 @@ export function createGameAudio() {
     bicycleBrake,
     swimSplash,
     shuttle,
+    cartDrive,
     setNature,
+    setTransferActive,
     unlock,
     enterCampus,
     stopOpening,

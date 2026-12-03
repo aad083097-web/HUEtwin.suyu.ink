@@ -1,3 +1,4 @@
+import { WINDOW_CLOSE_HINT } from './window-close.js';
 // 校园回声 · 故事点
 // 玩家在某处放一张照片和一段话，地上就长出一个会呼吸的金色菱形光点；
 // 别人走近能看见提示，点开读到这段故事。图片与文字走后端，AI 初审 + 管理端复核。
@@ -183,7 +184,7 @@ export function createStoryPoints(twin, controls, setMapPoints) {
       <section class="story-sheet" role="dialog" aria-modal="true" aria-labelledby="story-heading">
         <header class="story-head">
           <p class="story-kicker">校园故事点</p>
-          <button type="button" class="story-x" data-close aria-label="关闭" aria-keyshortcuts="Space">关闭 <kbd data-read-key>空格</kbd></button>
+          <button type="button" class="story-x" data-close aria-label="关闭" aria-keyshortcuts="Space Escape">关闭 ${WINDOW_CLOSE_HINT}</button>
         </header>
         <div class="story-pane" data-pane="read"></div>
         <div class="story-pane" data-pane="write" hidden></div>
@@ -230,14 +231,12 @@ export function createStoryPoints(twin, controls, setMapPoints) {
     document.addEventListener('keydown', event => {
       if(root.hidden||event.altKey||event.ctrlKey||event.metaKey) return;
       const reading=root.dataset.pane==='read';
-      const closeKey=event.code==='Escape'||reading&&event.code==='Space';
       const selector=reading&&({KeyF:'[data-like]',KeyH:'[data-flag]'})[event.code];
-      if(!closeKey&&!selector) return;
+      if(!selector) return;
       event.preventDefault();
       event.stopPropagation();
       if(event.repeat) return;
-      if(closeKey) close();
-      else root.querySelector(selector)?.click();
+      root.querySelector(selector)?.click();
     }, true);
 
     ui = { root, fab, tools, read: root.querySelector('[data-pane="read"]'), write: root.querySelector('[data-pane="write"]') };

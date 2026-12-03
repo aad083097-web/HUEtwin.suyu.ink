@@ -1,6 +1,6 @@
+import { WINDOW_CLOSE_HINT } from './window-close.js';
 // 校园回声 · 社交层（学生证 / 公屏 / 好友 / 私聊 / 留言板 / 公告）
 // 参考像素校园的交互骨架，界面按本项目纸张风重画；不复制其代码。
-import * as T from 'three';
 import { icon } from './interface.js';
 import { EMOTES, WORDS } from './live.js';
 import { createPreview } from './appearance.js';
@@ -24,7 +24,7 @@ function toast(text) {
 }
 
 export function createSocial({
-  live, viewCamera, onMe, canInteract = () => true,
+  live, onMe, canInteract = () => true,
   touchMode = matchMedia('(pointer:coarse)').matches, mobileRail, onChatNotice = () => {},
 }) {
   const state = {
@@ -73,9 +73,9 @@ export function createSocial({
           <button type="submit">发送</button>
         </form>
         <div class="social-links" role="group" aria-label="社交">
-          <button type="button" data-panel="friends"><span>好友</span><em data-badge="friends" hidden></em></button>
-          <button type="button" data-panel="board"><span>留言板</span><em data-badge="board" hidden></em></button>
-          <button type="button" data-panel="notice"><span>公告</span><em data-badge="notice" hidden></em></button>
+          <button type="button" data-panel="friends" aria-keyshortcuts="7" title="好友（7）"><span>好友</span><em data-badge="friends" hidden></em></button>
+          <button type="button" data-panel="board" aria-keyshortcuts="8" title="留言板（8）"><span>留言板</span><em data-badge="board" hidden></em></button>
+          <button type="button" data-panel="notice" aria-keyshortcuts="9" title="公告（9）"><span>公告</span><em data-badge="notice" hidden></em></button>
         </div>
       </div>
     </section>
@@ -93,7 +93,8 @@ export function createSocial({
     chip = document.createElement('button');
     chip.type = 'button';
     chip.className = 'social-me';
-    chip.title = onMe ? '我的校园（C）' : '我的学生证（C）';
+    chip.title = onMe ? '我的校园（0）' : '我的学生证（0）';
+    chip.setAttribute('aria-keyshortcuts','0');
     mark.appendChild(chip);
   }
   function paintChip() {
@@ -250,7 +251,7 @@ export function createSocial({
   });
 
   function header(title, extra = '') {
-    return `<header class="social-card-head"><h2>${esc(title)}</h2>${extra}<button type="button" class="social-x" data-close aria-label="关闭">×</button></header>`;
+    return `<header class="social-card-head"><h2>${esc(title)}</h2>${extra}<button type="button" class="social-x" data-close aria-label="关闭" aria-keyshortcuts="Space Escape">×${WINDOW_CLOSE_HINT}</button></header>`;
   }
 
   // ---------------- 学生证 ----------------
@@ -538,9 +539,6 @@ export function createSocial({
     if (msg.t === 'slow') { toast(msg.what === 'dm' ? '说得太快了' : msg.what === 'board' ? '留言板一分钟一条' : '慢一点，一句一句说'); }
   });
 
-  // 只有场景中的人物命中后才提供打招呼与短语。
-  const raycaster = new T.Raycaster();
-  const center = new T.Vector2();
   function openPlayer(peer, scenePeer = false) {
     state.card = peer;
     state.scenePeer = scenePeer;
@@ -554,12 +552,14 @@ export function createSocial({
     openPlayer(peer,true);
     return true;
   }
-  function interactAhead() {
-    const camera = viewCamera?.();
-    if (!camera) return false;
-    raycaster.setFromCamera(center,camera);
-    return interactWithPeer(raycaster);
+  function nearbyInteractions(pose) {
+    if(state.sheet||!canInteract()) return [];
+    return live.nearbyPeers(pose).map(({peer,position})=>({
+      id:'online-peer-'+peer.id,label:'与 '+(peer.name||'同学')+' 交流',position,
+      run:()=>openPlayer(peer,true),
+    }));
   }
+
 
   // ---------------- 入口 ----------------
   root.addEventListener('click', event => {
@@ -592,12 +592,12 @@ export function createSocial({
       if (event.key === 'Escape') event.target.blur();
       return;
     }
-    const key = event.key.toLowerCase();
-    if (key === 'f') openSheet('friends');
-    else if (key === 'b') openSheet('board');
-    else if (key === 'n') openSheet('notice');
-    else if (key === 'c') showMe();
-    else if (key === 'enter' && !event.target.closest?.('button,a')) {
+    const panel={Digit7:'friends',Digit8:'board',Digit9:'notice'}[event.code];
+    if((panel||event.code==='Digit0')&&!event.shiftKey&&!event.repeat&&canInteract()) {
+      event.preventDefault();
+      if(panel) openSheet(panel);
+      else showMe();
+    } else if (event.key === 'Enter' && !event.target.closest?.('button,a')) {
       event.preventDefault();
       if (chat.dataset.open !== '1') setChatOpen(true);
       input.focus();
@@ -617,7 +617,7 @@ export function createSocial({
     close: closeSheet,
     toast,
     interactWithPeer,
-    interactAhead,
+    nearbyInteractions,
     pushSystem(text) { push('sys', { name: '系统', text, at: Date.now() }); }
   };
 }

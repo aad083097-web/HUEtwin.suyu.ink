@@ -77,6 +77,7 @@ export function createCampusClock({ now = Date.now } = {}) {
   }
   return {
     sample, waitForStars,
+    worldSeason:()=>Math.floor(worldMinute()/(MINUTES_PER_DAY*DAYS_PER_SEASON)),
     synchronize(serverTime, roundTrip = 0) {
       if (Number.isSafeInteger(serverTime) && serverTime >= WORLD_EPOCH &&
           serverTime > lastServerTime && Number.isFinite(roundTrip) && roundTrip >= 0 && roundTrip <= 3500) {

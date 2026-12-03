@@ -1,10 +1,12 @@
+import { WINDOW_CLOSE_HINT } from './window-close.js';
 import { fillDormOptions } from './account-profile.js';
 // 校园回声 · 微信登录（只挡在线功能，不影响单机）
 import { PRESETS, hasProfile, loadProfile, saveProfile, createPreview } from './appearance.js';
 
 const SESSION_KEY = 'campus-wx-session';
 const LOGOUT_KEY = 'campus-wx-logged-out';
-const API = new URL('echo-api/wx/', location.href).toString();
+const apiPrefix=location.pathname.startsWith('/rotate-preview/')?'/model-v2/':'';
+const API = new URL(apiPrefix+'echo-api/wx/', location.href).toString();
 const esc = value => String(value ?? '').replace(/[&<>"']/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 
@@ -63,7 +65,7 @@ let handoffMessage='';
 })();
 
 async function api(path, options = {}) {
-  const res = await fetch(API + path, { cache: 'no-store', ...options });
+  const res = await fetch(API + path, { cache: 'no-store', signal:AbortSignal.timeout(8000), ...options });
   return res.json();
 }
 
@@ -163,7 +165,7 @@ export function openLogin({online=false, resumePublic=false, panel, autoWechat=t
     const oauthUrl=API+'oauth?next='+next;
     const box = mount(`
       <div class="wx-card" role="dialog" aria-modal="true" aria-label="微信登录">
-        <button type="button" class="wx-x" aria-label="关闭">×</button>
+        <button type="button" class="wx-x" aria-label="关闭" aria-keyshortcuts="Space Escape">×${WINDOW_CLOSE_HINT}</button>
         <div class="wx-brand">
           <i class="wx-logo" aria-hidden="true">微</i>
           <div><b>微信登录</b><span>校园回声 · 在线模式</span></div>
@@ -201,10 +203,17 @@ export function openLogin({online=false, resumePublic=false, panel, autoWechat=t
       user = data.user;
       write(SESSION_KEY, session);
       write(LOGOUT_KEY,'');
-      alive = false;
+      try {
+        await recoverProfile(user);
+        if(!alive) return;
+        await onLogin(user,undefined,{panel});
+      } catch {
+        if(alive) fail('登录已验证，资料暂未同步。可以重试或先继续游玩。');
+        return;
+      }
+      if(!alive) return;
+      alive=false;
       close();
-      await recoverProfile(user);
-      await onLogin(user,undefined,{panel});
       resolve(true);
     };
 
@@ -227,6 +236,7 @@ export function openLogin({online=false, resumePublic=false, panel, autoWechat=t
       empty.textContent = '正在获取二维码…';
       try {
         const data = await api('start');
+        if(!alive) return;
         if (!data.ok) {
           empty.textContent = data.error || '微信接口没配好';
           fail(data.error || '微信接口没配好');
@@ -239,7 +249,7 @@ export function openLogin({online=false, resumePublic=false, panel, autoWechat=t
         stateNode.textContent = '等待扫码…';
         poll();
       } catch {
-        fail('连不上服务器，检查网络后再试');
+        if(alive) fail('微信登录暂时无法连接，可以刷新二维码。');
       }
     }
 
@@ -277,7 +287,7 @@ export function openProfile(initial = {}, {required=false} = {}) {
     let model = PRESETS.some(p => p.id === base.model) ? base.model : 'man-casual';
     const box = mount(`
       <div class="wx-card wx-profile" role="dialog" aria-modal="true" aria-label="完善资料">
-        ${required?'':'<button type="button" class="wx-x" aria-label="关闭">×</button>'}
+        <button type="button" class="wx-x" aria-label="关闭" aria-keyshortcuts="Space Escape">×${WINDOW_CLOSE_HINT}</button>
         <header class="wx-head"><b>我的资料</b><span>昵称、游戏形象与宿舍</span></header>
         <div class="wx-form-body">
           <div class="wx-avatar">
@@ -325,9 +335,9 @@ export function openProfile(initial = {}, {required=false} = {}) {
         if (!data.ok) { stateNode.textContent = data.error || '保存失败'; stateNode.dataset.tone = 'bad'; return; }
         const saved = saveProfile({...data.user,owner:data.user.uid});
         user = data.user;
+        await onLogin(user, saved);
         preview.dispose();
         close();
-        await onLogin(user, saved);
         resolve(saved);
       } catch {
         stateNode.textContent = '连不上服务器，再试一次';
