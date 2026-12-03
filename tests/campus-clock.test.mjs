@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { SECONDS_PER_GAME_MINUTE, WORLD_EPOCH, createCampusClock } from '../js/campus-clock.mjs';
+import { SECONDS_PER_GAME_MINUTE, WORLD_EPOCH, createCampusClock, dailyForecast } from '../js/campus-clock.mjs';
 import { createEnvironmentControls } from '../js/environment-controls.mjs';
 
 const atMinute = minute => WORLD_EPOCH + minute * 500;
@@ -70,4 +70,29 @@ test('manual time stays local, and restore tracks the advancing public time', ()
   manual.restore(18, 9);
   now += 7000;
   assert.equal(manual.update(clock.sample(), 7).hours.toFixed(8), clock.sample().hours.toFixed(8));
+});
+
+
+test('summer rain and winter snow both arrive in frequent 3–24 hour windows',()=>{
+  const events={summer:[],winter:[]};
+  for(let day=1;day<=400;day++) {
+    const forecast=dailyForecast(0x48454245,day);
+    const expected={summer:'rainy',winter:'snowy'}[forecast.season];
+    if(!expected||!forecast.precipitation) continue;
+    assert.equal(forecast.precipitation,expected);
+    assert.ok(forecast.duration>=180&&forecast.duration<=1440);
+    assert.ok(forecast.startsAt>=0&&forecast.startsAt+forecast.duration<=1440);
+    events[forecast.season].push(forecast.duration);
+
+    const start=(day-1)*1440+forecast.startsAt;
+    const clock=createCampusClock({now:()=>atMinute(start+forecast.duration/2)});
+    assert.equal(clock.sample().weather,expected);
+    if(forecast.startsAt+forecast.duration<1440) {
+      assert.equal(createCampusClock({now:()=>atMinute(start+forecast.duration)}).sample().weather,forecast.weather);
+    }
+  }
+  for(const durations of Object.values(events)) {
+    assert.ok(durations.length>=35);
+    assert.ok(new Set(durations).size>20);
+  }
 });

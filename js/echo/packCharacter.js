@@ -24,6 +24,7 @@ export function makePackCharacter(model, {colors,style,backpack,bike=false}, req
   const visual=new T.Group();
   root.add(visual);
   let mixer,clips,current,mesh,soles,fallback,legs,arms,spine,neck,head,measured=false,restOffset=0,reverseBlend=0;
+  let originalGeometry, riderGeometry, hideHead=false;
   let rideBase,shoeRest,riding=false,lastBikePose=[],pace=0,standBlend=0,boostBlend=0;
   let idleTime=0,idleWeight=0,idleOverlay=false,idleBones;
   let rideIdle=0, rideIdleBlend=0, reversePhase=0, reverseWalk=0;
@@ -56,6 +57,7 @@ export function makePackCharacter(model, {colors,style,backpack,bike=false}, req
     spine=figure.getObjectByName('Spine1_M');
     neck=figure.getObjectByName('Neck_M');
     head=figure.getObjectByName('Head_M');
+    originalGeometry=mesh.geometry;
     idleBones=[spine,neck,head,...arms.flat(),...legs.flat()].filter(Boolean).map(bone=>({bone,rotation:bone.quaternion.clone()}));
     mesh.frustumCulled=false;
     visual.add(figure);
@@ -75,14 +77,62 @@ export function makePackCharacter(model, {colors,style,backpack,bike=false}, req
       visual.position.y=restOffset=(contact.y-floor)/size;
     }
     measured=true;
+    setFirstPerson(hideHead);
     requestRender();
   }).catch(error=>{
     console.warn('[校园回声] 人物素材加载失败，使用备用模型',error);
     visual.clear();mixer=null;visual.position.y=0;
     fallback=makeCharacter(colors,style,{backpack});
     visual.add(fallback.root);
+    setFirstPerson(hideHead);
     requestRender();
   });
+
+  function setFirstPerson(active) {
+    hideHead=active;
+    if(fallback) {
+      const fallbackHead=fallback.root.getObjectByName('头部');
+      if(fallbackHead) fallbackHead.visible=!active;
+    }
+    if(!measured||!head) return;
+    if(!active) {
+      mesh.geometry=originalGeometry;
+      return;
+    }
+    if(!riderGeometry) {
+      const headBones=new Set();
+      head.traverse(bone=>headBones.add(mesh.skeleton.bones.indexOf(bone)));
+      if(neck) headBones.add(mesh.skeleton.bones.indexOf(neck));
+      const {position,skinIndex,skinWeight}=originalGeometry.attributes;
+      const boneIds=new T.Vector4(), weights=new T.Vector4();
+      const masked=new Uint8Array(position.count);
+      for(let i=0;i<position.count;i++) {
+        boneIds.fromBufferAttribute(skinIndex,i);
+        weights.fromBufferAttribute(skinWeight,i);
+        let weight=0;
+        for(let j=0;j<4;j++) {
+          if(headBones.has(boneIds.getComponent(j))) weight+=weights.getComponent(j);
+        }
+        masked[i]=weight>.48;
+      }
+      const source=originalGeometry.index;
+      const groups=originalGeometry.groups;
+      const ranges=groups.length?groups:[{start:0,count:source?.count??position.count,materialIndex:0}];
+      const kept=[];
+      riderGeometry=originalGeometry.clone();
+      riderGeometry.clearGroups();
+      for(const range of ranges) {
+        const start=kept.length;
+        for(let i=range.start;i+2<range.start+range.count;i+=3) {
+          const a=source?source.getX(i):i, b=source?source.getX(i+1):i+1, c=source?source.getX(i+2):i+2;
+          if(!masked[a]&&!masked[b]&&!masked[c]) kept.push(a,b,c);
+        }
+        if(groups.length&&kept.length>start) riderGeometry.addGroup(start,kept.length-start,range.materialIndex);
+      }
+      riderGeometry.setIndex(kept);
+    }
+    mesh.geometry=riderGeometry;
+  }
 
   function updateSkin() {
     // SkinnedMesh 在 updateMatrixWorld 中刷新 bindMatrixInverse；只调用 updateWorldMatrix 不够。
@@ -538,5 +588,11 @@ export function makePackCharacter(model, {colors,style,backpack,bike=false}, req
     }
     visual.position.y=Number.isFinite(lift)?T.MathUtils.clamp(lift+.007,-.25,.34):restOffset;
   }
-  return {root,animate,groundFeet,handPosition};
+  function disposeFirstPerson() {
+    setFirstPerson(false);
+    riderGeometry?.dispose();
+    riderGeometry=undefined;
+  }
+
+  return {root,animate,groundFeet,handPosition,setFirstPerson,disposeFirstPerson};
 }
