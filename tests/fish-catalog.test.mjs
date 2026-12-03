@@ -26,3 +26,10 @@ test('首次上鱼为白条，图鉴里每个鱼种都能在湖里钓到',()=>{
   for(let i=0;i<10000;i++) reached.add(chooseFish(records,{season:'spring',hours:12},()=>i/10000).id);
   assert.deepEqual([...reached],fishTypes.map(fish=>fish.id));
 });
+
+test('累计清单保留已经用掉的鱼，并按记录统计鱼尾和鱼种',async()=>{
+  const {fishingTotals}=await import('../js/echo/fish-catalog.mjs');
+  assert.deepEqual(fishingTotals({
+    silver:{count:0,caught:5},carp:{count:2},goldfish:{count:0,caught:0},
+  }),{total:7,species:[{id:'silver',name:'白条',count:5},{id:'carp',name:'锦鲤',count:2}]});
+});

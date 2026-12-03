@@ -3,8 +3,8 @@ import { createPreview, loadProfile } from './appearance.js';
 import { CAT_FOLLOW_POINTS, CAT_ADOPT_POINTS } from './campus-cats.mjs';
 import { SEASONS, WEATHERS } from '../data/presets.js';
 import { PLACES, PLACE, KINDS } from './world.mjs';
-import { activities, fishingRound, lakeBank } from './life.js';
-import { fishTiers, fishTypes } from './fish-catalog.mjs';
+import { activities, fishingRound } from './life.js';
+import { fishTiers, fishTypes, fishingTotals } from './fish-catalog.mjs';
 import { SPEAKERS, ARCHIVE_ECHOES } from './story-data.js';
 import { BIKE_POWER, CHALLENGES, FORKS } from './challenge.mjs';
 import { icon, pages as menuPages } from './interface.js';
@@ -355,9 +355,10 @@ export function createMenus(game) {
       await game.saveProgress();
       status.textContent=game.progress.message;
     }),action('退出登录',async()=>{
+      if(!await game.confirmLogout()) return;
       await game.saveProgress();
       await auth.logout();
-      location.replace(new URL('./?echo=1',location.href));
+      location.replace(new URL('./?echo=1&world=personal',location.href));
     })));
     p.append(profile);
     if(portrait) {
@@ -550,7 +551,7 @@ export function createMenus(game) {
       tools.append(el('summary','更多校园功能'),extras);
       locations.append(tools);
     }
-    if(!pause()) extras.append(row(button('校园手账',campusLife),button(life.data.petName,pet),button('精工湖垂钓',fish),
+    if(!pause()) extras.append(row(button('校园手账',campusLife),button(life.data.petName,pet),button('水边垂钓',fish),
       button('追踪接驳站台',()=>game.markHub('dispatch'))));
     const collect=button('拾取附近材料',()=>{
       const here=state.closest;
@@ -692,34 +693,41 @@ export function createMenus(game) {
     const walk=twin.walk;
     if(pause()||walk.actorFishing) return;
     const spot=world.fishingTarget();
-    if(!spot||state.bike||state.utility||walk.flying||walk.passenger||!walk.grounded) {
-      const p=show('精工湖垂钓','fish');
-      p.append(caption('走到精工湖南岸，停好车再抛竿。'),
-        row(button('导航到精工湖南岸',()=>game.navigate(lakeBank),'echo-primary'),button('返回手账',campusLife)));
+    const iceFishing=world.fishingIceNearby();
+    const blocked=state.bike||state.utility||walk.flying||walk.passenger||walk.swimming||!walk.grounded;
+    if(!spot&&iceFishing&&!blocked) {
+      convey('附近没有水面，可以去破个洞');
+      return;
+    }
+    if(!spot||blocked) {
+      const p=show('水边垂钓','fish');
+      p.append(caption(blocked?'停好车，站稳后再抛竿。':'走到附近的水边，站在岸上就能抛竿。'),
+        row(button('返回手账',campusLife)));
       return;
     }
     if(dialog.open) dialog.close();
     delete dialog.dataset.relock;
     const wasLocked=walk.locked;
+    if(wasLocked) walk.releaseLock();
     walk.keys.clear();
     game.suspendInteraction();
     walk.inputPaused=true;
     walk.actorFishing=true;
-    const lock=twin.touchMode?null:()=>{
-      if(document.pointerLockElement!==walk.canvas) walk.requestLock();
-    };
+    const desktop=!twin.touchMode;
     world.setFishingTarget(spot);
     document.body.classList.add('echo-fishing-active');
 
     const panel=el('section',undefined,'echo-fishing');
-    panel.setAttribute('aria-label','湖边垂钓');
+    panel.setAttribute('aria-label','水边垂钓');
     const mark=el('span',undefined,'echo-fishing-mark');
     mark.innerHTML=icon('fish');
-    const status=el('p','抛竿后留意浮标');
+    const status=el('p',iceFishing?'鱼饵会自动抛向附近的冰洞':'抛竿后留意浮标');
     status.setAttribute('role','status');
-    const action=button('抛竿',()=>{});
-    const hold=button('按住收线',()=>{});
-    hold.dataset.hold='';
+    const action=el('button',undefined,'echo-fishing-action');
+    const actionLabel=el('span','抛竿');
+    action.type='button';
+    action.innerHTML=icon(twin.touchMode?'fish':'mouse');
+    action.append(actionLabel);
     const meter=el('div',undefined,'echo-fishing-track');
     const band=el('i',undefined,'echo-fishing-bar');
     const marker=el('i',undefined,'echo-fishing-target');
@@ -729,7 +737,29 @@ export function createMenus(game) {
     progress.setAttribute('aria-label','收线进度');
     const heading=el('div',undefined,'echo-fishing-heading');
     heading.append(mark,status);
-    panel.append(heading,meter,progress,action,hold);
+    const stage=el('div',undefined,'echo-fishing-stage');
+    stage.append(heading,meter,progress);
+
+    const history=el('aside',undefined,'echo-fishing-history');
+    history.setAttribute('aria-label','累计钓鱼清单');
+    const totals=el('p','','echo-fishing-total');
+    const catches=el('ul',undefined,'echo-fishing-catches');
+    const empty=el('p','还没有钓到鱼');
+    history.append(el('h3','累计钓鱼'),totals,catches,empty);
+    function updateHistory() {
+      const {species,total}=fishingTotals(life.data.fish);
+      totals.textContent=`${total} 尾 · ${species.length} 种`;
+      empty.hidden=species.length>0;
+      catches.hidden=!species.length;
+      catches.replaceChildren(...species.map(({name,count})=>{
+        const entry=el('li');
+        entry.append(el('span',name),el('span','×'+count));
+        return entry;
+      }));
+    }
+    updateHistory();
+    const dock=el('div',undefined,'echo-fishing-center');
+    panel.append(history,dock,action);
     const finish=()=>{
       exitFishing=null;
       round.stop();
@@ -738,33 +768,48 @@ export function createMenus(game) {
       walk.actorFishing=false;
       walk.inputPaused=false;
       world.setFishingTarget(null);
-      if(!wasLocked) walk.releaseLock();
+      if(wasLocked&&navigator.userActivation?.isActive) walk.requestLock();
+      else walk.releaseLock();
       walk.canvas.focus();
       twin.requestRender();
     };
     const exit=button('退出钓鱼',()=>round.requestExit(),'echo-fishing-exit');
-    panel.append(exit);
-    if(lock) {
-      exit.setAttribute('aria-keyshortcuts','Q');
+    const footer=el('div',undefined,'echo-fishing-footer');
+    const hint=el('div',undefined,'echo-fishing-keys');
+    if(desktop) {
+      exit.setAttribute('aria-keyshortcuts','Escape Q');
       action.setAttribute('aria-keyshortcuts','Space');
-      const hint=el('div',undefined,'echo-fishing-keys');
       const mouse=el('span','鼠标左键');
       mouse.insertAdjacentHTML('afterbegin',icon('mouse'));
-      const key=el('kbd','空格');
-      hint.append(mouse,el('span','或'),key,el('span','抛竿 / 收线'),el('kbd','Q'),el('span','收竿退出'));
-      panel.append(hint,el('p','点画面重试锁定，也可拖动转视角','echo-fishing-unlocked'));
+      hint.append(mouse,el('span','或'),el('kbd','空格'),el('span','抛竿 / 收线'),
+        el('kbd','Esc'),el('span','/'),el('kbd','Q'),el('span','退出'));
+      footer.append(el('p','可拖动转视角','echo-fishing-unlocked'));
+    } else {
+      hint.textContent='点圆钮抛竿，咬钩后按住收线';
     }
+    footer.append(hint,exit);
+    dock.append(stage,footer);
     document.body.append(panel);
-    const round=fishingRound({panel,action,hold,status,meter,marker,band,score:progress,
-      canvas:walk.canvas,lock,exit:finish,
-      castEffect:world.fishingCast,motion:world.fishingMotion,catchFish:()=>{
+    const round=fishingRound({panel,action,actionLabel,status,meter,marker,band,score:progress,
+      canvas:walk.canvas,lock:desktop,ignoreInitialUnlock:wasLocked,exit:finish,
+      prepareCast:()=>{
+        const target=world.fishingTarget();
+        if(!target) return world.fishingIceNearby()?'附近没有水面，可以去破个洞':'附近没有可抛竿的水面';
+        world.setFishingTarget(target);
+      },
+      castEffect:world.fishingCast,
+      motion:(phase,caught)=>{
+        world.fishingMotion(phase,caught);
+        twin.audio?.fishingSound?.(phase);
+      },
+      catchFish:()=>{
         const caught=life.catchFish({hours:twin.time.hours,season:twin.season.key,weather:twin.weather.key});
         story?.notify('fish',caught);
+        updateHistory();
         return caught;
       }});
     exitFishing=finish;
     walk.canvas.focus();
-    lock?.();
     twin.requestRender();
   }
   function statusPage() {

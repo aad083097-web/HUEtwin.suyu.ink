@@ -2,7 +2,7 @@
 import { localStore } from './preview-storage.js';
 import * as THREE from 'three';
 import { BIKE_WHEELBASE, REAR_AXLE_Z } from './ride-tuning.mjs';
-import { swimBlend, SWIM_START_DEPTH, SWIM_STAND_DEPTH, WADE_SPEED, SWIM_SPEED, SWIM_SPRINT_SPEED } from './swim-tuning.mjs';
+import { swimBlend, SWIM_START_DEPTH, SWIM_STAND_DEPTH, WADE_SPEED, WADE_JUMP_SPEED, SWIM_SPEED, SWIM_SPRINT_SPEED } from './swim-tuning.mjs';
 
 const KEYS = new Set(['KeyW', 'KeyA', 'KeyS', 'KeyD', 'KeyC', 'ArrowUp', 'ArrowLeft', 'ArrowDown', 'ArrowRight', 'ShiftLeft', 'ShiftRight', 'Space']);
 
@@ -141,6 +141,7 @@ export class Walk extends THREE.EventDispatcher {
   setPose({ x, z, height = EYE_HEIGHT, bearing = 0, pitch = 0 }) {
     this.swimming = false;
     this.waterMotion=null;
+    this.jumping=this.wadeJump=this.onLakeIce=false;
     const m = this.model, s = this.scale;
     this.eyeHeight = EYE_HEIGHT;
     this.rotation.set(THREE.MathUtils.degToRad(pitch), -THREE.MathUtils.degToRad(bearing), 0, 'YXZ');
@@ -182,6 +183,8 @@ export class Walk extends THREE.EventDispatcher {
       this.swimming=false;this.waterMotion=null;this.eyeHeight=EYE_HEIGHT;
       this.grounded = true;
       this.floor = support;
+      this.jumping=this.wadeJump=false;
+      this.onLakeIce=this.physics.lakeIce?.footing(tx,tz,support) || false;
       this.lift = this.velocity = 0;
       this.eye = support + (EYE_HEIGHT + .055) * s;
       this.camera.position.set(tx, this.eye, tz);
@@ -260,8 +263,15 @@ export class Walk extends THREE.EventDispatcher {
   }
 
   jump() {
-    if (this.riding || this.waterMotion) return;
-    if (this.grounded) { this.velocity = 4.5; this.grounded = false; }
+    if (this.riding || this.swimming || !this.grounded) return;
+    const wading = this.waterMotion?.depth > .04;
+    if (wading && this.waterMotion.depth >= SWIM_START_DEPTH) return;
+    this.adjustEyeHeight(EYE_HEIGHT);
+    this.waterMotion = null;
+    this.jumping = true;
+    this.wadeJump = Boolean(wading);
+    this.velocity = wading ? WADE_JUMP_SPEED : 4.5;
+    this.grounded = false;
   }
 
   /** 当前位置：模型坐标（米，+x 东，-z 北）、朝向（正北为 0，顺时针）、离校园地面的高度 */
@@ -342,6 +352,19 @@ export class Walk extends THREE.EventDispatcher {
     const depth=surface===undefined?0:ground===undefined?2:Math.max(0,(surface-ground)/s);
     const currentFoot=p.y-(this.eyeHeight??EYE_HEIGHT)*s;
     if(!previous&&(depth<=.04||currentFoot>surface+.10*s)) return false;
+    // A knee-deep jump keeps its ballistic arc; only deeper water can catch a
+    // descending swimmer before the capsule reaches the bed.
+    if(this.jumping&&(this.velocity>0||depth<SWIM_START_DEPTH)) return false;
+    if(previous&&(dx||dz)&&surface===undefined&&ground!==undefined&&
+      this.physics.lakeIce?.footing(x,z,ground)&&this.physics.clearAt(x,ground,z)) {
+      // The lip can be higher than stepping distance from the lake bed. Allow
+      // a deliberate move onto the rim so players can climb out of their hole.
+      p.set(x,ground+(EYE_HEIGHT+.025)*s,z);
+      this.floor=ground;this.eye=p.y;this.eyeHeight=EYE_HEIGHT;
+      this.swimming=false;this.waterMotion=null;this.onLakeIce=this.grounded=true;
+      this.velocity=this.lift=0;
+      return true;
+    }
     if(depth<.96&&(ground===undefined||((dx||dz)&&
       (ground>currentFoot+.33*s||!this.physics.clearAt(x,ground+.045*s,z))))) return false;
     const swimming=depth>=(this.swimming?SWIM_STAND_DEPTH:SWIM_START_DEPTH);
@@ -359,6 +382,8 @@ export class Walk extends THREE.EventDispatcher {
     p.set(x,dry?desiredEye:eye,z);
     this.eyeHeight=dry?EYE_HEIGHT:(eye-foot)/s;
     this.floor=dry?ground:foot;this.eye=p.y;this.velocity=this.lift=0;this.grounded=!swimming;
+    this.jumping=this.wadeJump=false;
+    this.onLakeIce=Boolean(dry&&this.physics.lakeIce?.footing(x,z,this.floor));
     return changed;
   }
 
@@ -407,6 +432,7 @@ export class Walk extends THREE.EventDispatcher {
         if (support !== undefined) this.floor = support;
         if (result.ceiling && this.velocity > 0) this.velocity = 0;
       }
+      this.onLakeIce=this.grounded&&Boolean(this.physics.lakeIce?.footing(p.x,p.z,this.floor));
       this.eye = p.y;
       this.lift = Math.max(0, (p.y - this.floor) / s - eyeHeight);
     }
@@ -456,6 +482,15 @@ export class Walk extends THREE.EventDispatcher {
       this.velocity = this.grounded && before <= 0 ? -.60 : Math.max(-FALL_LIMIT, before - GRAVITY * step);
       changed = this.moveBody(vx * step * s, (before + this.velocity) * .5 * step * s,
         vz * step * s, eye) || changed;
+      if (this.jumping && this.grounded && before <= 0) {
+        this.jumping=this.wadeJump=false;
+        const p=this.camera.position;
+        if (this.onLakeIce && this.physics.lakeIce.land(p.x,p.z,this.floor)) {
+          this.onLakeIce=this.grounded=false;
+          this.swimStep(0,0,step);
+          return true;
+        }
+      }
     }
     if (this.camera.position.y < this.baseY - 45 * s) this.placeAtGate();
     return changed;
@@ -557,8 +592,11 @@ export class Walk extends THREE.EventDispatcher {
     }
     const changedEye=(this.eyeHeight??EYE_HEIGHT)!==EYE_HEIGHT;
     this.adjustEyeHeight(EYE_HEIGHT);
+    if(this.onLakeIce&&!this.physics.lakeIce.footing(this.camera.position.x,this.camera.position.z,this.floor)) {
+      this.onLakeIce=this.grounded=false;
+    }
     if(!(f||r||changedEye)&&this.grounded&&this.velocity===0) return false;
-    const speed=(boost?RUN_SPEED:WALK_SPEED)/diagonal;
+    const speed=(this.wadeJump?WADE_SPEED:boost?RUN_SPEED:WALK_SPEED)/diagonal;
     const walked=this.gravityStep(dt,vx*speed,vz*speed,EYE_HEIGHT);
     return this.swimStep(0,0,dt)||walked||changedEye;
   }

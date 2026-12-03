@@ -94,10 +94,12 @@ export function mountInterface(touchMode) {
     <div class="echo-touch-controls" aria-label="触屏操作">
       <div class="echo-touch-stick" id="echo-touch-stick" aria-label="移动摇杆"><i aria-hidden="true"></i></div>
       <div class="echo-touch-actions">
-        <button type="button" id="echo-touch-fish" hidden>${icon('fish')}<span>钓鱼</span></button>
         <button type="button" id="echo-touch-view" aria-label="切换视角">${icon('eye')}</button>
         <button type="button" id="echo-touch-boost" hidden>加速</button>
-        <button type="button" id="echo-touch-jump" aria-label="跳跃">${icon('jump')}<span>跳跃</span></button>
+        <div class="echo-touch-vertical">
+          <button type="button" id="echo-touch-fish" aria-label="钓鱼" hidden>${icon('fish')}<span>钓鱼</span></button>
+          <button type="button" id="echo-touch-jump" aria-label="跳跃">${icon('jump')}<span>跳跃</span></button>
+        </div>
       </div>
     </div>
     <div class="echo-drive" aria-label="骑行工具"><output id="echo-speed" hidden></output>

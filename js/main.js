@@ -17,6 +17,7 @@ import { createLibraryPlanting, loadMeadowPlants } from './library-meadow.js';
 import { Interaction } from './interaction.js';
 import { Walk } from './walk.js';
 import { createCampusPhysics } from './campusPhysics.js';
+import { attachLakeIce } from './lake-ice-render.js';
 import { UI } from './ui.js';
 import { createCampusClock } from './campus-clock.mjs';
 import { openingAudio, openingError } from './opening.js';
@@ -340,10 +341,12 @@ async function start() {
     onSelect: (item, hit) => { ui.showInfo(item, item ? nodePath(hit, model) : ''); requestRender(); },
   });
   scene.add(interaction.highlight);
-  let walk = null;
+  let walk = null, updateLakeIce;
   if (echoMode) {
     try {
-      const physics = await createCampusPhysics(campus, treeRows, plantHeight);
+      const physics = await createCampusPhysics(campus, treeRows, plantHeight,
+        broken => gameAudio?.iceCrack?.(broken));
+      updateLakeIce = attachLakeIce(physics.lakeIce.mesh, campus, physics.lakeIce);
       walk = new Walk(camera, canvas, campus, interaction, physics, requestRender);
     } catch (error) {
       console.error('校园碰撞加载失败，切换到模型浏览', error);
@@ -525,6 +528,8 @@ async function start() {
     if (game && !game.paused()) clock.tick(Math.min(elapsed, 0.5));
     const climateMoving = (game && updateWorld(false, dt)) | weather.update(dt) | season.update(dt);
     if (climateMoving) applyClimate(dt);
+    walk?.physics.lakeIce.setWinter(season.key === 'winter');
+    if (!document.hidden && updateLakeIce?.(scene)) requestRender(1);
     const cameraMoving = !orientationBlocked() && (walk?.active ? walk.update(dt) : interaction.update(dt));
     const now = performance.now();
     game?.tick(now, orientationBlocked()?0:dt);

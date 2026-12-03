@@ -64,7 +64,7 @@ function bubble(text, big = false) {
   return sprite;
 }
 
-export function createLive({ scene, walk, requestRender, onNotice = toast, onAppearance = null, beforeOnline = null, worldHost = document.body }) {
+export function createLive({ scene, walk, requestRender, onNotice = toast, onAppearance = null, beforeOnline = null, confirmSwitch = null, worldHost = document.body }) {
   const group = new T.Group();
   group.name = '在线玩家';
   group.position.copy(walk.model.position);
@@ -86,7 +86,7 @@ export function createLive({ scene, walk, requestRender, onNotice = toast, onApp
   const listeners = new Set();
 
   const state = {
-    on: false, socket: null, peers: new Map(),
+    on: false, connected: false, socket: null, peers: new Map(),
     friends: new Set(load(FRIEND_KEY, [])), lastSend: 0, lastPose: null,
     noticeAt: 0, retry: 0, latency: 0
   };
@@ -184,8 +184,8 @@ export function createLive({ scene, walk, requestRender, onNotice = toast, onApp
     state.socket = socket;
     socket.onopen = () => {
       if (state.socket !== socket) return;
-      state.retry = 0;
-      setStatus('public');
+      // A WebSocket can open before the server accepts the room/session.
+      // Only the welcome message confirms entry.
       try {
         socket.send(JSON.stringify({
           t: 'profile', name: profile.name, model: profile.model,
@@ -202,6 +202,7 @@ export function createLive({ scene, walk, requestRender, onNotice = toast, onApp
     socket.onclose = event => {
       if (state.socket !== socket) return;
       state.socket = null;
+      state.connected = false;
       if (event?.code === 4001) {
         state.on = false;
         setStatus('offline');
@@ -212,6 +213,7 @@ export function createLive({ scene, walk, requestRender, onNotice = toast, onApp
       if (!state.on) return;
       for (const id of [...characters.keys()]) remove(id);
       setStatus('reconnecting');
+      if(!state.retry) onNotice('公共世界暂未连上，正在重试。也可切回个人世界继续游玩。');
       state.retry = Math.min(state.retry + 1, 6);
       retryTimer = setTimeout(() => { if (state.on) connect(); }, 1200 * state.retry);
     };
@@ -221,6 +223,7 @@ export function createLive({ scene, walk, requestRender, onNotice = toast, onApp
   function disconnect() {
     clearTimeout(retryTimer);
     state.on = false;
+    state.connected = false;
     state.retry = 0;
     try { state.socket?.close(); } catch { /* ignore */ }
     state.socket = null;
@@ -230,6 +233,9 @@ export function createLive({ scene, walk, requestRender, onNotice = toast, onApp
 
   function handle(msg) {
     if (msg.t === 'w') {
+      state.connected = true;
+      state.retry = 0;
+      setStatus('public');
       state.you = msg.you || null;
       state.online = msg.online || 0;
       updateOnlineCount(state.online);
@@ -411,12 +417,13 @@ export function createLive({ scene, walk, requestRender, onNotice = toast, onApp
   function updateOnlineCount(next=onlineCount) {
     onlineCount=next;
     const waiting=toggle.dataset.status==='connecting'||toggle.dataset.status==='reconnecting';
-    const isPublic=state.on&&!waiting;
+    const isPublic=state.connected;
     const count=Number.isInteger(next)?next:null;
     toggle.dataset.world=isPublic?'public':'personal';
     if(waiting) {
-      worldLabel.textContent='公共世界…';
-      toggle.setAttribute('aria-label','正在进入公共世界，请稍等');
+      const reconnecting=toggle.dataset.status==='reconnecting';
+      worldLabel.textContent=reconnecting?'重连中…':'连接中…';
+      toggle.setAttribute('aria-label',(reconnecting?'公共世界正在重连':'正在进入公共世界')+'，可点这里切回个人世界');
     } else if(!state.on) {
       // 个人世界：只有你自己，不显示在线人数
       worldLabel.textContent='个人世界';
@@ -439,19 +446,24 @@ export function createLive({ scene, walk, requestRender, onNotice = toast, onApp
   }
   setStatus('offline');
   toggle.addEventListener('click',async()=>{
-    if(state.on) {disconnect();return;}
+    const joining=!state.on;
     toggle.disabled=true;
     try {
-      if(beforeOnline&&!await beforeOnline()) return;
-      connect();
+      if(confirmSwitch&&!await confirmSwitch(joining?'public':'personal')) return;
+      if(joining) {
+        if(beforeOnline&&!await beforeOnline()) return;
+        connect();
+      } else {
+        disconnect();
+        onNotice('已切到个人世界 · 联机已关闭，进度保留');
+      }
     } catch {
-      onNotice('暂时无法进入公共世界，请重试');
+      onNotice('暂时无法切换世界，请重试');
     } finally {
       toggle.disabled=false;
+      toggle.focus({preventScroll:true});
     }
   });
-
-  if (override) setTimeout(connect,600);
 
   // 点人：从射线里认出是哪个在线玩家
   function pick(raycaster) {
@@ -467,7 +479,7 @@ export function createLive({ scene, walk, requestRender, onNotice = toast, onApp
     return node ? state.peers.get(node.userData.peerId) || null : null;
   }
   function sendRaw(obj) {
-    if (!state.on || state.socket?.readyState !== 1) return false;
+    if (!state.connected || state.socket?.readyState !== 1) return false;
     try { state.socket.send(JSON.stringify(obj)); return true; } catch { return false; }
   }
   function on(fn) { listeners.add(fn); return () => listeners.delete(fn); }
@@ -477,7 +489,7 @@ export function createLive({ scene, walk, requestRender, onNotice = toast, onApp
     state, me, group, token, on, send: sendRaw, pick, setSession,
     connect, disconnect, tick, emote, say, editProfile, setProfile: applyProfile,
     get profile() { return profile; },
-    get online() { return state.on && state.socket?.readyState === 1; },
+    get online() { return state.connected && state.socket?.readyState === 1; },
     get count() { return characters.size; }
   };
 }
