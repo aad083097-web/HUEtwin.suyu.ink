@@ -395,6 +395,37 @@ export function createGameAudio() {
     noise.onended=()=>{noise.disconnect();filter.disconnect();gain.disconnect();};
   }
 
+  function movementSound(kind,surface,strength=1) {
+    if(!context||muted||context.state!=='running'||document.hidden) return;
+    const at=context.currentTime, variation=.88+Math.random()*.25;
+    if(surface==='water') {
+      swimSplash(strength*.55);
+      return;
+    }
+    if(kind==='jump') {
+      fishingNoise(at,.13,'bandpass',460*variation,1350,.16*strength,1.05);
+      note(master,109*variation,at,.09,.050*strength,'sine',.012);
+      return;
+    }
+    const landing=kind==='land';
+    const power=strength*(landing?1.28:1);
+    if(surface==='grass') {
+      fishingNoise(at,.086,'lowpass',950*variation,230,.24*power);
+      fishingNoise(at+.017,.135,'highpass',1800*variation,2950,.092*power);
+    } else if(surface==='ice') {
+      fishingNoise(at,.047,'bandpass',4350*variation,2650,.24*power,2.2);
+      fishingNoise(at+.018,.11,'bandpass',2150*variation,960,.14*power,1.35);
+      note(master,780*variation,at,.10,.04*power,'sine',.007);
+    } else if(surface==='asphalt') {
+      fishingNoise(at,.085,'bandpass',1550*variation,730,.23*power,1.1);
+      fishingNoise(at+.012,.11,'highpass',1180,2320,.07*power);
+    } else {
+      fishingNoise(at,.054,'bandpass',1950*variation,860,.22*power,1.6);
+      fishingNoise(at+.014,.075,'lowpass',740,250,.11*power);
+    }
+    note(master,(landing?66:surface==='grass'?81:103)*variation,at,.095,.096*power,'sine',.009);
+  }
+
   function fishingSound(kind) {
     if(muted||document.hidden||!['cast','wait','reel','retrieve','catch'].includes(kind)) return;
     if(context?.state!=='running') {
@@ -481,6 +512,7 @@ export function createGameAudio() {
     dogVoice,
     iceCrack,
     fishingSound,
+    movementSound,
     bicycle,
     bicycleBrake,
     swimSplash,

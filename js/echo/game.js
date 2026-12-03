@@ -2,6 +2,7 @@ import { createAccountProgress } from './account-progress.js';
 import * as THREE from 'three';
 import { PLACES, PLACE, KINDS, CHALLENGE, STORY_SITES } from './world.mjs';
 import { createWorld } from './scene.js';
+import { createLakeBoats } from './lake-boats.js';
 import { createActors } from './actors.js';
 import { createMinimap } from './minimap.js';
 import { createMenus } from './menus.js';
@@ -148,7 +149,7 @@ export async function startEcho(twin, { beginStory: startOnEntry = true } = {}) 
       publicVisited:progress.get('play')?.publicVisited===true});
   };
   function savePosition() {
-    if(!walk.active||walk.flying||state.quest||state.route||publicFlight) return;
+    if(!walk.active||walk.flying||walk.boating||state.quest||state.route||publicFlight) return;
     const {x,z,bearing,pitch}=walk.pose();
     if(![x,z,bearing,pitch].every(Number.isFinite)) return;
     const position={x:Math.round(x*10)/10,z:Math.round(z*10)/10,bearing:Math.round(bearing),pitch:Math.round(pitch)};
@@ -181,11 +182,12 @@ export async function startEcho(twin, { beginStory: startOnEntry = true } = {}) 
     if(item) reward(...item,'daily:'+day+':'+action);
   });
   const world=createWorld(twin);
+  const boats=createLakeBoats(twin,message=>say(message));
   const actors=createActors(twin,world,{
     petData:life.data,
     showPet:()=>!live.online,
     onBike(ray,player) {
-      if (paused()||inMission()||state.bike||state.utility) return false;
+      if (paused()||inMission()||state.bike||state.utility||boats.active) return false;
       const bike=world.pickRoadside(ray,player);
       return bike ? mount(bike) : false;
     },
@@ -482,6 +484,7 @@ export async function startEcho(twin, { beginStory: startOnEntry = true } = {}) 
   };
   const go=(place,{continuing=false}={})=>{
     if(services.passenger) {say('请到站下车后再前往其他地点。');return;}
+    boats.release();
     if(!continuing) {dismount(true);returnCart();destination=null;}
     walk.keys.clear();walk.flying=false;
     const [x,z]=(PLACE[place.id]===place&&place.approach)||[place.x,place.z];
@@ -1011,6 +1014,7 @@ export async function startEcho(twin, { beginStory: startOnEntry = true } = {}) 
     if(!walk.actorFishing) say(POINTER_LOCK_FAILURE,6500);
   });
   walk.addEventListener('notice',event=>say(event.text));
+  walk.addEventListener('movement-sound',event=>audio.movementSound(event.kind,event.surface,event.strength));
   document.addEventListener('keydown',event=>{
     if(walk.actorFishing||publicFlight||onlineIntent||entryProfilePending||event.defaultPrevented||!walk.active||event.repeat||event.ctrlKey||event.metaKey||event.altKey||
       event.target.closest?.('.echo-world-confirm, input, textarea, select, [contenteditable]')) return;
@@ -1122,7 +1126,9 @@ export async function startEcho(twin, { beginStory: startOnEntry = true } = {}) 
     filming.tick(dt);
     touch?.update();
     services.tick(dt,(paused()&&dialog.dataset.view!=='dispatch')||filming.active);
+    boats.tick(dt,paused()||filming.active||filming.photoActive);
     world.updateDroppedBikes(now,dt);
+    world.updateIceBikes(now);
     if(unmounted?.sunk) unmounted=null;
     world.updateSubmergedBikes(now);
     if (state.bike) {
@@ -1135,7 +1141,7 @@ export async function startEcho(twin, { beginStory: startOnEntry = true } = {}) 
         touch?.reset();
         walk.enterWater();
         if(state.quest) stopMission();
-        say('自行车落水，10 秒后在原处刷新');
+        say('自行车落水，30 秒后在原处刷新');
       } else if (!ridingPaused) {
         const braking=walk.bikeBrakeSpeed>.22;
         if(braking&&!brakeSoundActive) audio.bicycleBrake(walk.bikeBrakeSpeed);
@@ -1230,7 +1236,13 @@ export async function startEcho(twin, { beginStory: startOnEntry = true } = {}) 
     else hint.classList.toggle('is-ride-hint',Boolean(services.passenger&&!isPaused));
     actions=[];
     const offer=(id,label,run,target=null,reach=5.8,conversation=false)=>actions.push({id,label,run,target,reach,conversation});
-    if(services.passenger&&!isPaused) {
+    if(boats.active&&!isPaused) {
+      boats.check(current,offer);
+      if(!twin.touchMode) {
+        hint.classList.add('is-ride-hint');
+        hint.textContent='W / S 划桨 · A / D 转向 · F 下船 · H 钓鱼';
+      }
+    } else if(services.passenger&&!isPaused) {
       services.check(current,offer);
       if (!twin.touchMode) hint.textContent=services.info()+' · A / D 左右移动 · 鼠标转视角 · F 下车';
     } else if(!current.flying&&!isPaused) {
@@ -1258,6 +1270,7 @@ export async function startEcho(twin, { beginStory: startOnEntry = true } = {}) 
         if(canWaitForStars(current)) offer('wait','在坡上等到晴夜',waitForStars,story.goal(),9);
         if(station&&world.bicycleReady(station.id)&&unmounted?.phase!==station.id&&!state.bike&&!state.utility) offer('bike','借自行车',()=>mount(station),{x:station.bike[0],z:station.bike[1]},6.5);
         if(!state.bike&&!state.utility) {
+          boats.check(current,offer);
           for (const bike of world.nearbyRoadside(current)) {
             offer(bike.id,bike.red?'骑上小红车':'骑上小黄车',()=>mount(bike),bike,4.5);
           }
@@ -1281,5 +1294,5 @@ export async function startEcho(twin, { beginStory: startOnEntry = true } = {}) 
     paintActions();
   }
   missionDisplay();
-  return {tick,paused,state,viewCamera:()=>publicFlight?.camera||filming.camera||actors.viewCamera(),actors,minimap,story,services,audio,storyPoints,animals};
+  return {tick,paused,state,viewCamera:()=>publicFlight?.camera||filming.camera||actors.viewCamera(),actors,minimap,story,services,audio,storyPoints,animals,boats};
 }

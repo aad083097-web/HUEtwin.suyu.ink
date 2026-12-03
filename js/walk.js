@@ -263,10 +263,12 @@ export class Walk extends THREE.EventDispatcher {
   }
 
   jump() {
+    if (this.boating) return;
     if (this.riding || this.swimming || !this.grounded) return;
     const wading = this.waterMotion?.depth > .04;
     if (wading && this.waterMotion.depth >= SWIM_START_DEPTH) return;
     this.adjustEyeHeight(EYE_HEIGHT);
+    this.playMovement('jump',.74);
     this.waterMotion = null;
     this.jumping = true;
     this.wadeJump = Boolean(wading);
@@ -289,7 +291,7 @@ export class Walk extends THREE.EventDispatcher {
 
   // ---------- 飞行 ----------
   toggleFlight() {
-    if (this.riding || this.flightDisabled) return;
+    if (this.riding || this.boating || this.flightDisabled) return;
     if (!this.active) return;
     if (this.flying) { this.land(); return; }
     this.setFlight(true);
@@ -439,16 +441,58 @@ export class Walk extends THREE.EventDispatcher {
     return Math.abs(result.x) + Math.abs(result.y) + Math.abs(result.z) > .0001;
   }
 
+  settleLakeIce() {
+    const ice=this.physics.lakeIce;
+    if (!ice?.active && !this.onLakeIce) return false;
+    const p=this.camera.position, s=this.scale;
+    const eyeHeight=this.riding?BIKE_EYE:EYE_HEIGHT;
+    const foot=p.y-(this.eyeHeight??eyeHeight)*s;
+    const surface=ice.surface(p.x,p.z);
+    if (this.onLakeIce && surface===undefined) this.onLakeIce=this.grounded=false;
+    // Ice can form above feet already in the lake. Move onto its top before
+    // idle, swimming and bicycle updates use the old support height.
+    if (surface===undefined || foot>=surface || surface-foot>3*s ||
+        !this.physics.clearAt(p.x,surface,p.z)) return false;
+    this.floor=surface;
+    this.eyeHeight=eyeHeight;
+    this.eye=p.y=surface+(eyeHeight+.025)*s;
+    this.lift=this.velocity=0;
+    this.waterMotion=null;
+    this.swimming=this.jumping=this.wadeJump=false;
+    this.onLakeIce=this.grounded=true;
+    return true;
+  }
+
+  playMovement(kind,strength) {
+    const {x,z}=this.camera.position;
+    const surface=this.onLakeIce?'ice':this.waterMotion?'water':this.physics?.stepSurface?.(x,z,this.floor);
+    this.dispatchEvent({type:'movement-sound',kind,surface:surface||'paving',strength});
+  }
+
   update(dt) {
-    if ((this.cameraMode && this.photoYaw===undefined) || this.passenger) return false;
+    if ((this.cameraMode && this.photoYaw===undefined) || this.passenger || this.boating) return false;
     if(this.actorFishing) return false;
+    const settled=!this.flying&&this.settleLakeIce();
     if (this.inputPaused) {
-      if(this.waterMotion) return this.swimStep(0,0,dt);
-      if (dt<=0 || this.flying || this.grounded) return false;
-      return this.gravityStep(dt,0,0,this.eyeHeight);
+      if(this.waterMotion) return this.swimStep(0,0,dt)||settled;
+      if (dt<=0 || this.flying || this.grounded) return settled;
+      return this.gravityStep(dt,0,0,this.eyeHeight)||settled;
     }
-    if (this.riding) return this.updateBike(dt);
-    return this.flying ? this.updateFlight(dt) : this.updateWalk(dt);
+    if (this.riding) return this.updateBike(dt)||settled;
+    if (this.flying) return this.updateFlight(dt);
+    const p=this.camera.position, x=p.x, z=p.z, onGround=this.grounded;
+    const changed=this.updateWalk(dt)||settled;
+    const meters=Math.hypot(p.x-x,p.z-z)/this.scale;
+    if(onGround&&this.grounded&&!this.swimming&&dt>0&&meters>.002&&meters<1.5) {
+      const speed=meters/dt, running=speed>5.45;
+      this.stepDistance=(this.stepDistance??0)+meters;
+      const stride=running?2.22:1.75;
+      if(this.stepDistance>=stride) {
+        this.stepDistance%=stride;
+        this.playMovement('step',running?.93:.68);
+      }
+    } else if(!this.grounded||this.swimming) this.stepDistance=0;
+    return changed;
   }
 
   axes() {
@@ -478,7 +522,7 @@ export class Walk extends THREE.EventDispatcher {
     const steps = Math.max(1, Math.ceil(dt * 60));
     const step = dt / steps;
     for (let i = 0; i < steps; i++) {
-      const before = this.velocity;
+      const before = this.velocity, hadSupport=this.grounded;
       this.velocity = this.grounded && before <= 0 ? -.60 : Math.max(-FALL_LIMIT, before - GRAVITY * step);
       changed = this.moveBody(vx * step * s, (before + this.velocity) * .5 * step * s,
         vz * step * s, eye) || changed;
@@ -490,6 +534,9 @@ export class Walk extends THREE.EventDispatcher {
           this.swimStep(0,0,step);
           return true;
         }
+      }
+      if(!hadSupport&&this.grounded&&before<-1.7&&!this.riding) {
+        this.playMovement('land',Math.min(1,.62-before*.055));
       }
     }
     if (this.camera.position.y < this.baseY - 45 * s) this.placeAtGate();
@@ -592,9 +639,6 @@ export class Walk extends THREE.EventDispatcher {
     }
     const changedEye=(this.eyeHeight??EYE_HEIGHT)!==EYE_HEIGHT;
     this.adjustEyeHeight(EYE_HEIGHT);
-    if(this.onLakeIce&&!this.physics.lakeIce.footing(this.camera.position.x,this.camera.position.z,this.floor)) {
-      this.onLakeIce=this.grounded=false;
-    }
     if(!(f||r||changedEye)&&this.grounded&&this.velocity===0) return false;
     const speed=(this.wadeJump?WADE_SPEED:boost?RUN_SPEED:WALK_SPEED)/diagonal;
     const walked=this.gravityStep(dt,vx*speed,vz*speed,EYE_HEIGHT);

@@ -183,16 +183,23 @@ export function createMinimap(onOpen, host) {
       mark.setAttribute('visibility','visible');
       select(place);
     }
+    const communities=new Set();
     const pins=places.map(place=>{
       const pin=document.createElement('button');
       pin.type='button';
       pin.className='echo-building-pin'+(place.landmark?' is-landmark':'');
-      pin.title=place.name;
       pin.setAttribute('aria-label',place.name);
-      const label=document.createElement('span');
-      label.textContent=place.name;
-      label.setAttribute('aria-hidden','true');
-      pin.append(label);
+      const community=place.category==='学生宿舍'&&place.name.match(/^第[一二三四]+社区/)?.[0];
+      const landmark=place.landmark||['08_gym','sizheng_pavilion','zhixin_pavilion'].includes(place.id);
+      const teaching=place.category==='教学科研'&&place.id!=='j02_photo_parking';
+      let label;
+      if (landmark||teaching||community&&!communities.has(community)) {
+        if (community) communities.add(community);
+        label=document.createElement('span');
+        label.textContent=community||place.name;
+        label.setAttribute('aria-hidden','true');
+        pin.append(label);
+      }
       pin.style.left=(100*(place.x-originalBounds[0])/originalBounds[2])+'%';
       pin.style.top=(100*(place.z-originalBounds[1])/originalBounds[3])+'%';
       pin.addEventListener('click',()=>choose(place,pin));
@@ -205,15 +212,19 @@ export function createMinimap(onOpen, host) {
       return {place,pin,label};
     });
     // Every point remains selectable. Only hide text where two labels overlap.
-    const captions=new ResizeObserver(()=>{
-      if (!host.isConnected) {captions.disconnect();return;}
+    function layoutCaptions() {
       const occupied=[];
       for (const {pin,label} of pins) {
+        if (!label) continue;
         const box=label.getBoundingClientRect();
         const overlap=occupied.some(r=>r.left<box.right+5&&r.right>box.left-5&&r.top<box.bottom+3&&r.bottom>box.top-3);
         pin.classList.toggle('label-crowded',overlap);
         if (!overlap) occupied.push(box);
       }
+    }
+    const captions=new ResizeObserver(()=>{
+      if (!host.isConnected) {captions.disconnect();return;}
+      if (host.hasAttribute('data-labels')) layoutCaptions();
     });
     captions.observe(host);
     if (initial) choose(initial,pins.find(item=>item.place===initial)?.pin);
@@ -225,6 +236,10 @@ export function createMinimap(onOpen, host) {
     }
     upper.addEventListener('contextmenu',event=>{event.preventDefault();dropMark(event);});
     upper.addEventListener('click',dropMark);
+    return show=>{
+      host.toggleAttribute('data-labels',show);
+      if (show) layoutCaptions();
+    };
   }
   return {element:section,update,turn,placePins,walkableNear,setStoryPoints,routeDistance:()=>route?.distance};
 }

@@ -9,6 +9,7 @@ const paths = {
   menu: '<path d="M4 6h16M4 12h16M4 18h16"/>',
   jump: '<circle cx="15.7" cy="4.7" r="2"/><path d="m12.9 8.1-2.7 4.8 4.2 2.5-2.1 4.1M10.2 12.9l-3.3 2.6-3-1m9-6.4 3.9 2.2 3.1-2.1M12.9 8.1l-4.3.8-2.2 2.7m10.4 8.4h3.8"/>',
   settings: '<path d="M4 7h16M4 17h16"/><circle cx="9" cy="7" r="2" fill="currentColor"/><circle cx="15" cy="17" r="2" fill="currentColor"/>',
+  eyeClosed: '<path d="M3 8c2.5 3 5.5 4.5 9 4.5S18.5 11 21 8M6 11l-2 3m8-1.5V16m6-5 2 3"/>',
   eye: '<path d="M2 12s4-6 10-6 10 6 10 6-4 6-10 6-10-6-10-6z"/><circle cx="12" cy="12" r="2.5"/>',
   close: '<path d="m6 6 12 12M18 6 6 18"/>',
   target: '<path d="m12 2 10 10-10 10L2 12z"/><circle cx="12" cy="12" r="2"/>',

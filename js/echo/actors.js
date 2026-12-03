@@ -416,6 +416,7 @@ export function createActors({scene,camera,walk,requestRender,audio}, world, {on
       }
       // 镜头不跟着转身；用碰撞求解后的移动方向更新人物朝向。
       if(onSeat) facing=walk.passenger?(walk.passengerYaw??cameraYaw):(walk.bikeYaw??cameraYaw);
+      else if(walk.boating&&!walk.actorFishing) facing=walk.boatYaw;
       else if(speed>.35&&!walk.actorFishing) facing=Math.atan2(-dx,-dz);
       if (pedals!==undefined) player.root.rotation.set(world.bikePitch(),facing,world.bikeLean(),'YXZ');
       headingTarget.setFromAxisAngle(up,facing);
@@ -433,7 +434,7 @@ export function createActors({scene,camera,walk,requestRender,audio}, world, {on
         bikeGrounded:walk.grounded && ((walk.bikeSpeed||0)<.24||walk.bikeReversing),physics:walk.physics,airborne,
         swim:water&&{blend:water.blend,phase:strokePhase,tread},fishing,reading:walk.actorReading&&walk.grounded&&!onSeat,
         idle:!walk.actorFishing&&!walk.inputPaused&&walk.grounded&&!onSeat,punch,jump:T.MathUtils.smoothstep(walk.lift,.05,.58)})) requestRender(1);
-      if (pedals===undefined) player.groundFeet(walk.physics,walk.grounded&&!onSeat&&!water);
+      if (pedals===undefined) player.groundFeet(walk.physics,walk.grounded&&!walk.boating&&!onSeat&&!water);
       world.tickFishing(now,fishing?player.handPosition(fishingHand):null);
 
       const eye=walk.camera.position;

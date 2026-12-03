@@ -246,6 +246,15 @@
 .echo-map-layout {grid-template-columns:minmax(0,1fr) minmax(175px,220px);align-items:start}
 .echo-map-column {min-width:0;display:grid;gap:6px}
 .echo-atlas {min-width:0;padding:7px;background:#fffaf0;border:1px solid #ded3bb;border-radius:14px;box-shadow:0 3px 0 #ded3bb65}
+.echo-map-frame {position:relative}
+.echo-dialog .echo-map-label-toggle {
+  position:absolute;z-index:3;right:8px;bottom:8px;display:grid;place-items:center;
+  width:36px;height:36px;min-height:0;padding:0;border:1px solid var(--rule);border-radius:9px;
+  background:#fffdf8;color:var(--blue);box-shadow:0 2px 6px #24374d24;
+}
+.echo-dialog .echo-map-label-toggle[aria-pressed="true"] {background:#e4edf8}
+.echo-map-label-toggle svg {width:19px;height:19px;pointer-events:none}
+.touch-campus .echo-dialog .echo-map-label-toggle {width:42px;height:42px}
 .echo-map-viewport {--atlas-width:80.5dvh;max-height:63dvh;overflow:auto;overscroll-behavior:contain;border:1px solid #c4cfb9;border-radius:9px;background:#e6eddd}
 .echo-map {position:relative;isolation:isolate;width:calc(min(100%,var(--atlas-width)) * var(--map-zoom,1));margin:auto}
 .echo-map-destination {display:grid;gap:7px;padding:10px;border:1px solid var(--rule);border-radius:10px;background:#f4f8fd}
@@ -266,6 +275,7 @@
 }
 .echo-building-pin.is-landmark > span {font-size:.7rem;border-color:#7897b8}
 .echo-building-pin.is-landmark::before {background:#315e9b;box-shadow:0 0 0 1px #315e9b}
+.echo-map:not([data-labels]) .echo-building-pin > span {display:none}
 .echo-building-pin.label-crowded > span {visibility:hidden}
 .echo-building-pin:is(:hover,:focus-visible,[aria-pressed="true"]) {z-index:2}
 .echo-building-pin:is(:hover,:focus-visible,[aria-pressed="true"]) > span {visibility:visible;background:#fff0eb}
@@ -732,6 +742,7 @@
 @media (max-height:280px) {
   .touch-campus #echo-attack {right:65px;bottom:12px}
 }
+.echo-boating #echo-touch-jump {display:none}
 .echo-touch-actions button:active {background:#f7dadd}
 .echo-touch-actions button:disabled {opacity:.55}
 .echo-touch-actions svg {width:20px;height:20px}
