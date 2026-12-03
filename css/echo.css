@@ -89,9 +89,9 @@
 }
 .echo-menu button:hover {background:#f1f6fb;border-color:var(--blue)}
 .echo-menu button kbd {margin-inline-start:auto}
-.touch-campus .echo-menu {grid-template-columns:repeat(3,minmax(0,1fr));width:min(420px,calc(100vw - 24px))}
+.touch-campus .echo-menu {grid-template-columns:repeat(3,minmax(0,1fr));width:min(310px,calc(100vw - 24px));padding:5px;gap:4px}
 .touch-campus .echo-menu .echo-icon-button {
-  width:100%;min-height:37px;aspect-ratio:auto;border-radius:7px;justify-content:flex-start;
+  width:100%;min-height:34px;padding:3px 5px;gap:4px;aspect-ratio:auto;border-radius:7px;justify-content:flex-start;
 }
 #echo-hud-restore {
   position:fixed;z-index:5;right:var(--safe-right,var(--margin));top:var(--safe-top,var(--margin));
@@ -169,6 +169,8 @@
   box-shadow:0 24px 100px #29395150;
 }
 .echo-dialog[open] {display:flex;flex-direction:column}
+#echo-dialog {position:fixed;z-index:8}
+#echo-dialog:not(.echo-dialog-pages) {height:fit-content}
 .echo-dialog::backdrop {background:#41577742}
 .echo-dialog>header {
   display:flex;justify-content:space-between;align-items:center;gap:16px;flex:none;
@@ -636,6 +638,8 @@
 .touch-campus :is(.echo-calendar,.echo-icon-button) {min-height:42px;padding:5px 8px;gap:6px}
 .touch-campus .echo-icon-button {width:42px;justify-content:center}
 .touch-campus #echo-hud-restore {width:auto}
+.touch-campus #echo-mobile-menu {min-height:36px;width:36px;padding:4px}
+.touch-campus .echo-menu svg {width:15px;height:15px}
 #echo-mobile-menu[aria-expanded="true"] {background:#f7e4e6;color:var(--gold)}
 .touch-campus :is(.echo-dock kbd,.echo-prompt kbd,.echo-drive kbd,.echo-tabs kbd,.echo-film-tools kbd) {display:none}
 .touch-campus .echo-calendar strong {font-size:.83rem;gap:4px}
@@ -697,7 +701,7 @@
 .touch-campus .echo-touch-controls {
   display:block;position:fixed;inset:0;z-index:4;pointer-events:none;
 }
-.touch-campus.echo-camera-photo .echo-touch-controls,.touch-campus:has(.echo-dialog[open]:not([data-view="animal"])) .echo-touch-controls {display:none}
+.touch-campus.echo-camera-photo .echo-touch-controls {display:none}
 .echo-touch-stick,.echo-touch-actions {position:absolute;pointer-events:auto;touch-action:none}
 .echo-touch-stick {
   display:grid;place-items:center;
@@ -753,6 +757,12 @@
   width:min(440px,84vw);max-width:calc(100% - var(--safe-left) - var(--safe-right));
   max-height:var(--dialog-height);margin:auto;border-radius:12px;
   box-shadow:0 12px 34px #17233150;
+}
+.touch-campus #echo-dialog {
+  max-width:calc(100% - var(--safe-left) - var(--safe-right) - var(--stick-size) - 32px);
+}
+.touch-campus #echo-dialog:not([data-view="animal"],[data-view="scene"],[data-view="broadcast"],[data-view="choice"],[data-view="npc"],[data-view="placement"],[data-view="fish"],[data-view="quiz"]) {
+  left:calc(var(--safe-left) + var(--stick-size) + 30px);
 }
 .touch-campus .echo-dialog.echo-dialog-pages {width:min(560px,86vw);height:var(--dialog-height)}
 .touch-campus .echo-dialog>header {padding:3px 10px;gap:8px;background:var(--panel)}

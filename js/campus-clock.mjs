@@ -22,31 +22,55 @@ export function seasonProgress(day) {
   };
 }
 
-const WARM_WEATHER = ['sunny', 'sunny', 'sunny', 'sunny', 'sunny', 'clear', 'clear', 'clouds', 'cloudy', 'rainy'];
-const SUMMER_WEATHER = ['sunny', 'sunny', 'clear', 'clouds', 'cloudy', 'rainy', 'rainy', 'rainy', 'rainy', 'rainy'];
-const WINTER_WEATHER = ['sunny', 'sunny', 'clear', 'cloudy', 'snowy', 'snowy', 'snowy', 'snowy', 'snowy', 'snowy'];
-const WEATHER_POOLS = {summer:SUMMER_WEATHER,winter:WINTER_WEATHER};
+const WEATHER_POOLS = {
+  summer: ['sunny', 'sunny', 'clear', 'clouds', 'cloudy'],
+  winter: ['sunny', 'sunny', 'clear', 'cloudy'],
+};
+const WARM_WEATHER = ['sunny', 'sunny', 'sunny', 'sunny', 'sunny', 'clear', 'clear', 'clouds', 'cloudy'];
 const CLEAR_SKIES = new Set(['sunny', 'clear']);
+const FOG_INTERVAL = 8;
+const SHORT_PRECIPITATION_DAYS = 4;
 
-export function dailyForecast(seed, day) {
-  const season = SEASONS[Math.floor((day - 1) / DAYS_PER_SEASON) % SEASONS.length];
+function weatherHash(seed, day) {
   let n = (seed ^ Math.imul(day, 0x9e3779b1)) >>> 0;
   n = Math.imul(n ^ (n >>> 16), 0x21f0aaad);
   n = Math.imul(n ^ (n >>> 15), 0x735a2d97);
-  n = (n ^ (n >>> 15)) >>> 0;
-  const pool=WEATHER_POOLS[season]??WARM_WEATHER;
-  const forecastWeather=pool[n%pool.length];
-  const precipitation=forecastWeather==='rainy'||forecastWeather==='snowy'?forecastWeather:null;
-  if(!precipitation) return {season,weather:forecastWeather,precipitation,startsAt:0,duration:0};
-  const long=season==='summer'||season==='winter';
-  const duration=long?180+((n>>>15)%1261):60+((n>>>20)%61);
-  const startsAt=long?(n>>>3)%(MINUTES_PER_DAY-duration+1):7*60+((n>>>8)%(12*60));
-  return {season,weather:'sunny',precipitation,startsAt,duration};
+  return (n ^ (n >>> 15)) >>> 0;
+}
+
+function precipitationDays(seed, seasonStart) {
+  const days = Array.from({length: DAYS_PER_SEASON}, (_, index) => seasonStart + index);
+  return days.sort((a, b) => weatherHash(seed, a) - weatherHash(seed, b))
+    .slice(0, 1 + SHORT_PRECIPITATION_DAYS);
+}
+
+export function dailyForecast(seed, day) {
+  const index = Math.floor((day - 1) / DAYS_PER_SEASON);
+  const season = SEASONS[index % SEASONS.length];
+  const n = weatherHash(seed, day);
+  const fogBlock = Math.floor((day - 1) / FOG_INTERVAL);
+  const fogDay = weatherHash(seed ^ 0x82771415, fogBlock + 1) % FOG_INTERVAL;
+  const morningFog = (day - 1) % FOG_INTERVAL === fogDay;
+  const rank = precipitationDays(seed, index * DAYS_PER_SEASON + 1).indexOf(day);
+  const pool = WEATHER_POOLS[season] ?? WARM_WEATHER;
+  const weather = pool[n % pool.length];
+  if (rank === -1) return {season, weather, morningFog, precipitation: null, startsAt: 0, duration: 0,
+    afterRainFog: 0, cloudsBefore: 0, cloudsAfter: 0};
+  const timing = weatherHash(seed ^ 0x5600ea59, day);
+  const duration = rank === 0 ? MINUTES_PER_DAY : 180 + (timing % 121);
+  const startsAt = (timing >>> 9) % (MINUTES_PER_DAY - duration + 1);
+  const precipitation = season === 'winter' ? 'snowy' : 'rainy';
+  const fogRoll = weatherHash(seed ^ 0x6a09e667, day);
+  const afterRainFog = precipitation === 'rainy' && fogRoll % 3 === 0 ? 45 + ((fogRoll >>> 8) % 46) : 0;
+  const cloudRoll = weatherHash(seed ^ 0x510e527f, day);
+  const cloudsBefore = 10 + (cloudRoll % 51);
+  const cloudsAfter = 10 + ((cloudRoll >>> 12) % 51);
+  return {season, weather, morningFog, precipitation, startsAt, duration, afterRainFog, cloudsBefore, cloudsAfter};
 }
 
 export function createCampusClock({ now = Date.now } = {}) {
   let correction = 0, lastServerTime = 0, privateOffset = 0, drill = null;
-  let forecastDay = 0, forecast;
+  let forecastDay = 0, forecast, yesterday, tomorrow;
   const worldMinute = () => Math.max(0, now() + correction - WORLD_EPOCH) / (1000 * SECONDS_PER_GAME_MINUTE);
   function sample() {
     const minute = worldMinute() + privateOffset;
@@ -54,11 +78,20 @@ export function createCampusClock({ now = Date.now } = {}) {
     if (forecastDay !== day) {
       forecastDay = day;
       forecast = dailyForecast(WORLD_SEED, day);
+      yesterday = day > 1 ? dailyForecast(WORLD_SEED, day - 1) : null;
+      tomorrow = dailyForecast(WORLD_SEED, day + 1);
     }
     const minuteOfDay = minute % MINUTES_PER_DAY;
-    const weather=forecast.precipitation&&minuteOfDay>=forecast.startsAt&&
-      minuteOfDay<forecast.startsAt+forecast.duration?forecast.precipitation:forecast.weather;
-    return { day, season: forecast.season, weather, hours: minuteOfDay / 60, ...drill };
+    const end = forecast.startsAt + forecast.duration;
+    const rainFog = (minuteOfDay >= end && minuteOfDay < end + forecast.afterRainFog)
+      || (yesterday && minuteOfDay < yesterday.startsAt + yesterday.duration + yesterday.afterRainFog - MINUTES_PER_DAY);
+    const overcast = (minuteOfDay >= forecast.startsAt - forecast.cloudsBefore && minuteOfDay < forecast.startsAt)
+      || (minuteOfDay >= end && minuteOfDay < end + forecast.cloudsAfter)
+      || (yesterday && minuteOfDay < yesterday.startsAt + yesterday.duration + yesterday.cloudsAfter - MINUTES_PER_DAY)
+      || minuteOfDay >= MINUTES_PER_DAY + tomorrow.startsAt - tomorrow.cloudsBefore;
+    const weather = forecast.precipitation && minuteOfDay >= forecast.startsAt && minuteOfDay < end
+      ? forecast.precipitation : rainFog ? 'foggy' : overcast ? 'overcast' : forecast.weather;
+    return { day, season: forecast.season, weather, hours: minuteOfDay / 60, morningFog: forecast.morningFog, ...drill };
   }
   function waitForStars() {
     if (drill) return false;

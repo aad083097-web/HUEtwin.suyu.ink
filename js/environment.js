@@ -220,6 +220,7 @@ export class Environment {
     this.flashBase = p.flash;                          // 实际闪烁强度在 tick() 里按时间算，这里只存“这个天气下有多少闪电”
     u.uFogColor.value.copy(p.fogColor);
     u.uFog.value = clamp((p.fogDensity - 0.0003) / 0.0012, 0, 1);
+    u.uDenseFog.value = p.denseFog;
     u.uNight.value = smoothstep(-p.sunElevation, -2, 10) * (1 - p.overcast * 0.85);
     u.uGain.value = 1;
     this.skyTint = sky.tint;

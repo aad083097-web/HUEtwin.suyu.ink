@@ -69,7 +69,7 @@ export class Walk extends THREE.EventDispatcher {
 
     document.addEventListener('keydown', e => {
       if (!this.active || this.inputPaused || (this.cameraMode && this.photoYaw===undefined) || e.ctrlKey || e.metaKey || e.altKey) return;
-      if (document.querySelector('dialog[open]:not([data-view=animal])')) return;   // 地图打开时不响应移动键
+      if (document.querySelector('dialog:modal, .wx-gate, .appearance-gate')) return;
       if (this.passenger && !['KeyA','KeyD','ArrowLeft','ArrowRight'].includes(e.code)) return;
       if (e.code === 'KeyF') {
         if (!this.flightDisabled && !this.riding) {
@@ -86,6 +86,9 @@ export class Walk extends THREE.EventDispatcher {
       this.keys.add(e.code);
     });
     document.addEventListener('keyup', e => this.keys.delete(e.code));
+    document.addEventListener('focusin', e => {
+      if(e.target.closest?.('input, textarea, select, [contenteditable]')) this.keys.clear();
+    });
     window.addEventListener('blur', () => { this.keys.clear(); this.drag = null; });
     document.addEventListener('mousemove', e => {
       if (this.active && !this.cameraMode && (!this.inputPaused||this.actorFishing) && this.locked) this.look(e.movementX, e.movementY);
@@ -95,9 +98,10 @@ export class Walk extends THREE.EventDispatcher {
     });
     // 右键在场景中切换锁定，左键拖动可在未锁定时转向。
     this.canvas.addEventListener('pointerdown', e => {
-      if (!this.active || (this.inputPaused&&!this.actorFishing) || this.cameraMode || document.querySelector('dialog[open]:not([data-view=animal])')) return;
+      if (!this.active || (this.inputPaused&&!this.actorFishing) || this.cameraMode) return;
       if (e.button === 2 && e.pointerType === 'mouse') {
         e.preventDefault();
+        if(document.querySelector('dialog[open]:not([data-view=animal])')) return;
         if (this.actorFishing) {
           if (!this.locked) this.requestLock();
           return;

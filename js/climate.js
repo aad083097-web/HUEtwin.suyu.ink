@@ -10,10 +10,11 @@ const COOL = new THREE.Color('#dde7ff');
 const MOON = new THREE.Color('#9db4ff');        // 月光
 const NIGHT_FOG = new THREE.Color('#0d1626');
 const DUSK_FOG = new THREE.Color('#d7a582');
+const MORNING_FOG = new THREE.Color('#c4d0d9');
 const NIGHT_TINT = new THREE.Color('#5a6d9a');  // 夜里自发光砖墙（模型橙砖是自发光材质）的色调
 const DUSK_TINT = new THREE.Color('#ffc59a');
 
-export function composeClimate(s, w, hours) {
+export function composeClimate(s, w, hours, morningFog = false, worldUnitsPerMeter = 1) {
   const sun = sunPosition(hours, s.declination);
   const el = sun.elevation;
   const day = smoothstep(el, -11, 10);                    // 0 = 夜，1 = 白天，民用晨昏蒙影内平滑过渡
@@ -38,7 +39,13 @@ export function composeClimate(s, w, hours) {
   const dayShadow = w.shadow * lerp(.68, 1, smoothstep(el, 10, 60));
   const shadow = lerp(.45 * (1 - w.overcast), dayShadow, solarDirection);
 
-  const fogColor = w.fogColor.clone().lerp(DUSK_FOG, warm * 0.55).lerp(NIGHT_FOG, (1 - day) * 0.92);
+  const mist = morningFog ? smoothstep(hours, 4.75, 6) * (1 - smoothstep(hours, 7, 9.5)) : 0;
+  const denseFog = Math.max(mist, w.denseFog);
+  // The remaining contrast at 200 campus meters in dense fog is 1%.
+  const denseFogDensity = Math.sqrt(-Math.log(0.01)) / (200 * worldUnitsPerMeter);
+  const fogDensity = lerp(w.fogDensity, denseFogDensity, denseFog);
+  const fogColor = w.fogColor.clone().lerp(MORNING_FOG, mist * 0.8)
+    .lerp(DUSK_FOG, warm * 0.55 * (1 - denseFog)).lerp(NIGHT_FOG, (1 - day) * 0.92);
   const lightTint = WHITE.clone().lerp(DUSK_TINT, warm * 0.6).lerp(NIGHT_TINT, 1 - day);
 
   return {
@@ -55,8 +62,8 @@ export function composeClimate(s, w, hours) {
     env: 0.22 * w.envMul,
     exposure: w.exposure * lerp(1.9, 1, day),
     fogColor,
-    fogDensity: w.fogDensity,
-    fogSunK: w.fogSunK * day,                            // 雾的朝日染色只在白天有意义
+    fogDensity, denseFog,
+    fogSunK: w.fogSunK * day * (1 - denseFog),                            // 雾的朝日染色只在白天有意义
     cloud: w.cloud, cloudHigh: w.cloudHigh, cloudDensity: w.cloudDensity, towerClouds: w.towerClouds, overcast: w.overcast,
     burn: w.burn, deep: w.deep, flash: w.flash,
     wet: w.wet,

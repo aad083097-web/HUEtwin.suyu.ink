@@ -19,6 +19,7 @@ uniform vec3 uSunDir, uMoonDir, uSunColor;
 uniform vec3 uZenith, uMid, uHorizon, uGlow, uFogColor;
 uniform vec3 uCloudLit, uCloudLitHigh, uCloudShade;
 uniform float uGlowK, uCover, uHigh, uDensity, uTowers, uOvercast, uNight, uGain, uFlash, uFog, uBurn;
+uniform float uDenseFog;
 uniform float showSunDisc, time, uDetail;
 uniform sampler2D uNoise;
 
@@ -232,6 +233,10 @@ void main() {
   gl_FragColor = vec4(col * uGain, 1.0);
   #include <tonemapping_fragment>
   #include <colorspace_fragment>
+  // Match the scene fog in output space so distant geometry fades into the sky.
+  vec3 fogOutput = linearToOutputTexel(vec4(uFogColor, 1.0)).rgb;
+  float skyFog = uDenseFog * mix(1.0, 0.88, smoothstep(0.0, 0.86, y));
+  gl_FragColor.rgb = mix(gl_FragColor.rgb, fogOutput, skyFog);
 }`;
 
 export function createSky() {
@@ -253,7 +258,7 @@ export function createSky() {
     uZenith: col(), uMid: col(), uHorizon: col(), uGlow: col(), uFogColor: col(),
     uCloudLit: col(), uCloudLitHigh: col(), uCloudShade: col(),
     uGlowK: { value: 0.3 }, uCover: { value: 0.3 }, uHigh: { value: 0.2 }, uDensity: { value: 1 }, uTowers: { value: 0 }, uOvercast: { value: 0 },
-    uNight: { value: 0 }, uGain: { value: 1 }, uFlash: { value: 0 }, uFog: { value: 0 }, uBurn: { value: 0 },
+    uNight: { value: 0 }, uGain: { value: 1 }, uFlash: { value: 0 }, uFog: { value: 0 }, uDenseFog: { value: 0 }, uBurn: { value: 0 },
     showSunDisc: { value: 1 }, time: { value: 0 },
   };
   const material = new THREE.ShaderMaterial({ uniforms, vertexShader: VERT, fragmentShader: FRAG, side: THREE.BackSide, depthWrite: false });

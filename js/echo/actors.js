@@ -454,7 +454,7 @@ export function createActors({scene,camera,walk,requestRender,audio}, world, {on
         bikeSteer:walk.bikeSteer||0,bikeLean:world.bikeLean(),bikePitch:world.bikePitch(),boost:walk.bikeBoosting,
         bikeSpeed:walk.bikeSpeed||0,
         bikeGrounded:walk.grounded && ((walk.bikeSpeed||0)<.24||walk.bikeReversing),physics:walk.physics,airborne,
-        swim:water&&{blend:water.blend,phase:strokePhase,tread},fishing,reading:walk.actorReading&&walk.grounded&&!onSeat,
+        swim:water&&{blend:water.blend,phase:strokePhase,tread},fishing,reading:walk.actorReading&&walk.grounded&&!onSeat&&speed<.1,
         firstPersonOnFoot:viewIndex===2&&!onSeat&&!walk.boating&&!walk.swimming&&!walk.actorFishing&&punch===undefined,
         idle:!walk.actorFishing&&!walk.inputPaused&&walk.grounded&&!onSeat,punch,jump:T.MathUtils.smoothstep(walk.lift,.05,.58)})) requestRender(1);
       if (pedals===undefined) player.groundFeet(walk.physics,walk.grounded&&!walk.boating&&!onSeat&&!water);
@@ -510,6 +510,10 @@ export function createActors({scene,camera,walk,requestRender,audio}, world, {on
     const spot=companion.position();
     return dog.root.visible&&spot&&distance(p,spot)<12;
   };
+  function npcPosition(id) {
+    if(storyActor?.npc.id===id&&storyActor.actor.root.visible) return storyActor.pos;
+    return assigned.find(record=>record.npc.id===id&&record.actor.root.visible)?.pos;
+  }
   function nearby(p) {
     return assigned.filter(record=>record.actor.root.visible&&distance(p,record.pos)<7)
       .map(({npc,pos})=>({npc,pos}));
@@ -540,7 +544,7 @@ export function createActors({scene,camera,walk,requestRender,audio}, world, {on
     for(const hit of ray.intersectObjects([...contacts.map(r=>r.actor.root),...(petNearby(point)?[dog.root]:[])],true)) {
       let root=hit.object;
       while(root.parent&&root.parent!==group) root=root.parent;
-      if(root===dog.root) {onPet();return;}
+      if(root===dog.root&&!hit.object.isSprite) {onPet();return;}
       const npc=contacts.find(r=>r.actor.root===root)?.npc;
       if(npc) {onNpc?.(npc);return;}
     }
@@ -580,6 +584,6 @@ export function createActors({scene,camera,walk,requestRender,audio}, world, {on
     requestRender();
   }
 
-  return {tick,nearby,inspectTap,attack,setCatTitle,setStoryActor,focusSpeaker,faceInteraction,viewCamera,cycleView,isFirstPerson:()=>viewIndex===2,cast:assigned,pet:dog.root,setAppearance,appearance:()=>playerModel,
+  return {tick,nearby,npcPosition,inspectTap,attack,setCatTitle,setStoryActor,focusSpeaker,faceInteraction,viewCamera,cycleView,isFirstPerson:()=>viewIndex===2,cast:assigned,pet:dog.root,setAppearance,appearance:()=>playerModel,
     petSpot:()=>companion.position()&&{...companion.position()},canPet:()=>petData.petMode!=='hidden'&&petNearby(walk.pose()),updatePetName,playWithPet:companion.play,storySpot:goal=>goal&&storyLocation===storyKey(goal)?storyActor?.pos:undefined,get player(){return player.root;}};
 }

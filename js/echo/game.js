@@ -222,7 +222,7 @@ export async function startEcho(twin, { beginStory: startOnEntry = true } = {}) 
     try {return await auth.ensure({online:true,autoWechat:!automatic})&&await adoptAccount(auth.getUser());}
     finally {
       onlineIntent=false;
-      if(!dialog.open) walk.inputPaused=previousPause;
+      walk.inputPaused=previousPause;
     }
   }
   const live=createLive({scene,walk,requestRender,worldHost,onAppearance:model=>actors.setAppearance(model),
@@ -247,7 +247,7 @@ export async function startEcho(twin, { beginStory: startOnEntry = true } = {}) 
         }
         return approved;
       } finally {
-        if(!dialog.open) walk.inputPaused=false;
+        walk.inputPaused=false;
       }
     }});
   wantsPublic=()=>live.state.on;
@@ -348,12 +348,12 @@ export async function startEcho(twin, { beginStory: startOnEntry = true } = {}) 
     return twin.touchMode?mobileReview('已保存到校园相册。'):null;
   }
   const filming=createFreeCamera(twin,byId('echo-camera-hud'),capturePhoto,actors);
-  const modalOpen=()=>dialog.open&&dialog.dataset.view!=='animal';
-  const paused=()=>entryProfilePending||modalOpen()||walk.inputPaused||filming.active||filming.photoActive||document.hidden||twin.orientationBlocked();
+  const movementPaused=()=>entryProfilePending||walk.inputPaused||filming.active||filming.photoActive||document.hidden||twin.orientationBlocked();
+  const paused=()=>dialog.open||movementPaused();
   function toggleFilm() {
     if(filming.active) {filming.close();return;}
     if(worldFlight||walk.actorFishing||social.state.sheet||filming.photoActive||entryProfilePending||twin.orientationBlocked()) return;
-    if(dialog.open) {dialog.close();walk.inputPaused=false;}
+    if(dialog.open) dialog.close();
     if(paused()) return;
     touch?.reset();
     filming.open(actors.viewCamera());
@@ -664,7 +664,7 @@ export async function startEcho(twin, { beginStory: startOnEntry = true } = {}) 
     requestRender();
   }
   // 剧情引擎：主线、支线、随机事件、属性都归它管
-  const story=createStory({state,say,persist,progress,lakeBank,reward,touchMode:twin.touchMode,isDialogOpen:modalOpen});
+  const story=createStory({state,say,persist,progress,lakeBank,reward,touchMode:twin.touchMode,isDialogOpen:()=>dialog.open});
 
   const beginStory=()=>{
     if(story.state.started) {dialog.close();story.resume();return;}
@@ -880,7 +880,7 @@ export async function startEcho(twin, { beginStory: startOnEntry = true } = {}) 
       try { await live.editProfile(); }
       finally {
         entryProfilePending=false;
-        if(!dialog.open) walk.inputPaused=false;
+        walk.inputPaused=false;
       }
     },
     animals,
@@ -984,14 +984,13 @@ export async function startEcho(twin, { beginStory: startOnEntry = true } = {}) 
     if(dialog.open||worldFlight||!dialog.dataset.relock) return;
     delete dialog.dataset.relock;
     if (twin.touchMode||filming.active||document.body.classList.contains('echo-camera-photo')) return;
-    walk.inputPaused=false;
+    if(walk.inputPaused) return;
     walk.canvas.focus();
     walk.requestLock();
   }
   dialog.addEventListener('close',()=>{
     if(dialog.open||walk.actorFishing) return;
     const takingPhoto=document.body.classList.contains('echo-camera-photo');
-    if (dialog.dataset.view!=='animal'&&!takingPhoto&&!entryProfilePending&&!worldFlight) walk.inputPaused=false;
     walk.actorFishing=false;
     walk.actorReading=false;
     actors.focusSpeaker(null);
@@ -1065,7 +1064,7 @@ export async function startEcho(twin, { beginStory: startOnEntry = true } = {}) 
     &&(world.fishingIceNearby()||Boolean(world.fishingTarget()));
   byId('echo-share').addEventListener('click',()=>menus.open('share'));
   byId('echo-calendar').addEventListener('click',()=>{if(!paused()) menus.open('time');});
-  byId('echo-profile')?.addEventListener('click',menus.pet);
+  byId('echo-profile')?.addEventListener('click',()=>menus.open('mine'));
   byId('echo-film-shortcut')?.addEventListener('click',toggleFilm);
   const restoreHud=byId('echo-hud-restore');
   let restoreHudTimer;
@@ -1141,12 +1140,7 @@ export async function startEcho(twin, { beginStory: startOnEntry = true } = {}) 
     audio.unlock();
     if(filming.active||filming.photoActive||twin.orientationBlocked()) return;
     const menuId=event.shiftKey?undefined:menuKeys.get(event.code);
-    if(dialog.open&&dialog.dataset.view==='animal'&&event.code==='Escape') {
-      event.preventDefault();
-      dialog.close();
-      return;
-    }
-    if(modalOpen()) {
+    if(dialog.open) {
       if(menus.handleDialogueKey(event.code)) {
         event.preventDefault();
         restoreConversationMouse();
@@ -1238,7 +1232,7 @@ export async function startEcho(twin, { beginStory: startOnEntry = true } = {}) 
       }
     } finally {
       entryProfilePending=false;
-      if(!dialog.open) walk.inputPaused=false;
+      walk.inputPaused=false;
       openEntryPanel();
       if(showMine) menus.open('mine');
     }
@@ -1251,14 +1245,14 @@ export async function startEcho(twin, { beginStory: startOnEntry = true } = {}) 
   function tick(now,dt) {
     filming.tick(dt);
     touch?.update();
-    services.tick(dt,(paused()&&dialog.dataset.view!=='dispatch')||filming.active);
-    boats.tick(dt,paused()||filming.active||filming.photoActive);
+    services.tick(dt,movementPaused());
+    boats.tick(dt,movementPaused());
     world.updateDroppedBikes(now,dt);
     world.updateIceBikes(now);
     if(unmounted?.sunk) unmounted=null;
     world.updateSubmergedBikes(now);
     if (state.bike) {
-      const ridingPaused=paused()&&!filming.photoActive;
+      const ridingPaused=movementPaused()&&!filming.photoActive;
       world.updateRide(walk.pose(),ridingPaused?0:dt);
       const water=walk.bicycleWater();
       if(water!==undefined) {
@@ -1284,7 +1278,11 @@ export async function startEcho(twin, { beginStory: startOnEntry = true } = {}) 
     const pose=walk.pose();
     animals.tick(now,dt,pose,isPaused);
     const animal=menus.activeAnimal();
-    if(animal&&(dist(pose,animal)>6.5||walk.riding||walk.passenger||walk.boating||walk.swimming||walk.flying)) dialog.close();
+    const npc=menus.activeNpc();
+    const npcPosition=npc&&actors.npcPosition(npc);
+    if((animal&&(dist(pose,animal)>6.5||walk.riding||walk.passenger||walk.boating||walk.swimming||walk.flying))
+      ||(npc&&(!npcPosition||dist(pose,npcPosition)>7))
+      ||(dialog.open&&dialog.dataset.view==='pet'&&!actors.canPet())) dialog.close();
     const activeVitals=!isPaused&&dt>0;
     const vitalsElapsed=activeVitals&&lastVitalsAt!==undefined?Math.max(0,(now-lastVitalsAt)/1000):0;
     lastVitalsAt=activeVitals?now:undefined;
@@ -1437,7 +1435,6 @@ export async function startEcho(twin, { beginStory: startOnEntry = true } = {}) 
               if(animal.kind==='cat') offer('campus-'+animal.id,'与猫互动',()=>menus.animal(animal),animal,5,'animal');
               else offer('campus-'+animal.id,'互动 · '+animal.name,()=>menus.animal(animal),animal,5,'animal');
             }
-            if(actors.canPet()) offer('companion','与'+life.data.petName+'互动',menus.pet,actors.petSpot(),4.5,'animal');
             for(const peer of social.nearbyInteractions(current)) {
               offer(peer.id,peer.label,peer.run,peer.position,7,'npc');
             }

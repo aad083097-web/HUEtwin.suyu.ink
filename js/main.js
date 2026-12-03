@@ -362,17 +362,14 @@ async function start() {
   if (echoMode) await initialTime;
 
   const environmentControls = echoMode ? createEnvironmentControls() : null;
-  let lastCampusSeason, snowBase = 1;
+  let lastCampusSeason, morningFog = false;
   const updateWorld = (force = false, dt = 0) => {
     if (!echoMode) return false;
     const calendar = clock.sample();
     const current = environmentControls?.update(calendar, dt) ?? calendar;
-    const targetSnowBase = !calendar.drill && environmentControls?.weather ? 0 : 1;
-    const nextSnowBase = force || Math.abs(snowBase - targetSnowBase) < .001
-      ? targetSnowBase : THREE.MathUtils.damp(snowBase, targetSnowBase, 1.05, dt);
-    const snowMoving = nextSnowBase !== snowBase;
-    snowBase = nextSnowBase;
-    const changed = season.key !== current.season || weather.key !== current.weather;
+    const nextMorningFog = current.morningFog && !environmentControls.weather;
+    const changed = season.key !== current.season || weather.key !== current.weather || morningFog !== nextMorningFog;
+    morningFog = nextMorningFog;
     season.set(current.season);
     weather.set(current.weather);
     const hours = current.hours;
@@ -384,7 +381,7 @@ async function start() {
       if (lastCampusSeason && lastCampusSeason !== current.season && !force) ui.seasonNotice(season.label);
       lastCampusSeason = current.season;
     }
-    return changed || advanced || force || snowMoving;
+    return changed || advanced || force;
   };
   updateWorld(true);
   if (!echoMode && !touchMode && isDebug) {
@@ -452,11 +449,7 @@ async function start() {
   // 首帧应用初始参数
   let currentClimate;
   const applyClimate = (dt = 0) => {
-    const seasonal = snowBase === 1 ? season.values : {
-      ...season.values, groundSnow: season.values.groundSnow * snowBase,
-      snowFall: season.values.snowFall * snowBase,
-    };
-    const p = composeClimate(seasonal, weather.values, time.hours);
+    const p = composeClimate(season.values, weather.values, time.hours, morningFog, campus.scale);
     currentClimate = p;
     env.apply(p, echoMode);
     particles.setIntensity(p);
