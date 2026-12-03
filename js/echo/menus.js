@@ -522,7 +522,7 @@ export function createMenus(game) {
     zoomOut.disabled=true;
     selected.append(subhead('选择目的地'),caption(twin.touchMode?'点建筑或地图空白处标点。':'点建筑标记，或在图上右键标点。'));
     locations.append(selected,status,row(zoomOut,scale,zoomIn),
-      caption('共 '+game.atlasPlaces.length+' 处标记 · 放大可看密集楼名'));
+      caption('共 '+game.atlasPlaces.length+' 处标记'));
     const atlas=el('section',undefined,'echo-atlas');
     const legend=el('ul',undefined,'echo-map-legend');
     legend.setAttribute('aria-label','地图图例');
@@ -533,14 +533,26 @@ export function createMenus(game) {
     }
     const north=el('span','↑ 北','echo-atlas-north');
     map.append(north);
-    atlas.append(viewport);
+    const mapFrame=el('div',undefined,'echo-map-frame');
+    mapFrame.append(viewport);
+    atlas.append(mapFrame);
     (twin.touchMode?locations:atlas).append(legend);
     const mapColumn=el('div',undefined,'echo-map-column');
     const {here,away,plans}=mapSchedule();
     mapColumn.append(atlas,here,away);
     if(!twin.touchMode&&plans) locations.append(plans);
     layout.append(mapColumn,locations);p.append(layout);
-    game.minimap.placePins(map,game.atlasPlaces,pickDestination,atlasSelection);
+    const showLabels=game.minimap.placePins(map,game.atlasPlaces,pickDestination,atlasSelection);
+    const labels=button('',()=>setLabels(labels.getAttribute('aria-pressed')!=='true'),'echo-map-label-toggle');
+    labels.setAttribute('aria-label','显示地图地名');
+    labels.title='显示地图地名';
+    function setLabels(show) {
+      labels.setAttribute('aria-pressed',String(show));
+      labels.innerHTML=icon(show?'eye':'eyeClosed');
+      showLabels(show);
+    }
+    setLabels(false);
+    mapFrame.append(labels);
     const routeControls=twin.touchMode?locations:p;
     if(!pause()&&game.destination()) routeControls.append(button('结束导航',()=>{game.navigate(null);explore();}));
     if(state.route) routeControls.append(row(button('显示下一站提示',game.routeHint),button('结束路线',()=>{stopMission('已回到探索');dialog.close();})));

@@ -357,6 +357,7 @@ export function createWorld({scene, camera, walk, requestRender}) {
   let pedalPhase=0, wheelPhase=0, frontWheelPhase=0, rideFloor, ridePitch=0, supportLean=0, contactKey='';
   let roadside, ridingRoadside;
   const submergedBikes=new Map();
+  const iceBikes=new Map();
   const droppedBikes=new Map();
   addRoadsideBikes(group,walk,requestRender)
     .then(result=>{roadside=result;})
@@ -385,6 +386,7 @@ export function createWorld({scene, camera, walk, requestRender}) {
     const floor=walk.rideFloor;
     const fit=wheelProfile(walk,p.x,p.z,yaw,0,floor);
     Object.assign(ridingRoadside,{x:p.x,z:p.z,y:fit.center+.018,yaw,pitch:fit.pitch,roll:0});
+    rememberIceBike(ridingRoadside.id,ridingRoadside,ridingRoadside);
     roadside.writeBike(ridingRoadside,true,true);
   }
   const waypoint=new T.Group();
@@ -456,6 +458,18 @@ export function createWorld({scene, camera, walk, requestRender}) {
     const progress=ice?.active ? ice.snapshot().amount : 0;
     const bucket=Math.floor(progress*24);
     const key=Math.floor(p.x*2)+':'+Math.floor(p.z*2)+':'+Math.floor(p.height*2)+':'+bucket;
+    if (walk.boating) {
+      const yaw=walk.boatYaw??0;
+      // Cast well beyond the hull. Try the bow and both sides near obstructions.
+      for(const distance of [10,6,3.4]) for(const angle of [yaw,yaw-Math.PI/2,yaw+Math.PI/2,yaw+Math.PI]) {
+        const mx=p.x-distance*Math.sin(angle), mz=p.z-distance*Math.cos(angle);
+        const level=waterAt(mx,mz);
+        if(level!==undefined&&clear(mx,level,mz)) {
+          return new T.Vector3(origin.x+mx*s,level+.08*s,origin.z+mz*s);
+        }
+      }
+      return null;
+    }
     if(waterAt(p.x,p.z)!==undefined) return null;
     if(key!==searchedAt || (bankTarget&&(waterAt(bankTarget.x,bankTarget.z)===undefined||!clear(bankTarget.x,bankTarget.y,bankTarget.z)))) {
       searchedAt=key;
@@ -527,6 +541,7 @@ export function createWorld({scene, camera, walk, requestRender}) {
     requestRender();
   }
   function rider(active,station,parking) {
+    if (active) iceBikes.delete(station);
     if (movingBike.visible!==active) {rideFloor=undefined;ridePitch=0;supportLean=0;contactKey='';}
     if (ridingRoadside) roadside.writeBike(ridingRoadside,bicycleReady(ridingRoadside.id));
     ridingRoadside=roadside?.points.find(bike=>bike.id===station);
@@ -544,6 +559,7 @@ export function createWorld({scene, camera, walk, requestRender}) {
         parked.rotation.x=parking.pitch;
         parked.rotation.z=parking.roll;
       }
+      rememberIceBike(parking.phase,parking,null,parked);
     }
     requestRender();
   }
@@ -570,7 +586,8 @@ export function createWorld({scene, camera, walk, requestRender}) {
     mesh.rotation.y=T.MathUtils.degToRad(-parking.bearing);
     mesh.userData.steering.rotation.y=movingBike.userData.steering.rotation.y;
     mesh.userData.wheels.forEach((wheel,i)=>{wheel.rotation.x=movingBike.userData.wheels[i].rotation.x;});
-    droppedBikes.set(parking.phase,{mesh,parking,speed,roadside:ridingRoadside,tip:0,initialLean:mesh.rotation.z});
+    droppedBikes.set(parking.phase,{mesh,parking,speed,roadside:ridingRoadside,tip:0,
+      initialLean:mesh.rotation.z,onIce:bicycleIceAt(parking.x,parking.z,mesh.position.y)});
   }
   function cancelBikeDrop(id) {
     const bike=droppedBikes.get(id);
@@ -578,10 +595,55 @@ export function createWorld({scene, camera, walk, requestRender}) {
     removeBikeMesh(bike.mesh);
     droppedBikes.delete(id);
   }
+  function bicycleIceAt(x,z,y) {
+    const s=walk.scale;
+    const surface=walk.physics.lakeIce.surface(group.position.x+x*s,group.position.z+z*s);
+    return surface!==undefined&&Math.abs(group.position.y+y*s-surface)<.72*s;
+  }
+  function rememberIceBike(id,parking,point,mesh) {
+    if (bicycleIceAt(parking.x,parking.z,mesh?.position.y??parking.y)) {
+      iceBikes.set(id,{parking,point,mesh});
+    }
+  }
+  function openLakeUnder(x,z,y) {
+    const s=walk.scale, wx=group.position.x+x*s, wz=group.position.z+z*s;
+    const top=group.position.y+(y+1.5)*s;
+    const water=walk.physics.water(wx,wz,top,3*s);
+    const lake=walk.physics.lakeWater(wx,wz,top,3*s);
+    if(water!==undefined&&lake!==undefined&&Math.abs(water-lake)<.03*s) return lake;
+  }
+  function updateIceBikes(now) {
+    for(const [id,{parking,point,mesh}] of iceBikes) {
+      const water=openLakeUnder(parking.x,parking.z,mesh?.position.y??parking.y);
+      if(water===undefined) continue;
+      iceBikes.delete(id);
+      parking.sunk=true;
+      let copy;
+      if (mesh) {
+        copy=detachedBike(mesh,point);
+        mesh.visible=false;
+      } else {
+        copy=bikeModel();
+        copy.position.set(parking.x,parking.y,parking.z);
+        copy.rotation.set(parking.pitch??0,parking.yaw??0,parking.roll??0,'YXZ');
+        if (point?.red) copy.traverse(part=>{if(part.material===yellow) part.material=red;});
+        group.add(copy);
+        roadside.writeBike(point,false);
+      }
+      sinkBike(id,water,now,copy,point);
+    }
+  }
   function updateDroppedBikes(now,dt) {
     if(dt<=0) return;
     for(const [id,bike] of droppedBikes) {
       const {mesh,parking}=bike;
+      const thaw=bike.onIce?openLakeUnder(parking.x,parking.z,mesh.position.y):undefined;
+      if(thaw!==undefined) {
+        droppedBikes.delete(id);
+        parking.sunk=true;
+        sinkBike(id,thaw,now,mesh,bike.roadside);
+        continue;
+      }
       const yaw=mesh.rotation.y, a=Math.sin(yaw), b=Math.cos(yaw);
       const scale=walk.scale;
       let floor=(walk.walkableGround(group.position.x+parking.x*scale,group.position.z+parking.z*scale)-group.position.y)/scale;
@@ -595,7 +657,7 @@ export function createWorld({scene, camera, walk, requestRender}) {
         const frontX=wx-a*.65*direction*scale,frontZ=wz-b*.65*direction*scale;
         const ground=walk.walkableGround(wx,wz);
         const water=walk.physics.water(wx,wz,group.position.y+(floor+.75)*scale,5*scale);
-        if(water!==undefined&&ground===undefined) {
+        if(water!==undefined&&(ground===undefined||ground<water-.24*scale)) {
           mesh.position.x=x;
           mesh.position.z=z;
           droppedBikes.delete(id);
@@ -624,12 +686,14 @@ export function createWorld({scene, camera, walk, requestRender}) {
         mesh.position.y+=Math.max(0,gripClearance);
       }
       keepTiresAboveRoad(walk,mesh,group,floor);
+      bike.onIce=bicycleIceAt(parking.x,parking.z,mesh.position.y);
       if(bike.tip===1) {
         const pose={x:parking.x,z:parking.z,y:mesh.position.y,yaw,pitch:mesh.rotation.x,roll:mesh.rotation.z};
         Object.assign(parking,pose);
         cancelBikeDrop(id);
         if(bike.roadside) {
           Object.assign(bike.roadside,pose);
+          rememberIceBike(id,bike.roadside,bike.roadside);
           roadside.writeBike(bike.roadside,true,true);
         } else rider(false,null,parking);
       }
@@ -638,20 +702,23 @@ export function createWorld({scene, camera, walk, requestRender}) {
   }
   function sinkBike(id,water,now,mesh=detachedBike(movingBike,ridingRoadside),point=ridingRoadside) {
     mesh.name='落水的自行车';
+    const s=walk.scale;
+    const bottom=walk.physics.support(group.position.x+mesh.position.x*s,
+      group.position.z+mesh.position.z*s,water-.06*s,12*s);
     submergedBikes.set(id,{mesh,started:now,height:mesh.position.y,tilt:mesh.rotation.z,
-      water:(water-group.position.y)/walk.scale,roadside:point});
+      bottom:((bottom??water-1.6*s)-group.position.y)/s,roadside:point});
   }
   function updateSubmergedBikes(now) {
     for(const [id,bike] of submergedBikes) {
       const elapsed=(now-bike.started)/1000;
       const t=Math.min(1,elapsed/1.6);
       if(bike.mesh.visible) {
-        bike.mesh.position.y=T.MathUtils.lerp(bike.height,bike.water-1.6,t*t);
+        bike.mesh.position.y=T.MathUtils.lerp(bike.height,bike.bottom,t*t);
         bike.mesh.rotation.z=T.MathUtils.lerp(bike.tilt,1.15,t);
         bike.mesh.visible=t<1;
         requestRender();
       }
-      if(elapsed<10) continue;
+      if(elapsed<30) continue;
       removeBikeMesh(bike.mesh);
       submergedBikes.delete(id);
       if(bike.roadside) {
@@ -719,5 +786,5 @@ export function createWorld({scene, camera, walk, requestRender}) {
     const floor=walk.surfaceAt(worldX,worldZ);
     return floor!==undefined && !walk.waterAt(worldX,worldZ,floor) && walk.physics.clearAt(worldX,floor,worldZ);
   }
-  return {updateBoards, preview, rider, nearbyRoadside, pickRoadside, parkRoadside, dropBike, cancelBikeDrop, updateDroppedBikes, updateRide, sinkBike, updateSubmergedBikes, bicycleReady, pedalAngle:()=>movingBike.visible?pedalPhase:undefined, bikeFloor:()=>rideFloor, bikePitch:()=>ridePitch, bikeLean:()=>movingBike.rotation.z, target, detail, canPlace, fishingCast, fishingPoint, fishingTarget, fishingIceNearby, setFishingTarget, fishingMotion, fishingPose, tickFishing};
+  return {updateBoards, preview, rider, nearbyRoadside, pickRoadside, parkRoadside, dropBike, cancelBikeDrop, updateDroppedBikes, updateRide, sinkBike, updateIceBikes, updateSubmergedBikes, bicycleReady, pedalAngle:()=>movingBike.visible?pedalPhase:undefined, bikeFloor:()=>rideFloor, bikePitch:()=>ridePitch, bikeLean:()=>movingBike.rotation.z, target, detail, canPlace, fishingCast, fishingPoint, fishingTarget, fishingIceNearby, setFishingTarget, fishingMotion, fishingPose, tickFishing};
 }

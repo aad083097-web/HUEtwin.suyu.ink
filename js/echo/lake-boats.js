@@ -1,0 +1,193 @@
+import * as THREE from 'three';
+
+const DECK = .32;
+const BOARD_REACH = 5;
+const HALF_LENGTH = 1.8;
+const HALF_WIDTH = .68;
+const paddleWood = new THREE.MeshStandardMaterial({color:0xb8814a,roughness:.86});
+const deckWood = new THREE.MeshStandardMaterial({color:0xe0bc85,roughness:.92});
+const shafts = new THREE.CylinderGeometry(.027,.036,1.5,8);
+const blades = new THREE.BoxGeometry(.25,.59,.049);
+
+function hullModel(color) {
+  const boat=new THREE.Group();
+  const outline=new THREE.Shape();
+  outline.moveTo(-.55,1.68);
+  outline.lineTo(.55,1.68);
+  outline.quadraticCurveTo(.96,.55,.69,-.66);
+  outline.quadraticCurveTo(.50,-1.65,0,-2.05);
+  outline.quadraticCurveTo(-.50,-1.65,-.69,-.66);
+  outline.quadraticCurveTo(-.96,.55,-.55,1.68);
+  const paint=new THREE.MeshStandardMaterial({color,roughness:.72});
+  const hull=new THREE.Mesh(new THREE.ExtrudeGeometry(outline,{
+    depth:.31,bevelEnabled:true,bevelThickness:.065,bevelSize:.08,bevelSegments:1,curveSegments:9,
+  }),paint);
+  hull.rotation.x=Math.PI/2;
+  hull.position.y=.29;
+  hull.castShadow=hull.receiveShadow=true;
+  const deck=new THREE.Mesh(new THREE.ShapeGeometry(outline,9),deckWood);
+  deck.rotation.x=-Math.PI/2;
+  deck.scale.set(.91,-.93,1);
+  deck.material.side=THREE.DoubleSide;
+  deck.position.y=.31;
+  deck.receiveShadow=true;
+  boat.add(hull,deck);
+  for (const [z,width] of [[-.92,1.03],[.93,1.27]]) {
+    const bench=new THREE.Mesh(new THREE.BoxGeometry(width,.12,.31),paddleWood);
+    bench.position.set(0,.45,z);
+    bench.castShadow=true;
+    boat.add(bench);
+  }
+  const paddles=[-1,1].map(side=>{
+    const pivot=new THREE.Group();
+    pivot.position.set(side*.72,.46,-.23);
+    const oar=new THREE.Group();
+    const shaft=new THREE.Mesh(shafts,paddleWood);
+    shaft.position.y=.25;
+    const blade=new THREE.Mesh(blades,deckWood);
+    blade.position.y=.99;
+    oar.add(shaft,blade);
+    oar.rotation.z=-side*Math.PI/2;
+    pivot.add(oar);
+    boat.add(pivot);
+    return {pivot,oar,side};
+  });
+  return {boat,paddles};
+}
+
+export function createLakeBoats({scene,walk,requestRender}, say) {
+  const {model,scale,physics}=walk;
+  const origin=model.position;
+  const boats=[];
+  let aboard;
+  const worldX=x=>origin.x+x*scale, worldZ=z=>origin.z+z*scale;
+  const height=(x,z)=>physics.lakeWater(worldX(x),worldZ(z),origin.y+8*scale,24*scale);
+  const water=(x,z)=>physics.fishingWater(worldX(x),worldZ(z),origin.y+8*scale,24*scale);
+  function fits(x,z,yaw,sample) {
+    const a=Math.sin(yaw), b=Math.cos(yaw);
+    return [[0,0],[0,-HALF_LENGTH],[0,HALF_LENGTH],[-HALF_WIDTH,0],[HALF_WIDTH,0]]
+      .every(([side,fore])=>sample(x+side*b+fore*a,z-side*a+fore*b)!==undefined);
+  }
+  // Find a shallow-water mooring near each named shoreline anchor using the
+  // real lake collider. The opposite shore and other ponds are independent.
+  for (const [index,[x,z,color]] of [[-37,-35,0x597b83],[-21,-48,0xa06649],[-67,-67,0x455d70]].entries()) {
+    let best;
+    for(let r=0;r<=45&&!best;r+=2) {
+      for(let i=0;i<16;i++) {
+        const angle=i*Math.PI/8, bx=x+r*Math.cos(angle), bz=z+r*Math.sin(angle);
+        if (boats.some(b=>Math.hypot(b.x-bx,b.z-bz)<9)) continue;
+        const y=height(bx,bz);
+        if(y===undefined || !fits(bx,bz,angle,height)) continue;
+        if(![-1,1].some(side=>walk.walkableGround(worldX(bx+Math.cos(angle)*3.3*side),worldZ(bz-Math.sin(angle)*3.3*side))!==undefined)) continue;
+        best={x:bx,z:bz,yaw:angle,y};
+        break;
+      }
+    }
+    if (!best) continue;
+    const {boat,paddles}=hullModel(color);
+    boat.name='精工湖划艇 '+(index+1);
+    boat.scale.setScalar(scale);
+    boat.position.set(worldX(best.x),best.y,worldZ(best.z));
+    boat.rotation.y=best.yaw;
+    scene.add(boat);
+    boats.push({...best,boat,paddles,phase:0,speed:0});
+  }
+
+  function positionRider(b) {
+    const deck=b.boat.position.y+DECK*scale;
+    walk.eyeHeight=1.68;
+    walk.camera.position.set(worldX(b.x),deck+walk.eyeHeight*scale,worldZ(b.z));
+    walk.floor=deck;
+    walk.eye=walk.camera.position.y;
+    walk.boatYaw=b.yaw;
+  }
+  function board(b) {
+    const p=walk.pose();
+    if(aboard||walk.riding||walk.passenger||p.flying||(!walk.grounded&&!walk.swimming)||
+      Math.hypot(b.x-p.x,b.z-p.z)>BOARD_REACH||Math.abs(walk.camera.position.y-b.y)>3.5*scale) return false;
+    aboard=b;
+    walk.boating=true;
+    document.body.classList.add('echo-boating');
+    walk.keys.clear();
+    walk.waterMotion=null;
+    walk.swimming=walk.jumping=walk.wadeJump=walk.onLakeIce=false;
+    walk.grounded=true;
+    walk.velocity=walk.lift=0;
+    positionRider(b);
+    requestRender();
+    say('前后划桨 · 左右转向 · 可在船上钓鱼');
+    return true;
+  }
+  function release() {
+    if (!aboard) return;
+    aboard.speed=0;
+    aboard=undefined;
+    walk.boating=false;
+    document.body.classList.remove('echo-boating');
+    walk.boatYaw=undefined;
+    walk.keys.clear();
+    requestRender();
+  }
+  function leave() {
+    if(!aboard) return;
+    const b=aboard, a=Math.sin(b.yaw), c=Math.cos(b.yaw);
+    const p=walk.pose();
+    const sides=[1,-1].flatMap(side=>[1.45,2.10,2.8].map(distance=>({
+      x:b.x+c*side*distance,z:b.z-a*side*distance,
+    })));
+    for(const spot of sides) {
+      const floor=walk.walkableGround(worldX(spot.x),worldZ(spot.z));
+      if(floor!==undefined&&Math.abs(floor-b.y)<1.1*scale) {
+        release();
+        walk.landAt({...p,...spot});
+        return;
+      }
+    }
+    const spot=sides.find(({x,z})=>water(x,z)!==undefined);
+    if(!spot) {say('船边没有安全的落脚处');return;}
+    const y=water(spot.x,spot.z);
+    release();
+    walk.grounded=false;
+    walk.camera.position.set(worldX(spot.x),y+.61*scale,worldZ(spot.z));
+    walk.eye=walk.camera.position.y;
+    walk.enterWater();
+    requestRender();
+  }
+  function tick(dt,paused) {
+    if(!aboard) return;
+    const b=aboard;
+    const oldYaw=b.yaw;
+    const sailing=!paused&&!walk.inputPaused&&!walk.actorFishing;
+    const {f,r,pressed}=walk.axes();
+    const braking=pressed('Space')||!sailing;
+    const target=!braking?f*(f<0?1.7:3.9):0;
+    b.speed=braking?0:THREE.MathUtils.damp(b.speed,target,f?2.4:1.5,dt);
+    const yaw=b.yaw-(sailing?r*1.38*dt:0);
+    const x=b.x-Math.sin(yaw)*b.speed*dt, z=b.z-Math.cos(yaw)*b.speed*dt;
+    if ((x!==b.x||z!==b.z||yaw!==b.yaw)&&fits(x,z,yaw,water)&&
+        !boats.some(other=>other!==b&&Math.hypot(other.x-x,other.z-z)<3.3)) {
+      Object.assign(b,{x,z,yaw});
+    } else if(x!==b.x||z!==b.z) b.speed=0;
+    if(sailing&&(f||r)) b.phase+=dt*(3.4+Math.abs(f)*2.2);
+    for(const {pivot,oar,side} of b.paddles) {
+      const strength=sailing?Math.max(Math.abs(f),Math.abs(r)*.66):0;
+      const phase=b.phase+side*r*.75;
+      pivot.rotation.y=Math.sin(phase)*side*.44*strength*Math.sign(f||1);
+      oar.rotation.z=-side*(Math.PI/2+Math.cos(phase)*.30*strength);
+    }
+    const ice=physics.lakeIce.surface(worldX(b.x),worldZ(b.z));
+    const level=Math.max(b.y,ice??b.y);
+    const levelChanged=b.boat.position.y!==level;
+    b.boat.position.set(worldX(b.x),level,worldZ(b.z));
+    b.boat.rotation.y=b.yaw;
+    positionRider(b);
+    if(levelChanged||oldYaw!==b.yaw||f||r||Math.abs(b.speed)>.015) requestRender();
+  }
+  function check(p,offer) {
+    if(aboard) {offer('leave-boat','下船',leave);return;}
+    for(const b of boats) if(Math.hypot(b.x-p.x,b.z-p.z)<=BOARD_REACH) {
+      offer('board-boat-'+b.boat.id,'登上划艇',()=>board(b),b,BOARD_REACH);
+    }
+  }
+  return {tick,check,release,get active(){return Boolean(aboard);},get count(){return boats.length;}};
+}

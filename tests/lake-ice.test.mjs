@@ -85,6 +85,21 @@ test('Rapier and Walk agree on standable ice, break-through and climbing back on
   assert.equal(physics.water(0,0,2,3),undefined);
   assert.ok(Math.abs(physics.support(0,0,2)-.035)<.001);
   assert.ok(physics.lakeIce.footing(0,0,.04));
+  // A player left on the old lake-bed height must settle on newly solid ice
+  // even while stationary, both on foot and on the bicycle.
+  walk.inputPaused=true;
+  for (const riding of [false,true]) {
+    walk.riding=riding;
+    walk.camera.position.set(0,-.9+1.68+.025,0);
+    walk.eyeHeight=1.68;
+    walk.floor=-.9;
+    assert.equal(walk.update(1/60),true);
+    assert.ok(walk.camera.position.y-walk.eyeHeight>=.035);
+    assert.ok(Math.abs(walk.floor-.035)<.001);
+    assert.ok(walk.grounded&&walk.onLakeIce);
+  }
+  walk.inputPaused=walk.riding=false;
+  walk.eyeHeight=1.68;
   walk.camera.position.y=.035+1.68+.025;
   walk.floor=.035;
   for (let i=0;i<3;i++) {

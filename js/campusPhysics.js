@@ -21,6 +21,7 @@ export async function createCampusPhysics(campus, treeRows = [], groundAt, onIce
   const matrix = new THREE.Matrix4(), point = new THREE.Vector3();
   const floors = new Set(), lawns = new Set(), water = new Set(), roads = new Set();
   const waterBounds = [];
+  const stepSurfaces = new Map();
   let colliders = 0, triangles = 0, campusLake, iceHandle, lakeMesh;
   let iceBottom = Infinity, iceTop = -Infinity;
   function addMesh(mesh, isWater, isRoad = false) {
@@ -59,6 +60,15 @@ export async function createCampusPhysics(campus, treeRows = [], groundAt, onIce
       }
     }
     if (isRoad) roads.add(collider.handle);
+    if (!isWater) {
+      const name=mesh.userData.name||mesh.name;
+      const materials=Array.isArray(mesh.material)?mesh.material:[mesh.material];
+      const surface=materials.some(m=>roadKind(name,m.name)==='asphalt')?'asphalt'
+        : materials.some(m=>m.userData.paperLawn||/草[坪地坡面]|草皮|混合草|土岸/.test(m.name))
+          ||/草[坪地坡面]|草皮|自然岸坡|湖心岛自然土岸/.test(name)?'grass'
+        : 'paving';
+      stepSurfaces.set(collider.handle,surface);
+    }
     if (/^landscape__.*草[地坪]/.test(mesh.userData.name || mesh.name)) lawns.add(collider.handle);
     if (/^(landscape__|site_base|学院湖畔连体草坡__|lake_natural_bank__|lake_crescent_island__)/.test(mesh.userData.name || mesh.name)) floors.add(collider.handle);
     triangles += indices.length / 3;
@@ -138,10 +148,15 @@ export async function createCampusPhysics(campus, treeRows = [], groundAt, onIce
   try { storage = globalThis.localStorage; } catch { /* session only */ }
   const ice = createLakeIce({ storage, onImpact: onIceImpact, waterAt: (x,z) =>
     levelAt(origin.x+x*scale,origin.z+z*scale) });
+  function iceSurface(x,z) {
+    if (!iceCovers(x,z)) return;
+    return rayY(x,z,origin.y+(iceTop+.10)*scale,(iceTop-iceBottom+.20)*scale,
+      c=>c.handle===iceHandle,true);
+  }
   function iceFooting(x,z,foot) {
-    if (toY(foot) < iceBottom-.12 || toY(foot) > iceTop+.12 || !iceCovers(x,z)) return false;
-    const level = levelAt(x,z);
-    return level !== undefined && Math.abs(foot-level-ICE_SURFACE_OFFSET*scale) <= .12*scale;
+    if (toY(foot) < iceBottom-.12 || toY(foot) > iceTop+.12) return false;
+    const surface = iceSurface(x,z);
+    return surface !== undefined && Math.abs(foot-surface) <= .12*scale;
   }
   const lakeIce = {
     mesh: lakeMesh,
@@ -149,6 +164,7 @@ export async function createCampusPhysics(campus, treeRows = [], groundAt, onIce
     setWinter: ice.setWinter,
     snapshot: ice.snapshot,
     footing: iceFooting,
+    surface: iceSurface,
     land(x,z,foot) {
       return iceFooting(x,z,foot) && ice.land(toX(x),toZ(z));
     },
@@ -230,7 +246,7 @@ export async function createCampusPhysics(campus, treeRows = [], groundAt, onIce
     const top = foot + (step + .015) * scale;
     const nextX = eyePosition.x + wanted.x * scale;
     const nextZ = eyePosition.z + wanted.z * scale;
-    const support = rayY(nextX, nextZ, top, (step + .22) * scale, solid, true);
+    const support = rayY(nextX, nextZ, top, (step + .22) * scale, solidAt(nextX,nextZ), true);
     if (support === undefined) return;
     const rise = (support - foot) / scale;
     if (rise < -.19 || rise > step) return;
@@ -250,6 +266,12 @@ export async function createCampusPhysics(campus, treeRows = [], groundAt, onIce
     terrain(x, z, top) { return rayY(x, z, top, top - origin.y + 60 * scale, c => floors.has(c.handle)); },
     support(x, z, top, depth = 240 * scale) { return rayY(x, z, top, depth, solidAt(x,z), true); },
     water(x, z, top, depth) { return rayY(x, z, top, depth, waterFilterAt(x,z)); },
+    stepSurface(x,z,foot) {
+      const ray=new RAPIER.Ray({x:toX(x),y:toY(foot)+.18,z:toZ(z)},{x:0,y:-1,z:0});
+      const hit=world.castRayAndGetNormal(ray,.65,false,excludeSensors,undefined,player,undefined,solidAt(x,z));
+      if (!hit) return 'paving';
+      return hit.collider.handle===iceHandle?'ice':stepSurfaces.get(hit.collider.handle)||'paving';
+    },
     nearFishingWater,
     fishingWater,
     fishingArcClear,

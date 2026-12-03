@@ -11,8 +11,9 @@ export function findShoreCast(x,z,waterAt,clear=()=>true) {
   if(waterAt(x,z)!==undefined) return null;
   const step=1;
   const prior=directions.map(()=>false);
-  // Retain the longer cast into an open lake, but let the bobber settle
-  // closer in on a small pond or narrow wetland if there is enough clearance.
+  // Prefer ten metres of continuous water beyond the bank. Keep closer
+  // clear landing points for narrow ponds and wetlands.
+  let fallback=null;
   for(let range=step;range<=SHORE_CAST_RANGE;range+=step) {
     const candidates=[];
     for(let i=0;i<directions.length;i++) {
@@ -26,7 +27,7 @@ export function findShoreCast(x,z,waterAt,clear=()=>true) {
         if(waterAt(x+dx*middle,z+dz*middle)===undefined) dry=middle;
         else wet=middle;
       }
-      for(const [inside,margin] of [[2.5,2],[1.6,.4],[1,.4],[.55,.4]]) {
+      for(const [inside,margin] of [[10,1.5],[7,.8],[4,.6],[2.5,.5],[1.6,.4],[1,.4],[.55,.4]]) {
         const tx=x+dx*(wet+inside),tz=z+dz*(wet+inside);
         const y=waterAt(tx,tz);
         if(y===undefined||!marginChecks.every(([a,b])=>{
@@ -34,12 +35,21 @@ export function findShoreCast(x,z,waterAt,clear=()=>true) {
           return level!==undefined&&Math.abs(level-y)<.35;
         })) continue;
         if(!clear(tx,y,tz)) continue;
+        let continuous=true;
+        for(let offset=1;offset<inside;offset+=1) {
+          const level=waterAt(x+dx*(wet+offset),z+dz*(wet+offset));
+          if(level===undefined||Math.abs(level-y)>=.35) {continuous=false;break;}
+        }
+        if(!continuous) continue;
         candidates.push({x:tx,z:tz,y,shore:wet,inside});
         break;
       }
     }
-    if(candidates.length) return candidates.reduce((best,point)=>
-      point.shore<best.shore||(point.shore===best.shore&&point.inside>best.inside)?point:best);
+    for(const point of candidates) {
+      if(!fallback||point.inside>fallback.inside||
+        (point.inside===fallback.inside&&point.shore<fallback.shore)) fallback=point;
+    }
+    if(fallback?.inside===10) return fallback;
   }
-  return null;
+  return fallback;
 }
