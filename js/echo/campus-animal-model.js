@@ -3,6 +3,8 @@ import { FBXLoader } from 'three/addons/loaders/FBXLoader.js';
 import { clone } from 'three/addons/utils/SkeletonUtils.js';
 import { gunzipSync, strFromU8 } from 'three/addons/libs/fflate.module.js';
 
+export const ANIMAL_SIZE_MULTIPLIER=1.5;
+
 const assets=new URL('../../assets/campus-animals/',import.meta.url);
 const cache=new Map(), variants=['Black_D','Gray_D','Red_D','White'];
 const manager=new T.LoadingManager();
@@ -89,7 +91,7 @@ export function makeCampusAnimal(kind,coat,{companion=false,requestRender=()=>{}
       const bounds=new T.Box3().setFromObject(actor);
       const center=bounds.getCenter(new T.Vector3());
       const size=bounds.getSize(new T.Vector3());
-      const length=dog ? (companion ? .88 : .80) : .62;
+      const length=(dog ? (companion ? .88 : .80) : .62)*ANIMAL_SIZE_MULTIPLIER;
       const scale=length/Math.max(size.x,size.y,size.z);
       const mount=new T.Group();
       mount.scale.setScalar(scale);

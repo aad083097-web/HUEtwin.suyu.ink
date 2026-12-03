@@ -1,6 +1,6 @@
 import * as T from 'three';
 import { nameTag } from './scene.js';
-import { makeCampusAnimal } from './campus-animal-model.js';
+import { ANIMAL_SIZE_MULTIPLIER, makeCampusAnimal } from './campus-animal-model.js';
 import { createCatEncounters } from './cat-encounters.mjs';
 import { CAMPUS_CATS, CAMPUS_DOGS, CAT_COATS, CAT_LEVELS, CAT_FEEDS, cleanCatSave, catLevel,
   catTitles, CAT_FOLLOW_POINTS, CAT_ADOPT_POINTS, CAT_MAX_POINTS } from './campus-cats.mjs';
@@ -73,7 +73,7 @@ export function createCampusAnimals({scene,walk,time,weather,audio,requestRender
   function label(animal) {
     if(animal.label) return;
     animal.label=nameTag(animal.name,{compact:true,textOnly:true});
-    animal.label.position.y=animal.kind==='dog'?.82:.63;
+    animal.label.position.y=(animal.kind==='dog'?.82:.63)*ANIMAL_SIZE_MULTIPLIER;
     animal.label.scale.multiplyScalar(.46);
     animal.model.root.add(animal.label);
   }
@@ -256,8 +256,12 @@ export function createCampusAnimals({scene,walk,time,weather,audio,requestRender
       render||=model.root.visible!==visible;
       model.root.visible=visible;
       if(!visible) continue;
-      if(near<7&&model.ready) label(animal);
-      if(animal.label) animal.label.visible=near<7;
+      const showName=near<7&&(animal.kind!=='cat'||isFollower||save.records[animal.id]?.adopted);
+      if(showName&&model.ready) label(animal);
+      if(animal.label) {
+        render||=animal.label.visible!==showName;
+        animal.label.visible=showName;
+      }
       if(!action&&!paused&&!isFollower) {
         const points=save.records[animal.id]?.points||0;
         if(animal.kind==='cat'&&near<3.1&&fleeing&&points<4&&now>(animal.reactionAt||0)) {

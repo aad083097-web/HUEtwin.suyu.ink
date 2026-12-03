@@ -1,3 +1,4 @@
+import { bindWindowClose, WINDOW_CLOSE_HINT } from './window-close.js';
 const paths = {
   map: '<path d="m3 6 6-3 6 3 6-3v15l-6 3-6-3-6 3zM9 3v15m6-12v15"/>',
   log: '<path d="M5 3h13v18H5zM8 7h7m-7 4h7m-7 4h4"/>',
@@ -35,7 +36,7 @@ export function icon(name) {
 export const pages = [
   ['explore', '地图', 'map', 'M'],
   ['story', '任务', 'log', 'J'],
-  ['survival', '挑战', 'flag', '3'],
+  ['survival', '挑战', 'flag', 'N'],
   ['create', '工坊', 'build', '4'],
   ['journal', '手记', 'journal', '5'],
   ['partner', 'AI 搭档', 'chat', '6'],
@@ -53,6 +54,7 @@ export const menuShortcuts = [
 ];
 
 export function mountInterface(touchMode) {
+  bindWindowClose();
   document.body.insertAdjacentHTML('beforeend', `
     <header class="echo-top" aria-label="世界状态">
       <div class="echo-mark"><span class="campus-sigil" aria-hidden="true"></span>
@@ -89,7 +91,7 @@ export function mountInterface(touchMode) {
     </aside>
     ${touchMode?'</div><div id="echo-mobile-social"></div>':''}
     <span class="echo-aim" aria-hidden="true"></span>
-    <div class="echo-prompt">
+    <div class="echo-prompt" id="echo-interaction-prompt" aria-label="附近互动" hidden>
       <button type="button" id="echo-interact" hidden><kbd>F</kbd><span></span></button>
     </div>
     <div class="echo-touch-controls" aria-label="触屏操作">
@@ -98,7 +100,6 @@ export function mountInterface(touchMode) {
         <button type="button" id="echo-touch-view" aria-label="切换视角">${icon('eye')}</button>
         <button type="button" id="echo-touch-boost" hidden>加速</button>
         <div class="echo-touch-vertical">
-          <button type="button" id="echo-touch-fish" aria-label="钓鱼" hidden>${icon('fish')}<span>钓鱼</span></button>
           <button type="button" id="echo-touch-jump" aria-label="跳跃">${icon('jump')}<span>跳跃</span></button>
         </div>
       </div>
@@ -136,7 +137,7 @@ export function mountInterface(touchMode) {
     </aside>
     <section class="echo-phone" id="echo-phone" aria-label="校园相机" hidden>
       <div class="echo-phone-layout">
-        <header class="echo-phone-head"><strong>校园相机</strong><button type="button" data-phone="close" aria-label="关闭相机">×</button></header>
+        <header class="echo-phone-head"><strong>校园相机</strong><button type="button" data-phone="close" aria-label="关闭相机" aria-keyshortcuts="Space Escape">×${WINDOW_CLOSE_HINT}</button></header>
         <div class="echo-phone-view" tabindex="0" aria-label="照片取景范围，拖动调整视角，方向键移动人物">
           <i aria-hidden="true"></i><span class="echo-photo-corners" aria-hidden="true"></span>
           <div class="echo-photo-movement" role="group" aria-label="移动人物">
@@ -169,7 +170,7 @@ export function mountInterface(touchMode) {
     </div>
     <dialog class="echo-dialog" id="echo-dialog" aria-labelledby="echo-dialog-title">
       <header><div><p class="echo-dialog-label">校园回声</p><h2 id="echo-dialog-title"></h2></div>
-        <button type="button" id="echo-close" aria-label="关闭">${icon('close')}<kbd>Esc</kbd></button>
+        <button type="button" id="echo-close" aria-label="关闭" aria-keyshortcuts="Space Escape">${icon('close')}${WINDOW_CLOSE_HINT}</button>
       </header>
       <nav class="echo-tabs" aria-label="游戏档案">
         ${pages.map(([id, label, symbol, key]) => `<button type="button" data-panel="${id}">${icon(symbol)} <span>${label}</span><kbd>${key}</kbd></button>`).join('')}
@@ -190,18 +191,18 @@ export function mountInterface(touchMode) {
   function setMenu(open,focus=false) {
     shortcuts.hidden=!open;
     toggle.setAttribute('aria-expanded',String(open));
+    if(open) {
+      toggle.setAttribute('aria-keyshortcuts','Space Escape');
+      toggle.title='关闭菜单（空格 / Esc）';
+    } else {
+      toggle.removeAttribute('aria-keyshortcuts');
+      toggle.title='';
+    }
     if(focus) (open?shortcuts.querySelector('button'):toggle).focus();
   }
   toggle.addEventListener('click',()=>setMenu(shortcuts.hidden,true));
   document.addEventListener('click',event=>{
     if (!shortcuts.hidden&&!toggle.contains(event.target)) setMenu(false);
   });
-  document.addEventListener('keydown',event=>{
-    if (shortcuts.hidden) return;
-    if (event.key==='Escape') {
-      event.stopImmediatePropagation();
-      setMenu(false,true);
-    }
-  },true);
   return {closeMenu:()=>setMenu(false)};
 }

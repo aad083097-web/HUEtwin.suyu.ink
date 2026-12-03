@@ -49,6 +49,8 @@ const PAVILION_BASE_COLORS = {
   '水岸木亭 · 浅暖石台': [0.5, 0.44, 0.35],
   '水岸木亭 · 深灰栏杆': [0.052, 0.054, 0.046],
 };
+const LIBRARY_PLAZA_STONE = /^library_square__图书馆广场(?:浅灰石砖|深灰铺装)$/;
+const LIBRARY_PLAZA_INLAY = 'library_square__图书馆广场深灰铺装';
 const LIBRARY_GLAZING = '图书馆__图书馆蓝灰幕墙';
 const LIBRARY_MULLIONS = '图书馆__图书馆窗框';
 const CIVIC_NIGHT_GLASS = /^(?:(?:会议服务中心|综合服务中心).*__蓝灰玻璃|创新创业中心.*__(?:蓝灰玻璃|航拍玻璃|航拍窗扇))/;
@@ -57,6 +59,7 @@ const CIVIC_NIGHT_GLASS = /^(?:(?:会议服务中心|综合服务中心).*__蓝�
 function materialKind(mesh, m) {
   const name = mesh.userData.name || mesh.name;
   if (name === LIBRARY_GLAZING) return 'libraryGlass';
+  if (LIBRARY_PLAZA_STONE.test(name)) return 'plaza';
   if (CIVIC_NIGHT_GLASS.test(name)) return 'civicGlass';
   if (WATER.test(mesh.name) || WATER.test(m.name)) return 'water';
   if (m.userData.paperLawn) return 'lawn';
@@ -374,7 +377,7 @@ function fixModel(model, customModel) {
     if (/^site_base/.test(o.name)) o.material = o.material.clone();
     // 这四栋楼的玻璃与其他建筑共用调色板，独立材质可把夜间亮窗限在这些幕墙。
     const name = o.userData.name || o.name;
-    if (CIVIC_NIGHT_GLASS.test(name) || name === LIBRARY_GLAZING || name === LIBRARY_MULLIONS) {
+    if (CIVIC_NIGHT_GLASS.test(name) || name === LIBRARY_GLAZING || name === LIBRARY_MULLIONS || LIBRARY_PLAZA_STONE.test(name)) {
       const isolate = material => {
         const copy = material.clone();
         // Three 克隆 userData，但不克隆 onBeforeCompile。
@@ -417,6 +420,9 @@ function fixModel(model, customModel) {
       // the campus-scale depth buffer can't resolve their separation.
       if (name === LIBRARY_GLAZING || name === LIBRARY_MULLIONS) Object.assign(m, {
         polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: name === LIBRARY_GLAZING ? -10 : -12,
+      });
+      if (name === LIBRARY_PLAZA_INLAY) Object.assign(m, {
+        polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -6,
       });
       patchMaterial(m, materialKind(o, m));
     }

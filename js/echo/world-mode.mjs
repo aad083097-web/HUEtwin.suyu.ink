@@ -1,3 +1,4 @@
+import { WINDOW_CLOSE_HINT } from './window-close.js';
 // World mode is independent from the local/WeChat account that owns the save.
 export function entryWorldMode(params) {
   if (params.get('online') === '1' || params.get('resume-public') === '1') return 'public';
@@ -47,6 +48,9 @@ export function confirmWorldSwitch(target, options) {
   const actions = document.createElement('footer');
   const cancel = el('button','取消'), enter = el('button',copy.confirm);
   cancel.value='cancel';cancel.autofocus=true;
+  cancel.setAttribute('aria-label','取消');
+  cancel.setAttribute('aria-keyshortcuts','Space Escape');
+  cancel.insertAdjacentHTML('beforeend',WINDOW_CLOSE_HINT);
   enter.value='confirm';enter.className='echo-primary';
   actions.append(cancel,enter);content.append(actions);
   dialog.append(content);

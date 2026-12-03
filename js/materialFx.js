@@ -105,6 +105,17 @@ float fxNoise(vec2 p) {
   vec2 i = floor(p), f = fract(p); vec2 u = f * f * (3.0 - 2.0 * f);
   return mix(mix(fxHash(i), fxHash(i + vec2(1, 0)), u.x), mix(fxHash(i + vec2(0, 1)), fxHash(i + vec2(1, 1)), u.x), u.y);
 }
+#ifdef IS_PLAZA
+// Average the periodic grout strips over each pixel footprint, one axis at a time.
+vec2 plazaJointCoverage(vec2 coord, float width) {
+  vec2 span = max(fwidth(coord), vec2(.001));
+  vec2 low = coord + width*.5 - span*.5;
+  vec2 high = low + span;
+  vec2 coverage = (floor(high)-floor(low))*width
+    + min(fract(high), vec2(width)) - min(fract(low), vec2(width));
+  return clamp(coverage/span, 0.0, 1.0);
+}
+#endif
 vec3 fxGrassTint(vec3 live) {
   float luminance = dot(live, vec3(.21,.72,.07));
   vec3 straw = vec3(.41,.337,.128) * clamp(.56 + luminance * 2.0,.57,1.25);
@@ -154,23 +165,14 @@ const APPLY_GLSL = /* glsl */ `
 #endif
 
 #ifdef IS_PLAZA
-  // Preserve the larger stone pattern after fine joints fall below a pixel.
   vec2 pavingXZ = vWorldPosFx.xz;
   vec2 slab = pavingXZ / vec2(1.40, 1.02);
-  vec2 footprint = fwidth(slab);
-  vec2 seam = abs(fract(slab + .5) - .5);
-  vec2 edge = smoothstep(vec2(.026) - footprint*.54, vec2(.026) + footprint*.54, seam);
-  float detail = 1.0 - smoothstep(.19,.85,length(footprint));
-  float slabs = mix(.82,1.13,fxHash(floor(slab))) * (.74 + .26 * edge.x * edge.y);
-  vec2 courses = pavingXZ / vec2(5.60, 4.08);
-  vec2 coursePixel = clamp(fwidth(courses),vec2(.001),vec2(.4));
-  vec2 courseEdge = smoothstep(vec2(.050)-coursePixel*.65,vec2(.050)+coursePixel*.65,
-    abs(fract(courses+.5)-.5));
-  float courseBlend = 1.0 - smoothstep(.12,.68,length(coursePixel));
-  float largeSlabs = mix(.75,1.22,fxHash(floor(courses))) * (.85 + .15*courseEdge.x*courseEdge.y);
-  float bands = mix(.80,1.18,fxNoise(pavingXZ * .16)) * mix(1.0,largeSlabs,courseBlend*.81);
-  float aggregate = 1.0 + (fxNoise(pavingXZ * 19.0) - .5) * .24 * (1.0 - smoothstep(.023,.17,length(fwidth(pavingXZ))));
-  diffuseColor.rgb *= mix(1.0, bands * mix(1.0, slabs, detail) * aggregate, smoothstep(.22,.74,upness));
+  vec2 joint = plazaJointCoverage(slab, .042);
+  vec2 course = plazaJointCoverage(slab / 4.0, .031);
+  float stoneTone = mix(.94, 1.07, fxNoise(pavingXZ * .18));
+  float jointTone = (1.0 - .20*joint.x) * (1.0 - .20*joint.y);
+  float courseTone = (1.0 - .14*course.x) * (1.0 - .14*course.y);
+  diffuseColor.rgb *= mix(1.0, stoneTone * jointTone * courseTone, smoothstep(.22,.74,upness));
 #endif
 
 #if defined(IS_ASPHALT) || defined(IS_PAVING)

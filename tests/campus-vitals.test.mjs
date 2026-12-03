@@ -32,3 +32,19 @@ test('eating stops starvation and a low-health player can recover while full',()
   assert.ok(vitals.eat());
   assert.equal(vitals.data.health,30);
 });
+
+test('seasonal allowance updates the wallet once per shared season and survives reload',()=>{
+  let writes=0;
+  const life={vitals:{coins:25}};
+  const vitals=createCampusVitals(life,()=>writes++);
+  assert.ok(vitals.grantAllowance(10));
+  assert.equal(vitals.data.coins,1025);
+  assert.deepEqual(vitals.data.history[0],{label:'生活费到账',amount:1000});
+  assert.equal(writes,1);
+  const reopened=createCampusVitals(JSON.parse(JSON.stringify(life)),()=>writes++);
+  assert.equal(reopened.grantAllowance(9),false);
+  assert.equal(reopened.grantAllowance(10),false);
+  assert.ok(reopened.grantAllowance(11));
+  assert.equal(reopened.data.coins,2025);
+  assert.equal(writes,2);
+});

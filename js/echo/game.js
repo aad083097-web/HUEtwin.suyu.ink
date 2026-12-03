@@ -1,3 +1,5 @@
+import { jumpStyle, steppedJumpFrame, STEP_JUMP_SECONDS } from './jump-transition.mjs';
+import { assignInteractionKeys, INTERACTION_KEYS } from './interaction-keys.mjs';
 import { createAccountProgress } from './account-progress.js';
 import * as THREE from 'three';
 import { PLACES, PLACE, KINDS, CHALLENGE, STORY_SITES } from './world.mjs';
@@ -71,7 +73,7 @@ export async function startEcho(twin, { beginStory: startOnEntry = true } = {}) 
   document.title='校园回声 · 河北工程大学';
   const {closeMenu}=mountInterface(twin.touchMode);
   let onlineIntent=false;
-  let publicFlight;
+  let worldFlight;
   let isPublicWorld=()=>false, wantsPublic=()=>false;
   if(['online','resume-public','login','world','panel'].some(key=>installed.has(key))) {
     const url=new URL(location.href);
@@ -85,6 +87,7 @@ export async function startEcho(twin, { beginStory: startOnEntry = true } = {}) 
   const transferNotice=document.createElement('div');
   transferNotice.className='echo-world-transfer';
   transferNotice.setAttribute('role','status');
+  transferNotice.setAttribute('aria-live','polite');
   transferNotice.hidden=true;
   document.body.append(transferNotice);
   function restoreAccount({panel}={}) {
@@ -133,7 +136,7 @@ export async function startEcho(twin, { beginStory: startOnEntry = true } = {}) 
     actors.setCatTitle(animals.title()?.name);
     stopMission();
     dismount(true);
-    returnCart();
+    leaveCart({forced:true});
     destination=null;
     story.reload();
     restorePosition();
@@ -149,7 +152,7 @@ export async function startEcho(twin, { beginStory: startOnEntry = true } = {}) 
       publicVisited:progress.get('play')?.publicVisited===true});
   };
   function savePosition() {
-    if(!walk.active||walk.flying||walk.boating||state.quest||state.route||publicFlight) return;
+    if(!walk.active||walk.flying||walk.boating||state.quest||state.route||worldFlight) return;
     const {x,z,bearing,pitch}=walk.pose();
     if(![x,z,bearing,pitch].every(Number.isFinite)) return;
     const position={x:Math.round(x*10)/10,z:Math.round(z*10)/10,bearing:Math.round(bearing),pitch:Math.round(pitch)};
@@ -225,7 +228,7 @@ export async function startEcho(twin, { beginStory: startOnEntry = true } = {}) 
   const live=createLive({scene,walk,requestRender,worldHost,onAppearance:model=>actors.setAppearance(model),
     beforeOnline:async()=>await authorizePublicEntry()&&await preparePublicEntry(),
     confirmSwitch:async target=>{
-      if(paused()||publicFlight||filming.active||filming.photoActive||services.passenger||inMission()) {
+      if(paused()||worldFlight||filming.active||filming.photoActive||services.passenger||inMission()) {
         say('请先结束当前活动，再切换世界');
         return false;
       }
@@ -260,7 +263,7 @@ export async function startEcho(twin, { beginStory: startOnEntry = true } = {}) 
   }
   const social=createSocial({live,touchMode:twin.touchMode,mobileRail:twin.touchMode?worldControls:null,
     onMe:twin.touchMode?null:()=>{if(!paused()&&!social.state.sheet) menus.open('mine');},
-    onChatNotice:audio.notifyChat,canInteract:()=>!paused()&&!walk.passenger,viewCamera:actors.viewCamera});
+    onChatNotice:audio.notifyChat,canInteract:()=>!paused()&&!walk.passenger});
   let announcedPublic=false;
   live.on(message=>{
     if(message.t==='world-status'&&!live.state.on) announcedPublic=false;
@@ -293,10 +296,16 @@ export async function startEcho(twin, { beginStory: startOnEntry = true } = {}) 
     });
     return result?{...place,...result,approach:undefined}:null;
   }
+  function jumpLanding(place) {
+    const [x,z]=place.approach||[place.x,place.z];
+    if(walk.jumpSurfaceAt({x,z})) return {...place,x,z,approach:undefined};
+    return mapLanding(place);
+  }
   world.updateBoards(state.boards);
   const dialog=byId('echo-dialog');
-  const interact=byId('echo-interact');
-  let actions=[],shownAction=null,lastTick=0,noticeTimer=0,lastRefresh=0,unmounted=null;
+  const prompt=byId('echo-interaction-prompt');
+  const interactionButtons=[byId('echo-interact')];
+  let actions=[],interactionChoices=[],lastTick=0,noticeTimer=0,lastRefresh=0,unmounted=null;
   async function capturePhoto(camera,preview,landscape,subject) {
     savePosition();
     const position=walk.model.worldToLocal(camera.position.clone());
@@ -339,10 +348,11 @@ export async function startEcho(twin, { beginStory: startOnEntry = true } = {}) 
     return twin.touchMode?mobileReview('已保存到校园相册。'):null;
   }
   const filming=createFreeCamera(twin,byId('echo-camera-hud'),capturePhoto,actors);
-  const paused=()=>entryProfilePending||dialog.open||walk.inputPaused||filming.active||filming.photoActive||document.hidden||twin.orientationBlocked();
+  const modalOpen=()=>dialog.open&&dialog.dataset.view!=='animal';
+  const paused=()=>entryProfilePending||modalOpen()||walk.inputPaused||filming.active||filming.photoActive||document.hidden||twin.orientationBlocked();
   function toggleFilm() {
     if(filming.active) {filming.close();return;}
-    if(publicFlight||walk.actorFishing||social.state.sheet||filming.photoActive||entryProfilePending||twin.orientationBlocked()) return;
+    if(worldFlight||walk.actorFishing||social.state.sheet||filming.photoActive||entryProfilePending||twin.orientationBlocked()) return;
     if(dialog.open) {dialog.close();walk.inputPaused=false;}
     if(paused()) return;
     touch?.reset();
@@ -351,7 +361,7 @@ export async function startEcho(twin, { beginStory: startOnEntry = true } = {}) 
   const touch=twin.touchMode?bindTouchControls(walk,filming,()=>say(actors.cycleView()),actors.inspectTap):null;
   const clickTone=event=>{
     const button=event.target.closest?.('button, a, [role="button"], summary');
-    if(button&&!button.disabled&&button.getAttribute('aria-disabled')!=='true'&&button!==interact&&button.id!=='echo-bell') audio.cue();
+    if(button&&!button.disabled&&button.getAttribute('aria-disabled')!=='true'&&!prompt.contains(button)&&button.id!=='echo-bell') audio.cue();
     else if(event.target===walk.canvas) audio.unlock();
   };
   document.addEventListener('click',clickTone,true);
@@ -399,21 +409,30 @@ export async function startEcho(twin, { beginStory: startOnEntry = true } = {}) 
     campusReward:reward,
     close:()=>dialog.close(),
     dispatch:()=>menus.dispatch(),
-    mountCart() {
+    mountCart(pose) {
+      if(!walk.canLandAt(pose)) {say('请等巡检车停在地面上。');return false;}
+      walk.landAt(pose);
       state.utility=true;walk.riding=true;walk.bikeYaw=walk.rotation.y;walk.vehicleSpeed=7.6;walk.driveSpeed=walk.bikeSpeed=0;
       byId('echo-speed').hidden=false;
       byId('echo-bell').hidden=false;
       document.body.classList.add('echo-riding');
+      return true;
     },
-    returnCart,
   });
-  function returnCart() {
+  function leaveCart({returning=false,forced=false}={}) {
     if(!state.utility) return;
+    const pose=services.cartPose();
+    const angle=pose.bearing*Math.PI/180;
+    const exit=[1.8,-1.8,2.4,-2.4].map(side=>({
+      x:pose.x+Math.cos(angle)*side,z:pose.z+Math.sin(angle)*side,bearing:pose.bearing,
+    })).find(point=>walk.canLandAt(point));
+    if(!exit&&!forced) {say('这里没有安全的下车位置，请换个地方停车。');return;}
     state.utility=false;walk.riding=false;walk.vehicleSpeed=undefined;walk.driveSpeed=walk.bikeSpeed=0;
     document.body.classList.remove('echo-riding');
     byId('echo-speed').hidden=byId('echo-bell').hidden=true;
-    services.parkCart();
-    say('巡检车已归还工坊');
+    services.parkCart(returning);
+    if(exit&&!forced) walk.landAt(exit);
+    if(returning) say('巡检车已归还工坊');
   }
   const coastSpeed=()=>{
     const drive=walk.driveSpeed||0;
@@ -482,18 +501,36 @@ export async function startEcho(twin, { beginStory: startOnEntry = true } = {}) 
     byId('echo-speed').hidden=byId('echo-bell').hidden=true;
     if(returnBike&&!silent) say('自行车已归还');
   };
-  const go=(place,{continuing=false}={})=>{
+  const go=(place,{continuing=false,jump=false}={})=>{
     if(services.passenger) {say('请到站下车后再前往其他地点。');return;}
     boats.release();
-    if(!continuing) {dismount(true);returnCart();destination=null;}
+    if(!continuing) {dismount(true);leaveCart({forced:true});destination=null;}
     walk.keys.clear();walk.flying=false;
     const [x,z]=(PLACE[place.id]===place&&place.approach)||[place.x,place.z];
-    walk.landAt({x,z,bearing:place.bearing||0,pitch:place.pitch||0});
+    const pose={x,z,bearing:place.bearing||0,pitch:place.pitch||0};
+    if(!jump||place.groundOnly||!walk.landFromJump(pose)) walk.landAt(pose);
     dialog.close();requestRender();
   };
 
+  function startJump(place,name) {
+    if(worldFlight||filming.active||filming.photoActive||walk.actorFishing||services.passenger||inMission()) return false;
+    worldFlight={deadline:performance.now()+180,arrival:place,jump:true,name,style:jumpStyle()};
+    audio.setTransferActive(true);
+    walk.releaseLock();
+    walk.keys.clear();
+    touch?.reset();
+    walk.inputPaused=true;
+    dialog.close();
+    document.body.classList.add('echo-transferring');
+    transferNotice.hidden=false;
+    transferNotice.dataset.flight='loading';
+    transferNotice.textContent='正在准备跳转…';
+    requestRender();
+    return true;
+  }
+
   function preparePublicEntry() {
-    if(publicFlight||filming.active||filming.photoActive||services.passenger||inMission()) {
+    if(worldFlight||filming.active||filming.photoActive||services.passenger||inMission()) {
       say('请先结束当前活动，再进入公共世界');
       return false;
     }
@@ -505,19 +542,22 @@ export async function startEcho(twin, { beginStory: startOnEntry = true } = {}) 
     touch?.reset();
     walk.inputPaused=true;
     transferNotice.hidden=false;
+    transferNotice.dataset.flight='countdown';
     transferNotice.textContent='即将进入公共世界 · 3 秒';
+    audio.setTransferActive(true);
     document.body.classList.add('echo-transferring');
     return new Promise(resolve=>{
-      publicFlight={deadline:performance.now()+3000,arrival,resolve};
+      worldFlight={deadline:performance.now()+3000,arrival,resolve};
     });
   }
 
-  function tickPublicEntry(now,dt) {
-    if(!publicFlight||twin.orientationBlocked()||document.hidden) return;
-    const flight=publicFlight;
+  function tickWorldFlight(now) {
+    if(!worldFlight||twin.orientationBlocked()||document.hidden) return;
+    const flight=worldFlight;
     if(!flight.camera) {
       const remaining=Math.ceil((flight.deadline-now)/1000);
       if(remaining>0) {
+        if(flight.jump) return;
         const label='即将进入公共世界 · '+remaining+' 秒';
         if(transferNotice.textContent!==label) transferNotice.textContent=label;
         return;
@@ -525,39 +565,106 @@ export async function startEcho(twin, { beginStory: startOnEntry = true } = {}) 
       const source=actors.viewCamera();
       flight.origin=source.clone();
       flight.camera=source.clone();
-      flight.elapsed=0;
-      flight.duration=matchMedia('(prefers-reduced-motion: reduce)').matches?0:4.2;
-      if(flight.arrival) go(flight.arrival);
-      flight.resolve(true);
-      transferNotice.textContent=flight.arrival?'前往图书馆广场':'正在切换世界';
-      if(flight.duration) audio.cue('world-flight',flight.duration);
+      flight.started=now;
+      const stepped=flight.style==='stepped';
+      flight.duration=matchMedia('(prefers-reduced-motion: reduce)').matches?0:
+        stepped?STEP_JUMP_SECONDS:flight.jump?3.1:4.2;
+      if(flight.jump) {
+        flight.departure=walk.camera.position.clone();
+        const destination=walk.jumpSurfaceAt(flight.arrival);
+        const {x,y,z}=destination??flight.departure;
+        flight.destination=new THREE.Vector3(x,y+(destination?1.7*walk.scale:0),z);
+        flight.flyTo=flight.destination.clone().add(flight.origin.position).sub(flight.departure);
+        flight.departure.y=flight.origin.position.y;
+      } else if(flight.arrival) go(flight.arrival);
+      if(stepped) {
+        const height=165*walk.scale;
+        flight.apex=Math.max(walk.box.max.y+45*walk.scale,flight.departure.y+height,flight.destination.y+height);
+        flight.overhead=new THREE.Quaternion().setFromEuler(new THREE.Euler(-Math.PI/2,0,0,'YXZ'));
+        flight.lastBeat=-1;
+        flight.elapsed=0;
+        flight.lastFrame=now;
+      }
+      flight.resolve?.(true);
+      if(flight.jump) {
+        transferNotice.dataset.flight='flying';
+        transferNotice.textContent=flight.name?'前往 '+flight.name:'前往任务地点';
+        missionDisplay();
+      } else {
+        transferNotice.dataset.flight='flying';
+        transferNotice.textContent=flight.arrival?'前往图书馆广场':'正在切换世界';
+      }
+      audio.cue('world-flight-start');
     }
-    const t=flight.duration?Math.min(1,flight.elapsed/flight.duration):1;
-    flight.elapsed+=dt;
+    let elapsed=(now-flight.started)/1000;
+    if(flight.style==='stepped') {
+      // Keep the cuts and impacts in sequence even if the renderer drops frames.
+      flight.elapsed+=Math.min(.20,(now-flight.lastFrame)/1000);
+      flight.lastFrame=now;
+      elapsed=flight.elapsed;
+    }
+    const t=flight.duration?Math.min(1,elapsed/flight.duration):1;
+    const step=flight.style==='stepped'?steppedJumpFrame(elapsed):null;
+    const travel=step?.travel??THREE.MathUtils.smootherstep(t,0,1);
+    if(flight.jump&&!flight.relocated&&(travel>.035||t===1)) {
+      go(flight.arrival,{jump:true});
+      flight.relocated=true;
+    }
+    const destinationCamera=actors.viewCamera();
+    if(flight.jump&&flight.relocated&&travel<.92) actors.player.visible=false;
     if(t===1) {
-      publicFlight=null;
+      if(flight.jump&&!flight.ready) {
+        flight.camera.copy(destinationCamera);
+        if(!flight.loading) {
+          flight.loading=true;
+          transferNotice.dataset.flight='loading';
+          transferNotice.textContent='正在加载目的地…';
+          void twin.prepareArrival().then(()=>{flight.ready=true;});
+        }
+        return;
+      }
+      worldFlight=null;
+      audio.cue('world-flight-end');
+      audio.setTransferActive(false);
       walk.inputPaused=false;
       transferNotice.hidden=true;
+      delete transferNotice.dataset.flight;
       document.body.classList.remove('echo-transferring');
       savePosition();
+      if(flight.jump) say(flight.name?'已跳转到 '+flight.name+' 附近':'已跳转到任务地点');
       requestRender();
       return;
     }
-    const destinationCamera=actors.viewCamera();
-    const travel=THREE.MathUtils.smootherstep(t,0,1);
-    const rise=Math.sin(Math.PI*travel)**1.4;
     const view=flight.camera;
-    view.position.lerpVectors(flight.origin.position,destinationCamera.position,travel);
-    view.position.y+=rise*(95*walk.scale+flight.origin.position.distanceTo(destinationCamera.position)*.28);
-    const overhead=new THREE.Quaternion().setFromEuler(new THREE.Euler(-Math.PI*.46,0,0,'YXZ'));
-    view.quaternion.copy(flight.origin.quaternion).slerp(destinationCamera.quaternion,travel)
-      .slerp(overhead,Math.min(1,rise*1.14));
+    if(step) {
+      if(step.beat>flight.lastBeat) {
+        flight.lastBeat=step.beat;
+        audio.cue('world-flight-beat',step.beat);
+      }
+      view.position.lerpVectors(flight.departure,flight.destination,step.travel);
+      view.position.y=THREE.MathUtils.lerp(view.position.y,flight.apex,step.height);
+      if(step.overhead<1) view.position.lerp(flight.origin.position,1-step.overhead);
+      view.quaternion.copy(flight.origin.quaternion).slerp(flight.overhead,step.overhead);
+      view.position.lerp(destinationCamera.position,step.handoff);
+      view.quaternion.slerp(destinationCamera.quaternion,step.handoff);
+      if(step.overhead>.24) walk.clearJumpCamera(view.position);
+    } else {
+      const rise=Math.sin(Math.PI*travel)**1.4;
+      const targetCamera=flight.flyTo??destinationCamera.position;
+      view.position.lerpVectors(flight.origin.position,targetCamera,travel);
+      view.position.y+=rise*((flight.jump?128:95)*walk.scale+flight.origin.position.distanceTo(targetCamera)*.28);
+      if(flight.flyTo) view.position.lerp(destinationCamera.position,THREE.MathUtils.smootherstep(t,.86,1));
+      const overhead=new THREE.Quaternion().setFromEuler(new THREE.Euler(-Math.PI*.46,0,0,'YXZ'));
+      view.quaternion.copy(flight.origin.quaternion).slerp(destinationCamera.quaternion,travel)
+        .slerp(overhead,Math.min(1,rise*1.14));
+      if(flight.jump&&rise>.025) walk.clearJumpCamera(view.position);
+    }
     view.aspect=destinationCamera.aspect;
     view.updateProjectionMatrix();
     requestRender();
   }
   // 剧情引擎：主线、支线、随机事件、属性都归它管
-  const story=createStory({state,say,persist,progress,lakeBank,reward,touchMode:twin.touchMode,isDialogOpen:()=>dialog.open});
+  const story=createStory({state,say,persist,progress,lakeBank,reward,touchMode:twin.touchMode,isDialogOpen:modalOpen});
 
   const beginStory=()=>{
     if(story.state.started) {dialog.close();story.resume();return;}
@@ -686,16 +793,13 @@ export async function startEcho(twin, { beginStory: startOnEntry = true } = {}) 
     if(!goal) {menus.open('explore');return;}
     const actor=destination?null:actors.storySpot(story.goal());
     const subject=destination?.mapPoint||goal;
-    const landing=actor?nearSpeaker(actor):destination?.mapPoint&&walk.canLandAt(goal)?goal:mapLanding(goal);
+    const landing=actor?nearSpeaker(actor):destination?.mapPoint&&walk.canLandAt(goal)?goal:jumpLanding(goal);
     if(!landing) {say('目标附近没有可站立的位置。');return;}
     const bearing=dist(landing,subject)>.1
       ? Math.atan2(subject.x-landing.x,landing.z-subject.z)*180/Math.PI
       : goal.bearing??walk.pose().bearing;
-    go({...landing,bearing,pitch:0});
-    missionDisplay();
-    savePosition();
     const name=actor?SPEAKERS[goal.step.who||goal.step.npc]:goal.name||PLACE[goal.place]?.name;
-    say(name?'已跳转到 '+name+' 附近':'已跳转到任务地点');
+    startJump({...landing,bearing,pitch:0,groundOnly:Boolean(actor)},name);
   }
 
   function nearSpeaker(actor) {
@@ -789,14 +893,16 @@ export async function startEcho(twin, { beginStory: startOnEntry = true } = {}) 
     suspendInteraction() {
       touch?.reset();
       actions=[];
-      interact.hidden=true;
+      paintActions();
     },
     audio,services,markHub,atlasPlaces,
     mapAction(place,jump) {
       if (inMission()||services.passenger) return '请结束当前挑战或到站下车后再使用。';
-      const target=mapLanding(place);
-      if (!target) return '标点附近没有可站立的地面，请在道路或广场上另选位置。';
-      if (jump) {go(target);say('已跳转到 '+place.name+' 附近');}
+      const target=jump?jumpLanding(place):mapLanding(place);
+      if (!target) return '标点附近没有安全落点，请另选位置。';
+      if (jump) {
+        if(!startJump(target,place.name)) return '请结束当前活动后再跳转。';
+      }
       else {
         destination={...target,mapPoint:place};
         dialog.close();
@@ -812,7 +918,11 @@ export async function startEcho(twin, { beginStory: startOnEntry = true } = {}) 
       const goal=story.goal();
       if(!goal||state.quest||state.route) return;
       const place=PLACE[goal.place];
-      if(place&&dist(walk.pose(),place)>70) go(place);
+      if(place&&dist(walk.pose(),place)>70) {
+        const landing=jumpLanding(place);
+        if(landing) startJump(landing,place.name);
+        else say('任务地点附近没有安全落点。');
+      }
       else dialog.close();
     },
     canWaitForStars,waitForStars,
@@ -871,7 +981,7 @@ export async function startEcho(twin, { beginStory: startOnEntry = true } = {}) 
   flashlight.visible=false;
   camera.add(flashlight,flashlight.target);
   function restoreConversationMouse() {
-    if(dialog.open||!dialog.dataset.relock) return;
+    if(dialog.open||worldFlight||!dialog.dataset.relock) return;
     delete dialog.dataset.relock;
     if (twin.touchMode||filming.active||document.body.classList.contains('echo-camera-photo')) return;
     walk.inputPaused=false;
@@ -881,7 +991,7 @@ export async function startEcho(twin, { beginStory: startOnEntry = true } = {}) 
   dialog.addEventListener('close',()=>{
     if(dialog.open||walk.actorFishing) return;
     const takingPhoto=document.body.classList.contains('echo-camera-photo');
-    if (!takingPhoto&&!entryProfilePending) walk.inputPaused=false;
+    if (dialog.dataset.view!=='animal'&&!takingPhoto&&!entryProfilePending&&!worldFlight) walk.inputPaused=false;
     walk.actorFishing=false;
     walk.actorReading=false;
     actors.focusSpeaker(null);
@@ -897,52 +1007,62 @@ export async function startEcho(twin, { beginStory: startOnEntry = true } = {}) 
     dialog.close();
     restoreConversationMouse();
   });
-  function aimedAction(p=walk.pose(), candidates=actions) {
+  function nearbyActions(p) {
     const angle=THREE.MathUtils.degToRad(p.bearing);
     const x=Math.sin(angle),z=-Math.cos(angle);
-    let closest, fallback, best=Infinity;
-    for(const action of candidates) {
-      if (!action.target) {fallback??=action;continue;}
+    return actions.flatMap(action=>{
+      if(!action.target) return [{action,score:2}];
       const dx=action.target.x-p.x,dz=action.target.z-p.z;
       const range=Math.hypot(dx,dz);
-      if (range>action.reach) continue;
+      if(range>action.reach) return [];
       const forward=range<.28?1:(dx*x+dz*z)/range;
-      if (forward<.56) continue;
-      const score=(1-forward)*11+range*.3;
-      if (score<best) {best=score;closest=action;}
-    }
-    return closest??fallback;
+      return [{action,score:(1-forward)*4+range*.3}];
+    }).sort((a,b)=>a.score-b.score).map(({action})=>action);
   }
-  function activate(current=aimedAction()) {
-    if(paused()||!current) return;
-    shownAction=null;interact.hidden=true;actions=[];audio.cue('interact');
-    actors.faceInteraction(current.target);
-    current.run();
+  function activate(action) {
+    if(paused()||!action) return;
+    actions=[];
+    paintActions();
+    audio.cue('interact');
+    actors.faceInteraction(action.target);
+    action.run();
     restoreConversationMouse();
   }
-  function paintActions() {
-    const action=aimedAction();
-    shownAction=action;
-    interact.hidden=!action||paused();
-    if(action) {
-      interact.querySelector('span').textContent=action.label;
-      interact.querySelector('kbd').textContent=action.id==='fish'?'H':'F';
+  function paintActions(p=walk.pose()) {
+    interactionChoices=paused()?[]:assignInteractionKeys(nearbyActions(p));
+    for(const [index,{key,action}] of interactionChoices.entries()) {
+      let button=interactionButtons[index];
+      if(!button) {
+        button=interactionButtons[0].cloneNode(true);
+        button.removeAttribute('id');
+        interactionButtons.push(button);
+        prompt.append(button);
+      }
+      button.dataset.choice=index;
+      const badge=button.querySelector('kbd'), label=button.querySelector('span');
+      badge.hidden=!key;
+      if(badge.textContent!==key) badge.textContent=key??'';
+      if(label.textContent!==action.label) label.textContent=action.label;
+      if(key) button.setAttribute('aria-keyshortcuts',key);
+      else button.removeAttribute('aria-keyshortcuts');
     }
+    for(const [index,button] of interactionButtons.entries()) button.hidden=index>=interactionChoices.length;
+    prompt.hidden=!interactionChoices.length;
   }
   const openTasks=()=>menus.open(state.route?'explore':state.quest?'survival':'story');
   taskButton.addEventListener('click',()=>{
     if(!story.state.started) beginStory();
     else openTasks();
   });
-  interact.addEventListener('click',()=>activate(shownAction));
+  prompt.addEventListener('click',event=>{
+    const button=event.target.closest('button[data-choice]');
+    if(button) activate(interactionChoices[Number(button.dataset.choice)]?.action);
+  });
   byId('echo-bell').addEventListener('click',ringBell);
   const walletButton=byId('echo-wallet');
   walletButton.addEventListener('click',()=>menus.open('status'));
-  const fishButton=byId('echo-touch-fish');
   const canFish=()=>!paused()&&!inMission()&&!walk.riding&&!walk.passenger&&!walk.flying&&!walk.swimming&&walk.grounded
     &&(world.fishingIceNearby()||Boolean(world.fishingTarget()));
-  const startFishing=()=>{if(canFish()) menus.fish();};
-  fishButton.addEventListener('click',startFishing);
   byId('echo-share').addEventListener('click',()=>menus.open('share'));
   byId('echo-calendar').addEventListener('click',()=>{if(!paused()) menus.open('time');});
   byId('echo-profile')?.addEventListener('click',menus.pet);
@@ -977,13 +1097,13 @@ export async function startEcho(twin, { beginStory: startOnEntry = true } = {}) 
     if(menuActions[id]) menuActions[id]();
     else menus.open(id);
   };
-  const menuKeys=new Map(menuShortcuts.map(([id,,,key])=>[/^\d$/.test(key)?'Digit'+key:'Key'+key,id]));
+  const menuKeys=new Map([...pages,...menuShortcuts].map(([id,,,key])=>[/^\d$/.test(key)?'Digit'+key:'Key'+key,id]));
   byId('echo-photo-shortcut')?.addEventListener('click',openPhone);
   byId('echo-menu').querySelectorAll('[data-tab]').forEach(button=>{
     button.addEventListener('click',()=>openMenuItem(button.dataset.tab));
   });
   const hint=byId('echo-control-tip');
-  const controlHint=locked=>locked?'WASD 移动 · F 操作 · E 交流 · 右键释放鼠标':'WASD 移动 · F 操作 · E 交流 · 右键锁定视角';
+  const controlHint=locked=>locked?'WASD 移动 · E/F/G/H 互动 · 右键释放鼠标':'WASD 移动 · E/F/G/H 互动 · 右键锁定视角';
   let lastTaskHint,controlHintTimer;
   function showTaskHint(guidance, selectedDestination) {
     const text=selectedDestination
@@ -1016,53 +1136,57 @@ export async function startEcho(twin, { beginStory: startOnEntry = true } = {}) 
   walk.addEventListener('notice',event=>say(event.text));
   walk.addEventListener('movement-sound',event=>audio.movementSound(event.kind,event.surface,event.strength));
   document.addEventListener('keydown',event=>{
-    if(walk.actorFishing||publicFlight||onlineIntent||entryProfilePending||event.defaultPrevented||!walk.active||event.repeat||event.ctrlKey||event.metaKey||event.altKey||
+    if(walk.actorFishing||worldFlight||onlineIntent||entryProfilePending||event.defaultPrevented||!walk.active||event.repeat||event.ctrlKey||event.metaKey||event.altKey||
       event.target.closest?.('.echo-world-confirm, input, textarea, select, [contenteditable]')) return;
     audio.unlock();
     if(filming.active||filming.photoActive||twin.orientationBlocked()) return;
-    if(dialog.open) {
+    const menuId=event.shiftKey?undefined:menuKeys.get(event.code);
+    if(dialog.open&&dialog.dataset.view==='animal'&&event.code==='Escape') {
+      event.preventDefault();
+      dialog.close();
+      return;
+    }
+    if(modalOpen()) {
       if(menus.handleDialogueKey(event.code)) {
         event.preventDefault();
         restoreConversationMouse();
         return;
       }
       const closeKey=menus.closeKey();
-      if(event.code===closeKey) {event.preventDefault();dialog.close();return;}
-      if(event.code==='KeyM' && ['place','life','photos','pet','fish','quiz'].includes(dialog.dataset.view)) {
+      if(!event.shiftKey&&event.code===closeKey) {event.preventDefault();dialog.close();return;}
+      if(menuId==='explore' && ['place','life','photos','pet','fish','quiz'].includes(dialog.dataset.view)) {
         event.preventDefault();dialog.close();return;
       }
       if(dialog.querySelector('.echo-tabs').hidden) return;
-      const tab=pages.find(([, , , key])=>key===event.key.toUpperCase());
+      const tab=pages.find(([id])=>id===menuId);
       if(tab) {event.preventDefault();menus.open(tab[0]);}
       return;
     }
+    if(social.state.sheet) return;
     if(document.body.classList.contains('echo-hud-hidden')) {
       if(event.code==='KeyU'||event.code==='Escape') {event.preventDefault();toggleHud();}
+      return;
+    }
+    const interactionKey=event.code.startsWith('Key')?event.code.slice(3):'';
+    if(INTERACTION_KEYS.includes(interactionKey)) {
+      const choice=interactionChoices.find(({key})=>key===interactionKey);
+      if(choice&&!paused()) {
+        event.preventDefault();
+        activate(choice.action);
+      }
       return;
     }
     const handlers={
       Escape:()=>{if(!walk.locked) byId('echo-mobile-menu').click();},
       KeyI:toggleFilm,KeyV:()=>say(actors.cycleView()),
-      KeyF:()=>{
-        const action=aimedAction(walk.pose(),actions.filter(item=>item.id!=='fish'));
-        if(action) activate(action);
-      },
-      KeyB:ringBell,KeyH:startFishing,
-      KeyE:()=>{
-        if(twin.touchMode||paused()||social.state.sheet) return;
-        if(social.interactAhead()) return;
-        const conversation=aimedAction(walk.pose(),actions.filter(action=>action.conversation));
-        if(conversation) activate(conversation);
-      },
+      KeyB:ringBell,
       KeyL:menus.toggleLamp,
     };
-    const page=pages[Number(event.code.at(-1))-1];
-    const id=menuKeys.get(event.code);
-    const handler=handlers[event.code]||(id?()=>openMenuItem(id):null)||(/^Digit[1-6]$/.test(event.code)&&page?()=>menus.open(page[0]):null);
+    const handler=handlers[event.code]||(menuId?()=>openMenuItem(menuId):null);
     if(handler) {
       event.preventDefault();
       handler();
-      if(dialog.open && !['Escape','KeyE','KeyF','KeyL','KeyB'].includes(event.code)) menus.setCloseKey(event.code);
+      if(dialog.open&&menuId) menus.setCloseKey(event.code);
     }
   });
   walk.flightDisabled=true;
@@ -1151,14 +1275,16 @@ export async function startEcho(twin, { beginStory: startOnEntry = true } = {}) 
         if(!braking) audio.bicycle(walk.bikeSpeed||0,(walk.bikeSpeed||0)>.16&&walk.axes().f>0&&!walk.keys.has('Space')&&!walk.bikeReversing,walk.bikeBoosting);
       }
     }
-    actors.tick(now,dt,{hours:time.hours,weather:weather.key},publicFlight?.camera||(filming.active||filming.photoActive?filming.camera:null));
-    tickPublicEntry(now,dt);
+    actors.tick(now,dt,{hours:time.hours,weather:weather.key},worldFlight?.camera||(filming.active||filming.photoActive?filming.camera:null));
+    tickWorldFlight(now);
     live.tick(now,dt);
     storyPoints.tick(dt);
     const q=state.quest;
     const isPaused=paused();
     const pose=walk.pose();
     animals.tick(now,dt,pose,isPaused);
+    const animal=menus.activeAnimal();
+    if(animal&&(dist(pose,animal)>6.5||walk.riding||walk.passenger||walk.boating||walk.swimming||walk.flying)) dialog.close();
     const activeVitals=!isPaused&&dt>0;
     const vitalsElapsed=activeVitals&&lastVitalsAt!==undefined?Math.max(0,(now-lastVitalsAt)/1000):0;
     lastVitalsAt=activeVitals?now:undefined;
@@ -1197,6 +1323,10 @@ export async function startEcho(twin, { beginStory: startOnEntry = true } = {}) 
       nextPositionSave=now+3000;
       savePosition();
     }
+    if(activeVitals&&!inMission()&&!adopting&&vitals.grantAllowance(clock.worldSeason())) {
+      audio.cue('reward');
+      say('生活费到账 · +1000 校园币',6500);
+    }
     if(now>=nextVitalsSave) {nextVitalsSave=now+15000;persist();}
     const lowHealth=vitals.data.health<20, lowHunger=vitals.data.hunger<20;
     const warning=byId('echo-vitals-warning');
@@ -1215,8 +1345,6 @@ export async function startEcho(twin, { beginStory: startOnEntry = true } = {}) 
     if(!document.hidden&&now-lastRefresh>60000) {lastRefresh=now;sync().catch(()=>{});}
     audio.setWeather(weather.key);
     const current=walk.pose();
-    const fishingAvailable=canFish();
-    fishButton.hidden=!twin.touchMode||!fishingAvailable;
     const nearest=PLACES.reduce((a,b)=>dist(current,a)<dist(current,b)?a:b);
     state.closest=nearest;
     if(dist(current,nearest)<35&&!state.visited.has(nearest.id)) {
@@ -1257,7 +1385,8 @@ export async function startEcho(twin, { beginStory: startOnEntry = true } = {}) 
     if (twin.touchMode) showTaskHint(guidance,!inMission()?destination:null);
     else hint.classList.toggle('is-ride-hint',Boolean(services.passenger&&!isPaused));
     actions=[];
-    const offer=(id,label,run,target=null,reach=5.8,conversation=false)=>actions.push({id,label,run,target,reach,conversation});
+    const offer=(id,label,run,target=null,reach=5.8,kind='other')=>actions.push({id,label,run,target,reach,kind});
+    if(canFish()) offer('fish',world.fishingIceNearby()?'冰钓':'水边垂钓',()=>{if(canFish()) menus.fish();});
     if(boats.active&&!isPaused) {
       boats.check(current,offer);
       if(!twin.touchMode) {
@@ -1271,50 +1400,60 @@ export async function startEcho(twin, { beginStory: startOnEntry = true } = {}) 
       const station=PLACES.find(p=>p.bike&&Math.hypot(p.bike[0]-current.x,p.bike[1]-current.z)<6.5);
       if (state.bike) {
         const returning=!q&&station?.id===state.bike&&!coastSpeed();
-        offer('dismount',returning?'归还自行车':'下车',()=>dismount(returning&&!coastSpeed()));
+        offer('dismount','下车',()=>dismount(),null,0,'exit-vehicle');
+        if(returning) offer('return-bike','归还自行车',()=>dismount(!coastSpeed()),null,0,'vehicle-service');
       } else if (state.utility) {
-        offer('return-utility','归还巡检车',returnCart);
+        const returning=services.atWorkshop(current);
+        offer('leave-utility','下巡检车',()=>leaveCart(),null,0,'exit-vehicle');
+        if(returning) offer('return-cart','归还巡检车',()=>leaveCart({returning:true}),HUBS.workshop,7.5,'vehicle-service');
       } else if (unmounted&&world.bicycleReady(unmounted.phase)&&dist(current,unmounted)<6) {
         const parking=unmounted;
-        offer('parked','骑上自行车',()=>mount(PLACE[parking.phase],parking),parking);
+        offer('parked','骑上自行车',()=>mount(PLACE[parking.phase],parking),parking,5.8,'board');
       }
       if(inMission()) {
         if(q?.index===0&&station?.id==='gate'&&!state.bike&&world.bicycleReady(station.id)&&unmounted?.phase!==station.id) {
-          offer('departure','借车出发',()=>{if(mount(station))advance(station);},{x:station.bike[0],z:station.bike[1]},6.5);
+          offer('departure','借车出发',()=>{if(mount(station))advance(station);},{x:station.bike[0],z:station.bike[1]},6.5,'board');
         } else if(goal&&dist(current,goal)<(q?.race?20:13)&&(!q||state.bike)) {
           const label=q?.race?'打卡':state.route?'找到线索':q.index===1?'读路标，选路线':
             q.index===3?'交付包裹':q.checkpoint?'拾取包裹':'通过检查点';
-          offer('checkpoint',label,()=>advance(goal),goal,q?.race?20:13);
+          offer('checkpoint',label,()=>advance(goal),goal,q?.race?20:13,'story');
         }
       } else {
         const storyAction=state.bike||state.utility?null:story.actionAt(current,goal);
-        if(storyAction) offer('story',storyAction.label,storyAction.run,goal,Math.min(goal?.r??6,9));
-        if(canWaitForStars(current)) offer('wait','在坡上等到晴夜',waitForStars,story.goal(),9);
-        if(station&&world.bicycleReady(station.id)&&unmounted?.phase!==station.id&&!state.bike&&!state.utility) offer('bike','借自行车',()=>mount(station),{x:station.bike[0],z:station.bike[1]},6.5);
+        const questSpeaker=storyAction&&['talk','npc'].includes(goal?.step?.t)?goal.step.who||goal.step.npc:null;
+        if(storyAction) offer('story',storyAction.label,storyAction.run,goal,Math.min(goal?.r??6,9),questSpeaker?'npc':'story');
+        if(canWaitForStars(current)) offer('wait','在坡上等到晴夜',waitForStars,story.goal(),9,'story');
+        if(station&&world.bicycleReady(station.id)&&unmounted?.phase!==station.id&&!state.bike&&!state.utility) offer('bike','借自行车',()=>mount(station),{x:station.bike[0],z:station.bike[1]},6.5,'board');
         if(!state.bike&&!state.utility) {
           boats.check(current,offer);
           for (const bike of world.nearbyRoadside(current)) {
-            offer(bike.id,bike.red?'骑上小红车':'骑上小黄车',()=>mount(bike),bike,4.5);
+            offer(bike.id,bike.red?'骑上小红车':'骑上小黄车',()=>mount(bike),bike,4.5,'board');
           }
-          for(const {npc,pos} of actors.nearby(current)) offer(npc.id,'与 '+npc.name+' 交谈',()=>menus.npc(npc),pos,5.5,true);
+          for(const {npc,pos} of actors.nearby(current)) {
+            if(npc.id!==questSpeaker) offer(npc.id,'与 '+npc.name+' 交谈',()=>menus.npc(npc),pos,5.5,'npc');
+          }
           if(!walk.swimming) {
-            const nearbyAnimals=animals.nearby(current).sort((a,b)=>dist(a,current)-dist(b,current));
-            const closest=nearbyAnimals[0];
-            if(closest) offer('campus-animal','互动 · '+closest.name,()=>menus.animal(closest));
+            for(const animal of animals.nearby(current)) {
+              if(animal.kind==='cat') offer('campus-'+animal.id,'与猫互动',()=>menus.animal(animal),animal,5,'animal');
+              else offer('campus-'+animal.id,'互动 · '+animal.name,()=>menus.animal(animal),animal,5,'animal');
+            }
+            if(actors.canPet()) offer('companion','与'+life.data.petName+'互动',menus.pet,actors.petSpot(),4.5,'animal');
+            for(const peer of social.nearbyInteractions(current)) {
+              offer(peer.id,peer.label,peer.run,peer.position,7,'npc');
+            }
           }
-          if(fishingAvailable&&!twin.touchMode) offer('fish',world.fishingIceNearby()?'冰钓':'水边垂钓',menus.fish);
         }
         services.check(current,offer);
         const boards=state.boards.filter(board=>dist(current,board)<9).sort((a,b)=>dist(current,a)-dist(current,b));
         for(const board of boards.slice(0,3)) offer(board.id,'查看 '+board.title,()=>menus.board(board),board);
         for(const point of storyPoints.nearby(current)) {
           const name=(point.label||point.title||'一张照片').slice(0,10);
-          offer('story-'+point.id,'读「'+name+'」',()=>storyPoints.open(point),point,Math.max(7,point.gap+2));
+          offer('story-'+point.id,'读「'+name+'」',()=>storyPoints.open(point),point,Math.max(7,point.gap+2),'story');
         }
       }
     }
-    paintActions();
+    paintActions(current);
   }
   missionDisplay();
-  return {tick,paused,state,viewCamera:()=>publicFlight?.camera||filming.camera||actors.viewCamera(),actors,minimap,story,services,audio,storyPoints,animals,boats};
+  return {tick,paused,state,viewCamera:()=>worldFlight?.camera||filming.camera||actors.viewCamera(),actors,minimap,story,services,audio,storyPoints,animals,boats};
 }

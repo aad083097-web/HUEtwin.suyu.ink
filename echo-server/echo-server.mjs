@@ -423,7 +423,9 @@ function staticFile(req,res,pathname) {
   try {if(statSync(file).isDirectory()) file=resolve(file,'index.html');}
   catch {throw fail(404,'页面不存在');}
   const extension=extname(file);
-  if(!Object.hasOwn(types,extension)) throw fail(404,'页面不存在');
+  const animalMotion = /^\/assets\/campus-animals\/[a-z-]+\.json\.gz$/.test(relative);
+  const contentType = animalMotion ? 'application/gzip' : types[extension];
+  if(!contentType) throw fail(404,'页面不存在');
   let stats;
   try {stats=statSync(file);} catch {throw fail(404,'页面不存在');}
   // 缓存策略：模型和资源带版本号、可以放久一点；脚本样式走 ETag 复验；HTML 永远回源
@@ -432,7 +434,7 @@ function staticFile(req,res,pathname) {
     : extension==='.html' ? 'no-cache' : 'public, max-age=0, must-revalidate';
   const etag=`"${stats.mtimeMs.toString(16)}-${stats.size.toString(16)}"`;
   const headers={
-    'content-type':types[extension],
+    'content-type':contentType,
     'cache-control':cache,
     etag,
     'last-modified':stats.mtime.toUTCString(),

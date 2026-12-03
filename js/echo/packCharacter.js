@@ -24,7 +24,7 @@ export function makePackCharacter(model, {colors,style,backpack,bike=false}, req
   const visual=new T.Group();
   root.add(visual);
   let mixer,clips,current,mesh,soles,fallback,legs,arms,spine,neck,head,measured=false,restOffset=0,reverseBlend=0;
-  let originalGeometry, riderGeometry, hideHead=false;
+  let originalGeometry, riderGeometry, hideHead=false, fingers;
   let rideBase,shoeRest,riding=false,lastBikePose=[],pace=0,standBlend=0,boostBlend=0;
   let idleTime=0,idleWeight=0,idleOverlay=false,idleBones;
   let rideIdle=0, rideIdleBlend=0, reversePhase=0, reverseWalk=0;
@@ -54,6 +54,8 @@ export function makePackCharacter(model, {colors,style,backpack,bike=false}, req
       figure.getObjectByName(name+'_'+side)));
     arms=['L','R'].map(side=>['Shoulder','Elbow','Wrist'].map(name=>
       figure.getObjectByName(name+'_'+side)));
+    fingers=['L','R'].map(side=>['Index','Middle','Ring','Pinky','Thumb'].map(name=>
+      [1,2,3].map(joint=>figure.getObjectByName(name+'Finger'+joint+'_'+side))));
     spine=figure.getObjectByName('Spine1_M');
     neck=figure.getObjectByName('Neck_M');
     head=figure.getObjectByName('Head_M');
@@ -214,7 +216,7 @@ export function makePackCharacter(model, {colors,style,backpack,bike=false}, req
     bone.quaternion.premultiply(delta);
     bone.updateWorldMatrix(false,true);
   }
-  function seatedPose(steering) {
+  function seatedPose(steering,wheelTurn) {
     root.updateWorldMatrix(true,true);
     root.getWorldQuaternion(facing);
     for(const [hip,knee,ankle] of legs) {
@@ -223,7 +225,11 @@ export function makePackCharacter(model, {colors,style,backpack,bike=false}, req
       aimBone(knee,ankle,-1,.12);
     }
     if (steering) {
-      for (let i=0;i<arms.length;i++) reach(arms[i],steering[i],direction.set(i===0?-.48:.48,-1,0));
+      for (let i=0;i<arms.length;i++) {
+        const side=i===0?-1:1;
+        reach(arms[i],steering[i],direction.set(side*.48,-1,0));
+        if(wheelTurn!==undefined) gripWrist(i,side,0,wheelTurn);
+      }
     }
   }
   const start=new T.Vector3(), middle=new T.Vector3(), end=new T.Vector3();
@@ -283,6 +289,23 @@ export function makePackCharacter(model, {colors,style,backpack,bike=false}, req
     shoe.ankle.parent.getWorldQuaternion(parentFacing).invert();
     shoe.ankle.quaternion.copy(parentFacing).multiply(shoeLevel).multiply(shoe.rotation);
     shoe.ankle.updateWorldMatrix(false,true);
+  }
+  const gripBasis=new T.Matrix4(), gripRotation=new T.Quaternion(), barRotation=new T.Quaternion();
+  const palmAxis=new T.Vector3(), acrossPalm=new T.Vector3(-1,0,0), palmNormal=new T.Vector3();
+  function gripWrist(index,side,steering,roll=0) {
+    const wrist=arms[index][2];
+    if(!wrist) return;
+    palmAxis.set(0,0,-side);
+    palmNormal.crossVectors(palmAxis,acrossPalm);
+    gripRotation.setFromRotationMatrix(gripBasis.makeBasis(palmAxis,acrossPalm,palmNormal));
+    barRotation.setFromAxisAngle(roll?rollAxis:steeringAxis,roll||steering);
+    gripRotation.premultiply(barRotation).premultiply(facing);
+    wrist.parent.getWorldQuaternion(parentFacing).invert();
+    wrist.quaternion.copy(gripRotation.premultiply(parentFacing));
+    for(const [digit,chain] of (fingers[index]||[]).entries()) {
+      for(const [joint,bone] of chain.entries()) bone?.rotateY(digit===4?.24:[.45,.74,.39][joint]);
+    }
+    wrist.updateWorldMatrix(false,true);
   }
   function pedalPose(pose) {
     const angle=pose.bike;
@@ -368,10 +391,11 @@ export function makePackCharacter(model, {colors,style,backpack,bike=false}, req
           orientShoe(shoe);
         }
       }
-      local.set(side*GRIP_SIDE,GRIP_Y+.018,GRIP_Z-STEER_PIVOT_Z);
+      local.set(side*GRIP_SIDE,GRIP_Y+.050,GRIP_Z-STEER_PIVOT_Z+.100);
       local.applyAxisAngle(steeringAxis,pose.bikeSteer);
       local.z+=STEER_PIVOT_Z;
       reach(arms[i],root.localToWorld(local),direction.set(side*.60,-1,0));
+      gripWrist(i,side,pose.bikeSteer);
     }
   }
   function restoreIdle() {
@@ -562,10 +586,23 @@ export function makePackCharacter(model, {colors,style,backpack,bike=false}, req
     }
     mixer.update(dt);
     if (swimming||pose.fishing) activityPose(pose);
-    else if (pose.seated) seatedPose(pose.steering);
+    else if (pose.seated) seatedPose(pose.steering,pose.wheelTurn);
     else {
       idleMotion(Boolean(pose.idle)&&name==='idle'&&pose.punch===undefined,dt,pose.reading);
       if (pose.punch!==undefined) punchMotion(pose.punch);
+      else if(pose.firstPersonOnFoot) {
+        // Keep relaxed arms slightly in front of the hips where a downward
+        // glance can see them, while the locomotion clip drives the swing.
+        root.getWorldQuaternion(facing);
+        for(const chain of arms) {
+          const wrist=chain[2];
+          if(!wrist) continue;
+          root.worldToLocal(wrist.getWorldPosition(punchTarget));
+          punchTarget.z=Math.min(punchTarget.z,-.13);
+          const side=Math.sign(punchTarget.x);
+          reach(chain,root.localToWorld(punchTarget),direction.set(side*.25,0,1));
+        }
+      }
     }
     return true;
   }

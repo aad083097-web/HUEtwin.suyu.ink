@@ -45,7 +45,7 @@ export function createMenus(game) {
   let pane;
   let view=0;
   let closeKey=null, dialogueKey=null, exitFishing=null;
-  let atlasSelection=null, photoUrl, profilePreview;
+  let atlasSelection=null, photoUrl, profilePreview, animalTarget;
   function clearProfilePreview() {
     profilePreview?.dispose();
     profilePreview=undefined;
@@ -79,6 +79,9 @@ export function createMenus(game) {
   const subhead=(s)=>el('h3',s);
   const caption=(s)=>el('p',s,'echo-caption');
   function show(title,kind='') {
+    const animalPanel=kind==='animal';
+    if(dialog.open&&(dialog.dataset.view==='animal')!==animalPanel) dialog.close();
+    if(!animalPanel) animalTarget=undefined;
     exitFishing?.();
     clearPhotoUrl();
     clearProfilePreview();
@@ -100,15 +103,22 @@ export function createMenus(game) {
       if(tab.dataset.panel===kind) tab.setAttribute('aria-current','page');
       else tab.removeAttribute('aria-current');
     }
-    twin.walk.releaseLock();twin.walk.keys.clear();twin.walk.inputPaused=true;
-    game.suspendInteraction();
+    twin.walk.releaseLock();
+    if(!animalPanel) {
+      twin.walk.keys.clear();
+      twin.walk.inputPaused=true;
+      game.suspendInteraction();
+    }
     twin.walk.actorFishing=false;
     twin.walk.actorReading=['board','place','journal'].includes(kind);
     game.focusSpeaker(kind==='scene'&&!twin.touchMode?true:null);
     twin.requestRender();
     world.preview(null);
     world.fishingCast(false);
-    if(!dialog.open) dialog.showModal();
+    if(!dialog.open) {
+      if(animalPanel) dialog.show();
+      else dialog.showModal();
+    }
     contents.scrollTop=0;
     tabs.querySelector('[aria-current]')?.scrollIntoView({block:'nearest',inline:'nearest'});
     close.focus({preventScroll:true});
@@ -392,9 +402,9 @@ export function createMenus(game) {
       ['骑行加速','骑车时按住右侧加速按钮'],
       ['互动提示','点按与人物对话或上下车'],
     ]:[
-      ['WASD / 方向键','走路移动 / 骑行踩踏、倒车与转向'], ['Shift / 空格','步行冲刺 / 跳跃，骑行时空格刹车'], ['F / J','互动、继续对话 / 切换对话选项'],
+      ['WASD / 方向键','走路移动 / 骑行踩踏、倒车与转向'], ['Shift / 空格','步行冲刺 / 跳跃，骑行时空格刹车'], ['F / G / H','对话下一步 / 上一步 / 跳过'], ['F / J','确认对话选项 / 切换选项'],
       ['右键','锁定 / 释放视角'], ['I','进入或退出自由运镜'], ['M / J','打开或关闭地图 / 任务'], ['V','切换远距、近距与第一人称视角'],
-      ['F / B','单车上下车 / 车铃'], ['H','湖岸垂钓'], ['L','便携手电'], ['P / Enter','打开或关闭手机相机 / 按下快门'], ['Esc','菜单 / 释放鼠标或关闭窗口'],
+      ['F / B','单车上下车 / 车铃'], ['H','湖岸垂钓'], ['L','便携手电'], ['P / Enter','打开或关闭手机相机 / 按下快门'], ['空格 / Esc','关闭窗口（在场景中空格跳跃，Esc 打开菜单）'],
     ];
     for(const [key,text] of guideItems) {
       const dt=el('dt'),dd=el('dd',text);
@@ -870,13 +880,15 @@ export function createMenus(game) {
   }
   function animal(creature) {
     const isCat=creature.kind==='cat';
-    const p=show(creature.name,'animal');
+    const animalName=record=>isCat&&!record.adopted&&!record.following?'与猫互动':creature.name;
+    const p=show(animalName(game.animals.info(creature)),'animal');
+    animalTarget=creature;
     const status=caption('');
     status.setAttribute('role','status');
     const refresh=(message='',isError=false)=>{
       p.replaceChildren();
-      document.getElementById('echo-dialog-title').textContent=creature.name;
       const record=game.animals.info(creature);
+      document.getElementById('echo-dialog-title').textContent=animalName(record);
       if(isCat) {
         const summary=el('div',undefined,'echo-cat-bond');
         const meter=el('progress');
@@ -918,9 +930,10 @@ export function createMenus(game) {
       picker.disabled=true;
       const preview=action('播放动作',async()=>{
         const duration=await game.animals.previewAction(creature,picker.value);
+        if(!p.isConnected||!dialog.open) return;
         if(!duration) return convey('动作暂不可用',true);
         dialog.close();
-        say(creature.name+' · '+picker.selectedOptions[0].textContent);
+        say(animalName(record)+' · '+picker.selectedOptions[0].textContent);
       });
       preview.disabled=true;
       controls.addEventListener('toggle',async()=>{
@@ -1737,7 +1750,9 @@ export function createMenus(game) {
     identity.append(badge,speaker);
     const text=el('p','','echo-scene-text');
     const hint=el('p','','echo-scene-hint');
-    const next=button('继续',()=>{
+    const nextLabel=el('span','下一步');
+    const next=button('',()=>{
+      if(fired) return;
       index++;
       if(index>=lines.length) return done();
       render();
@@ -1748,13 +1763,22 @@ export function createMenus(game) {
       render();
       if(index===0) next.focus();
     });
+    next.append(nextLabel);
     const skip=button('跳过对话',done);
+    const shortcuts={KeyF:next,KeyG:previous,KeyH:skip};
+    for(const [code,control] of Object.entries(shortcuts)) {
+      const key=code.slice(3);
+      const badge=el('kbd',key);
+      badge.setAttribute('aria-hidden','true');
+      control.prepend(badge,' ');
+      control.setAttribute('aria-keyshortcuts',key);
+    }
     const render=()=>{
       const line=lines[index]||{who:'sys',text:'……'};
       speaker.textContent=SPEAKERS[line.who]||line.who||title;
       text.textContent=line.text||'';
       hint.textContent=(index+1)+' / '+lines.length;
-      next.textContent=index+1>=lines.length?'结束':'继续';
+      nextLabel.textContent=index+1>=lines.length?'结束':'下一步';
       speaker.classList.toggle('is-you',line.who==='you');
       previous.disabled=index===0;
       contents.scrollTop=0;
@@ -1762,7 +1786,12 @@ export function createMenus(game) {
     const footer=el('div',undefined,'echo-dialogue-footer');
     footer.append(hint,row(previous,skip,next));
     p.append(identity,text,footer);
-    dialogueButtons(p,[next]);
+    dialogueKey=code=>{
+      const control=shortcuts[code];
+      if(!control) return false;
+      if(!control.disabled) control.click();
+      return true;
+    };
     render();
     next.focus();
   }
@@ -1853,8 +1882,8 @@ export function createMenus(game) {
 
   function shareMenu() {
     const p=show('分享校园回声','share');
-    const url='https://twin.suyu.ink/rotate-preview/';
-    p.append(copyLink(url,'校园回声链接'));
+    const url='https://twin.suyu.ink/model-v2/';
+    p.append(copyLink(url,'校园回声正式版链接'));
     if(navigator.share) p.append(button('系统分享',async()=>{
       try {await navigator.share({title:'校园回声 · 河北工程大学',url});}
       catch(error) {if(error.name!=='AbortError') convey('可以复制链接分享');}
@@ -1866,5 +1895,5 @@ export function createMenus(game) {
     const tab=event.target.closest('[data-panel]');
     if(tab) views[tab.dataset.panel]?.();
   });
-  return {open:kind=>views[kind]?.(),handleDialogueKey:code=>dialogueKey?.(code),closeKey:()=>closeKey,setCloseKey:key=>{closeKey=key;},dispatch,completed,fork,route,board,npc,pet,fish,endFishing:()=>exitFishing?.(),animal,placeDetails,photoPreview,toggleLamp:game.lamp,storyScene,storyChoice,storyPuzzle,storyBroadcast,storyEnding,challengeEnd};
+  return {open:kind=>views[kind]?.(),handleDialogueKey:code=>dialogueKey?.(code),closeKey:()=>closeKey,setCloseKey:key=>{closeKey=key;},dispatch,completed,fork,route,board,npc,pet,fish,activeAnimal:()=>dialog.open&&dialog.dataset.view==='animal'?animalTarget:null,endFishing:()=>exitFishing?.(),animal,placeDetails,photoPreview,toggleLamp:game.lamp,storyScene,storyChoice,storyPuzzle,storyBroadcast,storyEnding,challengeEnd};
 }

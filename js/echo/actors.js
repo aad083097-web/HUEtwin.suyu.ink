@@ -5,7 +5,7 @@ import { nameTag, WORLD_HUD_LAYER } from './scene.js';
 import { makePackCharacter } from './packCharacter.js';
 import { addContactShadow, SHADOW_LIFT } from './contact-shadow.js';
 import { loadProfile } from './appearance.js';
-import { makeCampusAnimal } from './campus-animal-model.js';
+import { ANIMAL_SIZE_MULTIPLIER, makeCampusAnimal } from './campus-animal-model.js';
 import { createSwimEffects } from './swim-effects.js';
 import { createCompanionDog } from './companion-dog.js';
 
@@ -99,7 +99,7 @@ export function createActors({scene,camera,walk,requestRender,audio}, world, {on
       dogLabel.material.dispose();
     }
     dogLabel=nameTag(petData.petName,{compact:true});
-    dogLabel.position.y=1.08;
+    dogLabel.position.y=1.08*ANIMAL_SIZE_MULTIPLIER;
     dogLabel.scale.multiplyScalar(.52);
     dog.root.add(dogLabel);
     requestRender();
@@ -107,7 +107,7 @@ export function createActors({scene,camera,walk,requestRender,audio}, world, {on
   updatePetName();
   group.add(player.root,dog.root);
   let playerShadow=addContactShadow(player.root,1.36,1.14);
-  addContactShadow(dog.root,1.15,1.22);
+  addContactShadow(dog.root,1.15*ANIMAL_SIZE_MULTIPLIER,1.22*ANIMAL_SIZE_MULTIPLIER);
   const assigned=[];
   function placeActor(actor,p,bearing) {
     const x=group.position.x+p.x*walk.scale,z=group.position.z+p.z*walk.scale;
@@ -319,20 +319,25 @@ export function createActors({scene,camera,walk,requestRender,audio}, world, {on
     chasePivot.copy(origin).y-=.30*s;
     if (viewIndex===2&&!walk.actorFishing) {
       const cycling=world.pedalAngle()!==undefined;
-      player.root.visible=cycling;
-      player.setFirstPerson(cycling);
+      const showBody=!walk.flying&&!walk.swimming&&!walk.passenger&&!walk.cameraMode;
+      player.root.visible=showBody;
+      player.setFirstPerson(showBody);
       firstPerson.position.copy(camera.position);
       firstPerson.quaternion.copy(camera.quaternion);
-      if(cycling) {
-        // Follow the actual rider frame so leaning does not push one arm
-        // offscreen. The player's look direction still controls the view.
-        firstPerson.position.set(0,1.65,-.09);
+      if(cycling||walk.cartCabin) {
+        // The eye follows the rider's lean. Keep it ahead of the collar and
+        // use a limited downward bias without ever looking back into the chest.
+        firstPerson.position.set(0,1.61,walk.cartCabin?-.17:-.15);
         player.root.localToWorld(firstPerson.position);
-        firstPerson.rotateX(-.53);
+        firstPerson.rotation.set(T.MathUtils.clamp(walk.rotation.x-(cycling?.16:.09),-1.38,1.40),walk.rotation.y,0,'YXZ');
+      } else if(showBody) {
+        firstPerson.position.x-=a*.085*s;
+        firstPerson.position.z-=b*.085*s;
+        firstPerson.rotation.set(T.MathUtils.clamp(walk.rotation.x,-1.50,1.45),walk.rotation.y,0,'YXZ');
       }
       firstPerson.layers.mask=camera.layers.mask;
-      const fov=cycling?T.MathUtils.clamp(firstPersonFov+20,59,78):firstPersonFov;
-      const near=cycling?Math.min(camera.near,.065*s):camera.near;
+      const fov=cycling||walk.cartCabin?T.MathUtils.clamp(firstPersonFov+19,57,79):firstPersonFov;
+      const near=showBody?Math.min(camera.near,.055*s):camera.near;
       if(firstPerson.fov!==fov||firstPerson.aspect!==camera.aspect||
         firstPerson.near!==near||firstPerson.far!==camera.far) {
         firstPerson.fov=fov;
@@ -414,12 +419,14 @@ export function createActors({scene,camera,walk,requestRender,audio}, world, {on
       chaseHeight=!wasVisible||relocated||prior===undefined ? y :
         T.MathUtils.clamp(T.MathUtils.damp(prior,y,14,dt),y-.23*s,y+.23*s);
       if(prior!==undefined&&Math.abs(chaseHeight-prior)>.001*s) requestRender(1);
+      const cart=walk.cartCabin;
       const onSeat=walk.passenger||walk.riding;
       const pedals=world.pedalAngle();
       const eyeHeight=walk.eyeHeight??1.68;
       const footY=pedals!==undefined?(world.bikeFloor()??walk.rideFloor):walk.passenger?(walk.passengerSeatY??p.height-1.7):p.height-eyeHeight;
       const buoyancy=water?water.blend*tread*(1.05+.025*Math.sin(strokePhase*2)):0;
-      player.root.position.set(p.x,footY-buoyancy,p.z);
+      if(cart) player.root.position.copy(cart.seat);
+      else player.root.position.set(p.x,footY-buoyancy,p.z);
       const cameraYaw=-T.MathUtils.degToRad(p.bearing);
       if(!wasVisible||relocated||facing===undefined||walk.actorFishing) {
         const target=walk.actorFishing?world.fishingPoint():null;
@@ -429,22 +436,26 @@ export function createActors({scene,camera,walk,requestRender,audio}, world, {on
       // 镜头不跟着转身；用碰撞求解后的移动方向更新人物朝向。
       if(onSeat) facing=walk.passenger?(walk.passengerYaw??cameraYaw):(walk.bikeYaw??cameraYaw);
       else if(walk.boating&&!walk.actorFishing) facing=walk.boatYaw;
+      else if(viewIndex===2&&!walk.actorFishing&&!walk.swimming) facing=cameraYaw;
       else if(speed>.35&&!walk.actorFishing) facing=Math.atan2(-dx,-dz);
       if (pedals!==undefined) player.root.rotation.set(world.bikePitch(),facing,world.bikeLean(),'YXZ');
       headingTarget.setFromAxisAngle(up,facing);
       if(pedals===undefined&&player.root.quaternion.angleTo(headingTarget)>1e-4) {
-        if (walk.riding||walk.passenger) player.root.quaternion.copy(headingTarget);
+        if (walk.riding||walk.passenger||viewIndex===2&&!walk.actorFishing&&!walk.swimming) {
+          player.root.quaternion.copy(headingTarget);
+        }
         else player.root.quaternion.rotateTowards(headingTarget,16*dt);
         requestRender(1);
       }
       walkPhase+=Math.min(10,speed)*2.7*dt;
       airborne=!onSeat&&!walk.swimming&&!walk.grounded&&walk.lift>(airborne?.07:.13);
       const fishing=world.fishingPose(now);
-      if(player.animate(walkPhase,onSeat?0:speed,dt,{seated:Boolean(onSeat),bike:pedals,reverse:walk.bikeReversing,
+      if(player.animate(walkPhase,onSeat?0:speed,dt,{seated:Boolean(onSeat),steering:cart?.grips,wheelTurn:cart?.wheelTurn,bike:pedals,reverse:walk.bikeReversing,
         bikeSteer:walk.bikeSteer||0,bikeLean:world.bikeLean(),bikePitch:world.bikePitch(),boost:walk.bikeBoosting,
         bikeSpeed:walk.bikeSpeed||0,
         bikeGrounded:walk.grounded && ((walk.bikeSpeed||0)<.24||walk.bikeReversing),physics:walk.physics,airborne,
         swim:water&&{blend:water.blend,phase:strokePhase,tread},fishing,reading:walk.actorReading&&walk.grounded&&!onSeat,
+        firstPersonOnFoot:viewIndex===2&&!onSeat&&!walk.boating&&!walk.swimming&&!walk.actorFishing&&punch===undefined,
         idle:!walk.actorFishing&&!walk.inputPaused&&walk.grounded&&!onSeat,punch,jump:T.MathUtils.smoothstep(walk.lift,.05,.58)})) requestRender(1);
       if (pedals===undefined) player.groundFeet(walk.physics,walk.grounded&&!walk.boating&&!onSeat&&!water);
       world.tickFishing(now,fishing?player.handPosition(fishingHand):null);

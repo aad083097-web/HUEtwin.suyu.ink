@@ -2,12 +2,13 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createGameAudio } from '../js/echo/audio.js';
 
-test('fishing plays different procedural cues for the cast, bobber, reel and catch, and honors mute', t=>{
-  const starts=[];
+test('fishing and transfer play distinct sounds, with mute and transfer isolation', t=>{
+  const starts=[],gains=[];
   function param() {
-    return {setValueAtTime(v) { assert.ok(Number.isFinite(v)); },
+    return {ramps:[],setValueAtTime(v) { assert.ok(Number.isFinite(v)); },
       exponentialRampToValueAtTime(v) { assert.ok(v>0); },
-      linearRampToValueAtTime(v) { assert.ok(v>0); },setTargetAtTime(){}};
+      linearRampToValueAtTime(v) { assert.ok(v>=0);this.ramps.push(v); },
+      cancelScheduledValues(){},setTargetAtTime(){}};
   }
   class Audio extends EventTarget {
     currentTime=1;state='running';destination={};sampleRate=8000;
@@ -17,7 +18,10 @@ test('fishing plays different procedural cues for the cast, bobber, reel and cat
       start(at){starts.push({kind,at});},stop(){},
     };}
     createBufferSource(){return this.node('noise');}
-    createGain(){return this.node('gain');}
+    createGain(){const gain=this.node('gain');gains.push(gain);return gain;}
+    createDynamicsCompressor(){
+      return Object.assign(this.node('compressor'),{threshold:{},knee:{},ratio:{},attack:{},release:{}});
+    }
     createBiquadFilter(){return this.node('filter');}
     createOscillator(){return this.node('tone');}
     createPeriodicWave(){return {};}
@@ -46,6 +50,22 @@ test('fishing plays different procedural cues for the cast, bobber, reel and cat
   assert.equal(play('retrieve').length,7);
   assert.deepEqual(play('catch'),['noise','noise','tone','tone']);
   assert.deepEqual(play('ready'),[]);
+  const campusGain=gains[1].gain;
+  audio.setTransferActive(true);
+  assert.deepEqual(campusGain.ramps,[0]);
+  for(const [kind,voices] of [
+    ['world-flight-start',['noise','tone','tone']],
+    ['world-flight-beat',['tone','noise','tone']],
+    ['world-flight-end',['noise','tone','tone','tone']],
+  ]) {
+    starts.length=0;
+    audio.cue(kind);
+    assert.deepEqual(starts.map(start=>start.kind),voices);
+  }
+  audio.setTransferActive(false);
+  assert.deepEqual(campusGain.ramps,[0,1]);
   audio.toggle();
   assert.deepEqual(play('cast'),[]);
+  audio.cue('world-flight-start');
+  assert.deepEqual(starts,[]);
 });

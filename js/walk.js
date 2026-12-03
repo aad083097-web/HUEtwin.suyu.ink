@@ -1,5 +1,4 @@
 // 校园角色移动、骑行、飞行与鼠标视角。
-import { localStore } from './preview-storage.js';
 import * as THREE from 'three';
 import { BIKE_WHEELBASE, REAR_AXLE_Z } from './ride-tuning.mjs';
 import { swimBlend, SWIM_START_DEPTH, SWIM_STAND_DEPTH, WADE_SPEED, WADE_JUMP_SPEED, SWIM_SPEED, SWIM_SPRINT_SPEED } from './swim-tuning.mjs';
@@ -23,9 +22,9 @@ const clampTouchLook=value=>THREE.MathUtils.clamp(Math.round(value*20)/20,.5,2);
 
 function readTouchLook(){
   try {
-    const saved=Number(localStore.getItem(TOUCH_LOOK_KEY));
+    const saved=Number(localStorage.getItem(TOUCH_LOOK_KEY));
     if(Number.isFinite(saved)&&saved>0) return clampTouchLook(saved);
-    const old=Number(localStore.getItem(OLD_TOUCH_LOOK_KEY));
+    const old=Number(localStorage.getItem(OLD_TOUCH_LOOK_KEY));
     if(Number.isFinite(old)&&old>0) return clampTouchLook(old/2);
   } catch { /* Storage can be unavailable. */ }
   return TOUCH_LOOK_DEFAULT;
@@ -54,7 +53,7 @@ export class Walk extends THREE.EventDispatcher {
       const locked = document.pointerLockElement === this.canvas;
       this.lockPending = false;
       if (this.cameraMode) return;
-      if (locked && (!this.active || (this.inputPaused&&!this.actorFishing) || document.querySelector('dialog[open]'))) { document.exitPointerLock(); return; }
+      if (locked && (!this.active || (this.inputPaused&&!this.actorFishing) || document.querySelector('dialog[open]:not([data-view=animal])'))) { document.exitPointerLock(); return; }
       if (locked === this.locked) return;
       this.locked = locked;
       if (locked) this.drag = null;
@@ -70,7 +69,7 @@ export class Walk extends THREE.EventDispatcher {
 
     document.addEventListener('keydown', e => {
       if (!this.active || this.inputPaused || (this.cameraMode && this.photoYaw===undefined) || e.ctrlKey || e.metaKey || e.altKey) return;
-      if (document.querySelector('dialog[open]')) return;   // 地图打开时不响应移动键
+      if (document.querySelector('dialog[open]:not([data-view=animal])')) return;   // 地图打开时不响应移动键
       if (this.passenger && !['KeyA','KeyD','ArrowLeft','ArrowRight'].includes(e.code)) return;
       if (e.code === 'KeyF') {
         if (!this.flightDisabled && !this.riding) {
@@ -96,7 +95,7 @@ export class Walk extends THREE.EventDispatcher {
     });
     // 右键在场景中切换锁定，左键拖动可在未锁定时转向。
     this.canvas.addEventListener('pointerdown', e => {
-      if (!this.active || (this.inputPaused&&!this.actorFishing) || this.cameraMode || document.querySelector('dialog[open]')) return;
+      if (!this.active || (this.inputPaused&&!this.actorFishing) || this.cameraMode || document.querySelector('dialog[open]:not([data-view=animal])')) return;
       if (e.button === 2 && e.pointerType === 'mouse') {
         e.preventDefault();
         if (this.actorFishing) {
@@ -124,6 +123,8 @@ export class Walk extends THREE.EventDispatcher {
 
   requestLock() {
     if (this.lockPending) return;
+    this.canvas.tabIndex=-1;
+    this.canvas.focus({preventScroll:true});
     this.lockPending = true;
     try {
       if (!this.canvas.requestPointerLock) { this.pointerFallback(); return; }
@@ -171,6 +172,55 @@ export class Walk extends THREE.EventDispatcher {
     this.setPose({ ...pose, height: EYE_HEIGHT });
   }
 
+  jumpSurfaceAt({x,z}) {
+    if(!Number.isFinite(x)||!Number.isFinite(z)) return;
+    const m=this.model,s=this.scale;
+    const wx=m.position.x+x*s,wz=m.position.z+z*s;
+    if(this.outside(wx,wz,.34*s,false)) return;
+    const top=this.box.max.y+2*s, depth=top-this.box.min.y+3*s;
+    const solid=this.physics.topSolid(wx,wz,top,depth);
+    const water=this.physics.water(wx,wz,top,depth);
+    if(water!==undefined&&(solid===undefined||water-solid>.045*s)) return {x:wx,z:wz,y:water,water:true};
+    const support=this.physics.support(wx,wz,top,depth);
+    if(support!==undefined&&(solid===undefined||solid-support<.055*s)&&this.physics.clearAt(wx,support,wz)) {
+      return {x:wx,z:wz,y:support,water:false};
+    }
+  }
+
+  clearJumpCamera(point) {
+    const s=this.scale, top=this.box.max.y+2*s;
+    if(point.y>=this.box.max.y+.42*s) return;
+    const solid=this.physics.topSolid(point.x,point.z,top,top-this.box.min.y+3*s);
+    if(solid!==undefined) point.y=Math.max(point.y,solid+.42*s);
+  }
+
+  landFromJump(pose) {
+    const surface=this.jumpSurfaceAt(pose);
+    if(!surface) return false;
+    const {x,y,z,water}=surface;
+    this.rotation.set(THREE.MathUtils.degToRad(pose.pitch||0),-THREE.MathUtils.degToRad(pose.bearing||0),0,'YXZ');
+    this.camera.rotation.copy(this.rotation);
+    this.standAt(x,z,y);
+    if(water) {
+      this.camera.position.y=y+.60*this.scale;
+      this.swimStep(0,0,1);
+    }
+    this.onChange();
+    return true;
+  }
+
+  standAt(x,z,support) {
+    this.setFlight(false);
+    this.swimming=false;this.waterMotion=null;this.eyeHeight=EYE_HEIGHT;
+    this.grounded=true;
+    this.floor=support;
+    this.jumping=this.wadeJump=false;
+    this.onLakeIce=this.physics.lakeIce?.footing(x,z,support)||false;
+    this.lift=this.velocity=0;
+    this.eye=support+(EYE_HEIGHT+.055)*this.scale;
+    this.camera.position.set(x,this.eye,z);
+  }
+
   placeOnGround(x, z, allowGate = true) {
     const s = this.scale;
     const offsets = [[0, 0], [1, 0], [-1, 0], [0, 1], [0, -1], [2, 0], [-2, 0], [0, 2], [0, -2],
@@ -179,15 +229,7 @@ export class Walk extends THREE.EventDispatcher {
       const tx = x + dx * s, tz = z + dz * s;
       const support = this.walkableGround(tx, tz);
       if (support === undefined) continue;
-      this.setFlight(false);
-      this.swimming=false;this.waterMotion=null;this.eyeHeight=EYE_HEIGHT;
-      this.grounded = true;
-      this.floor = support;
-      this.jumping=this.wadeJump=false;
-      this.onLakeIce=this.physics.lakeIce?.footing(tx,tz,support) || false;
-      this.lift = this.velocity = 0;
-      this.eye = support + (EYE_HEIGHT + .055) * s;
-      this.camera.position.set(tx, this.eye, tz);
+      this.standAt(tx,tz,support);
       this.onChange();
       return true;
     }
@@ -251,7 +293,7 @@ export class Walk extends THREE.EventDispatcher {
   setTouchLook(scale) {
     const v=clampTouchLook(Number(scale)||TOUCH_LOOK_DEFAULT);
     this.touchLook=v;
-    try{ localStore.setItem(TOUCH_LOOK_KEY,String(v)); }catch{}
+    try{ localStorage.setItem(TOUCH_LOOK_KEY,String(v)); }catch{}
     return v;
   }
 
@@ -392,9 +434,9 @@ export class Walk extends THREE.EventDispatcher {
   clipCamera(from, to) { return this.physics.clipCamera(from, to); }
 
   /** 空气墙：校园围墙以外不能去，只能远望。碰到时提示一次（3 秒内不重复） */
-  outside(x, z, margin) {
+  outside(x, z, margin, notify=true) {
     const out = x < this.box.min.x + margin || x > this.box.max.x - margin || z < this.box.min.z + margin || z > this.box.max.z - margin;
-    if (out) {
+    if (out&&notify) {
       const now = performance.now();
       if (now - (this.wallNoticeAt || 0) > 3000) {
         this.wallNoticeAt = now;

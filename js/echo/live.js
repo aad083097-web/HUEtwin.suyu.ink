@@ -1,6 +1,5 @@
 // 校园回声 · 在线模式客户端
 // 只负责：连上、报位置、把别人画出来、做动作。断线不影响单机剧情。
-import { localStore } from '../preview-storage.js';
 import * as T from 'three';
 import { makePackCharacter } from './packCharacter.js';
 import { nameTag } from './scene.js';
@@ -23,10 +22,10 @@ export const EMOTES = [
 const EMOTE_ICON = Object.fromEntries(EMOTES.map(e => [e.id, e.icon]));
 
 function load(key, fallback) {
-  try { return JSON.parse(localStore.getItem(key)) ?? fallback; } catch { return fallback; }
+  try { return JSON.parse(localStorage.getItem(key)) ?? fallback; } catch { return fallback; }
 }
 function save(key, value) {
-  try { localStore.setItem(key, JSON.stringify(value)); } catch { /* 隐私模式下不保存 */ }
+  try { localStorage.setItem(key, JSON.stringify(value)); } catch { /* 隐私模式下不保存 */ }
 }
 function toast(text) {
   const line = document.createElement('div');
@@ -76,13 +75,13 @@ export function createLive({ scene, walk, requestRender, onNotice = toast, onApp
   save('campus-live-id', me.id);
   // 身份 token：换设备/清缓存就变成新身份（和校园号绑定）
   let token = '';
-  try { token = localStore.getItem(TOKEN_KEY) || ''; } catch { /* 隐私模式 */ }
+  try { token = localStorage.getItem(TOKEN_KEY) || ''; } catch { /* 隐私模式 */ }
   if (!token) {
     token = `${Math.random().toString(36).slice(2)}${Date.now().toString(36)}`;
-    try { localStore.setItem(TOKEN_KEY, token); } catch { /* 隐私模式 */ }
+    try { localStorage.setItem(TOKEN_KEY, token); } catch { /* 隐私模式 */ }
   }
   let session = '';
-  try { session = localStore.getItem('campus-wx-session') || ''; } catch { /* 隐私模式 */ }
+  try { session = localStorage.getItem('campus-wx-session') || ''; } catch { /* 隐私模式 */ }
   const listeners = new Set();
 
   const state = {
@@ -93,9 +92,9 @@ export function createLive({ scene, walk, requestRender, onNotice = toast, onApp
 
   const characters = new Map();
 
-  const override = new URLSearchParams(location.search).get('live');
   function url() {
-    const base = override ? new URL(override) : new URL('/model-v2/echo-api/live', location.origin);
+    const prefix=location.pathname.startsWith('/rotate-preview/')?'/model-v2/':'';
+    const base = new URL(prefix+'echo-api/live', location.href);
     base.protocol = base.protocol === 'https:' ? 'wss:' : 'ws:';
     base.searchParams.set('id', me.id);
     base.searchParams.set('name', profile.name);
@@ -208,6 +207,13 @@ export function createLive({ scene, walk, requestRender, onNotice = toast, onApp
         setStatus('offline');
         onNotice('公共世界已在另一窗口打开');
         for (const id of [...characters.keys()]) remove(id);
+        return;
+      }
+      // 4003：被管理台限制，别再重连
+      if (event?.code === 4003) {
+        disconnect();
+        onNotice('你已被限制进入公共世界');
+        for (const listener of listeners) listener({ t: 'banned' });
         return;
       }
       if (!state.on) return;
@@ -465,6 +471,16 @@ export function createLive({ scene, walk, requestRender, onNotice = toast, onApp
     }
   });
 
+  function nearbyPeers(pose) {
+    if(!state.on) return [];
+    const nearby=[];
+    for(const [id,record] of characters) {
+      const peer=state.peers.get(id);
+      if(peer&&Math.hypot(record.x-pose.x,record.z-pose.z)<=7) nearby.push({peer,position:record});
+    }
+    return nearby;
+  }
+
   // 点人：从射线里认出是哪个在线玩家
   function pick(raycaster) {
     if (!state.on) return null;
@@ -487,7 +503,7 @@ export function createLive({ scene, walk, requestRender, onNotice = toast, onApp
 
   return {
     state, me, group, token, on, send: sendRaw, pick, setSession,
-    connect, disconnect, tick, emote, say, editProfile, setProfile: applyProfile,
+    connect, disconnect, tick, emote, say, editProfile, setProfile: applyProfile, nearbyPeers,
     get profile() { return profile; },
     get online() { return state.connected && state.socket?.readyState === 1; },
     get count() { return characters.size; }

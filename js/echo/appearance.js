@@ -1,3 +1,4 @@
+import { WINDOW_CLOSE_HINT } from './window-close.js';
 // 校园回声 · 角色形象与昵称
 // 首次进入时选一次，之后随时能换。存在本机，不上传。
 import * as T from 'three';
@@ -161,7 +162,7 @@ export function openChooser({ profile = loadProfile(), onSave, first = false } =
           </div>
         </div>
         <footer class="appearance-actions">
-          ${first ? '<button type="button" class="ghost" data-act="skip">暂不填写</button>' : '<button type="button" class="ghost" data-act="cancel">取消</button>'}
+          <button type="button" class="ghost" data-act="${first?'skip':'cancel'}" aria-label="${first?'暂不填写':'取消'}" aria-keyshortcuts="Space Escape">${first?'暂不填写':'取消'} ${WINDOW_CLOSE_HINT}</button>
           <button type="button" class="primary" data-act="ok">${first?'进入校园':'保存资料'}</button>
         </footer>
       </div>`;

@@ -488,7 +488,14 @@ async function start() {
   const startView = views.find(v => v.key === viewKey);
   if (!echoMode && startView) interaction.goPreset(startView);
   if (!echoMode && q.get('pick')) interaction.select(q.get('pick'), pick.byId.get(q.get('pick'))?.root);
-  const twin = { scene, camera, renderer, weather, season, time, clock:echoMode ? clock : null, audio:gameAudio, interaction, env, particles, plants, insects,
+  let arrivalFrame;
+  function prepareArrival() {
+    return new Promise(resolve=>{
+      arrivalFrame={remaining:2,resolve};
+      requestRender(2);
+    });
+  }
+  const twin = { scene, camera, renderer, weather, season, time, clock:echoMode ? clock : null, audio:gameAudio, interaction, env, particles, plants, insects,prepareArrival,
     night, walk, plant: plantQuery, nature: purePlants ? { plants: purePlants, surfaces: natureSurfaces } : null,
     environmentControls, applyClimate, updateWorld, requestRender, performance: performanceSettings, changeQuality, touchMode, orientationBlocked };
   if (isDebug) window.twin = twin;
@@ -597,6 +604,11 @@ async function start() {
           env.sky.visible=sky;
         }
       } else renderer.render(scene, liveCamera);
+      if(arrivalFrame&&!--arrivalFrame.remaining) {
+        const {resolve}=arrivalFrame;
+        arrivalFrame=undefined;
+        resolve();
+      }
       if(firstFrame) {
         firstFrame=false;
         openingFinished=true;

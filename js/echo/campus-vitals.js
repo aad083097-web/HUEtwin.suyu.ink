@@ -8,6 +8,7 @@ export function createCampusVitals(life, persist) {
     coins:Number.isSafeInteger(saved.coins)?Math.max(0,saved.coins):24,
     history:Array.isArray(saved.history)?saved.history.slice(0,10):[],
     claimed:Array.isArray(saved.claimed)?saved.claimed.slice(0,160):[],
+    allowanceSeason:Number.isSafeInteger(saved.allowanceSeason)?saved.allowanceSeason:-1,
   };
   let starvingSeconds=0;
   function record(label,amount) {
@@ -23,6 +24,12 @@ export function createCampusVitals(life, persist) {
       data.claimed.length=Math.min(160,data.claimed.length);
     }
     record(label,amount);
+    return true;
+  }
+  function grantAllowance(season) {
+    if(!Number.isSafeInteger(season)||season<=data.allowanceSeason) return false;
+    data.allowanceSeason=season;
+    record('生活费到账',1000);
     return true;
   }
   function buy(label,cost) {
@@ -55,5 +62,5 @@ export function createCampusVitals(life, persist) {
     return data.health===0;
   }
   function recover() {data.health=70;data.hunger=40;starvingSeconds=0;persist();}
-  return {data,reward,buy,eat,tick,recover};
+  return {data,reward,grantAllowance,buy,eat,tick,recover};
 }
