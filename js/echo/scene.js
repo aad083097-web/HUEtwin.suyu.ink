@@ -8,7 +8,7 @@ import {
   STEER_PIVOT_Z, GRIP_SIDE, GRIP_Y, GRIP_Z,
 } from '../ride-tuning.mjs';
 import { createFishingGear } from './fishing-gear.js';
-import { findShoreCast, SHORE_CAST_RANGE } from './shore-cast.mjs';
+import { findShoreCast, SHORE_FISHING_REACH } from './shore-cast.mjs';
 import { addContactShadow, addContactShadows, SHADOW_LIFT } from './contact-shadow.js';
 
 const wood = new T.MeshStandardMaterial({color:0x845034,roughness:.86});
@@ -448,7 +448,7 @@ export function createWorld({scene, camera, walk, requestRender}) {
         return new T.Vector3(spot.x,spot.y+.08*s,spot.z);
       }
     }
-    if(!physics.nearFishingWater(x,z,SHORE_CAST_RANGE*s)) return null;
+    if(!physics.nearFishingWater(x,z,SHORE_FISHING_REACH*s)) return null;
     const p=walk.pose(), origin=group.position;
     const top=y+.85*s;
     const waterAt=(mx,mz)=>physics.fishingWater(origin.x+mx*s,origin.z+mz*s,top,9*s);
@@ -473,9 +473,13 @@ export function createWorld({scene, camera, walk, requestRender}) {
     if(waterAt(p.x,p.z)!==undefined) return null;
     if(key!==searchedAt || (bankTarget&&(waterAt(bankTarget.x,bankTarget.z)===undefined||!clear(bankTarget.x,bankTarget.y,bankTarget.z)))) {
       searchedAt=key;
-      bankTarget=findShoreCast(p.x,p.z,waterAt,clear);
+      bankTarget=findShoreCast(p.x,p.z,waterAt,clear,SHORE_FISHING_REACH);
     }
     return bankTarget?new T.Vector3(origin.x+bankTarget.x*s,bankTarget.y+.08*s,origin.z+bankTarget.z*s):null;
+  }
+  function onFishingIce() {
+    const {x,y,z}=walk.camera.position;
+    return walk.physics.lakeIce.footing(x,z,y-(walk.eyeHeight??1.68)*walk.scale);
   }
   function setFishingTarget(target) {
     floatLocation=target;
@@ -786,5 +790,5 @@ export function createWorld({scene, camera, walk, requestRender}) {
     const floor=walk.surfaceAt(worldX,worldZ);
     return floor!==undefined && !walk.waterAt(worldX,worldZ,floor) && walk.physics.clearAt(worldX,floor,worldZ);
   }
-  return {updateBoards, preview, rider, nearbyRoadside, pickRoadside, parkRoadside, dropBike, cancelBikeDrop, updateDroppedBikes, updateRide, sinkBike, updateIceBikes, updateSubmergedBikes, bicycleReady, pedalAngle:()=>movingBike.visible?pedalPhase:undefined, bikeFloor:()=>rideFloor, bikePitch:()=>ridePitch, bikeLean:()=>movingBike.rotation.z, target, detail, canPlace, fishingCast, fishingPoint, fishingTarget, fishingIceNearby, setFishingTarget, fishingMotion, fishingPose, tickFishing};
+  return {updateBoards, preview, rider, nearbyRoadside, pickRoadside, parkRoadside, dropBike, cancelBikeDrop, updateDroppedBikes, updateRide, sinkBike, updateIceBikes, updateSubmergedBikes, bicycleReady, pedalAngle:()=>movingBike.visible?pedalPhase:undefined, bikeFloor:()=>rideFloor, bikePitch:()=>ridePitch, bikeLean:()=>movingBike.rotation.z, target, detail, canPlace, fishingCast, fishingPoint, fishingTarget, fishingIceNearby, onFishingIce, setFishingTarget, fishingMotion, fishingPose, tickFishing};
 }

@@ -94,6 +94,7 @@ export function mountInterface(touchMode) {
     <div class="echo-prompt" id="echo-interaction-prompt" aria-label="附近互动" hidden>
       <button type="button" id="echo-interact" hidden><kbd>F</kbd><span></span></button>
     </div>
+    <div class="echo-prompt echo-prompt--side" id="echo-side-prompt" aria-label="猫咪与钓鱼" hidden></div>
     <div class="echo-touch-controls" aria-label="触屏操作">
       <div class="echo-touch-stick" id="echo-touch-stick" aria-label="移动摇杆"><i aria-hidden="true"></i></div>
       <div class="echo-touch-actions">

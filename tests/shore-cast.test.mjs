@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { registerHooks } from 'node:module';
-import { findShoreCast } from '../js/echo/shore-cast.mjs';
+import { findShoreCast, SHORE_FISHING_REACH } from '../js/echo/shore-cast.mjs';
 
 test('cast lands about ten metres beyond the shore as the angler steps back',()=>{
   const lake=(x,z)=>z<-4?0:undefined;
@@ -10,6 +10,14 @@ test('cast lands about ten metres beyond the shore as the angler steps back',()=
     assert.ok(point&&Math.abs(point.z+14)<.08);
     assert.equal(point.y,0);
   }
+});
+
+test('campus fishing appears near the edge and still casts ten metres into water',()=>{
+  const lake=(_x,z)=>z<-4?0:undefined;
+  const cast=z=>findShoreCast(0,z,lake,()=>true,SHORE_FISHING_REACH);
+  assert.equal(cast(0),null);
+  const close=cast(-.9);
+  assert.ok(close&&Math.abs(close.z+14)<.08);
 });
 
 test('the same shore cast works for a small pond well away from the lake',()=>{

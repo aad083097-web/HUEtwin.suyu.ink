@@ -1,5 +1,5 @@
 import { jumpStyle, steppedJumpFrame, STEP_JUMP_SECONDS } from './jump-transition.mjs';
-import { assignInteractionKeys, INTERACTION_KEYS } from './interaction-keys.mjs';
+import { assignInteractionKeys, INTERACTION_KEYS, rankNearbyInteractions } from './interaction-keys.mjs';
 import { createAccountProgress } from './account-progress.js';
 import * as THREE from 'three';
 import { PLACES, PLACE, KINDS, CHALLENGE, STORY_SITES } from './world.mjs';
@@ -303,8 +303,11 @@ export async function startEcho(twin, { beginStory: startOnEntry = true } = {}) 
   }
   world.updateBoards(state.boards);
   const dialog=byId('echo-dialog');
-  const prompt=byId('echo-interaction-prompt');
-  const interactionButtons=[byId('echo-interact')];
+  const interactionButton=byId('echo-interact');
+  const interactionPrompts=[
+    {element:byId('echo-interaction-prompt'),buttons:[interactionButton],side:false},
+    {element:byId('echo-side-prompt'),buttons:[],side:true},
+  ];
   let actions=[],interactionChoices=[],lastTick=0,noticeTimer=0,lastRefresh=0,unmounted=null;
   async function capturePhoto(camera,preview,landscape,subject) {
     savePosition();
@@ -361,7 +364,7 @@ export async function startEcho(twin, { beginStory: startOnEntry = true } = {}) 
   const touch=twin.touchMode?bindTouchControls(walk,filming,()=>say(actors.cycleView()),actors.inspectTap):null;
   const clickTone=event=>{
     const button=event.target.closest?.('button, a, [role="button"], summary');
-    if(button&&!button.disabled&&button.getAttribute('aria-disabled')!=='true'&&!prompt.contains(button)&&button.id!=='echo-bell') audio.cue();
+    if(button&&!button.disabled&&button.getAttribute('aria-disabled')!=='true'&&!button.closest('.echo-prompt')&&button.id!=='echo-bell') audio.cue();
     else if(event.target===walk.canvas) audio.unlock();
   };
   document.addEventListener('click',clickTone,true);
@@ -1006,18 +1009,6 @@ export async function startEcho(twin, { beginStory: startOnEntry = true } = {}) 
     dialog.close();
     restoreConversationMouse();
   });
-  function nearbyActions(p) {
-    const angle=THREE.MathUtils.degToRad(p.bearing);
-    const x=Math.sin(angle),z=-Math.cos(angle);
-    return actions.flatMap(action=>{
-      if(!action.target) return [{action,score:2}];
-      const dx=action.target.x-p.x,dz=action.target.z-p.z;
-      const range=Math.hypot(dx,dz);
-      if(range>action.reach) return [];
-      const forward=range<.28?1:(dx*x+dz*z)/range;
-      return [{action,score:(1-forward)*4+range*.3}];
-    }).sort((a,b)=>a.score-b.score).map(({action})=>action);
-  }
   function activate(action) {
     if(paused()||!action) return;
     actions=[];
@@ -1028,40 +1019,43 @@ export async function startEcho(twin, { beginStory: startOnEntry = true } = {}) 
     restoreConversationMouse();
   }
   function paintActions(p=walk.pose()) {
-    interactionChoices=paused()?[]:assignInteractionKeys(nearbyActions(p));
-    for(const [index,{key,action}] of interactionChoices.entries()) {
-      let button=interactionButtons[index];
-      if(!button) {
-        button=interactionButtons[0].cloneNode(true);
-        button.removeAttribute('id');
-        interactionButtons.push(button);
-        prompt.append(button);
+    interactionChoices=paused()?[]:assignInteractionKeys(rankNearbyInteractions(actions,p));
+    for(const {element,buttons,side} of interactionPrompts) {
+      let count=0;
+      for(const [index,choice] of interactionChoices.entries()) {
+        if(Boolean(choice.side)!==side) continue;
+        const {key,action}=choice;
+        let button=buttons[count++];
+        if(!button) {
+          button=interactionButton.cloneNode(true);
+          button.removeAttribute('id');
+          buttons.push(button);
+          element.append(button);
+        }
+        button.dataset.choice=index;
+        const badge=button.querySelector('kbd'), label=button.querySelector('span');
+        if(badge.textContent!==key) badge.textContent=key;
+        if(label.textContent!==action.label) label.textContent=action.label;
+        button.setAttribute('aria-keyshortcuts',key);
       }
-      button.dataset.choice=index;
-      const badge=button.querySelector('kbd'), label=button.querySelector('span');
-      badge.hidden=!key;
-      if(badge.textContent!==key) badge.textContent=key??'';
-      if(label.textContent!==action.label) label.textContent=action.label;
-      if(key) button.setAttribute('aria-keyshortcuts',key);
-      else button.removeAttribute('aria-keyshortcuts');
+      for(const [index,button] of buttons.entries()) button.hidden=index>=count;
+      element.hidden=!count;
     }
-    for(const [index,button] of interactionButtons.entries()) button.hidden=index>=interactionChoices.length;
-    prompt.hidden=!interactionChoices.length;
   }
   const openTasks=()=>menus.open(state.route?'explore':state.quest?'survival':'story');
   taskButton.addEventListener('click',()=>{
     if(!story.state.started) beginStory();
     else openTasks();
   });
-  prompt.addEventListener('click',event=>{
+  for(const {element} of interactionPrompts) element.addEventListener('click',event=>{
     const button=event.target.closest('button[data-choice]');
     if(button) activate(interactionChoices[Number(button.dataset.choice)]?.action);
   });
   byId('echo-bell').addEventListener('click',ringBell);
   const walletButton=byId('echo-wallet');
   walletButton.addEventListener('click',()=>menus.open('status'));
-  const canFish=()=>!paused()&&!inMission()&&!walk.riding&&!walk.passenger&&!walk.flying&&!walk.swimming&&walk.grounded
-    &&(world.fishingIceNearby()||Boolean(world.fishingTarget()));
+  const canFish=()=>!paused()&&!inMission()&&!state.utility&&!walk.riding&&!walk.passenger&&!walk.flying&&!walk.swimming&&walk.grounded
+    &&(Boolean(world.fishingTarget())||world.onFishingIce());
   byId('echo-share').addEventListener('click',()=>menus.open('share'));
   byId('echo-calendar').addEventListener('click',()=>{if(!paused()) menus.open('time');});
   byId('echo-profile')?.addEventListener('click',()=>menus.open('mine'));
@@ -1384,7 +1378,7 @@ export async function startEcho(twin, { beginStory: startOnEntry = true } = {}) 
     else hint.classList.toggle('is-ride-hint',Boolean(services.passenger&&!isPaused));
     actions=[];
     const offer=(id,label,run,target=null,reach=5.8,kind='other')=>actions.push({id,label,run,target,reach,kind});
-    if(canFish()) offer('fish',world.fishingIceNearby()?'冰钓':'水边垂钓',()=>{if(canFish()) menus.fish();});
+    if(canFish()) offer('fish','钓鱼',()=>{if(canFish()) menus.fish();});
     if(boats.active&&!isPaused) {
       boats.check(current,offer);
       if(!twin.touchMode) {
@@ -1432,7 +1426,7 @@ export async function startEcho(twin, { beginStory: startOnEntry = true } = {}) 
           }
           if(!walk.swimming) {
             for(const animal of animals.nearby(current)) {
-              if(animal.kind==='cat') offer('campus-'+animal.id,'与猫互动',()=>menus.animal(animal),animal,5,'animal');
+              if(animal.kind==='cat') offer('campus-'+animal.id,'与猫互动',()=>menus.animal(animal),animal,5,'cat');
               else offer('campus-'+animal.id,'互动 · '+animal.name,()=>menus.animal(animal),animal,5,'animal');
             }
             for(const peer of social.nearbyInteractions(current)) {

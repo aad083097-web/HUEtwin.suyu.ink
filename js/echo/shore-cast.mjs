@@ -1,27 +1,28 @@
 export const CAST_SECONDS=.82;
 export const RETRIEVE_SECONDS=1.25;
-export const SHORE_CAST_RANGE=30;
+export const SHORE_FISHING_REACH=3.25;
 
 const directions=Array.from({length:16},(_,i)=>[
   Math.cos(i*Math.PI/8),Math.sin(i*Math.PI/8),
 ]);
 const marginChecks=directions.filter((_,i)=>i%2===0);
 
-export function findShoreCast(x,z,waterAt,clear=()=>true) {
+export function findShoreCast(x,z,waterAt,clear=()=>true,reach=30) {
   if(waterAt(x,z)!==undefined) return null;
   const step=1;
   const prior=directions.map(()=>false);
   // Prefer ten metres of continuous water beyond the bank. Keep closer
   // clear landing points for narrow ponds and wetlands.
   let fallback=null;
-  for(let range=step;range<=SHORE_CAST_RANGE;range+=step) {
+  for(let sample=1;sample<=Math.ceil(reach/step);sample++) {
+    const range=Math.min(sample*step,reach);
     const candidates=[];
     for(let i=0;i<directions.length;i++) {
       const [dx,dz]=directions[i];
       const wasWet=prior[i];
       prior[i]=waterAt(x+dx*range,z+dz*range)!==undefined;
       if(!prior[i]||wasWet) continue;
-      let dry=range-step,wet=range;
+      let dry=(sample-1)*step,wet=range;
       for(let pass=0;pass<6;pass++) {
         const middle=(dry+wet)/2;
         if(waterAt(x+dx*middle,z+dz*middle)===undefined) dry=middle;
