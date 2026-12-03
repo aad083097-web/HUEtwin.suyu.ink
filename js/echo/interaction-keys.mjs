@@ -1,30 +1,34 @@
 export const INTERACTION_KEYS=['E','F','G','H'];
-const actionRank=['npc','animal','story','board','vehicle-service','other'];
+
+export function rankNearbyInteractions(actions,pose) {
+  const bearing=pose.bearing*Math.PI/180;
+  const x=Math.sin(bearing),z=-Math.cos(bearing);
+  return actions.flatMap(action=>{
+    if(!action.target) return [{action,angle:action.kind==='exit-vehicle'?-1:12,range:0}];
+    const dx=action.target.x-pose.x,dz=action.target.z-pose.z;
+    const range=Math.hypot(dx,dz);
+    const reach=action.id==='checkpoint'?action.reach:Math.min(action.reach,action.kind==='board'?4.5:3.4);
+    if(range>reach) return [];
+    const cosine=range<.25?1:Math.max(-1,Math.min(1,(dx*x+dz*z)/range));
+    // Within the same 15° band, prefer the nearer object.
+    const angle=Math.floor(Math.acos(cosine)/(Math.PI/12));
+    return [{action,angle,range}];
+  }).sort((a,b)=>a.angle-b.angle||a.range-b.range).map(({action})=>action);
+}
 
 export function assignInteractionKeys(actions) {
-  const remaining=actions.slice();
-  const slots=new Map();
-  function reserve(key, predicate) {
-    const index=remaining.findIndex(predicate);
-    if(index!==-1) slots.set(key,remaining.splice(index,1)[0]);
-  }
+  const fish=actions.find(action=>action.id==='fish');
+  const cat=actions.find(action=>action.kind==='cat');
+  const ordinary=actions.filter(action=>action.id!=='fish'&&action.kind!=='cat');
+  const vehicle=ordinary.find(action=>action.kind==='exit-vehicle')??ordinary.find(action=>action.kind==='board');
+  const available=['E','G'];
+  if(!vehicle) available.unshift('F');
+  if(!fish) available.push('H');
 
-  reserve('F',action=>action.kind==='exit-vehicle');
-  if(!slots.has('F')) reserve('F',action=>action.kind==='board');
-  reserve('H',action=>action.id==='fish');
-
-  // Keep the aim and distance order within each action category.
-  const rank=action=>{
-    const index=actionRank.indexOf(action.kind);
-    return index===-1?actionRank.length-1:index;
-  };
-  remaining.sort((a,b)=>rank(a)-rank(b));
-  for(const key of ['F','E','G','H']) {
-    if(!slots.has(key)&&remaining.length) slots.set(key,remaining.shift());
-  }
-
-  return [
-    ...['F','E','G','H'].filter(key=>slots.has(key)).map(key=>({key,action:slots.get(key)})),
-    ...remaining.map(action=>({key:null,action})),
-  ];
+  const firstChoices=vehicle?[vehicle,ordinary.find(action=>action!==vehicle)]:ordinary.slice(0,2);
+  const selected=ordinary.filter(action=>firstChoices.includes(action));
+  const entries=selected.map(action=>({key:action===vehicle?'F':available.shift(),action}));
+  if(cat) entries.push({key:['E','G','F','H'].find(key=>available.includes(key)),action:cat,side:true});
+  if(fish) entries.push({key:'H',action:fish,side:true});
+  return entries;
 }
