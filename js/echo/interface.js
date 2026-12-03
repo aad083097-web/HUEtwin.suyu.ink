@@ -70,11 +70,11 @@ export function mountInterface(touchMode) {
             <span class="echo-calendar-meta"><small id="echo-date"></small><small id="echo-clock-mode" hidden>夜骑演练</small></span>
           </span>
         </button>
-        ${touchMode?`<button id="echo-profile" class="echo-icon-button echo-profile" type="button" title="我的头像 · 小狗设置" aria-label="我的头像">${icon('avatar')}</button>`:''}
+        ${touchMode?`<button id="echo-profile" class="echo-icon-button echo-profile" type="button" aria-label="我的校园">${icon('avatar')}</button>`:''}
         <button id="echo-mobile-menu" class="echo-icon-button" type="button" aria-expanded="false" aria-controls="echo-menu" aria-label="菜单">${icon('menu')}${touchMode?'':'<span>菜单</span>'}</button>
         <button id="echo-share" class="echo-icon-button" type="button" title="分享" aria-label="分享">${icon('share')}<span>分享</span></button>
         <nav class="echo-menu" id="echo-menu" aria-label="游戏菜单" hidden>
-          ${menuShortcuts.map(([id,label,symbol,key])=>`<button type="button" data-tab="${id}" aria-keyshortcuts="${key}">${icon(symbol)}<span>${label}</span><kbd>${key}</kbd></button>`).join('')}
+          ${menuShortcuts.map(([id,label,symbol,key])=>`<button type="button" data-tab="${id}"${touchMode?'':' aria-keyshortcuts="'+key+'"'}>${icon(symbol)}<span>${label}</span>${touchMode?'':'<kbd>'+key+'</kbd>'}</button>`).join('')}
           <button id="echo-pause" type="button" data-tab="pause">${icon('settings')}<span>设置</span></button>
           ${touchMode?`<button type="button" data-tab="time">${icon('clock')}<span>时间环境</span></button>`:''}
         </nav>
@@ -184,14 +184,14 @@ export function mountInterface(touchMode) {
     const profile=document.getElementById('echo-profile');
     view.title='切换视角';
     view.insertAdjacentHTML('beforeend','<span>切换视角</span>');
-    profile.insertAdjacentHTML('beforeend','<span>小狗</span>');
+    profile.insertAdjacentHTML('beforeend','<span>我的校园</span>');
     shortcuts.append(view,profile,document.getElementById('echo-share'));
     toggle.parentElement.prepend(document.getElementById('echo-speed'));
   }
   function setMenu(open,focus=false) {
     shortcuts.hidden=!open;
     toggle.setAttribute('aria-expanded',String(open));
-    if(open) {
+    if(open&&!touchMode) {
       toggle.setAttribute('aria-keyshortcuts','Space Escape');
       toggle.title='关闭菜单（空格 / Esc）';
     } else {

@@ -73,28 +73,119 @@ test('manual time stays local, and restore tracks the advancing public time', ()
 });
 
 
-test('summer rain and winter snow both arrive in frequent 3–24 hour windows',()=>{
-  const events={summer:[],winter:[]};
-  for(let day=1;day<=400;day++) {
-    const forecast=dailyForecast(0x48454245,day);
-    const expected={summer:'rainy',winter:'snowy'}[forecast.season];
-    if(!expected||!forecast.precipitation) continue;
-    assert.equal(forecast.precipitation,expected);
-    assert.ok(forecast.duration>=180&&forecast.duration<=1440);
-    assert.ok(forecast.startsAt>=0&&forecast.startsAt+forecast.duration<=1440);
-    events[forecast.season].push(forecast.duration);
-
-    const start=(day-1)*1440+forecast.startsAt;
-    const clock=createCampusClock({now:()=>atMinute(start+forecast.duration/2)});
-    assert.equal(clock.sample().weather,expected);
-    if(forecast.startsAt+forecast.duration<1440) {
-      assert.equal(createCampusClock({now:()=>atMinute(start+forecast.duration)}).sample().weather,forecast.weather);
+test('each season has a full precipitation day and four scattered 3–5 hour events', () => {
+  const seed = 0x48454245;
+  const durations = new Set();
+  const starts = new Set();
+  for (let first = 1; first <= 400; first += 10) {
+    const forecasts = Array.from({length: 10}, (_, index) => dailyForecast(seed, first + index));
+    const full = forecasts.filter(forecast => forecast.duration === 1440);
+    const short = forecasts.filter(forecast => forecast.duration > 0 && forecast.duration < 1440);
+    assert.equal(full.length, 1);
+    assert.equal(short.length, 4);
+    assert.equal(full[0].startsAt, 0);
+    for (const forecast of short) {
+      assert.ok(forecast.duration >= 180 && forecast.duration <= 300);
+      assert.ok(forecast.startsAt >= 0 && forecast.startsAt + forecast.duration <= 1440);
+      durations.add(forecast.duration);
+      starts.add(forecast.startsAt);
+    }
+    for (const [index, forecast] of forecasts.entries()) {
+      if (!forecast.precipitation) continue;
+      const expected = forecast.season === 'winter' ? 'snowy' : 'rainy';
+      const midnight = (first + index - 1) * 1440;
+      const start = midnight + forecast.startsAt;
+      const end = start + forecast.duration;
+      const weatherAt = minute => createCampusClock({now: () => atMinute(minute)}).sample().weather;
+      assert.equal(weatherAt(start), expected);
+      assert.equal(weatherAt(end - 1), expected);
+      if (end < midnight + 1440) {
+        assert.equal(weatherAt(end), forecast.afterRainFog ? 'foggy' : 'overcast');
+      }
     }
   }
-  for(const durations of Object.values(events)) {
-    assert.ok(durations.length>=35);
-    assert.ok(new Set(durations).size>20);
+  assert.ok(durations.size > 20);
+  assert.ok(starts.size > 20);
+});
+
+test('one randomly placed morning mist day per eight days matches the shared clock', () => {
+  const seed = 0x48454245;
+  const offsets = new Set();
+  for (let first = 1; first <= 400; first += 8) {
+    const fog = Array.from({length: 8}, (_, index) => dailyForecast(seed, first + index).morningFog);
+    assert.equal(fog.filter(Boolean).length, 1);
+    offsets.add(fog.indexOf(true));
+    for (const [index, expected] of fog.entries()) {
+      const morning = (first + index - 1) * 1440 + 390;
+      assert.equal(createCampusClock({now: () => atMinute(morning)}).sample().morningFog, expected);
+    }
   }
+  assert.ok(offsets.size > 4);
+});
+
+test('roughly a third of rain events leave fog, including across midnight', () => {
+  const seed = 0x48454245;
+  const weatherAt = minute => createCampusClock({now: () => atMinute(minute)}).sample().weather;
+  let rains = 0, fogs = 0, fogsAcrossMidnight = 0;
+  for (let day = 1; day <= 400; day++) {
+    const forecast = dailyForecast(seed, day);
+    if (forecast.precipitation !== 'rainy') {
+      assert.ok(!forecast.afterRainFog);
+      continue;
+    }
+    rains++;
+    if (!forecast.afterRainFog) continue;
+    fogs++;
+    assert.ok(forecast.afterRainFog >= 45 && forecast.afterRainFog <= 90);
+    const end = (day - 1) * 1440 + forecast.startsAt + forecast.duration;
+    const midnight = day * 1440;
+    if (end + forecast.afterRainFog <= midnight) {
+      assert.equal(weatherAt(end + forecast.afterRainFog - 1), 'foggy');
+      if (end + forecast.afterRainFog < midnight) {
+        assert.notEqual(weatherAt(end + forecast.afterRainFog), 'foggy');
+      }
+    } else {
+      const next = dailyForecast(seed, day + 1);
+      if (!next.precipitation || next.startsAt > 0) {
+        assert.equal(weatherAt(midnight), 'foggy');
+        fogsAcrossMidnight++;
+      } else {
+        assert.equal(weatherAt(midnight), next.precipitation);
+      }
+    }
+  }
+  assert.ok(fogs / rains > .25 && fogs / rains < .42);
+  assert.ok(fogsAcrossMidnight > 0);
+});
+
+test('rain and snow have independent overcast windows within one hour on either side', () => {
+  const seed = 0x48454245;
+  const durations = new Set();
+  const weatherAt = minute => createCampusClock({now: () => atMinute(minute)}).sample().weather;
+  let checkedBeforeMidnight = false;
+  for (let day = 2; day <= 400; day++) {
+    const forecast = dailyForecast(seed, day);
+    if (!forecast.precipitation) continue;
+    const midnight = (day - 1) * 1440;
+    const start = midnight + forecast.startsAt;
+    for (const duration of [forecast.cloudsBefore, forecast.cloudsAfter]) {
+      assert.ok(duration >= 10 && duration <= 60);
+      durations.add(duration);
+    }
+    assert.equal(weatherAt(start), forecast.precipitation);
+    if (forecast.startsAt >= forecast.cloudsBefore) {
+      assert.equal(weatherAt(start - 1), 'overcast');
+    } else {
+      const previous = dailyForecast(seed, day - 1);
+      const previousEnd = previous.startsAt + previous.duration;
+      if (previousEnd + Math.max(previous.afterRainFog, previous.cloudsAfter) < 1440 - forecast.cloudsBefore) {
+        assert.equal(weatherAt(midnight - 1), 'overcast');
+        checkedBeforeMidnight = true;
+      }
+    }
+  }
+  assert.ok(durations.size > 20);
+  assert.ok(checkedBeforeMidnight);
 });
 
 test('allowance season follows shared time across scenario and personal time overrides',()=>{

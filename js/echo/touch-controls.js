@@ -9,7 +9,7 @@ export function bindTouchControls(walk,filming,cycleView,inspectTap) {
   const view=document.getElementById('echo-touch-view');
   const axes=walk.touchAxes;
   let gesture, previousMode;
-  const inputBlocked=()=>walk.inputPaused||Boolean(document.querySelector('dialog[open]:not([data-view=animal]), .social-sheet:not([hidden]), .wx-gate, .appearance-gate'));
+  const inputBlocked=()=>walk.inputPaused||Boolean(document.querySelector('dialog:modal, .social-sheet:not([hidden]), .wx-gate, .appearance-gate'));
 
   function steer(event) {
     const dx=event.clientX-gesture.x, dy=event.clientY-gesture.y;

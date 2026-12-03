@@ -78,10 +78,10 @@ export function createMenus(game) {
   };
   const subhead=(s)=>el('h3',s);
   const caption=(s)=>el('p',s,'echo-caption');
+  let npcTarget;
   function show(title,kind='') {
-    const animalPanel=kind==='animal';
-    if(dialog.open&&(dialog.dataset.view==='animal')!==animalPanel) dialog.close();
-    if(!animalPanel) animalTarget=undefined;
+    if(kind!=='animal') animalTarget=undefined;
+    npcTarget=undefined;
     exitFishing?.();
     clearPhotoUrl();
     clearProfilePreview();
@@ -104,21 +104,14 @@ export function createMenus(game) {
       else tab.removeAttribute('aria-current');
     }
     twin.walk.releaseLock();
-    if(!animalPanel) {
-      twin.walk.keys.clear();
-      twin.walk.inputPaused=true;
-      game.suspendInteraction();
-    }
+    game.suspendInteraction();
     twin.walk.actorFishing=false;
     twin.walk.actorReading=['board','place','journal'].includes(kind);
     game.focusSpeaker(kind==='scene'&&!twin.touchMode?true:null);
     twin.requestRender();
     world.preview(null);
     world.fishingCast(false);
-    if(!dialog.open) {
-      if(animalPanel) dialog.show();
-      else dialog.showModal();
-    }
+    if(!dialog.open) dialog.show();
     contents.scrollTop=0;
     tabs.querySelector('[aria-current]')?.scrollIntoView({block:'nearest',inline:'nearest'});
     close.focus({preventScroll:true});
@@ -269,7 +262,7 @@ export function createMenus(game) {
       return sync;
     };
     const syncSeason=presetGroup('season','季节',SEASONS,Object.keys(SEASONS));
-    const syncWeather=presetGroup('weather','天气',WEATHERS,['sunny','clear','clouds','cloudy','rainy','snowy']);
+    const syncWeather=presetGroup('weather','天气',WEATHERS,['sunny','clear','clouds','cloudy','overcast','rainy','snowy','foggy']);
     weatherPanel.append(button('恢复自动',()=>{
       twin.clock.resumeWorld();
       const calendar=twin.clock.sample();
@@ -304,7 +297,7 @@ export function createMenus(game) {
       row(externalLink('GitHub 仓库',PROJECT_GITHUB),externalLink('反馈与建议',PROJECT_GITHUB+'/issues')),
       row(button('返回设置',pauseMenu,'echo-primary')));
   }
-  function mine({openPet=false}={}) {
+  function mine() {
     const p=show('我的校园','mine');
     const user=auth.getUser();
     const profile=el('section',undefined,'echo-mine-profile');
@@ -375,18 +368,11 @@ export function createMenus(game) {
       profilePreview=createPreview(portrait);
       profilePreview.show(player.model);
     }
-    if(!twin.touchMode) {
-      const petSection=el('details',undefined,'echo-mine-pet');
-      petSection.open=openPet;
-      petSection.append(el('summary','小狗 · '+life.data.petName));
-      if(pause()||game.services.passenger||state.bike||state.utility) {
-        petSection.append(caption('请结束当前挑战或下车后再和小狗互动。'));
-      } else {
-        const controls=el('div');
-        paintPet(controls,()=>mine({openPet:true}),false);
-        petSection.append(controls);
-      }
-      p.append(petSection);
+    if(life.data.petMode!=='follow'&&!pause()&&!game.services.passenger&&!state.bike&&!state.utility) {
+      p.append(row(button('叫回'+life.data.petName,()=>{
+        game.petMode('follow');
+        mine();
+      })));
     }
     p.append(records);
   }
@@ -652,13 +638,10 @@ export function createMenus(game) {
       say('请结束当前挑战或下车后再打开小狗面板。');
       return;
     }
-    paintPet(show('我的头像','pet'),pet);
-  }
-  function paintPet(p,refresh,showName=true) {
     const {petName,petMode,bond}=life.data;
+    const p=show('小狗 · '+petName,'pet');
     const modeLabels={follow:'正在跟随',stay:'原地等待',home:'在南门休息',hidden:'已收起'};
     const [left,right]=columns(p,'小狗状态和昵称','跟随设置和互动动作');
-    if(showName) left.append(subhead('小狗 · '+petName));
     const info=el('dl',undefined,'echo-pet-status');
     for (const [label,value] of [['状态',modeLabels[petMode]],['好感度',bond+' 点'],['陪伴记录',bond+' 天']]) {
       const pair=el('div');
@@ -671,7 +654,7 @@ export function createMenus(game) {
       const updated=name.value.trim();
       if (!updated) {convey('给小狗填一个名字吧。',true);name.focus();return;}
       game.renamePet(updated);
-      refresh();
+      pet();
       convey('名字已更新');
     };
     const names=el('form',undefined,'echo-row');
@@ -684,7 +667,8 @@ export function createMenus(game) {
     for (const [mode,label] of [['follow',petMode==='hidden'?'放出小狗':'叫来跟随'],['stay','待在原地'],['home','回家'],['hidden','暂时收起']]) {
       const option=button(label,()=>{
         if (!game.petMode(mode)) {convey('请先把小狗叫到身边。',true);return;}
-        refresh();
+        if(mode==='hidden'||mode==='home') dialog.close();
+        else pet();
       },petMode===mode?'echo-primary':undefined);
       option.disabled=petMode===mode||(mode==='stay'&&!game.canPet());
       modes.append(option);
@@ -1341,7 +1325,7 @@ export function createMenus(game) {
   }
   function npc(character) {
     const p=show(character.name,'npc');
-    if(!twin.touchMode) game.focusSpeaker(character.id);
+    npcTarget=character.id;
     const context=[character.job,PLACE[character.place].name];
     if(state.ai) context.push('AI 角色回复');
     p.append(caption(context.join(' · ')));
@@ -1895,5 +1879,5 @@ export function createMenus(game) {
     const tab=event.target.closest('[data-panel]');
     if(tab) views[tab.dataset.panel]?.();
   });
-  return {open:kind=>views[kind]?.(),handleDialogueKey:code=>dialogueKey?.(code),closeKey:()=>closeKey,setCloseKey:key=>{closeKey=key;},dispatch,completed,fork,route,board,npc,pet,fish,activeAnimal:()=>dialog.open&&dialog.dataset.view==='animal'?animalTarget:null,endFishing:()=>exitFishing?.(),animal,placeDetails,photoPreview,toggleLamp:game.lamp,storyScene,storyChoice,storyPuzzle,storyBroadcast,storyEnding,challengeEnd};
+  return {open:kind=>views[kind]?.(),handleDialogueKey:code=>dialogueKey?.(code),closeKey:()=>closeKey,setCloseKey:key=>{closeKey=key;},dispatch,completed,fork,route,board,npc,pet,fish,activeAnimal:()=>dialog.open&&dialog.dataset.view==='animal'?animalTarget:null,activeNpc:()=>dialog.open&&dialog.dataset.view==='npc'?npcTarget:null,endFishing:()=>exitFishing?.(),animal,placeDetails,photoPreview,toggleLamp:game.lamp,storyScene,storyChoice,storyPuzzle,storyBroadcast,storyEnding,challengeEnd};
 }

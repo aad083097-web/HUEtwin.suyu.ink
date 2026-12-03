@@ -398,7 +398,7 @@ async function api(req,res,path,url) {
       ? {x:here.x,z:here.z,bearing:here.bearing%360,pitch:Math.max(-60,Math.min(60,here.pitch))}:null;
     return {item:store(who.id,'journal',{place:input.place,title:text(input.title,34),text:text(input.text,900),unlock,pose,
       season:['spring','summer','autumn','winter'].includes(input.season)?input.season:'autumn',
-      weather:['sunny','clear','clouds','sunset','blue','cloudy','rainy','snowy','foggy'].includes(input.weather)?input.weather:'clear',
+      weather:['sunny','clear','clouds','sunset','blue','cloudy','overcast','rainy','snowy','foggy'].includes(input.weather)?input.weather:'clear',
       hours:Number.isFinite(hours)?Math.max(0,Math.min(24,hours)):10.5})};
   }
   if(path==='ai') {rate('ai:'+who.id,8,60000);rate('ai-ip:'+remote,16,60000);return ai(input,who.id);}
