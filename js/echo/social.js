@@ -50,7 +50,7 @@ export function createSocial({
   root.id = 'social-ui';
   root.dataset.world = 'personal';
   root.innerHTML = `
-    <section class="social-chat" data-open="1" aria-label="聊天">
+    <section class="social-chat" data-open="0" aria-label="聊天">
       <button type="button" class="social-fold" data-act="fold" aria-controls="social-chat-body">
         ${icon('chat')}<strong>聊天</strong><span class="social-fold-arrow" aria-hidden="true">▾</span>
         <span class="social-online"><i></i><b data-online>0</b> 人在线</span>
@@ -610,7 +610,7 @@ export function createSocial({
   // 初始状态
   setChannel('world');
   paintBadges();
-  setChatOpen(!touchMode);
+  setChatOpen(false);
 
   return {
     state,

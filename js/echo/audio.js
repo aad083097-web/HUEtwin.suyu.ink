@@ -395,6 +395,33 @@ export function createGameAudio() {
     noise.onended=()=>{noise.disconnect();filter.disconnect();gain.disconnect();};
   }
 
+  function vitalsSound(kind) {
+    if(!context||muted||document.hidden||context.state!=='running') return;
+    const at=context.currentTime;
+    if(kind==='heartbeat') {
+      note(master,56,at,.17,.18,'sine',.021);
+      note(master,48,at+.19,.20,.115,'sine',.024);
+      fishingNoise(at,.11,'lowpass',180,100,.12);
+      return;
+    }
+    const tone=context.createOscillator(), envelope=context.createGain();
+    tone.type='sine';
+    tone.frequency.setValueAtTime(97,at);
+    tone.frequency.linearRampToValueAtTime(62,at+.36);
+    tone.frequency.linearRampToValueAtTime(76,at+.51);
+    tone.frequency.linearRampToValueAtTime(42,at+.76);
+    envelope.gain.setValueAtTime(.0001,at);
+    envelope.gain.linearRampToValueAtTime(.11,at+.16);
+    envelope.gain.linearRampToValueAtTime(.027,at+.36);
+    envelope.gain.linearRampToValueAtTime(.08,at+.49);
+    envelope.gain.exponentialRampToValueAtTime(.0001,at+.80);
+    tone.connect(envelope).connect(master);
+    tone.start(at);
+    tone.stop(at+.82);
+    tone.onended=()=>{tone.disconnect();envelope.disconnect();};
+    fishingNoise(at+.09,.53,'bandpass',320,112,.10,1.1,.8);
+  }
+
   function movementSound(kind,surface,strength=1) {
     if(!context||muted||context.state!=='running'||document.hidden) return;
     const at=context.currentTime, variation=.88+Math.random()*.25;
@@ -513,6 +540,7 @@ export function createGameAudio() {
     iceCrack,
     fishingSound,
     movementSound,
+    vitalsSound,
     bicycle,
     bicycleBrake,
     swimSplash,

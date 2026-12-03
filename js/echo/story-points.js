@@ -183,7 +183,7 @@ export function createStoryPoints(twin, controls, setMapPoints) {
       <section class="story-sheet" role="dialog" aria-modal="true" aria-labelledby="story-heading">
         <header class="story-head">
           <p class="story-kicker">校园故事点</p>
-          <button type="button" class="story-x" data-close aria-label="关闭">关闭</button>
+          <button type="button" class="story-x" data-close aria-label="关闭" aria-keyshortcuts="Space">关闭 <kbd data-read-key>空格</kbd></button>
         </header>
         <div class="story-pane" data-pane="read"></div>
         <div class="story-pane" data-pane="write" hidden></div>
@@ -228,7 +228,16 @@ export function createStoryPoints(twin, controls, setMapPoints) {
       if (event.target.closest('[data-close]')) close();
     });
     document.addEventListener('keydown', event => {
-      if (event.key === 'Escape' && !root.hidden) { event.stopPropagation(); close(); }
+      if(root.hidden||event.altKey||event.ctrlKey||event.metaKey) return;
+      const reading=root.dataset.pane==='read';
+      const closeKey=event.code==='Escape'||reading&&event.code==='Space';
+      const selector=reading&&({KeyF:'[data-like]',KeyH:'[data-flag]'})[event.code];
+      if(!closeKey&&!selector) return;
+      event.preventDefault();
+      event.stopPropagation();
+      if(event.repeat) return;
+      if(closeKey) close();
+      else root.querySelector(selector)?.click();
     }, true);
 
     ui = { root, fab, tools, read: root.querySelector('[data-pane="read"]'), write: root.querySelector('[data-pane="write"]') };
@@ -275,8 +284,8 @@ export function createStoryPoints(twin, controls, setMapPoints) {
         <p class="story-meta">${timeText(detail.created)} · 看过 ${detail.views} 次</p>
         <div class="story-text">${detail.body ? detail.body.replace(/[<>&]/g, c => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;' }[c])) : '<span class="story-empty">这段故事没有正文，只留了一张照片。</span>'}</div>
         <footer class="story-foot">
-          <button type="button" class="story-like" data-like="${detail.id}">留个赞 <b>${detail.likes}</b></button>
-          <button type="button" class="story-flag" data-flag="${detail.id}">举报</button>
+          <button type="button" class="story-like" aria-keyshortcuts="F" data-like="${detail.id}">留个赞 <b>${detail.likes}</b> <kbd>F</kbd></button>
+          <button type="button" class="story-flag" aria-keyshortcuts="H" data-flag="${detail.id}">举报 <kbd>H</kbd></button>
         </footer>`;
       fitStoryFigure(read);
       read.querySelector('[data-like]')?.addEventListener('click', async event => {
