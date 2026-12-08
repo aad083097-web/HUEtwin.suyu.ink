@@ -107,6 +107,8 @@ const cleanText = (v, limit) => String(v || '')
 const cleanCollege = v => cleanText(v, 12) || '未填写';
 const cleanMajor = v => cleanText(v, 14) || '未填写';
 const cleanQuote = v => cleanText(v, 24);
+// 称号：客户端选了哪枚称号就把它带在身上，别人头顶才看得到「昵称 · 称号」
+const cleanTitle = v => cleanText(v, 12);
 
 function send(c, obj) {
   if (c.socket.destroyed || !c.socket.writable) return;
@@ -385,7 +387,8 @@ function handle(c, msg) {
         model: cleanModel(msg.model || user.model),
         college: cleanCollege(msg.college ?? user.college),
         major: cleanMajor(msg.major ?? user.major),
-        quote: cleanQuote(msg.quote ?? user.quote)
+        quote: cleanQuote(msg.quote ?? user.quote),
+        title: cleanTitle(msg.title ?? user.title)
       };
       c.model = c.user.model;
       saveUser(c.user);

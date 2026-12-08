@@ -91,6 +91,8 @@ export function createLive({ scene, walk, world = null, requestRender, playInsta
   scene.add(group);
 
   let profile = loadProfile();
+  // 当前佩戴的称号：跟着 profile 一起报给服务器，别人头顶才是「昵称 · 称号」
+  let profileTitle = '';
   const me = { id: playInstance };
   // 身份 token：换设备/清缓存就变成新身份（和校园号绑定）
   let token = '';
@@ -314,7 +316,8 @@ export function createLive({ scene, walk, world = null, requestRender, playInsta
       try {
         socket.send(JSON.stringify({
           t: 'profile', name: profile.name, model: profile.model,
-          college: profile.college, major: profile.major, quote: profile.quote
+          college: profile.college, major: profile.major, quote: profile.quote,
+          title: profileTitle
         }));
       } catch { /* ignore */ }
     };
@@ -729,7 +732,8 @@ export function createLive({ scene, walk, world = null, requestRender, playInsta
         baseY + record.air + (act === 'boat' ? .18 : 0) - record.sink,
         record.z + offZ);
       record.lastY = localY;
-      record.label.visible = near;
+      // 名牌常显：昵称 · 称号一直挂在人物头上，走远也不收起来
+      record.label.visible = true;
       if (record.bubble) record.bubble.visible = near;
       // 后退：走路时把人翻半圈；坐姿（车/船）永远跟车头，不做翻转
       record.back += ((speed > .2 ? record.backTarget : record.back) - record.back) * Math.min(1, dt * 9);
@@ -866,6 +870,15 @@ export function createLive({ scene, walk, world = null, requestRender, playInsta
       college: next.college, major: next.major, quote: next.quote
     });
     if (state.on) { disconnect(); connect(); } else setStatus('offline');
+  }
+  // 换称号：本地先记下来，已经连上就直接更新，别人头顶立刻跟着变
+  function setTitle(text) {
+    const next = String(text || '').trim().slice(0, 12);
+    if (next === profileTitle) return;
+    profileTitle = next;
+    if (state.on && state.socket?.readyState === 1) {
+      try { state.socket.send(JSON.stringify({ t: 'profile', title: profileTitle })); } catch { /* ignore */ }
+    }
   }
   function editProfile() {
     return openChooser({
@@ -1048,7 +1061,7 @@ export function createLive({ scene, walk, world = null, requestRender, playInsta
 
   return {
     state, me, group, token, on, send: sendRaw, pick, setSession,
-    connect, disconnect, disableOnline, tick, emote, say, editProfile, setProfile: applyProfile, nearbyPeers,
+    connect, disconnect, disableOnline, tick, emote, say, editProfile, setProfile: applyProfile, setTitle, nearbyPeers,
     teamMarkers, tracks, moves,
     records: () => characters,   // 调试用：?debug=1 时可以从控制台看每个人的动作状态
     get profile() { return profile; },

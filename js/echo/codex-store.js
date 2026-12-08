@@ -2,33 +2,36 @@
 import { writePhoto, readPhoto, removePhoto } from './photo.js';
 import { compressPhoto } from './image-compress.js';
 import {
-  VOLUME, TITLES, PHOTO_CHALLENGES,
+  VOLUME, TITLES, IDIOM_ACHIEVEMENTS, ALL_TITLES, PHOTO_CHALLENGES, findTitle,
   readCodex, writeCodex, codexStats, shotPhotoKey, realPhotoKey,
 } from './codex.mjs';
 
-export function createCodex({ places = () => [], notify = () => {}, onChange = () => {} } = {}) {
+export function createCodex({ places = () => [], notify = () => {}, onUnlock = () => {}, onChange = () => {} } = {}) {
   let data = readCodex();
   let placeList = [];
-  const save = () => { writeCodex(data); onChange(data); };
+  let lastSavedAt = 0;
+  const save = () => { lastSavedAt = Date.now(); writeCodex(data); onChange(data); };
   const stats = () => codexStats(data, placeList);
 
-  // 把「达成但还没发」的挑战、称号和副本补齐，顺带播报。
+  // 把「达成但还没发」的挑战、成语成就、称号和副本补齐，顺带播报。
   function refresh(silent = false) {
     placeList = places() || [];
     const current = stats();
     const gained = [];
+    const unlockedItems = [];
     for (const challenge of PHOTO_CHALLENGES) {
       if (data.challenges[challenge.id]) continue;
       if (!challenge.test({ data, stats: current })) continue;
       data.challenges[challenge.id] = Date.now();
       gained.push('挑战 · ' + challenge.name);
     }
-    for (const title of TITLES) {
+    for (const title of ALL_TITLES) {
       if (data.titles[title.id]) continue;
       const [have, need] = title.goal(current);
       if (!need || have < need) continue;
       data.titles[title.id] = Date.now();
       gained.push('称号 · ' + title.name);
+      unlockedItems.push(title);
     }
     const frames = VOLUME.frames.filter(frame => data.shots[frame.id]).length;
     if (!data.volume && frames >= VOLUME.frames.length) {
@@ -36,7 +39,10 @@ export function createCodex({ places = () => [], notify = () => {}, onChange = (
       gained.push('副本点亮 · ' + VOLUME.name);
     }
     if (gained.length) save();
-    if (!silent) for (const text of gained) notify(text);
+    if (!silent) {
+      for (const item of unlockedItems) onUnlock(item);
+      for (const text of gained) if (!text.startsWith('称号 · ')) notify(text);
+    }
     return gained;
   }
 
@@ -48,6 +54,49 @@ export function createCodex({ places = () => [], notify = () => {}, onChange = (
     get places() { return placeList; },
     stats: () => { placeList = places() || []; return stats(); },
     reload() { data = readCodex(); refresh(true); },
+    track(delta = {}) {
+      const m = data.metrics;
+      let dirty = false;
+      for (const key of ['playSeconds', 'walkMeters', 'bikeMeters', 'boatMeters', 'interactions', 'sitSeconds', 'chats', 'parties', 'boards', 'bikeSplash', 'fishCaught', 'nightWalks']) {
+        const v = Number(delta[key]);
+        if (Number.isFinite(v) && v > 0) { m[key] = (m[key] || 0) + v; dirty = true; }
+      }
+      if (typeof delta.spot === 'string' && delta.spot && !m.spots.includes(delta.spot)) {
+        m.spots.push(delta.spot); dirty = true;
+      }
+      if (typeof delta.season === 'string' && delta.season && !m.seasonsSeen.includes(delta.season)) {
+        m.seasonsSeen.push(delta.season); dirty = true;
+      }
+      if (!dirty) return;
+      const gained = refresh(false);
+      if (!gained.length && Date.now() - lastSavedAt > 10000) save();
+    },
+    equipTitle(id) {
+      if (!id) {
+        data.equippedTitle = null;
+        save();
+        return null;
+      }
+      // 允许佩戴已解锁的成语/摄影称号，或猫咪自定义称号（前缀 cat:）
+      if (id.startsWith('cat:')) {
+        data.equippedTitle = id;
+        save();
+        return id.slice(4);
+      }
+      if (!data.titles[id]) return null;
+      const found = findTitle(id);
+      if (!found) return null;
+      data.equippedTitle = id;
+      save();
+      return found.name;
+    },
+    equippedTitleName(fallback = null) {
+      const id = data.equippedTitle;
+      if (!id) return fallback || null;
+      if (id.startsWith('cat:')) return id.slice(4) || fallback || null;
+      const found = findTitle(id);
+      return (found && data.titles[id]) ? found.name : (fallback || null);
+    },
     recordShot(place, meta = {}, preview) {
       const id = place.id || place.name;
       const existing = data.shots[id];

@@ -1,7 +1,7 @@
 import * as auth from './wxlogin.js';
 import { createPreview, loadProfile } from './appearance.js';
 import { CAT_FOLLOW_POINTS, CAT_ADOPT_POINTS, CAT_COATS } from './campus-cats.mjs';
-import { VOLUME, TITLES, PHOTO_CHALLENGES, COAT_COLORS, codexTitle, seasonText } from './codex.mjs';
+import { VOLUME, TITLES, ALL_TITLES, PHOTO_CHALLENGES, COAT_COLORS, seasonText } from './codex.mjs';
 import { SEASONS, WEATHERS } from '../data/presets.js';
 import { PLACES, PLACE, KINDS } from './world.mjs';
 import { activities, fishingRound } from './life.js';
@@ -395,15 +395,15 @@ export function createMenus(game) {
       const error=game.mapAction(dormPoint,false);
       if(error) convey(error,true);
     });
-    const title=game.animals.title();
-    if(title||player.title) profile.append(caption('当前称号 · '+(title?.name||player.title)));
+    const equipped=game.equippedTitle?.()||game.animals.title()?.name||player.title;
+    if(equipped) profile.append(caption('当前称号 · '+equipped));
     profile.append(caption(game.progress.offline?'离线模式':game.isPublicWorld()?'公共世界 · 在线 '+player.online+' 人':'个人世界'));
     const editGuest=!game.progress.offline&&!user&&button('编辑角色资料',async()=>{
       dialog.close();
       await game.editGuestProfile();
       mine();
     });
-    profile.append(row(edit,editGuest,dorm,button('我的猫咪',catRecords),button('背包',fishBag),button('鱼类图鉴',fishDex)));
+    profile.append(row(edit,editGuest,dorm,button('成语与称号',()=>codexPage('titles')),button('我的猫咪',catRecords),button('背包',fishBag),button('鱼类图鉴',fishDex)));
     const records=el('section',undefined,'echo-mine-records');
     records.append(subhead('游戏进度'),caption('主线显影 · '+(game.developingPage().ending?'已完成':game.developingPage().started?'进行中':'待开始')+' · 旧磁带 '+completed+' / '+total+' · 成就 '+earned.length+' / '+info.achievements.length));
     if(earned.length) {
@@ -1154,7 +1154,7 @@ export function createMenus(game) {
 
   // ---------- 校园图鉴 ----------
   let codexTab='places';
-  const CODEX_TABS=[['places','六处地标'],['fish','钓鱼'],['cats','猫咪']];
+  const CODEX_TABS=[['places','六处地标'],['titles','成语与称号'],['fish','钓鱼'],['cats','猫咪']];
   const weatherName=key=>WEATHERS[key]?.label||'';
   const shortDate=value=>value?date(new Date(value)):'';
 
@@ -1204,13 +1204,87 @@ export function createMenus(game) {
   }
 
   function codexPage(next) {
-    if(next) codexTab=next==='fish'?'fish':next==='cats'?'cats':'places';
+    if(next) codexTab=['places','titles','fish','cats'].includes(next)?next:'places';
     const data=game.codex.data;
     const p=show('校园图鉴','codex');
     codexTabs(p);
-    if(codexTab==='fish') renderFishDex(p);
+    if(codexTab==='titles') codexTitles(p,data);
+    else if(codexTab==='fish') renderFishDex(p);
     else if(codexTab==='cats') codexCats(p,data);
     else codexPlaces(p,data);
+  }
+
+  function codexTitles(p,data) {
+    const stats=game.codex.stats();
+    const m=stats.metrics;
+    const catTitle=game.animals.title();
+    const equippedId=data.equippedTitle;
+    const equippedName=game.equippedTitle?.()||'暂未佩戴';
+    const unlockedCount=ALL_TITLES.filter(t=>Boolean(data.titles[t.id])).length+(catTitle?1:0);
+    const totalCount=ALL_TITLES.length+(catTitle?1:0);
+
+    const summary=el('section',undefined,'echo-codex-group');
+    const mins=Math.floor((m.playSeconds||0)/60);
+    const meters=Math.round(stats.totalMeters||0);
+    summary.append(
+      subhead(`当前佩戴 · ${equippedName}`),
+      caption(`已解锁 ${unlockedCount} / ${totalCount} 项 · 累计漫游 ${mins} 分钟 · 总里程 ${meters} m`),
+      row(equippedId?button('卸下当前称号',()=>{game.equipTitle?.(null);codexPage('titles');}):null),
+    );
+    p.append(summary);
+
+    const groups=new Map();
+    if(catTitle) {
+      groups.set('猫咪专属称号',[{
+        id:'cat:'+catTitle.name,
+        name:catTitle.name,
+        desc:'与校园流浪猫互动解锁的专属称号',
+        unlocked:true,
+        have:1,need:1,
+      }]);
+    }
+    for(const item of ALL_TITLES) {
+      const key=item.group||'校园称号';
+      if(!groups.has(key)) groups.set(key,[]);
+      const [have,need]=item.goal(stats);
+      groups.get(key).push({
+        id:item.id,
+        name:item.name,
+        desc:item.desc,
+        unlocked:Boolean(data.titles[item.id]),
+        have,need,
+      });
+    }
+
+    for(const [groupName,items] of groups.entries()) {
+      const done=items.filter(item=>item.unlocked).length;
+      const section=el('section',undefined,'echo-codex-group');
+      section.append(el('h3',`${groupName} · ${done} / ${items.length}`));
+      const grid=el('div',undefined,'echo-codex-grid');
+      for(const item of items) {
+        const isEquipped=equippedId===item.id||(!equippedId&&item.id.startsWith('cat:'));
+        const card=el('div',undefined,'echo-codex-card');
+        card.dataset.state=item.unlocked?'captured':'locked';
+        card.style.cssText='display:flex;flex-direction:column;gap:6px;padding:12px;text-align:left;cursor:'+(item.unlocked?'pointer':'default')+';'+(isEquipped?'outline:2px solid #c45a30;background:rgba(196,90,48,.08);':'');
+        card.append(
+          el('strong',item.name+(isEquipped?' · 已佩戴':''),'echo-codex-name'),
+          el('small',item.desc,'echo-codex-sub'),
+        );
+        if(item.unlocked) {
+          const btn=button(isEquipped?'点击卸下':'点击佩戴',()=>{
+            game.equipTitle?.(isEquipped?null:item.id);
+            codexPage('titles');
+          },isEquipped?'':'echo-primary');
+          btn.style.marginTop='auto';
+          card.append(btn);
+        } else {
+          card.append(codexMeter(item.have,item.need));
+        }
+        grid.append(card);
+      }
+      section.append(grid);
+      p.append(section);
+    }
   }
 
   function codexPlaces(p,data) {
@@ -1469,18 +1543,6 @@ export function createMenus(game) {
     p.append(reel,codexMeter(stats.landmarks,stats.volume));
     p.append(lit?el('p','副本已点亮 · '+shortDate(data.volume),'echo-codex-lit'):
       caption('还差 '+(stats.volume-stats.landmarks)+' 格。拍齐六栋，这一卷才会显影。'));
-  }
-
-  function codexTitles(p,data,stats) {
-    const list=el('ul',undefined,'echo-codex-titles');
-    for(const title of TITLES) {
-      const [have,need]=title.goal(stats);
-      const item=el('li');
-      item.dataset.state=data.titles[title.id]?'earned':'';
-      item.append(el('strong',title.name),caption(title.desc),codexMeter(have,need));
-      list.append(item);
-    }
-    p.append(caption('称号随收集自动点亮，最新的会显示在图鉴首页。'),list);
   }
 
   function codexChallenges(p,data) {

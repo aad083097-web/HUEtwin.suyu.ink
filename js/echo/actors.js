@@ -4,7 +4,7 @@ import { NPCS, PLACE } from './world.mjs';
 import { whereIs, shiftOf } from './schedule.mjs';
 import { nameTag, WORLD_HUD_LAYER } from './scene.js';
 import { makePackCharacter } from './packCharacter.js';
-import { releaseWorldLabel } from './screen-labels.js';
+import { releaseWorldLabel, setWorldLabelText } from './screen-labels.js';
 import { addContactShadow, SHADOW_LIFT } from './contact-shadow.js';
 import { loadProfile } from './appearance.js';
 import { ANIMAL_SIZE_MULTIPLIER, makeCampusAnimal } from './campus-animal-model.js';
@@ -56,21 +56,36 @@ export function createActors({scene,camera,walk,requestRender,audio,content,obst
   let player=makePackCharacter(profile.model,{colors:{color:0x4d685b,skin:0xdca683,hair:0x30312d},style:1,backpack:true,bike:true},requestRender);
   player.root.name='玩家';
   let playerModel=profile.model;
-  let catTitle;
-  function setCatTitle(text) {
-    if(catTitle) {
-      catTitle.removeFromParent();
-      releaseWorldLabel(catTitle);
-      catTitle=null;
+  // 头顶名牌：昵称 · 称号，一直挂在人物头上（换形象、改名、换称号都会重刷）
+  let headLabel=null, headName='', headTitle='';
+  function paintHeadLabel() {
+    const text=[headName,headTitle].filter(Boolean).join(' · ');
+    if(!text) {
+      if(headLabel) {
+        headLabel.removeFromParent();
+        releaseWorldLabel(headLabel);
+        headLabel=null;
+        requestRender();
+      }
+      return;
     }
-    if(text) {
-      catTitle=nameTag(text,{compact:true});
-      catTitle.position.y=2.27;
-      catTitle.scale.multiplyScalar(.52);
-      player.root.add(catTitle);
+    if(headLabel) {
+      setWorldLabelText(headLabel, text);
+      requestRender();
+      return;
     }
+    headLabel=nameTag(text,{compact:true,textOnly:true});
+    headLabel.position.y=2.05;
+    player.root.add(headLabel);
     requestRender();
   }
+  function setHeadLabel(name, title) {
+    headName=String(name||'').trim().slice(0,10);
+    headTitle=String(title||'').trim().slice(0,12);
+    paintHeadLabel();
+  }
+  // 只换称号时不用再传一遍名字（名字始终取最新的资料，改完昵称也能跟上）
+  function setCatTitle(text) { setHeadLabel(loadProfile().name, text); }
   const punchSeconds=.53;
   let punchStarted=-Infinity;
   const fishingHand=new T.Vector3();
@@ -416,6 +431,8 @@ export function createActors({scene,camera,walk,requestRender,audio,content,obst
   }
   function tick(now,dt,clock,externalCamera) {
     if (clock) lastClock = clock;
+    // 第一人称看不到自己身体，头顶名牌也跟着收起来
+    if (headLabel) headLabel.visible = viewIndex !== 2;
     applyRoutine(now, lastClock);
     const focusGoal=focusActive ? .84 : 0;
     if(Math.abs(focusWeight-focusGoal)>.001) {
@@ -649,7 +666,7 @@ export function createActors({scene,camera,walk,requestRender,audio,content,obst
     next.root.position.copy(old.position);
     next.root.quaternion.copy(old.quaternion);
     next.root.visible = old.visible;
-    if(catTitle) next.root.add(catTitle);
+    if(headLabel) next.root.add(headLabel);
     group.add(next.root);
     player.disposeFirstPerson();
     old.removeFromParent();
@@ -660,7 +677,7 @@ export function createActors({scene,camera,walk,requestRender,audio,content,obst
     requestRender();
   }
 
-  return {tick,nearby,npcPosition,inspectTap,attack,setCatTitle,setStoryActor,focusSpeaker,faceInteraction,viewCamera,cycleView,isFirstPerson:()=>viewIndex===2,cast:assigned,pet:dog.root,setAppearance,appearance:()=>playerModel,
+  return {tick,nearby,npcPosition,inspectTap,attack,setHeadLabel,setCatTitle,setStoryActor,focusSpeaker,faceInteraction,viewCamera,cycleView,isFirstPerson:()=>viewIndex===2,cast:assigned,pet:dog.root,setAppearance,appearance:()=>playerModel,
     placedNpcs,
     petSpot:()=>companion.position()&&{...companion.position()},petClip:()=>dog.clip,canPet:()=>petData.petMode!=='hidden'&&petNearby(walk.pose()),updatePetName,playWithPet:companion.play,storySpot:goal=>goal&&storyLocation===storyKey(goal)?storyActor?.pos:undefined,get player(){return player.root;}};
 }

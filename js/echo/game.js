@@ -161,7 +161,8 @@ export async function startEcho(twin, { beginStory: startOnEntry = true } = {}) 
     Object.assign(state.life,nextLife,{vitals:wallet.data});
     Object.assign(wallet.data,nextWallet);
     animals.restore();
-    actors.setCatTitle(animals.title()?.name);
+    codex.reload();
+    actors.setCatTitle(codex.equippedTitleName(animals.title()?.name));
     stopMission();
     dismount(true);
     leaveCart({forced:true});
@@ -245,9 +246,9 @@ export async function startEcho(twin, { beginStory: startOnEntry = true } = {}) 
       if(npc.developingRole) {
         const goal=developing.goal();
         if(goal?.step.who===npc.developingRole) developing.actionAt(walk.pose(),actors.storySpot(goal))?.run();
-      } else menus.npc(npc);
+      } else {codex.track({interactions:1});menus.npc(npc);}
     },
-    onPet() {if(!paused()&&!inMission()&&!state.bike&&!state.utility) menus.pet();},
+    onPet() {if(!paused()&&!inMission()&&!state.bike&&!state.utility){codex.track({interactions:1});menus.pet();}},
   });
   const minimap=createMinimap(()=>menus.open('explore'),byId('echo-mobile-left'));
   minimap.element.insertAdjacentHTML('beforeend',`
@@ -336,12 +337,45 @@ export async function startEcho(twin, { beginStory: startOnEntry = true } = {}) 
   });
   if(new URLSearchParams(location.search).has('debug')){window.__live=live;window.__social=social;}
   const atlasPlaces=mapPlaces(twin);
-  const codex=createCodex({places:()=>atlasPlaces,notify:text=>say(text)});
+  const showAchievementToast=item=>{
+    if(!document.getElementById('echo-ach-style')) {
+      const st=document.createElement('style');
+      st.id='echo-ach-style';
+      st.textContent=`
+        .echo-ach-toast{position:fixed;top:68px;left:50%;transform:translateX(-50%);z-index:60;
+          display:flex;align-items:center;gap:12px;padding:11px 18px;border-radius:14px;cursor:pointer;
+          background:linear-gradient(135deg,rgba(32,26,22,.94),rgba(54,36,24,.94));color:#fbf4e6;
+          border:1px solid rgba(235,193,96,.55);box-shadow:0 14px 36px rgba(0,0,0,.32);
+          backdrop-filter:blur(10px);animation:echoAchIn .38s cubic-bezier(.22,1,.36,1);}
+        @keyframes echoAchIn{from{opacity:0;transform:translate(-50%,-14px) scale(.96)}to{opacity:1;transform:translate(-50%,0) scale(1)}}
+        .echo-ach-badge{font-size:18px;line-height:1;}
+        .echo-ach-body{display:flex;flex-direction:column;gap:2px;}
+        .echo-ach-body strong{font-size:14px;color:#f5d276;letter-spacing:.02em;}
+        .echo-ach-body small{font-size:12px;color:#e4d9c8;}
+      `;
+      document.head.appendChild(st);
+    }
+    const toast=document.createElement('div');
+    toast.className='echo-ach-toast';
+    toast.innerHTML=`<span class="echo-ach-badge">🏆</span><div class="echo-ach-body"><strong>解锁称号 · 「${item.name}」</strong><small>${item.desc} · 点此进图鉴佩戴</small></div>`;
+    toast.onclick=()=>{toast.remove();menus.open('codex');};
+    document.body.appendChild(toast);
+    audio.cue?.();
+    setTimeout(()=>{toast.style.transition='opacity .35s ease';toast.style.opacity='0';setTimeout(()=>toast.remove(),380);},4200);
+  };
+  const codex=createCodex({places:()=>atlasPlaces,notify:text=>say(text),onUnlock:showAchievementToast});
   const animals=createCampusAnimals(twin,minimap,{
     life:state.life,vitals:wallet,persist,reward,
     dormAt:()=>atlasPlaces.find(item=>item.category==='学生宿舍'&&item.name===auth.getUser()?.dorm),
   });
-  actors.setCatTitle(animals.title()?.name);
+  const equippedTitle=()=>codex.equippedTitleName(animals.title()?.name);
+  // 头顶名牌 = 昵称 · 称号；同时把称号报给服务器，别人看你头顶也对得上
+  const syncEquippedTitle=()=>{
+    const title=equippedTitle();
+    actors.setCatTitle(title);
+    live.setTitle(title);
+  };
+  syncEquippedTitle();
   let destination=null;
   function mapLanding(place) {
     const [x,z]=place.approach||[place.x,place.z];
@@ -1205,11 +1239,22 @@ export async function startEcho(twin, { beginStory: startOnEntry = true } = {}) 
       finally {
         entryProfilePending=false;
         walk.inputPaused=false;
+        syncEquippedTitle();     // 改完昵称，头顶名牌跟着刷新
       }
     },
     animals,
+    equippedTitle,
+    equipTitle(id) {
+      const name=codex.equipTitle(id);
+      syncEquippedTitle();
+      say(name?'已佩戴称号 · '+name:'已卸下当前称号');
+    },
     wearCatTitle(id) {
-      if(animals.wearTitle(id)) actors.setCatTitle(animals.title()?.name);
+      if(animals.wearTitle(id)) {
+        const cat=animals.title()?.name;
+        if(cat) codex.equipTitle('cat:'+cat);
+        syncEquippedTitle();
+      }
     },
     saveProgress(){savePosition();return progress.flush();},
     confirmLogout:()=>!wantsPublic()||confirmWorldSwitch('personal',{signingOut:true}),
@@ -1764,8 +1809,46 @@ export async function startEcho(twin, { beginStory: startOnEntry = true } = {}) 
     }
   })().catch(reportError);
   if(auth.getHandoffMessage()) say(auth.getHandoffMessage());
-  let nextPositionSave=0, lastAnimalTick;
+  let nextPositionSave=0, lastAnimalTick, nextAchTrack=0, lastAchPos=null;
   function tick(now,dt) {
+    if(now>=nextAchTrack&&!document.hidden&&!entryProfilePending) {
+      const elapsed=nextAchTrack?Math.min(3,(now-(nextAchTrack-1000))/1000):0;
+      nextAchTrack=now+1000;
+      const p=walk.pose();
+      const delta={playSeconds:elapsed};
+      if(lastAchPos&&Number.isFinite(p.x)&&Number.isFinite(p.z)&&!p.flying&&!worldFlight) {
+        const moved=Math.hypot(p.x-lastAchPos.x,p.z-lastAchPos.z);
+        if(moved>0.08&&moved<28) {
+          if(boats.active) delta.boatMeters=moved;
+          else if(state.bike) delta.bikeMeters=moved;
+          else if(!state.utility) {
+            delta.walkMeters=moved;
+            if(time.hours>=19.5||time.hours<5.5) delta.nightWalks=1;
+          }
+        }
+      }
+      if(Number.isFinite(p.x)&&Number.isFinite(p.z)) lastAchPos={x:p.x,z:p.z};
+      if(walk.sitting) delta.sitSeconds=elapsed;
+      const curSeason=twin.season?.key;
+      if(curSeason) delta.season=curSeason;
+      // 关键地标打卡统计（情人坡全景、情人坡日出、精工湖东侧日落、有琴亭、铸新碑）
+      if(Number.isFinite(p.x)&&Number.isFinite(p.z)) {
+        if(Math.hypot(p.x-25,p.z-(-535))<44) {
+          codex.track({spot:'lover-hill'});
+          if(time.hours>=5.5&&time.hours<=7.5) codex.track({spot:'hill-sunrise'});
+        }
+        if(Math.hypot(p.x-180,p.z-(-210))<58&&time.hours>=17&&time.hours<=18.85) codex.track({spot:'lake-sunset'});
+        if(Math.hypot(p.x-121,p.z-(-404))<34) codex.track({spot:'youqin'});
+        if(Math.hypot(p.x-21,p.z-(-42))<30) codex.track({spot:'zhuxin'});
+      }
+      // 同步已钓获鱼类数量、已发布路标数、组队状态
+      const totalFish=Object.values(state.life.fish||{}).reduce((sum,f)=>sum+(f?.caught||0),0);
+      if(totalFish>codex.data.metrics.fishCaught) delta.fishCaught=totalFish-codex.data.metrics.fishCaught;
+      if(state.boards.length>1&&codex.data.metrics.boards<1) delta.boards=1;
+      if((live.state?.party?.members?.length||0)>1&&codex.data.metrics.parties<1) delta.parties=1;
+      if((live.state?.chat?.some?.(m=>m.self))&&codex.data.metrics.chats<1) delta.chats=1;
+      codex.track(delta);
+    }
     filming.tick(dt);
     touch?.update();
     services.tick(dt,movementPaused());
@@ -1780,6 +1863,7 @@ export async function startEcho(twin, { beginStory: startOnEntry = true } = {}) 
       const water=walk.bicycleWater();
       if(water!==undefined) {
         world.sinkBike(state.bike,water,now);
+        codex.track({bikeSplash:1});
         dismount(true,true);
         touch?.reset();
         walk.enterWater();
