@@ -28,7 +28,7 @@ import { bindTouchControls } from './touch-controls.js';
 import { createServices } from './services.js';
 import { createLive } from './live.js';
 import { confirmWorldSwitch, entryWorldMode } from './world-mode.mjs';
-import { saveProfile } from './appearance.js';
+import { saveProfile, loadProfile } from './appearance.js';
 import { createSocial } from './social.js';
 import * as auth from './wxlogin.js';
 import { HUBS } from './service-routes.mjs';
@@ -167,10 +167,15 @@ export async function startEcho(twin, { beginStory: startOnEntry = true } = {}) 
     leaveCart({forced:true});
     destination=null;
     story.reload();
-    restorePosition();
-    developing.reload();
-    if(trackingLegacy()) story.restore();
-    developing.restore({travel:!onlineIntent});
+    if(startOnEntry) {
+      restorePosition();
+      developing.reload();
+      if(trackingLegacy()) story.restore();
+      developing.restore({travel:!onlineIntent});
+    } else {
+      developing.reload();
+      go(PLACE.gate);
+    }
     progress.resumeWrites();
     requestRender();
   }
@@ -317,7 +322,7 @@ export async function startEcho(twin, { beginStory: startOnEntry = true } = {}) 
         if(live.state.on) url.searchParams.delete('world');
         else url.searchParams.set('world','personal');
         if(url.href!==location.href) history.replaceState(history.state,'',url);
-        developing.restore({travel:false});
+        if(startOnEntry) developing.restore({travel:false});
       }
     }
     if(message.t!=='w') return;
@@ -1539,7 +1544,7 @@ export async function startEcho(twin, { beginStory: startOnEntry = true } = {}) 
   walk.flightDisabled=true;
   walk.start({lock:false});
   go(PLACE.gate);
-  if(!restorePosition()&&trackingLegacy()&&story.state.started&&!story.hud().finished) {
+  if(startOnEntry&&!restorePosition()&&trackingLegacy()&&story.state.started&&!story.hud().finished) {
     const savedPlace=PLACE[story.goal()?.place];
     if(savedPlace) go(savedPlace);
   }
@@ -1571,6 +1576,161 @@ export async function startEcho(twin, { beginStory: startOnEntry = true } = {}) 
     }
 
     if(installed.get('panel')==='pause'&&!dialog.open) menus.open('pause');
+    startOnboardingGuide();
+  }
+
+  let onboardStarted=false;
+  function startOnboardingGuide() {
+    if(onboardStarted||!echoModeGuideAllowed()) return;
+    onboardStarted=true;
+    if(!document.getElementById('echo-onboard-style')) {
+      const style=document.createElement('style');
+      style.id='echo-onboard-style';
+      style.textContent=`
+        .echo-onboard-card{position:fixed;right:20px;bottom:84px;z-index:45;width:min(320px,calc(100vw - 28px));
+          background:rgba(252,249,242,.95);color:#2c2823;border:1px solid rgba(44,40,35,.12);border-radius:16px;
+          box-shadow:0 14px 36px rgba(24,22,19,.18);backdrop-filter:blur(12px);padding:14px 16px;
+          font-family:inherit;animation:echoCardIn .32s cubic-bezier(.22,1,.36,1);pointer-events:auto;}
+        @keyframes echoCardIn{from{opacity:0;transform:translateY(12px) scale(.97)}to{opacity:1;transform:none}}
+        /* 逛校方式这张要摆在屏幕正中 */
+        .echo-onboard-card.center{right:auto;bottom:auto;left:50%;top:50%;transform:translate(-50%,-50%);
+          width:min(300px,calc(100vw - 36px));animation:echoCardCenterIn .32s cubic-bezier(.22,1,.36,1);}
+        @keyframes echoCardCenterIn{from{opacity:0;transform:translate(-50%,-50%) scale(.96)}
+          to{opacity:1;transform:translate(-50%,-50%)}}
+        .echo-onboard-title{font-size:15px;font-weight:700;margin:0 0 5px;display:flex;align-items:center;justify-content:space-between;}
+        .echo-onboard-desc{font-size:12.5px;color:#665e54;line-height:1.5;margin:0 0 12px;}
+        .echo-onboard-actions{display:flex;gap:8px;flex-wrap:wrap;}
+        .echo-onboard-actions.col{flex-direction:column;}
+        .echo-onboard-btn{flex:1;border:1px solid rgba(44,40,35,.14);background:#fff;color:#2c2823;
+          border-radius:10px;padding:8px 12px;font-size:13px;font-weight:600;cursor:pointer;text-align:center;
+          transition:transform .15s ease,background .15s ease,border-color .15s ease;}
+        .echo-onboard-btn:hover{background:#f5efe4;border-color:rgba(196,90,48,.4);}
+        .echo-onboard-btn.primary{background:#c45a30;border-color:#c45a30;color:#fff;}
+        .echo-onboard-btn.primary:hover{background:#b04d26;}
+        .echo-onboard-choice{display:flex;flex-direction:column;align-items:flex-start;text-align:left;padding:9px 12px;}
+        .echo-onboard-choice small{font-size:11.5px;font-weight:400;color:#736a5f;margin-top:2px;}
+        .echo-onboard-close{border:none;background:transparent;color:#8a8073;font-size:16px;line-height:1;cursor:pointer;padding:2px 4px;}
+        /* 手机端两张卡都收小，别挡视野（放在最后，覆盖上面的默认值） */
+        .touch-campus-page .echo-onboard-card{right:12px;bottom:70px;width:min(248px,calc(100vw - 44px));
+          padding:11px 13px;border-radius:14px;box-shadow:0 10px 26px rgba(24,22,19,.16);}
+        .touch-campus-page .echo-onboard-card.center{right:auto;bottom:auto;
+          width:min(344px,calc(100vw - 88px));padding:12px 14px;}
+        .touch-campus-page .echo-onboard-title{font-size:13.5px;margin-bottom:4px;}
+        .touch-campus-page .echo-onboard-desc{font-size:11.5px;line-height:1.45;margin-bottom:9px;}
+        .touch-campus-page .echo-onboard-actions{gap:6px;}
+        .touch-campus-page .echo-onboard-btn{padding:7px 10px;font-size:12px;border-radius:9px;}
+        .touch-campus-page .echo-onboard-choice{padding:7px 10px;}
+        .touch-campus-page .echo-onboard-choice small{font-size:10.5px;line-height:1.35;margin-top:1px;}
+        .touch-campus-page .echo-onboard-close{font-size:15px;padding:1px 3px;}
+      `;
+      document.head.appendChild(style);
+    }
+    let activeCard=null;
+    const clearCard=()=>{if(activeCard){activeCard.remove();activeCard=null;}};
+    // 这两个引导只在第一次进游戏时弹：看过就记在本机，之后不再打扰。
+    // 隐私模式下 localStorage 写不进去，也只影响“下次还弹”，不报错。
+    const ONBOARD_KEY='campus-echo-onboarded';
+    const seenOnboard=()=>{
+      try {
+        const saved=JSON.parse(localStorage.getItem(ONBOARD_KEY)||'{}');
+        return saved&&typeof saved==='object'?saved:{};
+      } catch { return {}; }
+    };
+    const markOnboard=name=>{
+      try { localStorage.setItem(ONBOARD_KEY,JSON.stringify({...seenOnboard(),[name]:1})); }
+      catch { /* 隐私模式 */ }
+    };
+    const whenDialogClosed=callback=>{
+      const wait=setInterval(()=>{
+        if(!dialog.open){clearInterval(wait);callback();}
+      },400);
+    };
+    // 已经填过昵称、或之前在形象页点过「先跳过」的，就别再问一次了
+    const profileAlreadyDone=()=>{
+      try { if(localStorage.getItem('campus-echo-profile-skipped')==='1') return true; }
+      catch { /* 隐私模式 */ }
+      return Boolean(loadProfile().name);
+    };
+    const scheduleModePrompt=(delay=10000)=>{
+      setTimeout(()=>{
+        if(dialog.open){whenDialogClosed(showModePrompt);return;}
+        showModePrompt();
+      },delay);
+    };
+    const showModePrompt=()=>{
+      markOnboard('mode');
+      clearCard();
+      const card=document.createElement('div');
+      card.className='echo-onboard-card center';
+      card.innerHTML=`
+        <div class="echo-onboard-title"><span>选择你的逛校方式</span><button type="button" class="echo-onboard-close" aria-label="关闭">×</button></div>
+        <p class="echo-onboard-desc">随时都可以自由切换，选一个现在最想体验的玩法：</p>
+        <div class="echo-onboard-actions col">
+          <button type="button" class="echo-onboard-btn echo-onboard-choice" data-mode="story">
+            <span>📖 玩剧情</span><small>跟随《校园回声》主线故事，结识校园里的伙伴</small>
+          </button>
+          <button type="button" class="echo-onboard-btn echo-onboard-choice" data-mode="explore">
+            <span>🚲 自由探索</span><small>漫游校园、骑小黄车、精工湖划船钓鱼与撸猫</small>
+          </button>
+          <button type="button" class="echo-onboard-btn echo-onboard-choice" data-mode="scenic">
+            <span>🌄 欣赏风景</span><small>自由飞行视角，高空俯瞰全校四季与昼夜光影</small>
+          </button>
+        </div>`;
+      card.querySelector('.echo-onboard-close').onclick=clearCard;
+      card.querySelector('[data-mode="story"]').onclick=()=>{
+        clearCard();
+        if(developing.page().ending) menus.open('story');
+        else openDeveloping();
+      };
+      card.querySelector('[data-mode="explore"]').onclick=()=>{
+        clearCard();
+        say('已进入自由探索 · 靠近路边可骑车，按 M 打开地图');
+      };
+      card.querySelector('[data-mode="scenic"]').onclick=()=>{
+        clearCard();
+        if(!filming.active) toggleFilm();
+        say('已切换欣赏风景 · WASD 飞行，空格上升 / C 下降，按 P 拍照');
+      };
+      document.body.appendChild(card);
+      activeCard=card;
+    };
+    setTimeout(()=>{
+      const seen=seenOnboard();
+      if(seen.mode) return;                     // 两个都体验过了，不再打扰
+      if(seen.profile||profileAlreadyDone()){   // 资料问过了，只差逛校方式
+        if(dialog.open) whenDialogClosed(showModePrompt);
+        else scheduleModePrompt(3000);
+        return;
+      }
+      if(dialog.open){whenDialogClosed(startOnboardingCard);return;}
+      startOnboardingCard();
+    },5000);
+    function startOnboardingCard(){
+      markOnboard('profile');
+      clearCard();
+      const card=document.createElement('div');
+      card.className='echo-onboard-card';
+      card.innerHTML=`
+        <div class="echo-onboard-title"><span>先完善一下资料？</span><button type="button" class="echo-onboard-close" aria-label="关闭">×</button></div>
+        <p class="echo-onboard-desc">填个昵称、挑好形象，公共世界里的同学就能认出你；也可以先逛着。</p>
+        <div class="echo-onboard-actions">
+          <button type="button" class="echo-onboard-btn primary" data-act="fill">完善资料</button>
+          <button type="button" class="echo-onboard-btn" data-act="skip">先不填</button>
+        </div>`;
+      const skip=()=>{clearCard();scheduleModePrompt();};
+      card.querySelector('.echo-onboard-close').onclick=skip;
+      card.querySelector('[data-act="skip"]').onclick=skip;
+      card.querySelector('[data-act="fill"]').onclick=()=>{
+        clearCard();
+        menus.open('mine');
+        whenDialogClosed(()=>scheduleModePrompt());
+      };
+      document.body.appendChild(card);
+      activeCard=card;
+    }
+  }
+  function echoModeGuideAllowed() {
+    return !installed.has('board')&&!installed.has('trail')&&!installed.has('place')&&installed.get('panel')!=='pause';
   }
   // Starting the game targets the public world; choosing personal here is an
   // explicit fallback (e.g. a player who signs out or cancels WeChat access).
