@@ -1,0 +1,158 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, maximum-scale=1, user-scalable=no">
+<meta name="robots" content="noindex, nofollow">
+<title>校园回声 · 正在更新</title>
+<style>
+  :root{
+    --ink:#0d0e11;
+    --ink-2:#14161b;
+    --paper:#f3ede2;
+    --muted:#98907f;
+    --gold:#dcab57;
+    --line:rgba(243,237,226,.13);
+    --serif:"Songti SC","STSong","Noto Serif SC","Source Han Serif SC",Georgia,serif;
+  }
+  *{box-sizing:border-box}
+  html,body{margin:0;padding:0}
+  body{
+    background:var(--ink);color:var(--paper);
+    font-family:"PingFang SC","Hiragino Sans GB","Microsoft YaHei",system-ui,sans-serif;
+    font-size:16px;line-height:1.8;
+    -webkit-font-smoothing:antialiased;overflow-x:hidden;
+  }
+  .veil{position:fixed;inset:0;pointer-events:none;
+    background:radial-gradient(120% 70% at 50% -10%,rgba(211,162,77,.13),transparent 62%);}
+  .wrap{position:relative;width:min(1080px,calc(100% - 48px));margin:0 auto;padding:clamp(48px,9vh,96px) 0 64px;}
+  .eyebrow{display:flex;align-items:center;gap:12px;font-size:12px;letter-spacing:.32em;text-transform:uppercase;color:var(--muted);}
+  .eyebrow::after{content:"";flex:1;height:1px;background:var(--line)}
+  h1{font-family:var(--serif);font-weight:900;font-size:clamp(52px,10vw,112px);line-height:1.02;letter-spacing:.04em;margin:28px 0 0;color:var(--paper);}
+  h1 em{font-style:normal;color:var(--gold);}
+  .sub{font-family:var(--serif);font-size:clamp(14px,2.1vw,20px);letter-spacing:.2em;color:var(--muted);margin:18px 0 0;}
+  .rule{height:1px;background:var(--line);margin:clamp(32px,5vh,52px) 0;}
+  .lede{max-width:62ch;font-size:clamp(16px,2vw,18px);line-height:1.95;color:#ded7c9;margin:0;}
+  .lede strong{color:var(--paper);font-weight:600}
+  .lede + .lede{margin-top:16px}
+  .quiet{color:var(--muted);font-size:14px;margin-top:22px;line-height:1.9}
+  .gallery{display:grid;grid-template-columns:repeat(2,1fr);gap:14px;margin:clamp(40px,6vh,64px) 0 0;}
+  .gallery figure{margin:0;position:relative;overflow:hidden;border-radius:14px;background:var(--ink-2);aspect-ratio:16/9;}
+  .gallery img{width:100%;height:100%;object-fit:cover;display:block;transition:transform .5s ease;filter:saturate(1.02);}
+  .gallery figure:hover img{transform:scale(1.04)}
+  .gallery figcaption{position:absolute;left:14px;bottom:10px;font-size:12px;letter-spacing:.16em;color:rgba(243,237,226,.84);text-shadow:0 1px 8px rgba(0,0,0,.65);}
+  .contact{margin:clamp(40px,6vh,64px) 0 0;display:grid;grid-template-columns:repeat(2,1fr);gap:14px;}
+  .chip{display:flex;align-items:center;gap:14px;padding:18px 20px;border:1px solid var(--line);border-radius:14px;background:var(--ink-2);cursor:pointer;text-align:left;color:inherit;font:inherit;transition:border-color .2s ease,background .2s ease;-webkit-tap-highlight-color:transparent;}
+  .chip:hover{border-color:rgba(211,162,77,.5);background:#191b21}
+  .chip:active{background:#1d2027}
+  .chip .k{font-size:11px;letter-spacing:.24em;color:var(--muted);text-transform:uppercase;}
+  .chip .v{display:block;margin-top:4px;font-family:var(--serif);font-size:clamp(17px,2.2vw,21px);letter-spacing:.03em;color:var(--paper);word-break:break-all;}
+  .chip .hint{margin-left:auto;flex:none;font-size:11px;letter-spacing:.14em;color:var(--gold);opacity:.72;white-space:nowrap;}
+  .chip.copied{border-color:rgba(211,162,77,.72)}
+  .chip.copied .hint{color:#8fbf7a;opacity:1}
+  footer{margin-top:clamp(48px,7vh,76px);padding-top:24px;border-top:1px solid var(--line);display:flex;flex-wrap:wrap;gap:10px 20px;align-items:baseline;justify-content:space-between;font-size:13px;color:var(--muted);letter-spacing:.08em;}
+  footer .sign{font-family:var(--serif);font-size:clamp(18px,2.6vw,24px);letter-spacing:.16em;color:var(--paper);}
+  @media (max-width:760px){
+    .wrap{width:calc(100% - 36px);padding-top:calc(40px + env(safe-area-inset-top))}
+    .gallery{grid-template-columns:repeat(2,1fr);gap:10px}
+    .gallery figure{aspect-ratio:4/3}
+    .gallery figcaption{left:10px;bottom:8px;font-size:10px;letter-spacing:.1em}
+    .contact{grid-template-columns:1fr}
+    h1{letter-spacing:.02em}
+    .sub{font-size:12px;letter-spacing:.12em;line-height:1.7}
+    .lede{font-size:15px;line-height:1.85}
+  }
+  @media (prefers-reduced-motion:reduce){.gallery img{transition:none}}
+</style>
+  <style>html {touch-action:pan-x pan-y}</style>
+  <script src="./js/disable-zoom.js"></script>
+</head>
+<body>
+<div class="veil"></div>
+<main class="wrap">
+
+  <div class="eyebrow">河北工程大学 · 校园回声</div>
+
+  <h1>这里正在<br><em>翻修</em></h1>
+  <p class="sub">CAMPUS ECHO · UNDER CONSTRUCTION</p>
+
+  <div class="rule"></div>
+
+  <p class="lede"><strong>游戏正在做一轮比较大的优化，暂时关闭了访问。</strong>这条链接最近被传得有点广，但现在还远没到能给大家玩的完成度，所以先收起来继续打磨。</p>
+  <p class="lede">具体上线时间还没有定，等路线、任务和手感都理顺了会重新开放。如果你是被人转发链接过来的，<strong>不是你的问题</strong>，也没坏掉什么——过阵子再来就好。</p>
+  <p class="quiet">想催更、提建议，或者只是想看看进度，下面两个方式都能找到作者。</p>
+
+  <section class="gallery" aria-label="游戏截图">
+    <figure><img src="assets/shots/gate.jpg" alt="南门广场，秋天的落叶树与主楼" loading="lazy" width="1280" height="720"><figcaption>南门 · 秋</figcaption></figure>
+    <figure><img src="assets/shots/road.jpg" alt="校园林荫道，两侧是金黄的树" loading="lazy" width="1280" height="720"><figcaption>林荫道 · 黄昏</figcaption></figure>
+    <figure><img src="assets/shots/library.jpg" alt="图书馆前广场" loading="lazy" width="1280" height="720"><figcaption>图书馆 · 上午</figcaption></figure>
+    <figure><img src="assets/shots/lake.jpg" alt="教学楼之间的开阔广场" loading="lazy" width="1280" height="720"><figcaption>教学区 · 午后</figcaption></figure>
+  </section>
+
+  <section class="contact" aria-label="联系作者">
+    <button class="chip" type="button" data-copy="19333266477" aria-label="复制作者微信号">
+      <span><span class="k">微信</span><strong class="v">19333266477</strong></span>
+      <span class="hint">点击复制</span>
+    </button>
+    <button class="chip" type="button" data-copy="https://github.com/aad083097-web/HUEtwin.suyu.ink" aria-label="复制 GitHub 仓库地址">
+      <span><span class="k">GitHub</span><strong class="v">HUEtwin.suyu.ink</strong></span>
+      <span class="hint">点击复制</span>
+    </button>
+  </section>
+
+  <footer>
+    <span class="sign">感谢关注，敬请期待</span>
+    <span>twin.suyu.ink</span>
+  </footer>
+
+</main>
+
+<script>
+(function () {
+  var chips = document.querySelectorAll('.chip[data-copy]');
+  Array.prototype.forEach.call(chips, function (chip) {
+    var hint = chip.querySelector('.hint');
+    var text = chip.getAttribute('data-copy');
+    var timer = null;
+    function selectText() {
+      try {
+        var target = chip.querySelector('.v');
+        if (!target) return;
+        var range = document.createRange();
+        range.selectNodeContents(target);
+        var sel = window.getSelection();
+        if (!sel) return;
+        sel.removeAllRanges();
+        sel.addRange(range);
+      } catch (e) {}
+    }
+    function flash(ok) {
+      chip.classList.add('copied');
+      if (!ok) selectText();
+      if (hint) hint.textContent = ok ? '已复制' : '长按复制';
+      clearTimeout(timer);
+      timer = setTimeout(function () {
+        chip.classList.remove('copied');
+        if (hint) hint.textContent = '点击复制';
+      }, 2400);
+    }
+    function legacy() {
+      try {
+        var t = document.createElement('textarea');
+        t.value = text; t.setAttribute('readonly', '');
+        t.style.position = 'fixed'; t.style.opacity = '0';
+        document.body.appendChild(t); t.select(); t.setSelectionRange(0, text.length);
+        var ok = document.execCommand('copy');
+        document.body.removeChild(t); flash(ok);
+      } catch (e) { flash(false); }
+    }
+    chip.addEventListener('click', function () {
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(text).then(function () { flash(true); }, legacy);
+      } else { legacy(); }
+    });
+  });
+})();
+</script>
+</body>
+</html>

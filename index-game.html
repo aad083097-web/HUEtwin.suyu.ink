@@ -1,0 +1,166 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, maximum-scale=1, user-scalable=no" />
+  <title>校园回声 · 河北工程大学</title>
+  <meta name="description" content="在河北工程大学的 3D 校园里，循着一卷未拍完的胶片探索《显影》。可以骑车穿过教学区、到精工湖钓鱼，也能和路边的猫狗打招呼。" />
+  <meta name="theme-color" content="#f7f3ea" />
+  <meta name="color-scheme" content="light" />
+  <!-- 加到主屏幕后以独立应用启动：iOS 才肯把 Safari 的顶栏/地址栏整条收掉，横屏才是满屏的游戏画面 -->
+  <link rel="manifest" href="./manifest.json" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="校园回声" />
+  <link rel="apple-touch-icon" href="./assets/icons/icon-180.png" />
+  <link rel="canonical" href="https://twin.suyu.ink/model-v2/" />
+  <meta property="og:type" content="website" />
+  <meta property="og:site_name" content="校园回声" />
+  <meta property="og:title" content="校园回声 · 河北工程大学" />
+  <meta property="og:description" content="在河北工程大学的 3D 校园里，循着一卷未拍完的胶片探索《显影》。可以骑车穿过教学区、到精工湖钓鱼，也能和路边的猫狗打招呼。" />
+  <meta property="og:url" content="https://twin.suyu.ink/model-v2/" />
+  <meta property="og:image" content="https://twin.suyu.ink/model-v2/assets/campus-echo-cover-v2.jpg" />
+  <meta property="og:image:width" content="1200" />
+  <meta property="og:image:height" content="630" />
+  <meta property="og:image:alt" content="校园回声游戏中的白天图书馆广场" />
+  <meta name="twitter:card" content="summary_large_image" />
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 16 16%22%3E%3Ccircle cx=%228%22 cy=%228%22 r=%226%22 fill=%22%234fc3ff%22/%3E%3C/svg%3E" />
+  <link rel="preload" as="image" href="./assets/campus-echo-cover-v2.jpg" fetchpriority="high" />
+  <link rel="stylesheet" href="./css/style.css?v=20261202r" />
+  <link rel="stylesheet" href="./css/echo.css?v=20261207-camera-stick" />
+  <link rel="stylesheet" href="./css/opening.css?v=20261206-scene-fixes" />
+  <script>
+    const mobileControls = /Android|iPhone|iPad|iPod/i.test(navigator.userAgent) ||
+      (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1) ||
+      matchMedia('(any-pointer: coarse) and (any-hover: none)').matches;
+    if (mobileControls) {
+      document.documentElement.classList.add('touch-campus-page');
+      // WebKit can dispatch native scaling gestures even with a fixed viewport.
+      const stopZoom = event => event.preventDefault();
+      for (const type of ['gesturestart', 'gesturechange']) {
+        document.addEventListener(type, stopZoom, { capture: true, passive: false });
+      }
+      document.addEventListener('touchmove', event => {
+        if (event.touches.length > 1 && event.cancelable) stopZoom(event);
+      }, { capture: true, passive: false });
+    }
+    const params = new URLSearchParams(location.search);
+    const hasEntryParams = ['board','trail','place','pose','pick','view','echo'].some(key => params.has(key));
+    const entryMode = params.get('echo') === '1' ||
+      (!params.has('echo') && (!hasEntryParams || params.has('board') || params.has('trail'))) ? 'play' : 'browse';
+    if (params.has('debug')) document.documentElement.classList.add('debug');
+    if (mobileControls && window.parent === window) {
+      document.documentElement.dataset.mobileEntry = '';
+      location.replace('./landscape.html' + location.search + location.hash);
+    }
+  </script>
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "./libs/three/build/three.module.js",
+        "three/addons/": "./libs/three/examples/jsm/"
+      }
+    }
+  </script>
+</head>
+<body>
+  <canvas id="scene"></canvas>
+
+  <section class="gallery" id="gallery" aria-label="校园模型浏览" hidden>
+    <header class="gallery-head">
+      <div class="gallery-title"><span class="campus-sigil" aria-hidden="true"></span><div><p>HEBEI UNIVERSITY OF ENGINEERING</p><h1>校园地图</h1></div></div>
+      <a id="gallery-play" href="?echo=1">进入游戏 <span aria-hidden="true">→</span></a>
+    </header>
+    <div class="gallery-tools">
+      <p id="gallery-gesture">拖动旋转 · 滚轮缩放 · 点建筑看详情</p>
+      <div><button id="gallery-reset" type="button">回到总览</button><button id="gallery-options" type="button">视角与画质</button></div>
+    </div>
+  </section>
+  <output class="dev-only fps" id="st-fps"></output>
+
+  <dialog id="view-settings" class="gallery-dialog" aria-labelledby="view-settings-title">
+    <header><h2 id="view-settings-title">视角与画质</h2><button type="button" id="gallery-settings-close">关闭</button></header>
+    <div><label for="gallery-preset">镜头位置</label><select id="gallery-preset"></select>
+      <label for="quality-mode">画质</label><select id="quality-mode">
+        <option value="low">流畅</option><option value="balanced">均衡</option><option value="high">高画质</option>
+      </select></div>
+  </dialog>
+
+  <aside class="gallery-info" id="info" aria-labelledby="info-name" hidden>
+    <button id="info-close" type="button" aria-label="关闭建筑信息">×</button>
+    <p id="info-cat"></p><h2 id="info-name"></h2><p id="info-intro"></p>
+    <dl class="dev-only"><dt>节点 ID</dt><dd id="info-id"></dd><dt>节点路径</dt><dd id="info-path"></dd></dl>
+    <button type="button" id="info-focus">查看近景</button>
+  </aside>
+
+  <section class="loading" id="loading" aria-labelledby="opening-title" hidden>
+    <img class="opening-backdrop" src="./assets/campus-echo-cover-v2.jpg" alt="" fetchpriority="high" />
+    <div class="opening-layout">
+      <header class="opening-heading">
+        <p class="opening-school">河北工程大学</p>
+        <h1 class="opening-title" id="opening-title">校园回声</h1>
+        <span class="opening-spinner" aria-hidden="true"></span>
+      </header>
+      <div class="opening-deck">
+        <header class="opening-readout">
+          <h2 id="loading-sub" role="status">正在载入校园</h2>
+          <p id="loading-text">正在启动游戏引擎</p>
+        </header>
+        <ol class="opening-checklist" aria-label="加载进度">
+          <li data-state="active" aria-current="step"><span class="opening-step-icon" aria-hidden="true"></span><span data-step-label>游戏引擎</span><span class="opening-sr" data-step-status>，加载中</span></li>
+          <li data-state="pending"><span class="opening-step-icon" aria-hidden="true"></span><span data-step-label>校园模型</span><span class="opening-sr" data-step-status>，待加载</span></li>
+          <li data-state="pending"><span class="opening-step-icon" aria-hidden="true"></span><span data-step-label>道路、植被与光照</span><span class="opening-sr" data-step-status>，待加载</span></li>
+          <li data-state="pending"><span class="opening-step-icon" aria-hidden="true"></span><span data-step-label>画面与材质</span><span class="opening-sr" data-step-status>，待加载</span></li>
+          <li data-state="pending"><span class="opening-step-icon" aria-hidden="true"></span><span data-step-label>角色与任务</span><span class="opening-sr" data-step-status>，待加载</span></li>
+        </ol>
+        <p class="opening-orientation" id="opening-rotate" hidden>
+          <span class="landscape-device" aria-hidden="true"></span>请把手机横拿，画面将自动切换。
+        </p>
+        <p class="opening-note" id="loading-note">想去别处逛逛？打开地图，点选地点就能导航。</p>
+        <div class="opening-controls">
+          <button id="opening-sound" type="button" aria-pressed="false" hidden>开启声音</button>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <dialog class="landscape-gate" id="landscape-gate" aria-labelledby="landscape-title">
+    <div class="landscape-motion" aria-hidden="true"><span class="landscape-device"></span><span class="landscape-arrow">↻</span></div>
+    <h2 id="landscape-title">把手机转成横屏</h2>
+    <p>请把手机横拿，2 秒后画面会自动切换。</p>
+    <div class="landscape-load">
+      <progress id="landscape-progress" max="1" aria-label="校园模型加载进度"></progress>
+      <p id="landscape-status" role="status">正在准备校园…</p>
+    </div>
+  </dialog>
+
+  <p id="scene-busy" class="scene-busy" role="status" hidden></p>
+  <noscript>
+    <div class="loading">
+      <div class="loading-box">
+        <p class="loading-title">校园回声</p>
+        <p class="loading-sub">这个页面需要 JavaScript 才能显示 3D 校园</p>
+      </div>
+    </div>
+  </noscript>
+
+  <script type="module">
+    import { openingAudio, showOpeningError, startOpeningTips } from './js/opening.js';
+    if (!document.documentElement.hasAttribute('data-mobile-entry')) {
+      const announce=message=>{if(window.parent!==window) window.parent.postMessage(message,location.origin);};
+      const portrait=matchMedia('(orientation: portrait)');
+      const landscape=mobileControls&&portrait.matches;
+      document.getElementById('loading').hidden=false;
+      startOpeningTips();
+      document.getElementById('opening-rotate').hidden=!landscape;
+      if(entryMode==='play') openingAudio();
+      announce(landscape?'campus-rotation-guide-visible':'campus-entry-visible');
+      import('./js/main.js?v=20261206-guest-settings').catch(error=>{
+        console.error('[校园入口]',error);
+        if(!document.querySelector('.fatal')) showOpeningError();
+      });
+    }
+  </script>
+</body>
+</html>

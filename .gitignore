@@ -1,0 +1,17 @@
+.DS_Store
+**/.DS_Store
+.env
+.env.*
+*.pem
+*.key
+*.p12
+*.pfx
+*.crt
+node_modules/
+.vscode/
+.idea/
+
+/state/
+
+# Licensed meadow assets are supplied with the game release.
+/assets/meadow/

@@ -1,0 +1,79 @@
+:root {
+  color-scheme:light;
+  --paper:#f5f1e8;--surface:#fdfaf2;--ink:#233126;--muted:#4e5b4c;
+  --green:#244c38;--border:#d4d8c9;--serif:"Songti SC","Noto Serif SC",STSong,serif;
+  background:var(--paper);color:var(--ink);font:16px/1.65 system-ui,"PingFang SC",sans-serif;
+}
+* {box-sizing:border-box}
+body {margin:0}
+[hidden] {display:none!important}
+.account {width:min(100% - 32px,520px);margin:auto;padding:16px 0 40px}
+.mast {display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:16px;font-weight:750}
+.session-mark {color:var(--green);font-size:.78rem;display:flex;align-items:center;gap:6px}
+.session-mark::before {content:"";width:7px;height:7px;border-radius:50%;background:var(--green)}
+figure {margin:0}
+.hero {position:relative;overflow:hidden;border-radius:16px;background:#dce6d7}
+.hero img {display:block;width:100%;height:clamp(188px,51vw,280px);object-fit:cover}
+.hero figcaption {position:absolute;bottom:8px;right:8px;color:#fff;background:#182a20d9;border-radius:6px;padding:2px 8px;font-size:.72rem}
+.intro {padding:18px 0}
+h1,h2 {font-family:var(--serif);line-height:1.18;margin:0;letter-spacing:-.025em}
+h1 {font-size:clamp(2.25rem,8vw,3.4rem);font-weight:900}
+h2 {font-size:1.65rem}
+p {margin:8px 0 12px;color:var(--muted);overflow-wrap:anywhere}
+a {color:var(--green)}
+.actions,.account-nav {display:flex;flex-wrap:wrap;gap:8px}
+.primary,.secondary {
+  display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:44px;
+  padding:7px 15px;border:1px solid var(--green);border-radius:9px;font:700 .88rem/1.35 system-ui,sans-serif;
+  color:var(--green);text-decoration:none;background:transparent;cursor:pointer;
+}
+.primary {background:var(--green);color:#fff}
+.primary:hover {background:#183a2a}
+.secondary:hover {background:#e5eadf}
+button:disabled {opacity:.55;cursor:wait}
+:focus-visible {outline:2px solid #3c6548;outline-offset:3px}
+.account-nav {border-block:1px solid var(--border);margin-bottom:16px;gap:5px 13px}
+.account-nav a {display:flex;align-items:center;min-height:44px;text-decoration:none;font-size:.84rem;font-weight:700}
+.account-nav a:hover {text-decoration:underline}
+.section {background:var(--surface);border:1px solid var(--border);border-radius:14px;padding:16px;margin-bottom:12px;scroll-margin-top:12px}
+.stats,.fields {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin:12px 0}
+.stats div {border-top:1px solid var(--border);padding-top:8px}
+.stats dt {font-size:.78rem;color:var(--muted)}
+.stats dd {margin:0;font:750 1.25rem/1.4 system-ui,sans-serif;font-variant-numeric:tabular-nums}
+details summary {cursor:pointer;color:var(--green)}
+.fields label {display:grid;gap:4px;align-content:start;color:var(--muted);font-size:.82rem}
+.fields .wide {grid-column:1/-1}
+input:not([type=checkbox]),select {
+  width:100%;min-width:0;min-height:42px;padding:6px 8px;border:1px solid var(--border);
+  border-radius:7px;background:#fffdf7;color:var(--ink);font:16px/1.25 system-ui;
+}
+.settings-row {display:flex;align-items:center;gap:8px;min-height:42px;margin:4px 0 8px}
+.settings-row input {accent-color:var(--green);width:18px;height:18px}
+.status {font-size:.85rem;margin:8px 0 0}
+.scenes-grid {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin-top:12px}
+.scenes-grid img {display:block;width:100%;height:auto;aspect-ratio:3/2;object-fit:cover;border-radius:8px}
+.scenes-grid figcaption {font-size:.78rem;color:var(--muted);margin-top:3px}
+.transfer .section {margin-top:20px}
+.transfer-url {margin-top:8px}
+@media (min-width:850px) {
+  .account:not(.transfer) {
+    width:min(100% - 64px,1180px);display:grid;gap:16px 20px;
+    grid-template-columns:minmax(0,1.2fr) minmax(0,1fr);
+    grid-template-areas:"mast mast" "hero intro" "nav nav" "progress profile" "settings profile" "scenes scenes";
+    padding:24px 0 48px;
+  }
+  .mast {grid-area:mast;margin:0;border-bottom:1px solid var(--border);padding-bottom:12px}
+  .hero {grid-area:hero}
+  .hero img {height:clamp(240px,27vw,345px)}
+  .intro {grid-area:intro;align-self:center;padding:12px 4px 12px 16px}
+  .intro h1 {font-size:clamp(2.4rem,4.3vw,3.8rem)}
+  .account-nav {grid-area:nav;margin:0;gap:24px}
+  #progress {grid-area:progress}
+  #profile {grid-area:profile}
+  #settings {grid-area:settings}
+  .scenes {grid-area:scenes}
+  .section {margin:0;padding:20px}
+  .transfer .section {margin-top:20px}
+  .fields,.stats,.scenes-grid {gap:12px}
+  .scenes-grid img {aspect-ratio:16/9}
+}

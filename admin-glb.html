@@ -1,0 +1,270 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex, nofollow">
+<meta name="theme-color" content="#f5f1e8">
+<title>GLB 模型库 · 校园回声</title>
+<style>
+  :root {
+    --paper: #f5f1e8;
+    --surface: #fffdf8;
+    --ink: #24201a;
+    --quiet: #8b7f6d;
+    --line: #e6dbc9;
+    --gold: #b9853a;
+    --gold-soft: #f3e4c8;
+    --down: #a8443e;
+    --ok: #4f7a4b;
+    --shadow: 0 8px 28px rgba(56,44,28,.1);
+  }
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  html, body { margin: 0; height: 100%; }
+  body {
+    background: var(--paper); color: var(--ink);
+    font: 14px/1.6 "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
+    -webkit-font-smoothing: antialiased;
+  }
+  button, input, select { font: inherit; color: inherit; }
+  button { cursor: pointer; }
+
+  .app { display: flex; flex-direction: column; min-height: 100vh; min-height: 100dvh; }
+
+  .bar {
+    position: sticky; top: 0; z-index: 6; display: flex; align-items: center; gap: 12px;
+    height: 54px; padding: 0 14px; background: var(--surface); border-bottom: 1px solid var(--line);
+  }
+  .back {
+    display: inline-flex; align-items: center; gap: 4px; height: 34px; padding: 0 12px;
+    border-radius: 8px; border: 1px solid var(--line); color: #4a4238; text-decoration: none; font-size: 13px;
+  }
+  .back:hover { border-color: #d3bc95; }
+  .title { font-size: 15px; font-weight: 600; white-space: nowrap; }
+  .title span { color: var(--gold); }
+  .stat { color: var(--quiet); font-size: 12px; white-space: nowrap; }
+  .bar-right { margin-left: auto; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+
+  .btn {
+    height: 34px; padding: 0 13px; border-radius: 9px; border: 1px solid var(--line);
+    background: var(--surface); color: #4a4238; font-size: 13px; font-weight: 600; white-space: nowrap;
+  }
+  .btn:hover { border-color: #d3bc95; }
+  .btn.primary { background: var(--gold); border-color: var(--gold); color: #fffaf0; }
+  .btn.primary:hover { background: #a9762f; }
+  .btn:disabled { opacity: .45; cursor: default; }
+  .btn.mini { height: 28px; padding: 0 10px; font-size: 12px; border-radius: 7px; }
+  .btn.danger { border-color: #efd9d3; background: #fdf3f0; color: var(--down); }
+
+  .wrap { flex: 1; width: min(1180px, 100%); margin: 0 auto; padding: 16px 14px 40px; display: grid; gap: 14px; align-content: start; }
+
+  .panel { background: var(--surface); border: 1px solid var(--line); border-radius: 12px; box-shadow: var(--shadow); }
+
+  .drop {
+    display: flex; align-items: center; gap: 14px; padding: 18px 16px; border-radius: 12px;
+    border: 1.5px dashed #d9c9ae; background: var(--surface); transition: border-color .15s, background .15s;
+  }
+  .drop.hot { border-color: var(--gold); background: #fdf6e9; }
+  .drop .icon {
+    flex: none; width: 42px; height: 42px; border-radius: 11px; display: grid; place-items: center;
+    background: var(--gold-soft); color: #8a5c22; font-size: 19px;
+  }
+  .drop .text { display: grid; gap: 2px; }
+  .drop .text strong { font-size: 13.5px; }
+  .drop .text span { color: var(--quiet); font-size: 12px; }
+  .drop .actions { margin-left: auto; display: flex; gap: 8px; align-items: center; }
+
+  .opts { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; padding: 10px 14px; border-radius: 12px; background: #faf6ed; border: 1px solid var(--line); }
+  .opts label { display: inline-flex; align-items: center; gap: 6px; font-size: 12.5px; color: #5d5245; }
+  .opts select { height: 30px; padding: 0 8px; border-radius: 7px; border: 1px solid var(--line); background: #fff; }
+  .opts .hint { margin-left: auto; color: var(--quiet); font-size: 12px; }
+
+  .queue { display: grid; gap: 6px; }
+  .qi {
+    display: grid; grid-template-columns: 1fr auto; gap: 6px 12px; align-items: center;
+    padding: 9px 12px; border-radius: 10px; background: var(--surface); border: 1px solid var(--line);
+  }
+  .qi .name { font-size: 13px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .qi .sub { color: var(--quiet); font-size: 11.5px; font-variant-numeric: tabular-nums; }
+  .qi .state { font-size: 12px; font-weight: 600; text-align: right; max-width: 58vw; }
+  .qi .state.ok { color: var(--ok); }
+  .qi .state.err { color: var(--down); }
+  .bar-line { grid-column: 1 / -1; height: 4px; border-radius: 999px; background: #efe7d8; overflow: hidden; }
+  .bar-line i { display: block; height: 100%; width: 0; border-radius: 999px; background: var(--gold); transition: width .18s; }
+
+  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 12px; }
+  .card {
+    display: grid; gap: 0; border-radius: 12px; overflow: hidden;
+    background: var(--surface); border: 1px solid var(--line); box-shadow: var(--shadow);
+  }
+  .thumb {
+    position: relative; aspect-ratio: 4 / 3; background:
+      linear-gradient(0deg, rgba(230,219,201,.55), rgba(230,219,201,.55)),
+      repeating-conic-gradient(#fffdf8 0% 25%, #f4ece0 0% 50%) 50% / 18px 18px;
+    display: grid; place-items: center; cursor: zoom-in; overflow: hidden;
+  }
+  .thumb img, .thumb .media { width: 100%; height: 100%; }
+  .thumb .media { display: grid; place-items: center; }
+  .thumb img { object-fit: contain; display: block; }
+  .thumb .waiting { color: var(--quiet); font-size: 12px; }
+  .opt-inline { display: inline-flex; align-items: center; gap: 6px; font-size: 12.5px; color: #5d5245; white-space: nowrap; }
+  .badge {
+    position: absolute; left: 8px; top: 8px; padding: 1px 8px; border-radius: 999px;
+    font-size: 11px; font-weight: 700; background: rgba(255,253,248,.94); color: #7d5520; border: 1px solid var(--line);
+  }
+  .badge.saved { color: #456f41; }
+  .body { display: grid; gap: 7px; padding: 10px 11px 12px; }
+  .name { font-size: 13.5px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .meta { color: var(--quiet); font-size: 11.5px; font-variant-numeric: tabular-nums; }
+  .row { display: flex; gap: 7px; align-items: center; }
+  .row input {
+    width: 100%; height: 30px; padding: 0 8px; border-radius: 7px; border: 1px solid var(--line); background: #fff; font-size: 12.5px;
+  }
+  .row input:focus { outline: 0; border-color: var(--gold); }
+  .empty { padding: 40px 10px; text-align: center; color: var(--quiet); font-size: 13px; }
+
+  .foot {
+    position: sticky; bottom: 0; display: flex; align-items: center; gap: 12px; height: 34px; padding: 0 14px;
+    background: var(--surface); border-top: 1px solid var(--line); color: var(--quiet); font-size: 12px;
+  }
+  .foot .right { margin-left: auto; }
+
+  /* ---- 预览 ---- */
+  .modal { position: fixed; inset: 0; z-index: 20; background: rgba(28,23,16,.62); display: grid; place-items: center; padding: 20px; }
+  .modal-card {
+    position: relative; width: min(980px, 100%); height: min(640px, 100%); border-radius: 14px; overflow: hidden;
+    background: #f7f2e7; border: 1px solid var(--line); display: grid; grid-template-rows: auto 1fr auto;
+  }
+  .modal-head { display: flex; align-items: center; gap: 10px; padding: 10px 14px; background: var(--surface); border-bottom: 1px solid var(--line); }
+  .modal-head strong { font-size: 14px; }
+  .modal-head .meta { margin-left: auto; }
+  .modal-head .btn { margin-left: 0; }
+  .viewer { position: relative; min-height: 0; background: linear-gradient(#f2ece0, #e6ddcb); }
+  .viewer canvas { display: block; width: 100%; height: 100%; }
+  .viewer .hint { position: absolute; left: 12px; bottom: 10px; padding: 4px 10px; border-radius: 999px; background: rgba(255,253,248,.9); border: 1px solid var(--line); color: #5d5245; font-size: 11.5px; }
+  .modal-foot { display: flex; gap: 8px; align-items: center; padding: 10px 14px; background: var(--surface); border-top: 1px solid var(--line); }
+  .modal-foot .tip { color: var(--quiet); font-size: 12px; }
+
+  .gate { position: fixed; inset: 0; z-index: 30; display: grid; place-content: center; background: rgba(40,34,24,.5); }
+  .gate-card { width: min(380px, calc(100vw - 32px)); padding: 22px; border-radius: 14px; background: var(--surface); border: 1px solid var(--line); }
+  .gate-card h1 { margin: 0 0 6px; font-size: 17px; }
+  .gate-card p { margin: 0 0 12px; color: var(--quiet); font-size: 12.5px; }
+  .gate-card input { width: 100%; height: 40px; padding: 0 12px; border-radius: 9px; border: 1px solid var(--line); }
+  .gate-card .btn { width: 100%; margin-top: 10px; }
+
+  .toast {
+    position: fixed; left: 50%; bottom: 54px; transform: translate(-50%, 8px); z-index: 40;
+    padding: 9px 16px; border-radius: 999px; background: #2b2620; color: #fff8ec; font-size: 12.5px;
+    opacity: 0; pointer-events: none; transition: opacity .18s, transform .18s; max-width: 80vw; text-align: center;
+  }
+  .toast.on { opacity: 1; transform: translate(-50%, 0); }
+
+  @media (max-width: 720px) {
+    .drop { flex-wrap: wrap; }
+    .drop .actions { margin-left: 0; width: 100%; }
+    .grid { grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); }
+    .bar .stat { display: none; }
+  }
+</style>
+<script src="./js/disable-zoom.js"></script>
+<script type="importmap">
+  {
+    "imports": {
+      "three": "./libs/three/build/three.module.js",
+      "three/addons/": "./libs/three/examples/jsm/"
+    }
+  }
+</script>
+</head>
+<body>
+<div class="app">
+  <header class="bar">
+    <a class="back" href="./admin-map.html">‹ <span>地图投放</span></a>
+    <div class="title">校园回声 · <span>GLB 模型库</span></div>
+    <div class="stat" id="stat">正在载入…</div>
+    <div class="bar-right">
+      <button class="btn" id="refreshBtn">刷新</button>
+      <button class="btn primary" id="pickBtn">选择 GLB 文件</button>
+    </div>
+  </header>
+
+  <div class="wrap">
+    <div class="drop" id="drop">
+      <div class="icon">⬆</div>
+      <div class="text">
+        <strong>把 .glb 拖进来，可以一次拖一堆</strong>
+        <span>上传前先在浏览器里压一遍：贴图转 WebP、去掉多余切线、相同数据只留一份</span>
+      </div>
+      <div class="actions">
+        <label class="opt-inline">
+          <input type="checkbox" id="autoSize" checked> 按包围盒自动填尺寸
+        </label>
+      </div>
+    </div>
+
+    <div class="opts">
+      <label>贴图最大边长
+        <select id="maxTexture">
+          <option value="512">512</option>
+          <option value="1024" selected>1024</option>
+          <option value="2048">2048</option>
+          <option value="4096">4096</option>
+        </select>
+      </label>
+      <label>WebP 质量
+        <select id="quality">
+          <option value="0.7">0.70（最小）</option>
+          <option value="0.82" selected>0.82（推荐）</option>
+          <option value="0.92">0.92（近无损）</option>
+        </select>
+      </label>
+      <label><input type="checkbox" id="dropTangent" checked> 去掉切线属性</label>
+      <label><input type="checkbox" id="skipCompress"> 不压缩，原样上传</label>
+      <span class="hint" id="limitHint"></span>
+    </div>
+
+    <div class="queue" id="queue"></div>
+
+    <div class="grid" id="grid"></div>
+    <div class="empty" id="empty" hidden>模型库还是空的。拖几个 .glb 进来，或者点右上角「选择 GLB 文件」。</div>
+  </div>
+
+  <footer class="foot">
+    <span id="status">准备就绪</span>
+    <span class="right" id="total"></span>
+  </footer>
+</div>
+
+<input type="file" id="fileInput" accept=".glb,model/gltf-binary" multiple hidden>
+
+<div class="modal" id="modal" hidden>
+  <div class="modal-card">
+    <div class="modal-head">
+      <strong id="modalName">预览</strong>
+      <span class="meta" id="modalMeta"></span>
+      <button class="btn mini" id="modalClose">关闭</button>
+    </div>
+    <div class="viewer" id="viewer">
+      <div class="hint">拖动旋转 · 滚轮缩放 · 右键平移</div>
+    </div>
+    <div class="modal-foot">
+      <span class="tip" id="modalTip"></span>
+    </div>
+  </div>
+</div>
+
+<div class="gate" id="gate" hidden>
+  <div class="gate-card">
+    <h1>先输入管理口令</h1>
+    <p>和地图投放工作台同一个口令。</p>
+    <input id="tokenInput" type="password" autocomplete="current-password" placeholder="管理口令">
+    <button class="btn primary" id="enterBtn">进入模型库</button>
+  </div>
+</div>
+
+<div class="toast" id="toast"></div>
+
+<script type="module" src="./js/glb-library.js"></script>
+</body>
+</html>

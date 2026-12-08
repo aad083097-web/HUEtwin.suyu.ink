@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, maximum-scale=1, user-scalable=no" />
+  <title>校园平面图 · 校园回声</title>
+  <meta name="theme-color" content="#f7f3ea" />
+  <style>
+    *, *::before, *::after { box-sizing: border-box; }
+    body { margin: 0; background: #f7f3ea; color: #27364b; font-family: system-ui, sans-serif; }
+    main { max-width: 980px; margin: auto; padding: 16px max(16px, env(safe-area-inset-right)) 16px max(16px, env(safe-area-inset-left)); }
+    header { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 18px; justify-content: space-between; margin-bottom: 12px; }
+    h1 { font-size: 1.25rem; margin: 0; }
+    a { color: #294e7d; font-weight: 600; padding: .55em .85em; border: 1px solid #bcc9d6; border-radius: .6rem; background: #fffdf8; }
+    p { margin: 0 0 12px; color: #53647c; }
+    .legend { display: flex; flex-wrap: wrap; gap: 8px 16px; padding: 0; margin: 0 0 8px; list-style: none; font-size: .82rem; color: #53647c; }
+    .legend li { display: flex; align-items: center; gap: 5px; }
+    .legend li::before { content: ""; width: 11px; height: 11px; border: 1px solid var(--edge); border-radius: 3px; background: var(--swatch); }
+    .legend .building { --swatch: #e6aaa2; --edge: #a8656e; }
+    .legend .terrain { --swatch: #b0d2a9; --edge: #8dbb98; }
+    .legend .water { --swatch: #9ed5ea; --edge: #609fba; }
+    img { display: block; width: 100%; height: auto; border: 1px solid #bcc9d6; border-radius: .75rem; }
+  </style>
+  <style>html {touch-action:pan-x pan-y}</style>
+  <script src="./js/disable-zoom.js"></script>
+</head>
+<body>
+  <main>
+    <header>
+      <h1>河北工程大学 · 校园平面图</h1>
+      <a href="./?echo=1&amp;retry=1">进入 3D 校园</a>
+    </header>
+    <p id="status" role="status" hidden></p>
+    <ul class="legend" aria-label="地图图例">
+      <li class="building">建筑</li>
+      <li class="terrain">绿地与草坡</li>
+      <li class="water">水域</li>
+    </ul>
+    <img src="./assets/echo-campus-vector.svg?v=terrain-1" width="1800" height="1400" alt="河北工程大学校园平面图" />
+  </main>
+  <script>
+    const messages = {
+      slow: '3D 场景加载超时，已打开校园平面图。',
+      restart: '上一次 3D 校园加载中断，已打开校园平面图。',
+      interrupted: '3D 校园暂时无法启动，已打开校园平面图。',
+    };
+    const reason = new URLSearchParams(location.search).get('reason');
+    const status = document.getElementById('status');
+    if (Object.hasOwn(messages, reason)) {
+      status.textContent = messages[reason];
+      status.hidden = false;
+    }
+  </script>
+</body>
+</html>

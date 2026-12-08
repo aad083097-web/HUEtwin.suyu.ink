@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, maximum-scale=1, user-scalable=no" />
+  <title>隐私说明 · 校园回声</title>
+  <meta name="description" content="校园回声收集哪些信息、存在哪里、保留多久，以及 AI 生成内容的说明。" />
+  <meta name="theme-color" content="#f7f3ea" />
+  <link rel="stylesheet" href="./css/style.css" />
+  <style>
+    body { overflow: auto; background: var(--ink); }
+    .doc { width: min(720px, 100%); margin: 0 auto; padding: 56px 24px 96px; }
+    .doc h1 { margin: 0 0 6px; font: 800 30px/1.2 var(--display); color: var(--text); }
+    .doc .updated { margin: 0 0 28px; color: var(--muted); font-size: 13px; }
+    .doc h2 { margin: 30px 0 10px; font-size: 16px; color: var(--text); }
+    .doc p, .doc li { color: var(--muted); line-height: 1.85; }
+    .doc ul { padding-left: 20px; }
+    .doc a { color: var(--accent); }
+    .doc .back { display: inline-block; margin-bottom: 26px; color: var(--muted); text-decoration: none; }
+    .doc .note { padding: 12px 16px; border: 1px solid var(--edge); background: var(--surface); border-radius: 5px; }
+  </style>
+  <style>html {touch-action:pan-x pan-y}</style>
+  <script src="./js/disable-zoom.js"></script>
+</head>
+<body>
+  <main class="doc">
+    <a class="back" href="./">← 回到校园回声</a>
+    <h1>隐私说明</h1>
+    <p class="updated">适用于 twin.suyu.ink · 更新于 2026 年 12 月</p>
+
+    <p>「校园回声」提供校园模型浏览和电脑版游戏。这份说明写清楚它到底存了什么、存在哪里，以及你能怎么处理。</p>
+
+    <h2>一、不收集什么</h2>
+    <ul>
+      <li>游客可以直接游玩，无需提供手机号、学号或身份证。公共世界与云存档使用微信登录。</li>
+      <li>不读取设备通讯录、相册或 GPS 位置。游戏内拍照默认保存在本机。</li>
+      <li>不接入第三方统计、广告或用户画像脚本。</li>
+    </ul>
+
+    <h2>二、会存什么，存在哪里</h2>
+    <ul>
+      <li><b>一个游客标识</b>：第一次打开时，服务器给你发一个 <code>echo_session</code> Cookie（HttpOnly，有效期一年），只用来把你和你的留言、日记对应起来。清掉 Cookie 就变成了新的游客，之前的日记会找不回来——所以我们在「日记」里提供了六位存档码，换设备时可以带走。</li>
+      <li><b>你主动写的内容</b>：留言板、留言回应、寻宝路线、校园日记。它们保存在本站服务器的 SQLite 数据库里。留言板和路线默认是公开的，日记默认只有你自己能看到（未来信到期后才对你自己解锁）。</li>
+      <li><b>微信账号与云存档</b>：登录时保存微信用户标识及你设置的昵称、形象、学院、专业、签名和游戏宿舍。游戏宿舍用于个人设置与导航，不对其他玩家展示。</li>
+      <li><b>游戏进度</b>：游客的进度和位置保存在本机。登录后，剧情、成就、成绩及最近的安全落脚点会同步到服务器，供同一账号换设备继续游玩。这里的位置是虚拟校园坐标。</li>
+      <li><b>设备偏好</b>：画质、静音、触屏灵敏度和本机相册保存在设备上。</li>
+      <li><b>和 AI 同学的对话</b>：只在当次对话中使用，不写入数据库，刷新就消失。服务端为了生成回复，会把最近几句对话和当前地点发给模型服务，不包含你的游客标识。</li>
+    </ul>
+
+    <h2>三、保留多久</h2>
+    <p>留言板、路线、日记会一直保留到你主动删除或撤回。删除后数据库里对应记录会被直接移除，没有回收站。</p>
+
+    <h2>四、AI 生成内容</h2>
+    <div class="note">页面里标有「AI」的回复由大模型实时生成，是虚构角色的即兴回答，不代表学校、老师或任何真实同学的意见，也不构成办事依据。涉及校务、流程、政策的问题，请以学校官方通知为准。</div>
+
+    <h2>五、你可以在任何时候</h2>
+    <ul>
+      <li>在「日记」「创造」里删除自己的内容；</li>
+      <li>在游戏「我的」里退出微信账号，或清空浏览器的本站数据；</li>
+      <li>发邮件要求删除某条公开内容。</li>
+    </ul>
+
+    <h2>六、联系</h2>
+    <p>这是个人项目，由在校学生维护。内容问题、侵权投诉、数据删除请求，请发到 <a href="mailto:hello@suyu.ink">hello@suyu.ink</a>。</p>
+  </main>
+</body>
+</html>

@@ -1,0 +1,54 @@
+.campus-content {color:inherit;font:inherit}
+.campus-content .content-actions {display:flex;gap:8px;flex-wrap:wrap;margin:10px 0}
+.campus-content .content-status {min-height:1.5em;margin:6px 0 12px;color:var(--quiet,#53677b)}
+.campus-content .content-map-layout {display:grid;grid-template-columns:minmax(320px,1fr) minmax(175px,240px);gap:16px;align-items:start}
+.campus-content .content-map-box {min-width:0}
+.campus-content .content-map-box svg {width:100%;background:#e6eddd;border-radius:10px;aspect-ratio:9/7;display:block;cursor:crosshair}
+.campus-content .content-map-box svg g {cursor:pointer}
+.campus-content .content-form {display:grid;gap:9px;align-items:start;min-width:0}
+.campus-content .content-form.compact {max-width:560px}
+.campus-content label {display:grid;gap:4px;font-size:.88rem}
+.campus-content label[hidden] {display:none}
+.campus-content :is(input,select,textarea) {font:inherit;width:100%;max-width:100%;box-sizing:border-box;background:var(--paper,#fff);color:#162935;border:1px solid #a6b9c9;border-radius:6px;padding:7px}
+.campus-content section > select {margin-bottom:14px}
+.campus-content .content-photo {max-width:260px;max-height:200px;object-fit:contain}
+.campus-content button[aria-pressed=true] {outline:2px solid #427f8c}
+@media(max-width:700px){.campus-content .content-map-layout {grid-template-columns:1fr}.campus-content .content-form {grid-template-columns:repeat(auto-fit,minmax(145px,1fr))}}
+
+/* 三维投放视图：真实校园模型上点选落点，叠加树木/猫狗/已投放图层 */
+.campus-content .content-map3d-host {position:relative;height:clamp(320px,56vh,620px);border-radius:10px;overflow:hidden;background:#ece6da;touch-action:none}
+.campus-content .content-map3d-host canvas {display:block;width:100%;height:100%;touch-action:none;outline:none}
+.campus-content .map3d-overlay {position:absolute;inset:0;pointer-events:none;font-size:.8rem;line-height:1.5}
+.campus-content .map3d-progress {position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);padding:8px 16px;border-radius:999px;background:rgba(36,32,26,.8);color:#fff6e6;letter-spacing:.02em;white-space:nowrap}
+.campus-content .map3d-progress.done {display:none}
+.campus-content .map3d-hint {position:absolute;left:10px;bottom:8px;padding:4px 10px;border-radius:999px;background:rgba(255,253,248,.85);color:#5d5245;border:1px solid #e0d5c2}
+.campus-content .map-toolbar {margin:0 0 10px}
+@media(max-width:700px){.campus-content .content-map3d-host {height:clamp(280px,52vh,460px)}}
+
+/* ---- 地图投放窗口：整块浮起来，三维视图占满窗口，表单贴右边 ---- */
+.campus-content .content-map-launcher {display:flex;align-items:center;gap:14px;flex-wrap:wrap;padding:14px 16px;border:1px solid #e6dcc9;border-radius:12px;background:#fdfbf5}
+.campus-content .content-map-summary {margin:0;color:#6b6156;font-size:.84rem}
+.campus-content dialog.content-map-window {
+  width:min(1600px,96vw);height:min(1000px,92vh);max-width:none;max-height:none;padding:0;border:1px solid #d8ceba;
+  border-radius:14px;background:#faf7f0;box-shadow:0 30px 80px rgba(48,38,24,.35);overflow:hidden;
+  display:none;flex-direction:column;margin:auto;
+}
+.campus-content dialog.content-map-window[open] {display:flex}
+.campus-content dialog.content-map-window::backdrop {background:rgba(38,31,22,.55);backdrop-filter:blur(2px)}
+.campus-content .content-map-window-bar {display:flex;align-items:center;gap:10px;padding:10px 14px;border-bottom:1px solid #e6dcc9;background:#fffdf8}
+.campus-content .content-map-window-bar strong {font-size:.95rem;color:#3c342a}
+.campus-content .content-map-window-tip {color:#8a7f70;font-size:.78rem}
+.campus-content .content-map-window-bar .window-close {margin-left:auto}
+.campus-content .content-map-window-body {flex:1;min-height:0;padding:12px 14px;overflow:auto}
+.campus-content .content-map-window-body .content-map-layout {grid-template-columns:minmax(0,1fr) minmax(190px,250px);height:100%}
+.campus-content .content-map-window-body .content-map-box {display:flex;flex-direction:column;min-height:0;height:100%}
+.campus-content .content-map-window-body .content-map3d-host {flex:1;height:auto;min-height:320px}
+.campus-content .content-map-window-body .content-map-box svg {aspect-ratio:auto;height:100%}
+.campus-content .map3d-crosshair {position:absolute;left:50%;top:50%;width:16px;height:16px;margin:-8px 0 0 -8px;border-radius:50%;border:1.5px solid rgba(255,253,248,.9);box-shadow:0 0 0 1px rgba(40,32,24,.5),inset 0 0 0 1px rgba(40,32,24,.35)}
+.campus-content .map3d-crosshair::before,.campus-content .map3d-crosshair::after {content:"";position:absolute;background:rgba(255,253,248,.9)}
+.campus-content .map3d-crosshair::before {left:50%;top:-6px;width:1.5px;height:6px;margin-left:-.75px}
+.campus-content .map3d-crosshair::after {top:50%;left:-6px;height:1.5px;width:6px;margin-top:-.75px}
+@media(max-width:760px){
+  .campus-content dialog.content-map-window {width:100vw;height:100vh;border-radius:0}
+  .campus-content .content-map-window-body .content-map-layout {grid-template-columns:1fr;height:auto}
+}

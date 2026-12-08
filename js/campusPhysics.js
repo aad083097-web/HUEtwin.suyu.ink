@@ -1,0 +1,427 @@
+import * as THREE from 'three';
+import RAPIER from '../libs/rapier/rapier.mjs';
+import { roadKind, ROAD_MARKING } from './road-surfaces.js';
+import { createLakeIce, ICE_SURFACE_OFFSET } from './lake-ice.mjs';
+import { PURE_WATER } from './pureNatureSurfaces.js';
+import { BICYCLE_STEP_HEIGHT } from './ride-tuning.mjs';
+
+const SURFACE = /墙|幕墙|玻璃|屋[面顶盖]|地[面砖形毯]|铺装|台阶|踏步|楼梯|基座|侧石|栏杆|护栏|扶手|围网|雨棚|过梁|道路|路网|步道|草[坪地坡面]|栈道|桥|停车|球场|硬化|石材|护岸|岸坡|围栏|石台|立柱|柱身|构件|门扇|车库|^南门片区__南门(?:门柱|门卫室|隔离石墩|中央校名石|交通岛)|landscape|site_base|road|paving|boardwalk/i;
+const DECAL = /车位标线|车道黄|道路黄色虚线|斑马线|接缝|压缝|窗框|窗扇|窗台板|宿舍浅灰窗台|百叶|盲道凸|过街标线|踏步鼻口|球场线|雪|灯泡|草叶|国旗|校旗|校名字符|标牌文字|^道路改版 · (?:主干道自行车白色分隔线|路口方向标识|黄色中心虚线)/;
+const CENTER = .88, EYE = 1.68, SKIN = .025, WALK_STEP_HEIGHT = .32;
+const IDENTITY = {x: 0, y: 0, z: 0, w: 1};
+
+export async function createCampusPhysics(campus, treeRows = [], groundAt, onIceImpact) {
+  await RAPIER.init();
+  const world = new RAPIER.World({ x: 0, y: -9.81, z: 0 });
+  const model = campus.model;
+  const picked = new Set(campus.pick.meshes);
+  const origin = model.position.clone();
+  const scale = campus.scale;
+  const inv = model.matrixWorld.clone().invert();
+  const matrix = new THREE.Matrix4(), point = new THREE.Vector3();
+  const floors = new Set(), lawns = new Set(), water = new Set(), roads = new Set();
+  const waterBounds = [];
+  const stepSurfaces = new Map();
+  let colliders = 0, triangles = 0, campusLake, iceHandle, lakeMesh;
+  let iceBottom = Infinity, iceTop = -Infinity;
+  function addMesh(mesh, isWater, isRoad = false) {
+    const a = mesh.geometry.attributes.position, idx = mesh.geometry.index;
+    if (a.count < 3) return;
+    matrix.multiplyMatrices(inv, mesh.matrixWorld);
+    const vertices = new Float32Array(a.count * 3);
+    for (let i = 0; i < a.count; i++) point.fromBufferAttribute(a, i).applyMatrix4(matrix).toArray(vertices, i * 3);
+    const indices = Uint32Array.from({ length: idx?.count ?? a.count }, (_, i) => idx ? idx.getX(i) : i);
+    if (indices.length < 3 || indices.length % 3) return;
+    const desc = RAPIER.ColliderDesc.trimesh(vertices, indices, RAPIER.TriMeshFlags.FIX_INTERNAL_EDGES_TWO_SIDED);
+    if (isWater) desc.setSensor(true);
+    const collider = world.createCollider(desc);
+    if (isWater) {
+      water.add(collider.handle);
+      const bounds = { minX: Infinity, maxX: -Infinity, minZ: Infinity, maxZ: -Infinity };
+      for (let i = 0; i < vertices.length; i += 3) {
+        bounds.minX = Math.min(bounds.minX, vertices[i]);
+        bounds.maxX = Math.max(bounds.maxX, vertices[i]);
+        bounds.minZ = Math.min(bounds.minZ, vertices[i+2]);
+        bounds.maxZ = Math.max(bounds.maxZ, vertices[i+2]);
+      }
+      waterBounds.push(bounds);
+      if ((mesh.userData.name || mesh.name) === 'lake__校园湖水') {
+        campusLake = collider.handle;
+        lakeMesh = mesh;
+        const raised = vertices.slice();
+        for (let i = 1; i < raised.length; i += 3) {
+          raised[i] += ICE_SURFACE_OFFSET;
+          iceBottom = Math.min(iceBottom, raised[i]);
+          iceTop = Math.max(iceTop, raised[i]);
+        }
+        // Only queried where there is solid ice; water still has its own sensor.
+        iceHandle = world.createCollider(RAPIER.ColliderDesc.trimesh(
+          raised, indices, RAPIER.TriMeshFlags.FIX_INTERNAL_EDGES_TWO_SIDED)).handle;
+      }
+    }
+    if (isRoad) roads.add(collider.handle);
+    if (!isWater) {
+      const name=mesh.userData.name||mesh.name;
+      const materials=Array.isArray(mesh.material)?mesh.material:[mesh.material];
+      const surface=materials.some(m=>roadKind(name,m.name)==='asphalt')?'asphalt'
+        : materials.some(m=>m.userData.paperLawn||/草[坪地坡面]|草皮|混合草|土岸/.test(m.name))
+          ||/草[坪地坡面]|草皮|自然岸坡|湖心岛自然土岸/.test(name)?'grass'
+        : 'paving';
+      stepSurfaces.set(collider.handle,surface);
+    }
+    if (/^landscape__.*草[地坪]/.test(mesh.userData.name || mesh.name)) lawns.add(collider.handle);
+    if (/^(landscape__|site_base|学院湖畔连体草坡__|lake_natural_bank__|lake_crescent_island__)/.test(mesh.userData.name || mesh.name)) floors.add(collider.handle);
+    triangles += indices.length / 3;
+    colliders++;
+  }
+  model.traverse(mesh => {
+    if (!mesh.isMesh || !mesh.visible) return;
+    const name = mesh.userData.name || mesh.name;
+    const materials = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+    if (PURE_WATER.test(name) || materials.some(material => PURE_WATER.test(material.name))) {
+      addMesh(mesh, true);
+      return;
+    }
+    if (DECAL.test(name) || /模型底座|仅渲染用/.test(name)) return;
+    const hasRoad = materials.every(material => roadKind(name, material.name)
+      || ROAD_MARKING.test(material.name) || /路缘|侧石|盲道/.test(material.name));
+    if (picked.has(mesh) || SURFACE.test(name) || /^lake_crescent_island__/.test(name) || hasRoad) addMesh(mesh, false, hasRoad);
+  });
+  let trunks = 0;
+  for (const [x, z, y, width, height, , reference = 1.8] of treeRows) {
+    const ground = groundAt?.(x, z);
+    const h = y + height - reference;
+    if (ground === undefined || h < 3) continue;
+    const radius = THREE.MathUtils.clamp(width * .038, .13, .36);
+    const trunk = Math.min(2.3, h * .40);
+    world.createCollider(RAPIER.ColliderDesc.cylinder(trunk * .5, radius).setTranslation(x, ground + trunk * .5, z));
+    trunks++;
+  }
+  const player = world.createCollider(RAPIER.ColliderDesc.capsule(.55, .33).setTranslation(0, 200, 0));
+  const controller = world.createCharacterController(SKIN);
+  const cameraBall = new RAPIER.Ball(.23);
+  const bicycleNose = new RAPIER.Ball(.13);
+  const shoeShapes = new Map();
+  controller.setMaxSlopeClimbAngle(Math.PI * .255);
+  controller.setMinSlopeSlideAngle(Math.PI * .30);
+  world.step();
+  let movementMode;
+  const toX = x => (x - origin.x) / scale;
+  const toY = y => (y - origin.y) / scale;
+  const toZ = z => (z - origin.z) / scale;
+  const solid = c => !water.has(c.handle) && c.handle !== iceHandle;
+  const allSolid = c => !water.has(c.handle);
+  const iceCovers = (x, z) => iceHandle !== undefined && ice.covers(toX(x), toZ(z));
+  const solidAt = (x, z) => iceCovers(x, z) ? allSolid : solid;
+  const isWater = c => water.has(c.handle);
+  const notFrozenWater = c => water.has(c.handle) && c.handle !== campusLake;
+  const waterFilterAt = (x,z) => iceCovers(x,z) ? notFrozenWater : isWater;
+  function nearFishingWater(x,z,range=0) {
+    const localX=toX(x), localZ=toZ(z), r=range/scale;
+    return waterBounds.some(b=>localX>=b.minX-r&&localX<=b.maxX+r&&localZ>=b.minZ-r&&localZ<=b.maxZ+r);
+  }
+  function fishingWater(x,z,top,depth) {
+    if(!nearFishingWater(x,z)) return;
+    const level=rayY(x,z,top,depth,waterFilterAt(x,z));
+    if(level===undefined) return;
+    // Some shoreline solids and bridges overlap the water sensor in plan view.
+    // Only offer water with no solid surface masking it from above.
+    if(rayY(x,z,top,top-level-.045*scale,solidAt(x,z))===undefined) return level;
+  }
+  function fishingArcClear(start,x,y,z) {
+    // Give the cast some lift to clear a low bank or rail, not a building.
+    const from={x:toX(start.x),y:toY(start.y),z:toZ(start.z)};
+    const dest={x:toX(x),y:toY(y)+.13,z:toZ(z)};
+    const arc={x:(from.x+dest.x)*.5,y:Math.max(from.y+1.25,dest.y+1.7),z:(from.z+dest.z)*.5};
+    const blocked=(a,b)=>{
+      const dx=b.x-a.x, dy=b.y-a.y, dz=b.z-a.z;
+      const distance=Math.hypot(dx,dy,dz);
+      const ray=new RAPIER.Ray(a,{x:dx/distance,y:dy/distance,z:dz/distance});
+      return world.castRay(ray,distance,false,excludeSensors,undefined,player,undefined,solid)!==null;
+    };
+    return !blocked(from,arc)&&!blocked(arc,dest);
+  }
+  const blocksBike = c => solid(c) && !roads.has(c.handle) && !floors.has(c.handle);
+  const blocksOnLawn = c => solid(c) && !roads.has(c.handle) && !lawns.has(c.handle);
+  const excludeSensors = RAPIER.QueryFilterFlags.EXCLUDE_SENSORS;
+  const levelAt = (x,z) => rayY(x,z,origin.y+8*scale,24*scale,c=>c.handle===campusLake);
+  let storage;
+  try { storage = globalThis.localStorage; } catch { /* session only */ }
+  const ice = createLakeIce({ storage, onImpact: onIceImpact, waterAt: (x,z) =>
+    levelAt(origin.x+x*scale,origin.z+z*scale) });
+  function iceSurface(x,z) {
+    if (!iceCovers(x,z)) return;
+    return rayY(x,z,origin.y+(iceTop+.10)*scale,(iceTop-iceBottom+.20)*scale,
+      c=>c.handle===iceHandle,true);
+  }
+  function iceFooting(x,z,foot) {
+    if (toY(foot) < iceBottom-.12 || toY(foot) > iceTop+.12) return false;
+    const surface = iceSurface(x,z);
+    return surface !== undefined && Math.abs(foot-surface) <= .12*scale;
+  }
+  const lakeIce = {
+    mesh: lakeMesh,
+    get active() { return ice.active; },
+    setWinter: ice.setWinter,
+    snapshot: ice.snapshot,
+    footing: iceFooting,
+    surface: iceSurface,
+    land(x,z,foot) {
+      return iceFooting(x,z,foot) && ice.land(toX(x),toZ(z));
+    },
+    castTarget(x,z) {
+      const target = ice.castTarget(toX(x),toZ(z));
+      return target && { x: origin.x+target.x*scale, y: target.y, z: origin.z+target.z*scale };
+    },
+    near(x,z) {
+      if (levelAt(x,z) !== undefined) return true;
+      for (const distance of [6,12,18,24]) for (let i=0;i<12;i++) {
+        const angle = i * Math.PI / 6;
+        if (levelAt(x+Math.cos(angle)*distance*scale,z+Math.sin(angle)*distance*scale) !== undefined) return true;
+      }
+      return false;
+    },
+  };
+
+  function rayY(x, z, y, depth, filter, walkable = false) {
+    if (depth <= 0) return;
+    const ray = new RAPIER.Ray({x: toX(x), y: toY(y), z: toZ(z)}, {x: 0, y: -1, z: 0});
+    const args = [ray, depth / scale, false];
+    const hit = world.castRayAndGetNormal(...args, undefined, undefined, player, undefined, filter);
+    if (!hit) return;
+    if (!walkable || hit.normal.y > .54) return y - hit.timeOfImpact * scale;
+    // 找到斜面边缘时继续检查下方地面。
+    let closest = Infinity;
+    world.intersectionsWithRay(...args, next => {
+      if (next.normal.y > .54) closest = Math.min(closest, next.timeOfImpact);
+      return true;
+    }, undefined, undefined, player, undefined, filter);
+    if (closest < Infinity) return y - closest * scale;
+  }
+
+  function onlyFloorContacts() {    const count = controller.numComputedCollisions();
+    if (!count) return false;
+    for (let i = 0; i < count; i++) {
+      if (controller.computedCollision(i).normal1.y < .96) return false;
+    }
+    return true;
+  }
+
+  function climbBikeLip(eyePosition, eye, center, wanted) {
+    const distance=Math.hypot(wanted.x,wanted.z);
+    if (distance<.002) return;
+    const ux=wanted.x/distance, uz=wanted.z/distance;
+    const footY=eyePosition.y-eye*scale;
+    const floor=rayY(eyePosition.x,eyePosition.z,footY+.04*scale,.19*scale,solid,true);
+    if (floor===undefined) return;
+    const top=floor+(BICYCLE_STEP_HEIGHT+.004)*scale;
+    let lip;
+    // Probe just ahead of the capsule. A wall has no walkable surface within the wheel height.
+    for (const reach of [.30,.38,.46,.54]) {
+      const support=rayY(eyePosition.x+ux*reach*scale,eyePosition.z+uz*reach*scale,
+        top,(BICYCLE_STEP_HEIGHT+.004)*scale,solid,true);
+      if (support!==undefined&&support-floor>.035*scale) {lip=support;break;}
+    }
+    if (lip===undefined) return;
+    const lift=(lip-footY)/scale+SKIN;
+    if (lift<=0||lift>BICYCLE_STEP_HEIGHT+SKIN) return;
+    const cast=(from,motion)=>world.castShape(from,IDENTITY,motion,player.shape,SKIN*.4,1,true,excludeSensors,undefined,player,undefined,solid);
+    if (cast(center,{x:0,y:lift,z:0})) return;
+    const raised={x:center.x,y:center.y+lift,z:center.z};
+    // Move just beyond the contact skin so crawling speed can clear the leading edge.
+    const across=Math.max(distance,.065);
+    const motion={x:ux*across,y:0,z:uz*across};
+    if (cast(raised,motion)) return;
+    const waterLevel=rayY(eyePosition.x+motion.x*scale,eyePosition.z+motion.z*scale,
+      lip+.10*scale,.24*scale,isWater);
+    if (waterLevel!==undefined&&waterLevel>=lip-.08*scale) return;
+    return {...motion,y:lift};
+  }
+
+  function followGroundSurface(eyePosition, eye, center, wanted, onLawn = false) {
+    const distance = Math.hypot(wanted.x, wanted.z);
+    if (distance < .001) return;
+    const foot = eyePosition.y - eye * scale - SKIN * scale;
+    const step = onLawn ? WALK_STEP_HEIGHT : BICYCLE_STEP_HEIGHT;
+    const top = foot + (step + .015) * scale;
+    const nextX = eyePosition.x + wanted.x * scale;
+    const nextZ = eyePosition.z + wanted.z * scale;
+    const support = rayY(nextX, nextZ, top, (step + .22) * scale, solidAt(nextX,nextZ), true);
+    if (support === undefined) return;
+    const rise = (support - foot) / scale;
+    if (rise < -.19 || rise > step) return;
+    // 用脚下高度跨过铺装或草地接缝，同时扫掠胶囊，保留墙体和其他障碍物。
+    const cast = (from, motion) => world.castShape(from, IDENTITY, motion, player.shape,
+      SKIN * .4, 1, true, excludeSensors, undefined, player, undefined, onLawn ? blocksOnLawn : blocksBike);
+    const raised = { ...center, y: center.y + Math.max(0, rise) };
+    if (rise > .001 && cast(center, { x: 0, y: rise, z: 0 })) return;
+    if (cast(raised, { x: wanted.x, y: 0, z: wanted.z })) return;
+    if (rise < -.001 && cast({ ...raised, x: raised.x + wanted.x, z: raised.z + wanted.z },
+      { x: 0, y: rise, z: 0 })) return;
+    return { x: wanted.x, y: rise, z: wanted.z };
+  }
+
+  // ---- 动态障碍：投放的摆件、NPC、停着的车 ----
+  // 坐标一律用「模型本地米」，和 root.position.set(x,y,z) 同一套，不用再换算。
+  const obstacleHandles = new Map();
+  function setObstacle(key, spec) {
+    if (!key || !spec) return;
+    clearObstacle(key);
+    const { x, y, z, hx, hy, hz, radius, halfHeight, yaw = 0 } = spec;
+    if (![x, y, z].every(Number.isFinite)) return;
+    const desc = radius !== undefined
+      ? RAPIER.ColliderDesc.cylinder(Math.max(halfHeight ?? .5, .05), Math.max(radius, .05))
+      : RAPIER.ColliderDesc.cuboid(Math.max(hx ?? .1, .04), Math.max(hy ?? .1, .04), Math.max(hz ?? .1, .04));
+    desc.setTranslation(x, y, z);
+    if (yaw) desc.setRotation({ x: 0, y: Math.sin(yaw / 2), z: 0, w: Math.cos(yaw / 2) });
+    obstacleHandles.set(key, world.createCollider(desc));
+    // 广相只在 step() 里刷新；不步进的话射线和扫掠都看不到新加的碰撞体
+    world.step();
+  }
+  function clearObstacle(key) {
+    const collider = obstacleHandles.get(key);
+    if (!collider) return;
+    obstacleHandles.delete(key);
+    world.removeCollider(collider, true);
+    world.step();
+  }
+
+  return {
+    setObstacle,
+    clearObstacle,
+    get obstacleCount() { return obstacleHandles.size; },
+    shelteredAt(x,y,z) {
+      const ray=new RAPIER.Ray({x:toX(x),y:toY(y),z:toZ(z)},{x:0,y:1,z:0});
+      return world.castRay(ray,40,false,excludeSensors,undefined,player,undefined,solid)!==null;
+    },
+    stats: { colliders, triangles, trunks },
+    terrain(x, z, top) { return rayY(x, z, top, top - origin.y + 60 * scale, c => floors.has(c.handle)); },
+    support(x, z, top, depth = 240 * scale) { return rayY(x, z, top, depth, solidAt(x,z), true); },
+    topSolid(x,z,top,depth) { return rayY(x,z,top,depth,solidAt(x,z)); },
+    water(x, z, top, depth) { return rayY(x, z, top, depth, waterFilterAt(x,z)); },
+    stepSurface(x,z,foot) {
+      const ray=new RAPIER.Ray({x:toX(x),y:toY(foot)+.18,z:toZ(z)},{x:0,y:-1,z:0});
+      const hit=world.castRayAndGetNormal(ray,.65,false,excludeSensors,undefined,player,undefined,solidAt(x,z));
+      if (!hit) return 'paving';
+      return hit.collider.handle===iceHandle?'ice':stepSurfaces.get(hit.collider.handle)||'paving';
+    },
+    nearFishingWater,
+    fishingWater,
+    fishingArcClear,
+    lakeIce,
+    lakeWater(x,z,top,depth) { return rayY(x,z,top,depth,c=>c.handle===campusLake); },
+    clearAt(x, floor, z) {
+      const center = {x: toX(x), y: toY(floor) + CENTER + SKIN * 2, z: toZ(z)};
+      return !world.intersectionWithShape(center, IDENTITY, player.shape, undefined, undefined, player, undefined, solidAt(x,z));
+    },
+    bikeObstacle(eyePosition, eyeHeight, dx, dz, reach) {
+      const distance=Math.hypot(dx,dz)/scale;
+      if (distance<.001) return false;
+      const start={x:toX(eyePosition.x),y:toY(eyePosition.y)-eyeHeight+.77,z:toZ(eyePosition.z)};
+      const length=reach+distance;
+      const motion={x:dx/scale/distance*length,y:0,z:dz/scale/distance*length};
+      return Boolean(world.castShape(start,IDENTITY,motion,bicycleNose,.01,1,false,
+        excludeSensors,undefined,player,undefined,blocksBike));
+    },
+    move(eyePosition, eyeHeight, dx, dy, dz, mode, wasGrounded=false) {
+      if (movementMode !== mode) {
+        movementMode = mode;
+        if (mode === 'flight') {
+          controller.disableAutostep();
+          controller.disableSnapToGround();
+        } else {
+          const step=mode==='ride'?BICYCLE_STEP_HEIGHT:mode==='cart'?.18:WALK_STEP_HEIGHT;
+          const width=mode==='cart'?.26:.18;
+          controller.enableAutostep(step,width,false);
+          controller.enableSnapToGround(mode==='ride'?.27:mode==='cart'?.12:.19);
+        }
+      }
+      const eye = eyeHeight ?? EYE;
+      const center = {x: toX(eyePosition.x), y: toY(eyePosition.y) - eye + CENTER, z: toZ(eyePosition.z)};
+      const wanted = {x: dx / scale, y: dy / scale, z: dz / scale};
+      player.setTranslation(center);
+      if (mode === 'ride' && wasGrounded && dy <= 0) {
+        const support = followGroundSurface(eyePosition, eye, center, wanted);
+        if (support) return { x: dx, y: support.y * scale, z: dz, grounded: true, ceiling: false };
+      }
+      const movementFilter = solidAt(eyePosition.x+dx,eyePosition.z+dz);
+      controller.computeColliderMovement(player, wanted, excludeSensors, undefined, movementFilter);
+      let result = controller.computedMovement();
+      let grounded = controller.computedGrounded();
+      const distanceSq = wanted.x ** 2 + wanted.z ** 2;
+      const progress = result.x * wanted.x + result.z * wanted.z;
+      if (mode === 'walk' && (grounded || wasGrounded) && dy <= 0 && distanceSq > .000025 &&
+          progress < distanceSq * .8) {
+        for (let i = 0; i < controller.numComputedCollisions(); i++) {
+          const contact = controller.computedCollision(i);
+          if (!lawns.has(contact.collider?.handle)) continue;
+          // 草地边缘的侧面可能卡住胶囊，确认有落脚点再跨过接缝。
+          const support = followGroundSurface(eyePosition, eye, center, wanted, true);
+          if (support) { result = support; grounded = true; }
+          break;
+        }
+      }
+      if ((mode === 'ride' || mode === 'walk') && (grounded||wasGrounded) && dy <= 0 && distanceSq > .000025 &&
+          progress < distanceSq * .8 && onlyFloorContacts()) {
+        // 接触法线全朝上时，接缝的微小误差也可能清掉一整步的水平位移。
+        // 从接缝上方重算，向上先扫胶囊，最后仍须落回原来高度附近。
+        const lift = .055;
+        const hit = world.castShape(center, IDENTITY, {x: 0, y: lift, z: 0}, player.shape,
+          SKIN * .5, 1, true, excludeSensors, undefined, player, undefined, movementFilter);
+        if (!hit) {
+          player.setTranslation({x: center.x, y: center.y + lift, z: center.z});
+          controller.computeColliderMovement(player, {x: wanted.x, y: wanted.y - lift, z: wanted.z}, excludeSensors, undefined, movementFilter);
+          const retry = controller.computedMovement();
+          retry.y += lift;
+          const retryGrounded=controller.computedGrounded();
+          if (retryGrounded && Math.abs(retry.y) < .035 &&
+              retry.x * wanted.x + retry.z * wanted.z > progress) {
+            result=retry;
+            grounded=true;
+          }
+          player.setTranslation(center);
+        }
+      }
+      if (mode==='ride'&&(grounded||wasGrounded)&&dy<=0&&distanceSq>.000004&&
+          result.x*wanted.x+result.z*wanted.z<distanceSq*.70) {
+        const step=climbBikeLip(eyePosition,eye,center,wanted);
+        if (step) {result=step;grounded=true;}
+      }
+      let ceiling = false;
+      if (dy > 0) {
+        for (let i = 0; i < controller.numComputedCollisions(); i++) {
+          if (controller.computedCollision(i).normal1.y < -.45) { ceiling = true; break; }
+        }
+      }
+      let wallImpact=false;
+      if (mode==='ride'&&distanceSq>.000004&&result.x*wanted.x+result.z*wanted.z<distanceSq*.58) {
+        for (let i=0; i<controller.numComputedCollisions(); i++) {
+          const {normal1}=controller.computedCollision(i);
+          if (Math.abs(normal1.y)<.55&&-(normal1.x*wanted.x+normal1.z*wanted.z)>.45*Math.sqrt(distanceSq)) {
+            wallImpact=true;
+            break;
+          }
+        }
+      }
+      return { x: result.x * scale, y: result.y * scale, z: result.z * scale, grounded, ceiling, wallImpact };
+    },
+    soleCorrection(center, rotation, worldScale) {
+      const stature = Math.round(worldScale / scale * 1000) / 1000;
+      if (!shoeShapes.has(stature)) {
+        shoeShapes.set(stature, new RAPIER.Cuboid(.061 * stature, .006 * stature, .136 * stature));
+      }
+      const start = {x: toX(center.x), y: toY(center.y) + .34, z: toZ(center.z)};
+      const hit = world.castShape(start, rotation, {x: 0, y: -1, z: 0}, shoeShapes.get(stature),
+        .005, .60, true, RAPIER.QueryFilterFlags.EXCLUDE_SENSORS, undefined, player, undefined, solidAt(center.x,center.z));
+      if (hit) return (.34 - hit.time_of_impact) * scale;
+    },
+    clipCamera(from, desired) {
+      const start = {x: toX(from.x), y: toY(from.y), z: toZ(from.z)};
+      const motion = {x: (desired.x - from.x) / scale, y: (desired.y - from.y) / scale, z: (desired.z - from.z) / scale};
+      const hit = world.castShape(start, IDENTITY, motion, cameraBall, .05, 1, true,
+        RAPIER.QueryFilterFlags.EXCLUDE_SENSORS, undefined, player, undefined, solidAt(desired.x,desired.z));
+      if (hit) desired.lerp(from, 1 - Math.max(0, hit.time_of_impact - .02));
+      return desired;
+    },
+  };
+}

@@ -1,0 +1,204 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover, maximum-scale=1, user-scalable=no">
+  <title>校园回声 · 河北工程大学</title>
+  <meta name="description" content="在河北工程大学的 3D 校园里，循着一卷未拍完的胶片探索《显影》。可以骑车穿过教学区、到精工湖钓鱼，也能和路边的猫狗打招呼。">
+  <link rel="canonical" href="https://twin.suyu.ink/model-v2/">
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="校园回声">
+  <meta property="og:title" content="校园回声 · 河北工程大学">
+  <meta property="og:description" content="在河北工程大学的 3D 校园里，循着一卷未拍完的胶片探索《显影》。可以骑车穿过教学区、到精工湖钓鱼，也能和路边的猫狗打招呼。">
+  <meta property="og:url" content="https://twin.suyu.ink/model-v2/">
+  <meta property="og:image" content="https://twin.suyu.ink/model-v2/assets/campus-echo-cover-v2.jpg">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:alt" content="校园回声游戏中的白天图书馆广场">
+  <meta name="twitter:card" content="summary_large_image">
+  <style>
+    :root {background:#f7f8f3;color-scheme:light}
+    html,body {width:100%;height:100%;margin:0;overflow:hidden;overscroll-behavior:none}
+    #screen {
+      --screen-width:100vw;--screen-height:100vh;
+      position:fixed;top:0;right:0;bottom:0;left:0;overflow:hidden;isolation:isolate;
+    }
+    #game {position:absolute;left:0;top:0;width:100%;height:100%;border:0;display:block}
+    #screen[data-rotated] #game {
+      left:var(--screen-width);width:var(--screen-height);height:var(--screen-width);
+      transform-origin:0 0;transform:rotate(90deg);
+    }
+    #screen-edge {position:absolute;visibility:hidden;pointer-events:none;padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left)}
+    #screen-loading {position:absolute;inset:0;z-index:1;display:grid;place-content:center;text-align:center;background:#f7f8f3;color:#213746;font:16px/1.6 system-ui,sans-serif;padding:20px}
+    #screen-loading[hidden] {display:none}
+    #screen-message {margin:0}
+    #screen-help {margin-top:14px;display:grid;gap:10px;justify-items:center}
+    #screen-help[hidden],.screen-actions [hidden] {display:none}
+    #screen-help-text {margin:0;max-width:23em;color:#5b6b76;font-size:14px;line-height:1.7}
+    .screen-actions {display:flex;flex-wrap:wrap;gap:8px;justify-content:center}
+    .screen-actions button,.screen-actions a {
+      appearance:none;border:1px solid #cad5dd;border-radius:999px;background:#fff;color:#213746;
+      font:inherit;font-size:14px;line-height:1;padding:11px 17px;text-decoration:none;cursor:pointer
+    }
+    .screen-actions button[data-primary] {background:#213746;border-color:#213746;color:#f7f8f3}
+    noscript {display:block;padding:20px;color:#213746;font:16px system-ui,sans-serif}
+  </style>
+  <style>html {touch-action:pan-x pan-y}</style>
+  <script defer src="./js/disable-zoom.js"></script>
+</head>
+<body>
+  <main id="screen">
+    <div id="screen-loading" role="status">
+      <p id="screen-message">正在打开校园…</p>
+      <div id="screen-help" hidden>
+        <p id="screen-help-text"></p>
+        <div class="screen-actions">
+          <button type="button" id="screen-retry" data-primary>重新进入</button>
+          <button type="button" id="screen-lite">流畅模式</button>
+          <button type="button" id="screen-wait" hidden>继续等</button>
+          <a id="screen-map" href="./map.html">平面地图</a>
+        </div>
+      </div>
+      <noscript>请启用 JavaScript 打开校园。</noscript>
+    </div>
+    <iframe id="game" title="校园回声游戏" allow="autoplay; fullscreen; web-share; clipboard-write" allowfullscreen></iframe>
+    <div id="screen-edge" aria-hidden="true"></div>
+  </main>
+  <script>
+    const screenStage=document.getElementById('screen');
+    const gameFrame=document.getElementById('game');
+    const loading=document.getElementById('screen-loading');
+    const message=document.getElementById('screen-message');
+    const help=document.getElementById('screen-help');
+    const helpText=document.getElementById('screen-help-text');
+    const screenEdge=document.getElementById('screen-edge');
+    const portrait=matchMedia('(orientation: portrait)');
+    const touch=/Android|iPhone|iPad|iPod/i.test(navigator.userAgent)||navigator.maxTouchPoints>0||matchMedia('(pointer: coarse)').matches;
+
+    // 重新打开标签页也能记住刚才的中断。画面稳定一段时间后才清除记录。
+    const BOOT_KEY='campus-entry-boots-v2';
+    const BOOT_WINDOW=180000;
+    const STABLE_TIME=30000;
+    const liteMode=new URLSearchParams(location.search).get('quality')==='low';
+    let boots=[];
+    const now=Date.now();
+    try {
+      const saved=JSON.parse(localStorage.getItem(BOOT_KEY)||'[]');
+      if(Array.isArray(saved)) boots=saved.filter(t=>Number.isFinite(t)&&t<=now&&now-t<BOOT_WINDOW);
+      boots.push(now);
+      localStorage.setItem(BOOT_KEY,JSON.stringify(boots.slice(-3)));
+    } catch { /* 隐私模式 */ }
+
+    function clearBoots(force=false) {
+      try {
+        const saved=JSON.parse(localStorage.getItem(BOOT_KEY)||'[]');
+        if(force||saved.at(-1)===now) localStorage.removeItem(BOOT_KEY);
+      } catch { /* 隐私模式 */ }
+    }
+    function liteUrl() {
+      const url=new URL(location.href);
+      url.searchParams.set('quality','low');
+      return url.href;
+    }
+    function showHelp(text) {
+      helpText.textContent=text;
+      help.hidden=false;
+    }
+    function fitStage() {
+      const rotated=touch&&portrait.matches;
+      const changed=rotated!==screenStage.hasAttribute('data-rotated');
+      screenStage.style.setProperty('--screen-width',screenStage.clientWidth+'px');
+      screenStage.style.setProperty('--screen-height',screenStage.clientHeight+'px');
+      screenStage.toggleAttribute('data-rotated',rotated);
+      const {paddingTop,paddingRight,paddingBottom,paddingLeft}=getComputedStyle(screenEdge);
+      const insets=rotated?[paddingRight,paddingBottom,paddingLeft,paddingTop]:
+        [paddingTop,paddingRight,paddingBottom,paddingLeft];
+      const style=gameFrame.contentDocument?.documentElement?.style;
+      ['top','right','bottom','left'].forEach((edge,i)=>style?.setProperty('--preview-safe-'+edge,insets[i]));
+      if(changed) gameFrame.contentWindow?.postMessage('campus-preview-viewport-change',location.origin);
+    }
+
+    document.getElementById('screen-retry').addEventListener('click',()=>{clearBoots(true);location.reload();});
+    document.getElementById('screen-lite').addEventListener('click',()=>{clearBoots(true);location.replace(liteUrl());});
+    document.getElementById('screen-wait').addEventListener('click',()=>{help.hidden=true;loading.hidden=true;});
+
+    if(boots.length>=3) {
+      message.textContent='校园入口连续中断';
+      showHelp(liteMode?
+        '流畅模式也遇到了中断。你可以手动重试，或者先打开平面地图。':
+        '可以用流畅模式重新进入，或者先打开平面地图。');
+      document.getElementById('screen-lite').hidden=liteMode;
+    } else {
+      let ready=false;
+      let stableTimer;
+      function checkStability() {
+        clearTimeout(stableTimer);
+        if(ready&&!document.hidden) stableTimer=setTimeout(()=>{
+          if(gameReady()) clearBoots();
+        },STABLE_TIME);
+      }
+      document.addEventListener('visibilitychange',checkStability);
+      function gameReady() {
+        const doc=gameFrame.contentDocument;
+        const box=doc?.getElementById('loading');
+        return Boolean(box?.hasAttribute('data-ready')&&box.hidden&&!doc.querySelector('.fatal'));
+      }
+      function settle() {
+        if(ready||!gameReady()) return;
+        ready=true;
+        clearTimeout(stuckTimer);
+        clearInterval(watch);
+        loading.hidden=true;
+        checkStability();
+      }
+      const watch=setInterval(settle,1000);
+      addEventListener('message',event=>{
+        if(event.source!==gameFrame.contentWindow||event.origin!==location.origin) return;
+        if(event.data==='campus-rotation-guide-visible'||event.data==='campus-entry-visible') loading.hidden=true;
+        if(event.data==='campus-game-ready') settle();
+        if(event.data==='campus-rendering-interrupted') {
+          ready=false;
+          checkStability();
+          loading.hidden=false;
+          message.textContent='3D 画面暂时中断';
+          showHelp('可以等浏览器恢复画面，或手动重新进入。');
+          document.getElementById('screen-wait').hidden=false;
+          document.getElementById('screen-lite').hidden=liteMode;
+        }
+      });
+      const stuckTimer=setTimeout(()=>{
+        settle();
+        if(ready) return;
+        loading.hidden=false;
+        message.textContent='校园入口比平常久';
+        showHelp('模型还在下载，可以继续等；如果一直不动，可以尝试流畅模式。');
+        document.getElementById('screen-wait').hidden=false;
+        document.getElementById('screen-lite').hidden=liteMode;
+      },45000);
+      const gameUrl=new URL('./index-game.html',location.href);
+      gameUrl.search=location.search;
+      gameUrl.hash=location.hash;
+      gameUrl.searchParams.set('entry-build','20261206-recovery');
+      if(!gameUrl.searchParams.has('echo')&&!gameUrl.searchParams.has('view')) gameUrl.searchParams.set('echo','1');
+      gameFrame.addEventListener('load',fitStage);
+      fitStage();
+      gameFrame.src=gameUrl.href;
+      if(['wx_session','online','resume-public','login','panel'].some(key=>gameUrl.searchParams.has(key))||
+         new URLSearchParams(location.hash.slice(1)).has('handoff')) {
+        const clean=new URL(location.href);
+        clean.searchParams.delete('wx_session');
+        clean.searchParams.delete('online');
+        clean.searchParams.delete('resume-public');
+        clean.searchParams.delete('login');
+        clean.searchParams.delete('panel');
+        if(new URLSearchParams(clean.hash.slice(1)).has('handoff')) clean.hash='';
+        try {history.replaceState(null,'',clean);} catch { /* The game URL is already set. */ }
+      }
+      if(portrait.addEventListener) portrait.addEventListener('change',fitStage);
+      else portrait.addListener(fitStage);
+      if(typeof ResizeObserver==='function') new ResizeObserver(fitStage).observe(screenStage);
+      else addEventListener('resize',fitStage);
+    }
+  </script>
+</body>
+</html>
