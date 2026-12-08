@@ -2090,6 +2090,23 @@
   font-weight: 700;
 }
 
+/* 头顶名牌：昵称一行，称号用小一号的字排在下面（不再横排「名字 · 称号」） */
+.echo-world-label.is-head {
+  line-height: 1.08;
+  text-align: center;
+}
+.echo-world-label.is-head .echo-world-label__name,
+.echo-world-label.is-head .echo-world-label__sub {
+  display: block;
+}
+.echo-world-label.is-head .echo-world-label__sub {
+  margin-top: .04em;
+  font-size: .78em;
+  font-weight: 600;
+  letter-spacing: .08em;
+  opacity: .82;
+}
+
 /* 牌子类（地点、NPC、接驳站）：浅底深字，跟原来贴图的观感一致 */
 .echo-world-label:not(.is-text) {
   padding: .12em .5em .14em;

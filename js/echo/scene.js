@@ -210,13 +210,13 @@ export const WORLD_HUD_LAYER=2;
 // color：文字颜色（好友/队友的名牌要换色，默认保持原样）
 // 世界里的名字/牌子：不再画进 canvas 贴图（走近必糊、缩放再糊一次），
 // 改成屏幕空间的 DOM 文字 —— 浏览器直接渲染矢量字，字号按距离自适应。
-export function nameTag(value,{compact=false,textOnly=false,color=''}={}) {
+export function nameTag(value,{compact=false,textOnly=false,color='',sub='',className='',sizeScale=1,lines=false}={}) {
   const text=String(value ?? '').slice(0,24);
   const node=new T.Object3D();
   node.name='screen-label:'+text;
   node.position.y=2.04;
   node.userData.nameTag=true;
-  trackWorldLabel(node,{text,compact,textOnly,color});
+  trackWorldLabel(node,{text,sub,compact,textOnly,color,className,sizeScale,lines});
   return node;
 }
 

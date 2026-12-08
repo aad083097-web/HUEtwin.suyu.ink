@@ -43,15 +43,36 @@ export function syncScreenLabels(renderCamera) {
  * 把一个 3D 物体变成「屏幕上的一行字」。
  * object 仍然是个 Object3D：照常 add 到父节点、改 position，字会跟着走。
  */
-export function trackWorldLabel(object, { text = '', compact = false, textOnly = false, color = '', height = 0 } = {}) {
+export function trackWorldLabel(object, {
+  text = '', sub = '', compact = false, textOnly = false, color = '',
+  height = 0, className = '', sizeScale = 1, lines = false,
+} = {}) {
   const el = document.createElement('span');
   el.className = 'echo-world-label'
     + (textOnly ? ' is-text' : '')
-    + (compact ? ' is-compact' : '');
-  el.textContent = text;
+    + (compact ? ' is-compact' : '')
+    + (className ? ' ' + className : '');
+  // sub：第二行小字（头顶名牌把称号放在昵称下面），两行分别用 span 承载。
+  // lines=true 表示即使一开始没有称号也先建好两行结构，之后戴称号能直接落到第二行。
+  let nameEl = null, subEl = null;
+  if (sub || lines) {
+    nameEl = document.createElement('span');
+    nameEl.className = 'echo-world-label__name';
+    subEl = document.createElement('span');
+    subEl.className = 'echo-world-label__sub';
+    nameEl.textContent = text;
+    subEl.textContent = sub;
+    if (!sub) subEl.style.display = 'none';
+    el.append(nameEl, subEl);
+  } else {
+    el.textContent = text;
+  }
   if (color) el.style.setProperty('--label-color', color);
   ensureLayer().append(el);
-  object.userData.worldLabel = { el, text, compact, textOnly, color, hidden: false, x: -999, y: -999, size: 0 };
+  object.userData.worldLabel = {
+    el, text, sub, nameEl, subEl, compact, textOnly, color, sizeScale,
+    hidden: false, x: -999, y: -999, size: 0,
+  };
   labels.add(object);
   if (height) object.position.y = height;
   return object;
@@ -61,7 +82,35 @@ export function setWorldLabelText(object, text) {
   const label = object?.userData?.worldLabel;
   if (!label || label.text === text) return;
   label.text = text;
-  label.el.textContent = text;
+  if (label.nameEl) {
+    if (text) label.nameEl.textContent = text;
+    // 名字没了就把第一行收掉（称号自己还在的话继续显示）
+    if (label.subEl) label.nameEl.style.display = text ? '' : 'none';
+  } else {
+    label.el.textContent = text;
+  }
+}
+
+/** 两行文字（第一行名字、第二行称号）。不支持副行的老牌子自动退化成「名字 · 称号」 */
+export function setWorldLabelLines(object, text, sub) {
+  const label = object?.userData?.worldLabel;
+  if (!label) return;
+  text = String(text ?? '');
+  sub = String(sub ?? '');
+  if (!label.nameEl) {
+    setWorldLabelText(object, sub ? [text, sub].filter(Boolean).join(' · ') : text);
+    return;
+  }
+  if (label.text !== text) {
+    label.text = text;
+    label.nameEl.textContent = text;
+    label.nameEl.style.display = text ? '' : 'none';
+  }
+  if (label.sub !== sub) {
+    label.sub = sub;
+    label.subEl.textContent = sub;
+    label.subEl.style.display = sub ? '' : 'none';
+  }
 }
 
 export function setWorldLabelColor(object, color) {
@@ -130,7 +179,7 @@ function paint() {
     }
     // 字号按距离适配：近了不糊一大片，远了也能看清，都落在 9~15.5px 这个可读区间
     const near = T.MathUtils.clamp(6.5 / Math.max(3, distance), .62, 1.2);
-    const size = Math.round((label.compact ? 12.5 : 14) * near * 10) / 10;
+    const size = Math.round((label.compact ? 12.5 : 14) * near * (label.sizeScale || 1) * 10) / 10;
     if (label.el.style.display === 'none') label.el.style.display = '';
     if (Math.abs(label.x - x) > .4 || Math.abs(label.y - y) > .4) {
       label.x = x; label.y = y;
