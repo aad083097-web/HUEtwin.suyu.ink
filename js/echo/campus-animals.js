@@ -125,7 +125,9 @@ export function createCampusAnimals({scene,walk,time,weather,audio,requestRender
   function moveTerritory(animal,now) {
     const home=homeOf(animal);
     animal.territoryAt=now+14000+Math.random()*22000;
-    const radius=save.records[animal.id]?.adopted?9:15;
+    // 活动半径：后台给每只猫设的范围，领回宿舍后收窄
+    const declared=Number.isFinite(animal.radius)?animal.radius:15;
+    const radius=save.records[animal.id]?.adopted?9:Math.min(40,Math.max(6,declared));
     for(let attempt=0;attempt<8;attempt++) {
       const point=pointAround(home.x,home.z,Math.random()*Math.PI*2,3+Math.random()*(radius-3));
       if(distance(point,animal.territory)<4||floorAt(point.x,point.z)===undefined) continue;
@@ -434,6 +436,14 @@ export function createCampusAnimals({scene,walk,time,weather,audio,requestRender
   restore();
   return {tick,nearby,pick,interact,info,setCompanion,restore,
     get units(){return [...units.values()];},
+    // 图鉴用：全部猫狗名录（含后台改过的名字与活动范围），不管有没有生成到场景里
+    roster:()=>[...catalogue.values()].map(spec=>({
+      id:spec.id, kind:spec.kind, coat:spec.coat, area:spec.area,
+      x:spec.x, z:spec.z, radius:spec.radius, placed:Boolean(spec.placed),
+      name:save.records[spec.id]?.nick||profiles.get(spec.id)?.name||spec.name,
+    })),
+    profile:id=>profiles.get(id)||null,
+    met:()=>new Set(Object.keys(save.records)),
     records:()=>[...units.values()].filter(animal=>save.records[animal.id]).map(animal=>({animal,...info(animal)})),
     title:()=>catTitles(save).find(title=>title.id===save.title&&title.earned),
     titles:()=>catTitles(save),

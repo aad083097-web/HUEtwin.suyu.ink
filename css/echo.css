@@ -1922,6 +1922,17 @@
   white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
 }
 .echo-codex-swatch {background:var(--coat,#b9b3a8)}
+/* 没有真实照片的猫：毛色画成一个圆点，比整块颜色的方块更像只猫 */
+.echo-cat-dot {
+  position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);width:54%;aspect-ratio:1;border-radius:50%;
+  border:2px solid rgba(255,255,255,.72);box-shadow:inset 0 -6px 12px rgba(0,0,0,.16);
+}
+.echo-codex-card[data-state="locked"] .echo-cat-dot {opacity:.55;filter:saturate(.55)}
+.echo-codex-card[data-state="locked"]:hover .echo-cat-dot {opacity:.85}
+.echo-cat-dot-big {
+  width:132px;height:132px;border-radius:50%;margin:14px auto;display:block;
+  border:2px solid rgba(255,255,255,.8);box-shadow:inset 0 -10px 20px rgba(0,0,0,.18);
+}
 .echo-codex-card[data-state="locked"] .echo-codex-thumb.echo-codex-swatch {background:var(--coat,#b9b3a8);opacity:.42;filter:saturate(.45)}
 .echo-codex-card[data-state="locked"]:hover .echo-codex-thumb.echo-codex-swatch {opacity:.7}
 .echo-codex-swatch-big {width:88px;height:88px;border-radius:12px;background:var(--coat,#b9b3a8);border:1px solid var(--rule)}
@@ -1932,6 +1943,9 @@
 .echo-codex-shot img {width:auto;max-width:100%;max-height:min(56vh,560px);display:block;object-fit:contain}
 .echo-codex-empty {margin:0;padding:18px 12px 2px;font-weight:600}
 .echo-codex-shot .echo-caption {margin:0;padding:0 12px 14px}
+/* 猫狗的真实照片：按 4:3 裁一下，别把整屏占满，也别留深色边 */
+.echo-codex-shot.echo-codex-cat-photo {max-height:300px;background:#f3ece0}
+.echo-codex-shot.echo-codex-cat-photo img {width:100%;height:auto;max-height:300px;object-fit:cover}
 .echo-codex-real {display:grid;gap:6px;margin:12px 0}
 .echo-codex-real h3 {margin:0}
 .echo-codex-real .echo-caption {margin:0}

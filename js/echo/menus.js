@@ -1154,7 +1154,7 @@ export function createMenus(game) {
 
   // ---------- 校园图鉴 ----------
   let codexTab='places';
-  const CODEX_TABS=[['places','六处地标'],['fish','钓鱼']];
+  const CODEX_TABS=[['places','六处地标'],['fish','钓鱼'],['cats','猫咪']];
   const weatherName=key=>WEATHERS[key]?.label||'';
   const shortDate=value=>value?date(new Date(value)):'';
 
@@ -1204,11 +1204,12 @@ export function createMenus(game) {
   }
 
   function codexPage(next) {
-    if(next) codexTab=next==='fish'?'fish':'places';
+    if(next) codexTab=next==='fish'?'fish':next==='cats'?'cats':'places';
     const data=game.codex.data;
     const p=show('校园图鉴','codex');
     codexTabs(p);
     if(codexTab==='fish') renderFishDex(p);
+    else if(codexTab==='cats') codexCats(p,data);
     else codexPlaces(p,data);
   }
 
@@ -1308,6 +1309,106 @@ export function createMenus(game) {
     const actions=row(pick,saved?button('删掉对照',async()=>{await game.codex.clearReal(key);rerender();}):null);
     section.append(input,actions);
     return section;
+  }
+
+  // ---------- 图鉴 · 校园流浪猫 ----------
+  const catPhotoSrc=image=>new URL('echo-api/content/images/'+image,location.href).href;
+  function catThumb(cat,profile,fallback) {
+    const thumb=el('span',undefined,'echo-codex-thumb');
+    if(profile?.image) {
+      const img=el('img');
+      img.alt=cat.name;
+      img.loading='lazy';
+      img.decoding='async';
+      img.src=catPhotoSrc(profile.image);
+      thumb.append(img);
+    } else {
+      const dot=el('span',undefined,'echo-cat-dot');
+      dot.style.background=fallback;
+      thumb.append(dot);
+    }
+    return thumb;
+  }
+  const catCoat=cat=>cat.kind==='cat'?(COAT_COLORS[CAT_COATS[cat.coat]]||'#b9b3a8'):'#c9a06a';
+
+  function codexCats(p) {
+    const roster=game.animals.roster();
+    const met=game.animals.met();
+    const cats=roster.filter(item=>item.kind==='cat');
+    const dogs=roster.filter(item=>item.kind==='dog');
+    p.append(caption('校园里的流浪猫，按它们活动的地方分好了。走近它会打开它的卡片，摸熟了会愿意跟着你走。'));
+    p.append(caption(`已认识 ${cats.filter(cat=>met.has(cat.id)).length} / ${cats.length} 只，照片是后台给它们拍的那张。`));
+    const groups=new Map();
+    for(const cat of cats) {
+      const key=cat.area||'校园';
+      if(!groups.has(key)) groups.set(key,[]);
+      groups.get(key).push(cat);
+    }
+    for(const [area,items] of groups) {
+      const done=items.filter(cat=>met.has(cat.id)).length;
+      const section=el('section',undefined,'echo-codex-group');
+      section.append(el('h3',`${area} · ${done} / ${items.length}`));
+      const grid=el('div',undefined,'echo-codex-grid');
+      for(const cat of items) {
+        const profile=game.animals.profile(cat.id);
+        const known=met.has(cat.id);
+        const card=button('',()=>codexCat(cat,profile,known));
+        card.className='echo-codex-card';
+        card.dataset.state=known?'captured':'locked';
+        card.append(catThumb(cat,profile,catCoat(cat)),
+          el('strong',cat.name,'echo-codex-name'),
+          el('small',known?'已认识 · 半径 '+Math.round(cat.radius)+' 米':'还没遇见','echo-codex-sub'));
+        grid.append(card);
+      }
+      section.append(grid);
+      p.append(section);
+    }
+    if(dogs.length) {
+      const section=el('section',undefined,'echo-codex-group');
+      section.append(el('h3',`狗 · ${dogs.filter(dog=>met.has(dog.id)).length} / ${dogs.length}`));
+      const grid=el('div',undefined,'echo-codex-grid');
+      for(const dog of dogs) {
+        const profile=game.animals.profile(dog.id);
+        const known=met.has(dog.id);
+        const card=button('',()=>codexCat(dog,profile,known));
+        card.className='echo-codex-card';
+        card.dataset.state=known?'captured':'locked';
+        card.append(catThumb(dog,profile,catCoat(dog)),
+          el('strong',dog.name,'echo-codex-name'),
+          el('small',known?'已认识':'还没遇见','echo-codex-sub'));
+        grid.append(card);
+      }
+      section.append(grid);
+      p.append(section);
+    }
+  }
+
+  function codexCat(cat,profile,known) {
+    const p=show(cat.name,'codex-cat');
+    const frame=el('div',undefined,'echo-codex-shot echo-codex-cat-photo');
+    if(profile?.image) {
+      const img=el('img');
+      img.alt=cat.name;
+      img.src=catPhotoSrc(profile.image);
+      frame.append(img);
+    } else {
+      const swatch=el('div',undefined,'echo-cat-dot-big');
+      swatch.style.background=catCoat(cat);
+      frame.append(swatch);
+    }
+    p.append(frame);
+    p.append(caption([cat.kind==='cat'?CAT_COATS[cat.coat]:'校园狗',known?'已经认识':'还没遇见'].join(' · ')));
+    if(profile?.intro) p.append(caption(profile.intro));
+    p.append(subhead('活动范围'),caption(`${cat.area}一带，半径约 ${Math.round(cat.radius)} 米。`));
+    const record=game.animals.records().find(item=>item.animal.id===cat.id);
+    if(record) p.append(caption([record.current.name,record.points+' 点',
+      record.following?'跟着你':record.adopted?'住在宿舍附近':''].filter(Boolean).join(' · ')));
+    p.append(row(
+      button('导航过去',()=>{
+        const text=game.mapAction({x:cat.x,z:cat.z,name:cat.name},false);
+        if(text) convey(text);
+      },'echo-primary'),
+      button('回到图鉴',()=>codexPage('cats'))));
   }
 
   function codexAnimals(p,data) {

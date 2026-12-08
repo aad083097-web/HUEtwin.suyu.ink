@@ -5,6 +5,7 @@ import { animalCatalog, storyCatalog, storyFieldIds } from '../js/echo/campus-co
 const kinds = new Set(['tree','lamp','prop','cat','dog','bicycle','scooter','npc']);
 const treeSpecies = ['broad','bush','cherry','crabapple','ginkgo','golden','maple','plane','willow'];
 const stockAnimals = new Map(animalCatalog.map(animal=>[animal.id,animal.kind]));
+const stockById = new Map(animalCatalog.map(animal=>[animal.id,animal]));
 const blank = {placements:[], animals:[], story:[], types:[]};
 const json = (res,status,data) => {
   res.writeHead(status,{'content-type':'application/json; charset=utf-8','cache-control':'no-store'});
@@ -51,7 +52,7 @@ function cleanContent(input, assetExists) {
   });
   const customTypes=new Map(types.map(type=>[type.id,type.kind]));
   const draftAnimals=new Set(stockAnimals.keys());
-  const placements=checkedList(input.placements,400,({id,kind,x,z,name,species,variant,bearing,type,path,speed,loop,sit})=>{
+  const placements=checkedList(input.placements,400,({id,kind,x,z,name,species,variant,bearing,type,path,speed,loop,sit,radius,area})=>{
     if (!kinds.has(kind)||!(/^placement-[a-f0-9-]{36}$/.test(id)||stockAnimals.get(id)===kind)) throw fail(400,'投放编号或类别有误');
     if (!Number.isFinite(x)||x< -900||x>900||!Number.isFinite(z)||z< -700||z>700) throw fail(400,'请在游戏底图内标点');
     bearing??=0;
@@ -71,6 +72,9 @@ function cleanContent(input, assetExists) {
       const coat=variant ?? 0;
       if (!Number.isInteger(coat)||coat<0||coat>(kind==='cat'?18:0)) throw fail(400,'宠物款式无效');
       row.variant=coat;
+      // 活动范围：半径（米）与片区名，后台「猫咪档案」在改，游戏里用来决定它逛多大一圈
+      if (Number.isFinite(radius)) row.radius=Math.min(80,Math.max(4,radius));
+      if (typeof area==='string'&&area.trim()) row.area=cleanText(area,24);
       draftAnimals.add(id);
     } else if (kind==='npc') {
       // NPC：一个落点 + 一串巡逻路径点。路线点也必须在底图范围内，免得人走到地图外面
@@ -212,6 +216,98 @@ export function createCampusContent(db,authorize) {
     return getModel.get(id);
   }
 
+  /**
+   * 猫狗档案的合并视图：库存名录 ∪ 档案（名字/简介/照片）∪ 投放（活动范围）。
+   * 图上没标过的动物就用库存的窝，标过的以投放为准。
+   */
+  function catRows() {
+    const {animals=[], placements=[]}=snapshot();
+    const profiles=new Map(animals.map(animal=>[animal.id,animal]));
+    const placed=new Map(placements.filter(point=>point.kind==='cat'||point.kind==='dog').map(point=>[point.id,point]));
+    const rows=[];
+    const build=(stock,point,profile)=>({
+      id:point?.id ?? stock?.id,
+      kind:point?.kind ?? stock?.kind ?? 'cat',
+      name:profile?.name || point?.name || stock?.name || '校园猫',
+      stockName:stock?.name ?? '',
+      intro:profile?.intro ?? '',
+      image:profile?.image ?? '',
+      area:point?.area ?? stock?.area ?? '校园投放',
+      stockArea:stock?.area ?? '',
+      x:Number.isFinite(point?.x)?point.x:(stock?.x ?? 0),
+      z:Number.isFinite(point?.z)?point.z:(stock?.z ?? 0),
+      radius:Number.isFinite(point?.radius)?point.radius:(stock?.radius ?? 15),
+      coat:Number.isInteger(point?.variant)?point.variant:(stock?.coat ?? 0),
+      placed:Boolean(point),
+    });
+    for (const stock of animalCatalog) {
+      const point=placed.get(stock.id);
+      placed.delete(stock.id);
+      rows.push(build(stock,point,profiles.get(stock.id)));
+    }
+    // 后台/地图上额外加的猫狗
+    for (const point of placed.values()) rows.push(build(null,point,profiles.get(point.id)));
+    return rows;
+  }
+
+  /** 改一只猫的档案与活动范围；库存猫第一次改范围会顺手建一条投放 */
+  function patchCat(id,body) {
+    for (let attempt=0; attempt<3; attempt++) {
+      const view=snapshot();
+      const {revision, ...rest}=view;
+      const animals=[...(rest.animals??[])];
+      const placements=[...(rest.placements??[])];
+      const stock=stockById.get(id);
+      const index=placements.findIndex(point=>point.id===id);
+      if (!stock&&index<0) throw fail(404,'没有这只猫');
+      const kind=placements[index]?.kind ?? stock?.kind;
+      if (kind!=='cat'&&kind!=='dog') throw fail(400,'只支持猫和狗');
+      const prev=animals.find(animal=>animal.id===id);
+      const name=body.name===undefined?undefined:cleanText(String(body.name),36,{required:true});
+      const intro=body.intro===undefined?undefined:cleanText(String(body.intro),1200);
+      let image;
+      if (body.image!==undefined) {
+        image=String(body.image);
+        if (image!==''&&(!hashId(image)||!exists.get(image)?.mime.startsWith('image/'))) throw fail(400,'这张图片还没传上来，重新传一次');
+      }
+      const profile={
+        id,
+        name: name ?? prev?.name ?? stock?.name ?? '校园猫',
+        intro: intro ?? prev?.intro ?? '',
+        image: image===undefined?(prev?.image ?? ''):image,
+      };
+      const at=animals.findIndex(animal=>animal.id===id);
+      if (at>=0) animals[at]=profile; else animals.push(profile);
+
+      const touchesRange=['x','z','radius','area'].some(key=>body[key]!==undefined);
+      if (index>=0||touchesRange) {
+        const base=index>=0?{...placements[index]}:{
+          id, kind, x:stock.x, z:stock.z, bearing:0, variant:stock?.coat ?? 0,
+        };
+        if (body.x!==undefined) base.x=Number(body.x);
+        if (body.z!==undefined) base.z=Number(body.z);
+        if (!Number.isFinite(base.x)||base.x<-900||base.x>900||!Number.isFinite(base.z)||base.z<-700||base.z>700) throw fail(400,'坐标要落在校园底图内');
+        base.x=Math.round(base.x*100)/100;
+        base.z=Math.round(base.z*100)/100;
+        if (body.radius!==undefined) {
+          const radius=Number(body.radius);
+          if (!Number.isFinite(radius)) throw fail(400,'活动半径要是数字');
+          base.radius=Math.min(80,Math.max(4,Math.round(radius)));
+        }
+        if (body.area!==undefined) {
+          const area=cleanText(String(body.area),24);
+          if (area) base.area=area; else delete base.area;
+        }
+        base.name=profile.name;
+        if (index>=0) placements[index]=base; else placements.push(base);
+      }
+
+      const next={...rest, animals, placements};
+      if (update.run(JSON.stringify(next), revision).changes) return catRows().find(row=>row.id===id);
+    }
+    throw fail(409,'保存冲突，刷新后再试一次');
+  }
+
   return async function handle(req,res,path,url) {
     if (path==='/echo-api/content'&&req.method==='GET') return json(res,200,snapshot());
     const image=/^\/echo-api\/content\/(images|models)\/([a-f0-9]{64})$/.exec(path);
@@ -244,6 +340,19 @@ export function createCampusContent(db,authorize) {
       const id=createHash('sha256').update(bytes).digest('hex');
       insert.run(id,type,bytes);
       return json(res,201,{id});
+    }
+
+    // ---- 猫狗档案（图鉴用的名字、简介、真实照片、活动范围）----
+    if (path==='/echo-api/content/admin/cats'&&req.method==='GET') {
+      const rows=catRows();
+      return json(res,200,{cats:rows.filter(row=>row.kind==='cat'),dogs:rows.filter(row=>row.kind==='dog')});
+    }
+    const oneCat=/^\/echo-api\/content\/admin\/cats\/([A-Za-z0-9_-]{1,40})$/.exec(path);
+    if (oneCat&&req.method==='PATCH') {
+      if (!req.headers['content-type']?.startsWith('application/json')) throw fail(415,'需要 JSON 请求');
+      const raw=await read(req,64*1024);
+      let payload; try {payload=JSON.parse(raw);} catch {throw fail(400,'无法读取内容');}
+      return json(res,200,patchCat(oneCat[1],payload??{}));
     }
 
     // ---- GLB 模型库 ----
