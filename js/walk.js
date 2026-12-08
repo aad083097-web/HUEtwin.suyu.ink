@@ -769,6 +769,11 @@ export class Walk extends THREE.EventDispatcher {
       this.bikeSteer=THREE.MathUtils.damp(previousSteer,-r*maxSteer,12,dt);
       const averageSteer=(previousSteer+this.bikeSteer)*.5;
       yawDelta=movement*Math.tan(averageSteer)/wheelbase*dt;
+      // 速度越快，方向键能带出的转角越小：低速灵活，高速只给一点点修正，
+      // 免得踩着冲刺一按方向键就甩出去。上限按弧度/秒算，和帧率无关。
+      const maxYawRate=THREE.MathUtils.lerp(1,.40,THREE.MathUtils.smoothstep(Math.abs(movement),2,15));
+      const yawLimit=maxYawRate*dt;
+      yawDelta=THREE.MathUtils.clamp(yawDelta,-yawLimit,yawLimit);
       const middle=priorYaw+yawDelta*.5, yaw=priorYaw+yawDelta;
       // Integrate the rear contact patch, then recover the frame center.
       dx=-Math.sin(middle)*movement*dt+rig.rear*(Math.sin(priorYaw)-Math.sin(yaw));
