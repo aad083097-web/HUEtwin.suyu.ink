@@ -162,7 +162,7 @@ export async function startEcho(twin, { beginStory: startOnEntry = true } = {}) 
     Object.assign(wallet.data,nextWallet);
     animals.restore();
     codex.reload();
-    actors.setCatTitle(codex.equippedTitleName(animals.title()?.name));
+    actors.setCatTitle(codex.equippedTitleName(animals.title()?.name), codex.titleColor);
     stopMission();
     dismount(true);
     leaveCart({forced:true});
@@ -369,10 +369,10 @@ export async function startEcho(twin, { beginStory: startOnEntry = true } = {}) 
     dormAt:()=>atlasPlaces.find(item=>item.category==='学生宿舍'&&item.name===auth.getUser()?.dorm),
   });
   const equippedTitle=()=>codex.equippedTitleName(animals.title()?.name);
-  // 头顶名牌 = 昵称 · 称号；同时把称号报给服务器，别人看你头顶也对得上
+  // 头顶名牌 = 昵称 + 称号（称号可单独上色）；同时把称号报给服务器，别人看你头顶也对得上
   const syncEquippedTitle=()=>{
     const title=equippedTitle();
-    actors.setCatTitle(title);
+    actors.setCatTitle(title, codex.titleColor);
     live.setTitle(title);
   };
   syncEquippedTitle();
@@ -1249,6 +1249,13 @@ export async function startEcho(twin, { beginStory: startOnEntry = true } = {}) 
       syncEquippedTitle();
       say(name?'已佩戴称号 · '+name:'已卸下当前称号');
     },
+    // 设置页换称号颜色：立刻刷头顶，并存进图鉴存档
+    setTitleColor(color) {
+      codex.setTitleColor(color);
+      syncEquippedTitle();
+      return codex.titleColor;
+    },
+    get titleColor() { return codex.titleColor; },
     wearCatTitle(id) {
       if(animals.wearTitle(id)) {
         const cat=animals.title()?.name;

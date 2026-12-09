@@ -1,7 +1,7 @@
 import * as auth from './wxlogin.js';
 import { createPreview, loadProfile } from './appearance.js';
 import { CAT_FOLLOW_POINTS, CAT_ADOPT_POINTS, CAT_COATS } from './campus-cats.mjs';
-import { VOLUME, TITLES, ALL_TITLES, PHOTO_CHALLENGES, COAT_COLORS, seasonText } from './codex.mjs';
+import { VOLUME, TITLES, ALL_TITLES, PHOTO_CHALLENGES, COAT_COLORS, TITLE_COLORS, seasonText } from './codex.mjs';
 import { SEASONS, WEATHERS } from '../data/presets.js';
 import { PLACES, PLACE, KINDS } from './world.mjs';
 import { activities, fishingRound } from './life.js';
@@ -472,6 +472,53 @@ export function createMenus(game) {
     });
     const fields=el('div',undefined,'echo-pause-fields');
     fields.append(field('画质',quality));
+    // 称号颜色：色板点一下就换，头顶的称号小字立即跟着变（存进图鉴存档）。
+    // 样式全部内联：对话框里 button/input 的全局规则特异性很高（还会随主题变），
+    // 走 CSS 类会被覆盖成白底方块，内联最稳。
+    const dotSize=twin.touchMode?30:26;
+    const colorRow=el('div',undefined,'echo-title-colors');
+    const dots=[];
+    const custom=el('input');
+    const paintColors=()=>{
+      const current=game.titleColor||'';
+      for(const dot of dots) {
+        const on=dot.dataset.color===current||(!current&&!dot.dataset.color);
+        dot.dataset.on=on?'1':'0';
+        dot.setAttribute('aria-pressed',on?'true':'false');
+        dot.textContent=on?'✓':'';
+        dot.style.boxShadow=on
+          ? 'inset 0 0 0 2px rgba(255,255,255,.55), 0 0 0 2px #c45a30'
+          : 'inset 0 0 0 2px rgba(255,255,255,.5)';
+      }
+      custom.style.background=current||'conic-gradient(from 0deg,#ff8a8a,#ffd43b,#4dd4ac,#74c0fc,#c0a6ff,#ff9db5,#ff8a8a)';
+      custom.value=current||'#fffdf8';
+    };
+    for(const preset of TITLE_COLORS) {
+      const dot=button('',()=>{game.setTitleColor?.(preset.id);paintColors();},'echo-title-color');
+      dot.dataset.color=preset.id;
+      dot.title=preset.name;
+      dot.setAttribute('aria-label','称号颜色 · '+preset.name);
+      Object.assign(dot.style,{
+        width:dotSize+'px',height:dotSize+'px',minHeight:dotSize+'px',padding:'0',flex:'0 0 auto',
+        display:'grid',placeItems:'center',borderRadius:'50%',
+        border:'1px solid rgba(20,28,38,.22)',background:preset.hex,
+        fontSize:'13px',lineHeight:'1',fontWeight:'700',color:'#1d2733',
+        textShadow:'0 1px 0 rgba(255,255,255,.85)',cursor:'pointer',appearance:'none',
+      });
+      dots.push(dot);
+      colorRow.append(dot);
+    }
+    Object.assign(custom.style,{
+      width:dotSize+'px',height:dotSize+'px',minHeight:dotSize+'px',padding:'0',flex:'0 0 auto',
+      borderRadius:'50%',border:'1px dashed rgba(20,28,38,.4)',appearance:'none',cursor:'pointer',
+    });
+    custom.type='color';
+    custom.className='echo-title-color-custom';
+    custom.setAttribute('aria-label','自定义称号颜色');
+    custom.addEventListener('input',()=>{game.setTitleColor?.(custom.value);paintColors();});
+    colorRow.append(custom);
+    paintColors();
+    fields.append(field('称号颜色',colorRow));
     if (twin.touchMode) {
       quality.title='画质设置会自动保存。';
       const look=el('input');

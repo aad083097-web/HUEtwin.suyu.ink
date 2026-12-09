@@ -39,8 +39,27 @@ export const emptyMetrics = () => ({
 
 export const emptyCodex = () => ({
   v: 1, shots: {}, animals: {}, real: {}, challenges: {}, titles: { freshman: Date.now() },
-  volume: null, equippedTitle: 'freshman', metrics: emptyMetrics(),
+  volume: null, equippedTitle: 'freshman', titleColor: '', metrics: emptyMetrics(),
 });
+
+// 称号颜色：设置页的预设色板（'' 表示默认白字）
+export const TITLE_COLORS = [
+  { id: '',       name: '默认',   hex: '#fffdf8' },
+  { id: '#ffd43b', name: '鎏金',   hex: '#ffd43b' },
+  { id: '#ff8a4c', name: '丹砂',   hex: '#ff8a4c' },
+  { id: '#4dd4ac', name: '青瓷',   hex: '#4dd4ac' },
+  { id: '#74c0fc', name: '天青',   hex: '#74c0fc' },
+  { id: '#c0a6ff', name: '藕荷',   hex: '#c0a6ff' },
+  { id: '#ff9db5', name: '海棠',   hex: '#ff9db5' },
+];
+
+/** 只认 #rgb / #rrggbb，其他一律当默认 */
+export function normalizeTitleColor(value) {
+  if (typeof value !== 'string') return '';
+  const text = value.trim().toLowerCase();
+  if (!/^#([0-9a-f]{3}|[0-9a-f]{6})$/.test(text)) return '';
+  return text;
+}
 
 const object = value => (value && typeof value === 'object' && !Array.isArray(value) ? value : {});
 const num = value => (Number.isFinite(value) && value > 0 ? value : 0);
@@ -83,6 +102,7 @@ export function normalizeCodex(raw) {
     titles,
     volume: Number.isFinite(raw.volume) ? raw.volume : null,
     equippedTitle,
+    titleColor: normalizeTitleColor(raw.titleColor),
     metrics: normalizeMetrics(raw.metrics),
   };
 }

@@ -2100,11 +2100,20 @@
   display: block;
 }
 .echo-world-label.is-head .echo-world-label__sub {
-  margin-top: .04em;
-  font-size: .78em;
+  margin-top: .03em;
+  font-size: .68em;
   font-weight: 600;
   letter-spacing: .08em;
   opacity: .82;
+}
+
+/* 设置页·称号颜色色板：色点本身尺寸/颜色都在 JS 里内联，这里只管排布 */
+.echo-title-colors {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  min-height: 30px;
 }
 
 /* 牌子类（地点、NPC、接驳站）：浅底深字，跟原来贴图的观感一致 */

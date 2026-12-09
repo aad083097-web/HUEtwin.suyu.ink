@@ -3,7 +3,7 @@ import { writePhoto, readPhoto, removePhoto } from './photo.js';
 import { compressPhoto } from './image-compress.js';
 import {
   VOLUME, TITLES, IDIOM_ACHIEVEMENTS, ALL_TITLES, PHOTO_CHALLENGES, findTitle,
-  readCodex, writeCodex, codexStats, shotPhotoKey, realPhotoKey,
+  readCodex, writeCodex, codexStats, shotPhotoKey, realPhotoKey, normalizeTitleColor,
 } from './codex.mjs';
 
 export function createCodex({ places = () => [], notify = () => {}, onUnlock = () => {}, onChange = () => {} } = {}) {
@@ -89,6 +89,15 @@ export function createCodex({ places = () => [], notify = () => {}, onUnlock = (
       data.equippedTitle = id;
       save();
       return found.name;
+    },
+    /** 称号颜色（空字符串＝默认白字），设置页改完立刻生效 */
+    get titleColor() { return data.titleColor || ''; },
+    setTitleColor(color) {
+      const next = normalizeTitleColor(color);
+      if (data.titleColor === next) return next;
+      data.titleColor = next;
+      save();
+      return next;
     },
     equippedTitleName(fallback = null) {
       const id = data.equippedTitle;

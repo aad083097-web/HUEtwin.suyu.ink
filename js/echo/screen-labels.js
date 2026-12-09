@@ -113,6 +113,17 @@ export function setWorldLabelLines(object, text, sub) {
   }
 }
 
+/** 给副行（称号）单独上色；传空字符串恢复默认 */
+export function setWorldLabelSubColor(object, color) {
+  const label = object?.userData?.worldLabel;
+  if (!label || !label.subEl) return;
+  const next = color || '';
+  if (label.subColor === next) return;
+  label.subColor = next;
+  if (next) label.subEl.style.color = next;
+  else label.subEl.style.removeProperty('color');
+}
+
 export function setWorldLabelColor(object, color) {
   const label = object?.userData?.worldLabel;
   if (!label || label.color === color) return;

@@ -4,7 +4,7 @@ import { NPCS, PLACE } from './world.mjs';
 import { whereIs, shiftOf } from './schedule.mjs';
 import { nameTag, WORLD_HUD_LAYER } from './scene.js';
 import { makePackCharacter } from './packCharacter.js';
-import { releaseWorldLabel, setWorldLabelLines } from './screen-labels.js';
+import { releaseWorldLabel, setWorldLabelLines, setWorldLabelSubColor } from './screen-labels.js';
 import { addContactShadow, SHADOW_LIFT } from './contact-shadow.js';
 import { loadProfile } from './appearance.js';
 import { ANIMAL_SIZE_MULTIPLIER, makeCampusAnimal } from './campus-animal-model.js';
@@ -57,7 +57,7 @@ export function createActors({scene,camera,walk,requestRender,audio,content,obst
   player.root.name='玩家';
   let playerModel=profile.model;
   // 头顶名牌：昵称一行、称号小字跟在下面（换形象、改名、换称号都会重刷）
-  let headLabel=null, headName='', headTitle='';
+  let headLabel=null, headName='', headTitle='', headColor='';
   function paintHeadLabel() {
     if(!headName && !headTitle) {
       if(headLabel) {
@@ -70,21 +70,24 @@ export function createActors({scene,camera,walk,requestRender,audio,content,obst
     }
     if(headLabel) {
       setWorldLabelLines(headLabel, headName, headTitle);
+      setWorldLabelSubColor(headLabel, headColor);
       requestRender();
       return;
     }
     headLabel=nameTag(headName,{compact:true,textOnly:true,sub:headTitle,className:'is-head',sizeScale:.72,lines:true});
+    setWorldLabelSubColor(headLabel, headColor);
     headLabel.position.y=2.05;
     player.root.add(headLabel);
     requestRender();
   }
-  function setHeadLabel(name, title) {
+  function setHeadLabel(name, title, color) {
     headName=String(name||'').trim().slice(0,10);
     headTitle=String(title||'').trim().slice(0,12);
+    headColor=String(color||'').trim();
     paintHeadLabel();
   }
   // 只换称号时不用再传一遍名字（名字始终取最新的资料，改完昵称也能跟上）
-  function setCatTitle(text) { setHeadLabel(loadProfile().name, text); }
+  function setCatTitle(text, color) { setHeadLabel(loadProfile().name, text, color); }
   const punchSeconds=.53;
   let punchStarted=-Infinity;
   const fishingHand=new T.Vector3();
