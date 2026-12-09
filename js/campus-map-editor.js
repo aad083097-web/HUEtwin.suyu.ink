@@ -9,6 +9,7 @@ import { makeElectricScooter } from './echo/electric-scooter.js';
 import { createTrees } from './trees.js';
 import { createNight } from './night.js';
 import { makeCharacter } from './echo/character.js';
+import { ACTIVITY_PROP_DEFAULTS } from './echo/campus-activities-data.mjs';
 
 const LAMP_MODE_SIZE = 6.55; // 校园现有 905 盏路灯高度众数（437 盏为 6.55m）
 /** Shift 键按下时，在 45° 倍数 ±5° 冗余范围内自动磁吸对齐 */
@@ -40,6 +41,101 @@ const KIND_ORDER = ['tree', 'lamp', 'bicycle', 'scooter', 'npc', 'prop', 'text']
 // 面板：单车和电车共用一块（同一套「成排投放」参数），其余一类一块
 const PANE_OF = { bicycle: 'vehicle', scooter: 'vehicle' };
 const VEHICLE_LABEL = { bicycle: '单车', scooter: '电车' };
+
+// ---------- 摊位：内置活动设施的落点（小吃车 / 公告板 / 集市）----------
+// 这几个不是 placements，而是游戏启动时按坐标程序化生成的，所以单独走 /activity-props 这条线。
+const STALL_IDS = ['gate-snack', 'pg-snack', 'notice-board', 'flea-market'];
+const STALL_DEFS = ACTIVITY_PROP_DEFAULTS.filter(def => STALL_IDS.includes(def.id));
+let stallOverrides = {};
+
+const stallValue = (def, key) => {
+  const ov = stallOverrides[def.id] || {};
+  return Number.isFinite(ov[key]) ? ov[key] : def[key];
+};
+
+async function loadStalls() {
+  try {
+    const data = await call('/activity-props');
+    stallOverrides = data?.props || {};
+  } catch (error) {
+    console.warn('[摊位] 坐标读取失败', error);
+    stallOverrides = {};
+  }
+  renderStalls();
+}
+
+function renderStalls() {
+  const host = $('#stallList');
+  if (!host) return;
+  host.replaceChildren(...STALL_DEFS.map(def => {
+    const ov = stallOverrides[def.id] || {};
+    const name = ov.name || def.name;
+    const card = el('div', 'stall-card');
+    card.dataset.id = def.id;
+    const head = el('div', 'stall-head');
+    head.append(el('strong', '', name), el('em', '', def.category));
+    const coords = el('div', 'stall-coords');
+    const mk = (label, key, step) => {
+      const label2 = el('label', '', label);
+      const input = el('input');
+      input.type = 'number';
+      input.step = String(step);
+      input.value = String(stallValue(def, key));
+      input.dataset.key = key;
+      label2.append(input);
+      return label2;
+    };
+    coords.append(mk('X 坐标', 'x', 0.5), mk('Z 坐标', 'z', 0.5), mk('朝向(弧度)', 'yaw', 0.1));
+    const actions = el('div', 'stall-actions');
+    const saveBtn = el('button', '', '保存');
+    saveBtn.type = 'button';
+    saveBtn.className = 'primary';
+    const resetBtn = el('button', '', '恢复默认');
+    resetBtn.type = 'button';
+
+    const markDirty = () => { card.dataset.dirty = '1'; };
+    for (const input of coords.querySelectorAll('input')) on(input, 'input', markDirty);
+
+    on(saveBtn, 'click', async () => {
+      const read = key => Number(coords.querySelector(`input[data-key="${key}"]`).value);
+      if (![read('x'), read('z'), read('yaw')].every(Number.isFinite)) { toast('X / Z / 朝向都要填数字'); return; }
+      const payload = {
+        name, sub: ov.sub ?? def.sub, color: ov.color ?? def.color,
+        x: read('x'), z: read('z'), yaw: read('yaw'),
+      };
+      saveBtn.disabled = true;
+      try {
+        const saved = await call(`/activity-props/${def.id}`, 'PUT', payload);
+        stallOverrides[def.id] = { ...ov, ...saved };
+        delete card.dataset.dirty;
+        toast(`已保存「${name}」· ${payload.x}, ${payload.z}`);
+        setStatus(`摊位「${name}」已保存到 X ${payload.x} / Z ${payload.z} / 朝向 ${payload.yaw.toFixed(2)}`);
+      } catch (error) {
+        toast(error.message);
+      } finally {
+        saveBtn.disabled = false;
+      }
+    });
+
+    on(resetBtn, 'click', async () => {
+      resetBtn.disabled = true;
+      try {
+        await call(`/activity-props/${def.id}`, 'DELETE');
+        delete stallOverrides[def.id];
+        toast(`「${name}」已回默认位置`);
+        renderStalls();
+      } catch (error) {
+        toast(error.message);
+      } finally {
+        resetBtn.disabled = false;
+      }
+    });
+
+    actions.append(saveBtn, resetBtn);
+    card.append(head, coords, actions);
+    return card;
+  }));
+}
 const TOKEN_KEY = 'echo-story-token';
 const API = new URL('./echo-api/content/admin', location.href).href;
 
@@ -468,7 +564,8 @@ function renderPalette() {
     renderVehicleGrid();
   }
   $('#npcFinish').disabled = !state.routeId;
-  state.map?.setPlacing(state.placing);
+  // 摊位页签不改三维的投放状态，免得在地图上点一下就多出一个「摊位」点位
+  state.map?.setPlacing(state.placing === 'stall' ? null : state.placing);
 }
 
 function svgThumb(svgInner, bg = '#f3ede1') {
@@ -2527,6 +2624,7 @@ async function boot() {
     renderLampGrid();
     renderVehicleGrid();
     renderNpcGrid();
+    loadStalls();
     markSaved();
 
     let gizmoDragOrigin = null;
@@ -2836,6 +2934,15 @@ function wire() {
     on(button, 'click', () => {
       if (state.routeId && button.dataset.kind !== 'npc') finishRoute();
       state.placing = button.dataset.kind;
+      // 摊位是别的坐标系里生成的设施，点地图不会新建点位，直接回到选择工具
+      if (state.placing === 'stall') {
+        if (state.tool !== 'click') setTool('click');
+        if (state.editorTool !== 'select') setEditorTool('select');
+        renderPalette();
+        renderStalls();
+        setStatus('摊位：改 X / Z / 朝向后点「保存」，游戏里立刻按新坐标生成');
+        return;
+      }
       // 正在框选/套索时点类别，说明要回去投放了，工具自动切回单点 + 投放模式
       if (state.tool !== 'click') setTool('click');
       if (state.editorTool !== 'place') setEditorTool('place');
