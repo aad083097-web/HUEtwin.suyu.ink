@@ -5,7 +5,10 @@ import * as T from 'three';
 // 这里手写四个 pass，全部走 WebGL2 基础能力，任何手机浏览器都能跑。
 //
 // 颜色链路：材质里已经做了 ACES tonemap（renderer.toneMapping），值域 [0,1]；
-// RT 按线性存（8bit + 抖动），合成时统一转 sRGB 再写屏，和原来直出画面对齐。
+// 普通档 RT 按 8bit 线性存 + 合成抖动；电影画质用半浮点 RT 保住天空渐变，
+// 合成时再一次 IGN 抖动压住最终 8bit 帧缓冲量化。MSAA 打在场景 RT 上，
+// three 会在 render 结束、非空 currentRenderTarget 时 resolve，后面的 bloom/合成
+// 采样的是已 resolve 的 texture。
 
 const VERT = `
 varying vec2 vUv;
@@ -45,7 +48,7 @@ void main(){
 
 const COMPOSITE = `
 uniform sampler2D tBase; uniform sampler2D tBloom;
-uniform vec2 uTexel; uniform float uBloom; uniform float uSharpen; uniform float uFxaa; uniform float uDither;
+uniform vec2 uTexel; uniform float uBloom; uniform float uSharpen; uniform float uFxaa; uniform float uDither; uniform float uDitherIgn;
 varying vec2 vUv;
 
 float luma(vec3 c){ return dot(c, vec3(0.2126, 0.7152, 0.0722)); }
@@ -92,19 +95,73 @@ void main(){
 
   c = encode(c);
   if (uDither > 0.0) {
-    float n = fract(sin(dot(vUv * 1000.0, vec2(12.9898, 78.233))) * 43758.5453);
+    // 电影画质：交错梯度噪声（IGN），比 sin hash 更不容易出条纹；普通档保留旧噪声以免观感漂移
+    float n = uDitherIgn > 0.5
+      ? fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))))
+      : fract(sin(dot(vUv * 1000.0, vec2(12.9898, 78.233))) * 43758.5453);
     c += (n - 0.5) * uDither;
   }
   gl_FragColor = vec4(clamp(c, 0.0, 1.0), 1.0);
 }
 `;
 
-const MODES = {
-  off: { enabled: false },
-  light: { enabled: true, bloom: 0, threshold: 0.95, sharpen: 0.45, fxaa: 1 },
-  full: { enabled: true, bloom: 0.35, threshold: 0.95, sharpen: 0.45, fxaa: 1 },
-  strong: { enabled: true, bloom: 0.7, threshold: 0.9, sharpen: 0.45, fxaa: 1 },
+/** 电影画质：半浮点 + 4x MSAA 场景 RT，锐化几乎关掉，合成用 IGN 压 8bit 量化。 */
+const CINEMATIC_PRESET = {
+  enabled: true,
+  bloom: 0.7,
+  threshold: 0.9,
+  sharpen: 0.06,
+  fxaa: 1,
+  dither: 1.5 / 255,
+  ditherIgn: true,
+  samples: 4,
+  halfFloat: true,
 };
+
+const STANDARD = { dither: 0.004, ditherIgn: false, samples: 0, halfFloat: false };
+
+export const MODES = {
+  off: { enabled: false, ...STANDARD, bloom: 0, threshold: 0.95, sharpen: 0, fxaa: 0 },
+  light: { enabled: true, bloom: 0, threshold: 0.95, sharpen: 0.45, fxaa: 1, ...STANDARD },
+  full: { enabled: true, bloom: 0.35, threshold: 0.95, sharpen: 0.45, fxaa: 1, ...STANDARD },
+  // strong 保留给 ?fx=strong / 旧映射；与 cinematic 同一套真抗锯齿设定
+  strong: { ...CINEMATIC_PRESET },
+  cinematic: { ...CINEMATIC_PRESET },
+};
+
+/** 纯逻辑：某后处理档位期望的场景 RT 与合成参数（不依赖 WebGL，方便单测）。 */
+export function postfxTargetPlan(mode) {
+  const preset = MODES[mode] || MODES.full;
+  return {
+    enabled: !!preset.enabled,
+    bloom: preset.bloom ?? 0,
+    threshold: preset.threshold ?? 0.95,
+    sharpen: preset.sharpen ?? 0,
+    fxaa: preset.fxaa ?? 1,
+    dither: preset.dither ?? 0.004,
+    ditherIgn: !!preset.ditherIgn,
+    samples: preset.samples ?? 0,
+    halfFloat: !!preset.halfFloat,
+  };
+}
+
+/**
+ * 场景 RT 创建尝试顺序：先要半浮点+MSAA，失败再退半浮点、再退 MSAA、最后 8bit。
+ * 去重后保持「画质优先、仍能出图」的顺序。
+ */
+export function sceneTargetFallbackChain({ samples = 0, halfFloat = false } = {}) {
+  const wanted = Math.max(0, samples | 0);
+  const chain = [];
+  const push = (s, h) => {
+    if (chain.some(c => c.samples === s && c.halfFloat === h)) return;
+    chain.push({ samples: s, halfFloat: h });
+  };
+  push(wanted, halfFloat);
+  if (halfFloat) push(0, true);
+  if (wanted > 0) push(wanted, false);
+  push(0, false);
+  return chain;
+}
 
 export class PostFX {
   constructor(renderer, { mode = 'full' } = {}) {
@@ -127,7 +184,8 @@ export class PostFX {
     this.blurMat = make(BLUR, { tBase: { value: null }, uDir: { value: new T.Vector2() } });
     this.compositeMat = make(COMPOSITE, {
       tBase: { value: null }, tBloom: { value: null }, uTexel: { value: new T.Vector2() },
-      uBloom: { value: 0.55 }, uSharpen: { value: 0.32 }, uFxaa: { value: 1 }, uDither: { value: 0.004 },
+      uBloom: { value: 0.55 }, uSharpen: { value: 0.32 }, uFxaa: { value: 1 },
+      uDither: { value: 0.004 }, uDitherIgn: { value: 0 },
     });
     this.quadMesh = new T.Mesh(quad, this.brightMat);
     this.quadMesh.frustumCulled = false;
@@ -136,31 +194,113 @@ export class PostFX {
     this.bloomRT = [null, null];
     this.size = { w: 0, h: 0 };
     this.downsample = 4;
+    this.targetSamples = 0;
+    this.targetHalfFloat = false;
+    this.plannedSamples = null;
+    this.plannedHalfFloat = null;
+    this.activeSamples = 0;
+    this.activeHalfFloat = false;
     this.setMode(mode);
   }
 
   setMode(mode) {
     const preset = MODES[mode] || MODES.full;
-    if (this.mode === mode) return;
+    const samples = preset.samples ?? 0;
+    const halfFloat = !!preset.halfFloat;
+    if (
+      this.mode === mode
+      && this.enabled === !!preset.enabled
+      && this.targetSamples === samples
+      && this.targetHalfFloat === halfFloat
+    ) return;
     this.mode = mode;
-    this.enabled = preset.enabled;
+    this.enabled = !!preset.enabled;
+    this.targetSamples = samples;
+    this.targetHalfFloat = halfFloat;
     if (this.brightMat) this.brightMat.uniforms.uThreshold.value = preset.threshold ?? 0.95;
     this.compositeMat.uniforms.uBloom.value = preset.bloom ?? 0;
     this.compositeMat.uniforms.uSharpen.value = preset.sharpen ?? 0;
     this.compositeMat.uniforms.uFxaa.value = preset.fxaa ?? 1;
+    this.compositeMat.uniforms.uDither.value = preset.dither ?? 0.004;
+    this.compositeMat.uniforms.uDitherIgn.value = preset.ditherIgn ? 1 : 0;
+    // samples / type 变了必须重建 RT；把尺寸清掉让 #ensureTargets 重跑
+    this.size = { w: 0, h: 0 };
+  }
+
+  #disposeSceneRT() {
+    this.sceneRT?.dispose();
+    this.sceneRT = null;
+  }
+
+  #tryAllocateSceneRT(w, h, { samples, halfFloat }) {
+    const type = halfFloat ? T.HalfFloatType : T.UnsignedByteType;
+    const rt = new T.WebGLRenderTarget(w, h, {
+      minFilter: T.LinearFilter, magFilter: T.LinearFilter,
+      depthBuffer: true, stencilBuffer: false, generateMipmaps: false,
+      type, samples,
+    });
+    rt.texture.colorSpace = T.NoColorSpace;
+    const previous = this.renderer.getRenderTarget();
+    try {
+      this.renderer.setRenderTarget(rt);
+      // 触发 three 分配 FBO / MSAA renderbuffer，再查完整性
+      this.renderer.clear(true, true, true);
+      const status = this.gl.checkFramebufferStatus(this.gl.FRAMEBUFFER);
+      if (status !== this.gl.FRAMEBUFFER_COMPLETE) {
+        this.renderer.setRenderTarget(previous);
+        rt.dispose();
+        return null;
+      }
+      this.renderer.setRenderTarget(previous);
+      return rt;
+    } catch {
+      try { this.renderer.setRenderTarget(previous); } catch { /* ignore */ }
+      rt.dispose();
+      return null;
+    }
   }
 
   #ensureTargets(w, h) {
-    if (this.size.w === w && this.size.h === h && this.sceneRT) return;
+    // Compare against the *requested* plan, not the active fallback result —
+    // otherwise a GPU that cannot do half-float MSAA would rebuild every frame.
+    if (
+      this.size.w === w && this.size.h === h && this.sceneRT
+      && this.plannedSamples === this.targetSamples
+      && this.plannedHalfFloat === this.targetHalfFloat
+    ) return;
+
     this.size = { w, h };
-    const dispose = rt => rt?.dispose();
-    dispose(this.sceneRT);
-    this.bloomRT.forEach(dispose);
-    this.sceneRT = new T.WebGLRenderTarget(w, h, {
-      minFilter: T.LinearFilter, magFilter: T.LinearFilter,
-      depthBuffer: true, stencilBuffer: false, generateMipmaps: false,
+    this.plannedSamples = this.targetSamples;
+    this.plannedHalfFloat = this.targetHalfFloat;
+    this.#disposeSceneRT();
+    this.bloomRT.forEach(rt => rt?.dispose());
+
+    const chain = sceneTargetFallbackChain({
+      samples: this.targetSamples,
+      halfFloat: this.targetHalfFloat,
     });
-    this.sceneRT.texture.colorSpace = T.NoColorSpace;   // 存线性值，合成时统一编码
+    let allocated = null;
+    let chosen = chain[chain.length - 1];
+    for (const attempt of chain) {
+      allocated = this.#tryAllocateSceneRT(w, h, attempt);
+      if (allocated) {
+        chosen = attempt;
+        break;
+      }
+    }
+    if (!allocated) {
+      // 极端兜底：不再查完整性，直接按 8bit 无 MSAA 建一个，保证还能出画
+      allocated = new T.WebGLRenderTarget(w, h, {
+        minFilter: T.LinearFilter, magFilter: T.LinearFilter,
+        depthBuffer: true, stencilBuffer: false, generateMipmaps: false,
+      });
+      allocated.texture.colorSpace = T.NoColorSpace;
+      chosen = { samples: 0, halfFloat: false };
+    }
+    this.sceneRT = allocated;
+    this.activeSamples = chosen.samples;
+    this.activeHalfFloat = chosen.halfFloat;
+
     const div = this.downsample || 4;
     const bw = Math.max(1, Math.floor(w / div)), bh = Math.max(1, Math.floor(h / div));
     this.bloomRT = [0, 1].map(() => {
@@ -191,6 +331,8 @@ export class PostFX {
     this.#ensureTargets(size.x, size.y);
     renderer.setRenderTarget(this.sceneRT);
     renderer.render(scene, camera);
+    // three 在 render() 末尾对非空 currentRenderTarget 调用 updateMultisampleRenderTarget，
+    // 所以这里 sceneRT.texture 已经是 resolve 后的单采样纹理。
 
     const blooms = this.compositeMat.uniforms.uBloom.value > 0.001;
     if (blooms) {

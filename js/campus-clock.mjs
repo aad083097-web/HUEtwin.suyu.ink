@@ -28,8 +28,10 @@ const WEATHER_POOLS = {
 };
 const WARM_WEATHER = ['sunny', 'sunny', 'sunny', 'sunny', 'sunny', 'clear', 'clear', 'clouds', 'cloudy'];
 const CLEAR_SKIES = new Set(['sunny', 'clear']);
-const FOG_INTERVAL = 8;
-const SHORT_PRECIPITATION_DAYS = 4;
+const FOG_INTERVAL = 4;
+const PRECIPITATION_DAYS_PER_SEASON = 3;
+const SHORT_PRECIPITATION_MIN_MINUTES = 90;
+const SHORT_PRECIPITATION_MAX_MINUTES = 180;
 
 function weatherHash(seed, day) {
   let n = (seed ^ Math.imul(day, 0x9e3779b1)) >>> 0;
@@ -41,7 +43,7 @@ function weatherHash(seed, day) {
 function precipitationDays(seed, seasonStart) {
   const days = Array.from({length: DAYS_PER_SEASON}, (_, index) => seasonStart + index);
   return days.sort((a, b) => weatherHash(seed, a) - weatherHash(seed, b))
-    .slice(0, 1 + SHORT_PRECIPITATION_DAYS);
+    .slice(0, PRECIPITATION_DAYS_PER_SEASON);
 }
 
 export function dailyForecast(seed, day) {
@@ -57,11 +59,16 @@ export function dailyForecast(seed, day) {
   if (rank === -1) return {season, weather, morningFog, precipitation: null, startsAt: 0, duration: 0,
     afterRainFog: 0, cloudsBefore: 0, cloudsAfter: 0};
   const timing = weatherHash(seed ^ 0x5600ea59, day);
-  const duration = rank === 0 ? MINUTES_PER_DAY : 180 + (timing % 121);
+  // 全天降水只留在夏天，每 10 天一次；其余降水日 90–180 分钟，不超过 3 小时。
+  const allDay = rank === 0 && season === 'summer';
+  const shortSpan = SHORT_PRECIPITATION_MAX_MINUTES - SHORT_PRECIPITATION_MIN_MINUTES;
+  const duration = allDay
+    ? MINUTES_PER_DAY
+    : SHORT_PRECIPITATION_MIN_MINUTES + (timing % (shortSpan + 1));
   const startsAt = (timing >>> 9) % (MINUTES_PER_DAY - duration + 1);
   const precipitation = season === 'winter' ? 'snowy' : 'rainy';
   const fogRoll = weatherHash(seed ^ 0x6a09e667, day);
-  const afterRainFog = precipitation === 'rainy' && fogRoll % 3 === 0 ? 45 + ((fogRoll >>> 8) % 46) : 0;
+  const afterRainFog = precipitation === 'rainy' && fogRoll % 3 !== 0 ? 45 + ((fogRoll >>> 8) % 46) : 0;
   const cloudRoll = weatherHash(seed ^ 0x510e527f, day);
   const cloudsBefore = 10 + (cloudRoll % 51);
   const cloudsAfter = 10 + ((cloudRoll >>> 12) % 51);

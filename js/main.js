@@ -41,6 +41,7 @@ import { loadPureNature, loadMobileGrass, loadGroundMaps } from './pureNatureAss
 import { createPureNaturePlants } from './pureNaturePlants.js';
 import { applyPureSurfaces, PURE_WATER, shapeCampusLake } from './pureNatureSurfaces.js';
 import { createPerformance, MODE_NAMES, MODE_SHORT_SIDE, resizeRenderer } from './performance.js';
+import { DESKTOP_RATIO_CAP, CINEMATIC_RATIO_CAP } from './render-scale.mjs';
 import { PostFX } from './postfx.js';
 import { syncScreenLabels } from './echo/screen-labels.js';
 import { track, trackVisit } from './analytics.js';
@@ -649,6 +650,7 @@ async function start() {
   }
 
   const qualitySelect = document.getElementById('quality-mode');
+  if (isMobile) qualitySelect?.querySelector('option[value="cinematic"]')?.remove();
   let currentQuality;
   let shadowStride = 66;                          // 阴影刷新间隔（ms），自适应降级时放宽到 100
   // v2：档位改成「流畅/均衡/高画质」三档，旧的 v1 值（自动/1080p/720p 等）不再沿用，
@@ -680,7 +682,12 @@ async function start() {
       // 辉光是「锦上添花」，锐化和抗锯齿才是 1080p 内部渲染放大后不糊的关键。
       // 自适应分辨率退到 0.8 以下说明这台机器已经吃紧：先关辉光把帧率抢回来，
       // 而不是继续降分辨率把画面弄糊。
-      if (!forcedFx) postfx.setMode(isMobile ? 'off' : (resolution <= .8 ? 'light' : 'full'));
+      if (!forcedFx) {
+        if (isMobile) postfx.setMode('off');
+        else if (mode === 'cinematic') postfx.setMode('cinematic');
+        else if (resolution <= .8) postfx.setMode('light');
+        else postfx.setMode('full');
+      }
       // 再吃紧就降阴影精度（2048 → 1024）：阴影是「一眼看不出、但很贵」的那部分，
       // 分辨率才是观感的大头，先动阴影。
       env.setShadowDetail(resolution <= .7 ? 1024 : 2048);
@@ -866,6 +873,15 @@ async function start() {
   }
 
   const hudFps = document.getElementById('echo-fps');
+  const hudResolution = document.getElementById('echo-resolution');
+  const hudResolutionSize = new THREE.Vector2();
+  function updateResolutionHud() {
+    if (!hudResolution) return;
+    renderer.getDrawingBufferSize(hudResolutionSize);
+    const label = `分辨率 ${Math.round(hudResolutionSize.x)}×${Math.round(hudResolutionSize.y)}`;
+    if (hudResolution.textContent !== label) hudResolution.textContent = label;
+  }
+  updateResolutionHud();
   // ?stats=1：把实机状态（画布分辨率 / 三角面 / draw call / 材质是否降级 / 自适应比例）
   // 并进右下角那行渲染状态，排查「看着不像 60 帧」时不用另开面板。
   const statsPanel = q.get('stats') === '1' ? (() => {
@@ -1040,7 +1056,9 @@ async function start() {
         // 高画质原先跟 dpr 走，1440×900@2x 是 3.5MP、4K 屏能到 8MP，屏幕越大越卡。
         // 待机高清（idle）不再抬高分辨率：站着不动反而变成最卡的时刻。
         resizeRenderer(renderer, performanceSettings.level, performanceSettings.resolution * idleScale, isMobile, fullMobileResolution,
-          false, MODE_SHORT_SIDE[mode] ?? 720, isMobile ? mode !== 'high' : true);
+          false, MODE_SHORT_SIDE[mode] ?? 720, isMobile ? mode !== 'high' : true,
+          mode === 'cinematic' ? CINEMATIC_RATIO_CAP : DESKTOP_RATIO_CAP);
+        updateResolutionHud();
       }
       if (env.tick(dt)) requestRender(1);
       if (walk?.active) {
@@ -1136,6 +1154,7 @@ async function start() {
       ui.fps(drawnFps);
       const fpsLabel = drawnFps === null ? '帧率 —' : `帧率 ${drawnFps}`;
       if (hudFps && hudFps.textContent !== fpsLabel) hudFps.textContent = fpsLabel;
+      updateResolutionHud();
       if (statsPanel) {
         const c = renderer.domElement;
         const info = renderer.info.render;

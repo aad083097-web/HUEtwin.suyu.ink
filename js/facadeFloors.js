@@ -58,11 +58,18 @@ export function facadeFloorShader(kind) {
     `min(${distance}, abs(p.y - ${gl(floor)}))`, '20.0');
   // The library's mullions already exist in the GLB. Only the two civic
   // buildings need extra narrow divisions on their broad, continuous panes.
+  // Vertical mullions must filter with fwidth(along): the old edge used
+  // fwidth(p.y), so distant horizontal pixels still aliased the 2.85 m period
+  // into moiré / sparkle on administration and conference glass.
   const verticalJoints = kind === 'libraryGlass' ? '' : `
       float along = abs(face.x) > abs(face.z) ? p.z : p.x;
       float period = along / 2.85;
       float pillar = abs(fract(period + .5) - .5) * 2.85;
-      mullion = max(mullion, (1.0 - smoothstep(.032, .055 + edge, pillar))
+      float pillarFw = fwidth(along);
+      float pillarSoft = max(pillarFw * .55, .001);
+      float pillarLine = 1.0 - smoothstep(.032, .055 + pillarSoft, pillar);
+      float pillarFade = 1.0 - smoothstep(.55, 1.55, pillarFw);
+      mullion = max(mullion, pillarLine * pillarFade
         * smoothstep(3.3, 5.7, vWindowChart.z));`;
   return /* glsl */ `
     {

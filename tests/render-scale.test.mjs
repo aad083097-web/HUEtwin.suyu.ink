@@ -52,3 +52,12 @@ test('自适应分辨率是最后的乘数，下限 0.65 时仍是清晰可读�
   // 1440×900 窗口在 0.65 时是 0.79MP，仍然高于 720p 的一半
   assert.equal(drawMegapixels(low, 1440, 900), 0.79);
 });
+
+test('电脑端电影画质按内部 1440p 短边出图，4K 屏仍按这个预算缩小', () => {
+  const cinematic = { mobile: false, level: 2, targetShortSide: 1440, forceShortSide: true, ratioCap: 2 };
+  const retina = drawScaleFor({ ...cinematic, shortSide: 900, dpr: 2 });
+  const fourK = drawScaleFor({ ...cinematic, shortSide: 2160, dpr: 1 });
+  assert.equal(retina, 1.6);
+  assert.ok(Math.abs(fourK - 1440 / 2160) < 1e-3);
+  assert.ok(retina > DESKTOP_RATIO_CAP);
+});

@@ -141,6 +141,7 @@ export function mountInterface(touchMode) {
       <button type="button" id="echo-film-shortcut">${icon('eye')}<span>自由运镜</span><kbd>I</kbd></button>
     </nav>`}
       <div class="echo-performance" aria-label="渲染状态">
+        <span id="echo-resolution" title="当前内部渲染分辨率">分辨率 —</span>
         <span id="echo-fps" title="静止时按需绘制">帧率 —</span>
       </div>
     <button type="button" class="echo-icon-button" id="echo-hud-restore" hidden>恢复界面 <kbd>U</kbd></button>

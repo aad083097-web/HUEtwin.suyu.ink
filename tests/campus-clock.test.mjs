@@ -110,19 +110,27 @@ test('manual time stays local, and restore tracks the advancing public time', ()
 });
 
 
-test('each season has a full precipitation day and four scattered 3–5 hour events', () => {
+test('each season has three precipitation days, and only summer keeps one all-day event', () => {
   const seed = 0x48454245;
   const durations = new Set();
   const starts = new Set();
   for (let first = 1; first <= 400; first += 10) {
     const forecasts = Array.from({length: 10}, (_, index) => dailyForecast(seed, first + index));
+    const rainyDays = forecasts.filter(forecast => forecast.precipitation);
     const full = forecasts.filter(forecast => forecast.duration === 1440);
     const short = forecasts.filter(forecast => forecast.duration > 0 && forecast.duration < 1440);
-    assert.equal(full.length, 1);
-    assert.equal(short.length, 4);
-    assert.equal(full[0].startsAt, 0);
+    assert.equal(rainyDays.length, 3);
+    const season = forecasts[0].season;
+    if (season === 'summer') {
+      assert.equal(full.length, 1);
+      assert.equal(short.length, 2);
+      assert.equal(full[0].startsAt, 0);
+    } else {
+      assert.equal(full.length, 0);
+      assert.equal(short.length, 3);
+    }
     for (const forecast of short) {
-      assert.ok(forecast.duration >= 180 && forecast.duration <= 300);
+      assert.ok(forecast.duration >= 90 && forecast.duration <= 180);
       assert.ok(forecast.startsAt >= 0 && forecast.startsAt + forecast.duration <= 1440);
       durations.add(forecast.duration);
       starts.add(forecast.startsAt);
@@ -145,11 +153,11 @@ test('each season has a full precipitation day and four scattered 3–5 hour eve
   assert.ok(starts.size > 20);
 });
 
-test('one randomly placed morning mist day per eight days matches the shared clock', () => {
+test('one randomly placed morning mist day per four days matches the shared clock', () => {
   const seed = 0x48454245;
   const offsets = new Set();
-  for (let first = 1; first <= 400; first += 8) {
-    const fog = Array.from({length: 8}, (_, index) => dailyForecast(seed, first + index).morningFog);
+  for (let first = 1; first <= 400; first += 4) {
+    const fog = Array.from({length: 4}, (_, index) => dailyForecast(seed, first + index).morningFog);
     assert.equal(fog.filter(Boolean).length, 1);
     offsets.add(fog.indexOf(true));
     for (const [index, expected] of fog.entries()) {
@@ -157,10 +165,10 @@ test('one randomly placed morning mist day per eight days matches the shared clo
       assert.equal(createCampusClock({now: () => atMinute(morning)}).sample().morningFog, expected);
     }
   }
-  assert.ok(offsets.size > 4);
+  assert.ok(offsets.size >= 3);
 });
 
-test('roughly a third of rain events leave fog, including across midnight', () => {
+test('roughly two thirds of rain events leave fog, including across midnight', () => {
   const seed = 0x48454245;
   const weatherAt = minute => createCampusClock({now: () => atMinute(minute)}).sample().weather;
   let rains = 0, fogs = 0, fogsAcrossMidnight = 0;
@@ -191,7 +199,7 @@ test('roughly a third of rain events leave fog, including across midnight', () =
       }
     }
   }
-  assert.ok(fogs / rains > .25 && fogs / rains < .42);
+  assert.ok(fogs / rains > .55 && fogs / rains < .78);
   assert.ok(fogsAcrossMidnight > 0);
 });
 

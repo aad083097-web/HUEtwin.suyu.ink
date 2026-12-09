@@ -1,9 +1,9 @@
 // 档位 + 自适应分辨率的纯逻辑（不依赖 three，方便单测）。
 // 这里只回答两个问题：现在该用哪个渲染等级？内部渲染比例要不要退？
-export const QUALITY_MODES = ['low', 'balanced', 'high'];
-export const MODE_NAMES = { low: '流畅', balanced: '均衡', high: '高画质' };
-export const MODE_SHORT_SIDE = { low: 540, balanced: 720, high: 1080 };
-export const MODE_LEVEL = { low: 0, balanced: 0, high: 2 };
+export const QUALITY_MODES = ['low', 'balanced', 'high', 'cinematic'];
+export const MODE_NAMES = { low: '流畅', balanced: '均衡', high: '高画质', cinematic: '电影画质' };
+export const MODE_SHORT_SIDE = { low: 540, balanced: 720, high: 1080, cinematic: 1440 };
+export const MODE_LEVEL = { low: 0, balanced: 0, high: 2, cinematic: 2 };
 export const DEFAULT_MODE = mobile => (mobile ? 'balanced' : 'high');
 export const RESOLUTION_FLOOR = 0.65;
 
@@ -15,7 +15,11 @@ export function normalizeMode(value, mobile) {
     if (Object.prototype.hasOwnProperty.call(LEGACY_MODES, value)) {
       return LEGACY_MODES[value] ?? DEFAULT_MODE(mobile);
     }
-    if (QUALITY_MODES.includes(value)) return value;
+    if (QUALITY_MODES.includes(value)) {
+      // 电影画质只给电脑端：手机上落到高画质。
+      if (mobile && value === 'cinematic') return 'high';
+      return value;
+    }
   }
   return DEFAULT_MODE(mobile);
 }

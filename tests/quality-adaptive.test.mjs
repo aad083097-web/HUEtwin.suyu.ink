@@ -59,3 +59,9 @@ test('换档会重置自适应比例', () => {
   assert.equal(perf.mode, 'balanced');
   assert.equal(applied.at(-1)[0], 0);                  // 均衡 → level 0（关反射/凹凸）
 });
+
+test('电影画质只在电脑端保留，手机上落到高画质', () => {
+  assert.equal(normalizeMode('cinematic', false), 'cinematic');
+  assert.equal(normalizeMode('cinematic', true), 'high');
+  assert.equal(MODE_LEVEL.cinematic, 2);
+});

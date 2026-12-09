@@ -99,7 +99,12 @@ vec3 windowRoom(vec4 pane, vec2 direction, float seed, float detail, float indoo
   }
   float blindEdge = mix(.23, .61, seed);
   float blind = step(.62, seed) * smoothstep(blindEdge - .014, blindEdge + .014, uv.y);
-  float slats = .84 + .16 * cos(uv.y * 102.0);
+  // High-frequency blind slats alias at mid distance even while detail fades;
+  // attenuate cos amplitude from the pixel footprint so they stay crisp up close.
+  float slatPhase = uv.y * 102.0;
+  float slatFw = fwidth(slatPhase);
+  float slatAmp = .16 * (1.0 - smoothstep(.6, 1.8, slatFw));
+  float slats = .84 + slatAmp * cos(slatPhase);
   vec3 windowView = mix(room * mix(.08, .70, uDay), wall * mix(.97, slats, detail) * uDay * .70, blind * .8);
   vec3 glow = lightColor * indoorLight * (.23 * shade + lamp * .60 * detail);
   return windowView + glow * (1.0 - blind * .72);
