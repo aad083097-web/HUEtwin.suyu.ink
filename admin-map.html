@@ -89,9 +89,63 @@
     box-shadow: 0 0 0 1px rgba(40,32,24,.5);
   }
 
+  /* ---- 专业编辑工具栏（始终可见）---- */
+  .pro-toolbar {
+    position: absolute; left: 50%; top: 12px; transform: translateX(-50%); z-index: 8;
+    display: flex; align-items: center; gap: 4px; padding: 4px 6px; border-radius: 11px;
+    background: rgba(255,253,248,.96); border: 1px solid var(--line); box-shadow: var(--shadow);
+    backdrop-filter: blur(8px); max-width: calc(100% - 640px); flex-wrap: wrap; justify-content: center;
+  }
+  .pro-toolbar .tbtn {
+    height: 29px; padding: 0 9px; border: 0; border-radius: 7px; background: transparent;
+    color: #5d5245; font-size: 12px; font-weight: 600; white-space: nowrap;
+    display: inline-flex; align-items: center; gap: 4px;
+  }
+  .pro-toolbar .tbtn:hover { background: #f4ece0; }
+  .pro-toolbar .tbtn[aria-pressed="true"] { background: var(--gold); color: #fffaf0; }
+  .pro-toolbar .tbtn.on { background: #2f4a3f; color: #f6f2e8; }
+  .pro-toolbar .tbtn:disabled { opacity: .38; cursor: default; }
+  .pro-toolbar .tbtn kbd {
+    font: inherit; font-size: 10px; opacity: .75; padding: 0 3px; border-radius: 3px;
+    background: rgba(0,0,0,.06);
+  }
+  .pro-toolbar .tbtn[aria-pressed="true"] kbd,
+  .pro-toolbar .tbtn.on kbd { background: rgba(255,255,255,.18); opacity: .9; }
+  .pro-toolbar .tsep { width: 1px; height: 18px; background: var(--line); margin: 0 2px; }
+  .pro-toolbar select {
+    height: 27px; padding: 0 6px; border-radius: 6px; border: 1px solid var(--line);
+    background: #fff; font-size: 11.5px; color: #5d5245;
+  }
+
+  /* ---- XYZ 坐标轴角标 & 实时坐标 ---- */
+  .axis-hud {
+    position: absolute; left: 14px; bottom: 12px; z-index: 6;
+    display: flex; align-items: center; gap: 10px; padding: 5px 11px; border-radius: 9px;
+    background: rgba(255,253,248,.92); border: 1px solid var(--line); box-shadow: var(--shadow);
+    font-size: 11.5px; color: #5d5245; font-variant-numeric: tabular-nums; pointer-events: none;
+  }
+  .axis-pill { display: inline-flex; align-items: center; gap: 5px; font-weight: 600; }
+  .axis-pill i { font-style: normal; padding: 0 4px; border-radius: 4px; color: #fff; font-size: 10.5px; }
+  .axis-pill .ax-x { background: #e5484d; }
+  .axis-pill .ax-z { background: #3b82f6; }
+  .axis-pill .ax-y { background: #22c55e; }
+  .measure-pill {
+    padding: 1px 7px; border-radius: 6px; background: #fdf3e0; color: #8a5c22; font-weight: 600;
+  }
+  .scene-tag {
+    padding: 1px 6px; border-radius: 5px; background: #e6f0e4; color: #365c32;
+    font-size: 10.5px; font-weight: 600; white-space: nowrap;
+  }
+  .card .btn-row { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+  .card .subbtn {
+    height: 30px; border-radius: 7px; border: 1px solid var(--line); background: #fff;
+    color: #5d5245; font-size: 12px; font-weight: 600;
+  }
+  .card .subbtn:hover { border-color: var(--gold); color: #7d5520; }
+
   /* ---- 正射图工具条 ---- */
   .tools {
-    position: absolute; left: 50%; top: 14px; transform: translateX(-50%); z-index: 7;
+    position: absolute; left: 50%; top: 56px; transform: translateX(-50%); z-index: 7;
     display: flex; gap: 6px; padding: 5px; border-radius: 11px;
     background: var(--surface); border: 1px solid var(--line); box-shadow: var(--shadow);
   }
@@ -130,20 +184,74 @@
   .lassoSvg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
   .lassoSvg polyline { fill: rgba(185,133,58,.12); stroke: var(--gold); stroke-width: 1.5; stroke-dasharray: 5 4; }
 
-  /* ---- 投放面板 ---- */
+  /* ---- 投放面板（加宽以容纳 4 列缩略图卡片）---- */
   .palette {
-    position: absolute; left: 14px; top: 14px; z-index: 5; width: 296px; max-height: calc(100% - 28px);
-    overflow: auto; padding: 12px; border-radius: 12px; background: var(--surface);
+    position: absolute; left: 14px; top: 14px; z-index: 5; width: 332px; max-height: calc(100% - 64px);
+    overflow: auto; padding: 11px; border-radius: 12px; background: var(--surface);
     border: 1px solid var(--line); box-shadow: var(--shadow);
   }
-  .palette-tabs { display: flex; gap: 4px; padding: 3px; border-radius: 10px; background: #efe7d8; }
+  .palette-tabs { display: flex; gap: 3px; padding: 3px; border-radius: 10px; background: #efe7d8; }
   .palette-tabs button {
-    flex: 1; height: 30px; border: 0; border-radius: 8px; background: transparent;
-    color: #6d6255; font-size: 12.5px; font-weight: 600; white-space: nowrap;
+    flex: 1; height: 28px; border: 0; border-radius: 7px; background: transparent;
+    color: #6d6255; font-size: 11.5px; font-weight: 600; white-space: nowrap; padding: 0 2px;
   }
   .palette-tabs button[aria-pressed="true"] { background: var(--surface); color: var(--ink); box-shadow: 0 1px 3px rgba(60,46,26,.12); }
-  .palette-tabs.six { gap: 2px; }
-  .palette-tabs.six button { font-size: 12px; padding: 0 2px; }
+
+  /* 4 列视觉缩略图卡片网格 */
+  .thumb-grid {
+    display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px;
+    max-height: 230px; overflow: auto; padding: 2px;
+  }
+  .thumb-card {
+    display: flex; flex-direction: column; align-items: center; gap: 3px;
+    padding: 4px; border-radius: 8px; border: 1.5px solid var(--line); background: #fff;
+    cursor: pointer; transition: border-color .12s, transform .1s; min-width: 0;
+  }
+  .thumb-card:hover { border-color: #d3bc95; transform: translateY(-1px); }
+  .thumb-card[aria-pressed="true"] { border-color: var(--gold); background: #fdf3e0; box-shadow: 0 0 0 1px var(--gold); }
+  .thumb-card .thumb-pic {
+    width: 100%; aspect-ratio: 1; border-radius: 6px; background: #f3ede1;
+    display: grid; place-items: center; overflow: hidden; font-size: 20px; position: relative;
+  }
+  .thumb-card .thumb-pic img { width: 100%; height: 100%; object-fit: contain; display: block; }
+  .thumb-card .thumb-name {
+    width: 100%; font-size: 10.5px; line-height: 1.25; text-align: center; color: var(--ink);
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  }
+
+  /* 高灵敏度可拖拽 XYZ / 缩放 / 长宽比滑条 */
+  .scrub-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
+  .scrub-pill {
+    display: flex; align-items: center; justify-content: space-between; gap: 4px;
+    height: 30px; padding: 0 7px; border-radius: 7px; border: 1px solid var(--line);
+    background: #fff; cursor: ew-resize; user-select: none; touch-action: none;
+    font-size: 11.5px; font-variant-numeric: tabular-nums;
+  }
+  .scrub-pill:hover { border-color: var(--gold); background: #fffbf2; }
+  .scrub-pill.dragging { border-color: var(--gold); background: #fdf3e0; }
+  .scrub-pill .tag {
+    font-weight: 700; font-size: 10.5px; padding: 0 4px; border-radius: 4px; color: #fff; flex: none;
+  }
+  .scrub-pill .tag.tx { background: #ef4444; }
+  .scrub-pill .tag.ty { background: #22c55e; }
+  .scrub-pill .tag.tz { background: #3b82f6; }
+  .scrub-pill .tag.ts { background: #b9853a; }
+  .scrub-pill .val { font-weight: 600; color: var(--ink); overflow: hidden; text-overflow: ellipsis; }
+
+  /* 快捷色板 */
+  .swatches { display: flex; gap: 5px; align-items: center; flex-wrap: wrap; }
+  .swatch {
+    width: 22px; height: 22px; border-radius: 50%; border: 1.5px solid rgba(0,0,0,.18); padding: 0;
+  }
+  .swatch[aria-pressed="true"] { box-shadow: 0 0 0 2px var(--surface), 0 0 0 3.5px var(--gold); }
+
+  /* 键盘 X/Y/Z/T 滑动变换浮标 */
+  .axis-slide-hud {
+    position: absolute; left: 50%; top: 56px; transform: translateX(-50%); z-index: 12;
+    padding: 6px 14px; border-radius: 999px; background: rgba(36,32,26,.92); color: #fffaf0;
+    font-size: 12.5px; font-weight: 600; box-shadow: var(--shadow); pointer-events: none;
+    white-space: nowrap;
+  }
   .pane-head { font-size: 12.5px; font-weight: 600; color: #7d5520; }
   .pane { display: grid; gap: 10px; margin-top: 12px; }
   .field { display: grid; gap: 4px; }
@@ -292,6 +400,8 @@
 
   @media (max-width: 900px) {
     .bar .stat, .back span { display: none; }
+    .pro-toolbar { max-width: calc(100% - 20px); top: 8px; }
+    .axis-hud { display: none; }
     .palette { width: calc(100% - 28px); max-height: 42%; }
     .drawer { top: auto; height: 46%; width: calc(100% - 28px); left: 14px; bottom: 14px; }
     .map3d-hint { display: none; }
@@ -334,6 +444,37 @@
       <svg class="lassoSvg" id="lassoSvg" hidden><polyline id="lassoPath" points=""></polyline></svg>
     </div>
 
+    <div class="pro-toolbar" id="proToolbar" role="toolbar" aria-label="编辑器工具">
+      <button class="tbtn" id="toolSelectBtn" data-etool="select" aria-pressed="true" title="正射图：左键平移画面（空格+左键 / 中键随时平移）；3D：左键点选/框选，右键锁鼠标移视角 (V)">移动选择 <kbd>V</kbd></button>
+      <button class="tbtn" id="toolMarqueeBtn" data-etool="marquee" aria-pressed="false" title="按 M 在「矩形框选」和「自由套索」之间切换 (M)">框选 <kbd>M</kbd></button>
+      <button class="tbtn" data-etool="place" aria-pressed="false" title="左键投放左侧选中的类别 (B)">投放 <kbd>B</kbd></button>
+      <button class="tbtn" data-etool="eyedropper" aria-pressed="false" title="吸取任意树/灯/模型的详细属性与同款投放 (I)">吸管 <kbd>I</kbd></button>
+      <button class="tbtn" data-etool="measure" aria-pressed="false" title="测距尺：按住 ⌘/Shift 连续多点，闭合显示周长与面积 (K)">测距 <kbd>K</kbd></button>
+      <span class="tsep"></span>
+      <button class="tbtn" id="gridBtn" title="显示 3D 地面网格并开启坐标吸附 (G)">网格 <kbd>G</kbd></button>
+      <select id="gridStep" title="网格吸附间距">
+        <option value="0.5">0.5m</option>
+        <option value="1" selected>1m</option>
+        <option value="2">2m</option>
+        <option value="5">5m</option>
+      </select>
+      <span class="tsep"></span>
+      <button class="tbtn" id="undoBtn" disabled title="撤销 (Ctrl/⌘+Z)">撤销</button>
+      <button class="tbtn" id="redoBtn" disabled title="重做 (Ctrl/⌘+Y)">重做</button>
+      <button class="tbtn" id="dupBtn" disabled title="原地复制选中项 (Ctrl/⌘+D)">复制</button>
+      <button class="tbtn" id="focusBtn" disabled title="相机聚焦到选中项 (F)">聚焦</button>
+      <span class="tsep"></span>
+      <button class="tbtn" id="todBtn" title="切换白天/黄昏/夜晚预览路灯效果 (L)">白天</button>
+    </div>
+
+    <div class="axis-slide-hud" id="axisSlideHud" hidden></div>
+
+    <div class="axis-hud" id="axisHud">
+      <span class="axis-pill"><i class="ax-x">X</i>东 <i class="ax-z">Z</i>南 <i class="ax-y">Y</i>高 <i style="background:#06b6d4">↻</i>旋转</span>
+      <span id="cursorCoord">X — · Z — · Y —</span>
+      <span class="measure-pill" id="measureReadout" hidden></span>
+    </div>
+
     <div class="tools" id="planTools" hidden>
       <button class="tool" id="toolSelect" aria-expanded="false">选择</button>
       <button class="tool" id="toolOp" aria-expanded="false">操作</button>
@@ -356,43 +497,45 @@
     </div>
 
     <section class="palette" id="palette">
-      <div class="palette-tabs six" role="group" aria-label="投放类别">
+      <div class="palette-tabs" role="group" aria-label="投放类别">
         <button data-kind="tree" aria-pressed="true">树木</button>
         <button data-kind="lamp" aria-pressed="false">路灯</button>
-        <button data-kind="bicycle" aria-pressed="false">单车</button>
-        <button data-kind="scooter" aria-pressed="false">电车</button>
+        <button data-kind="bicycle" aria-pressed="false">车辆</button>
         <button data-kind="npc" aria-pressed="false">NPC</button>
-        <button data-kind="prop" aria-pressed="false">其他</button>
+        <button data-kind="prop" aria-pressed="false">模型</button>
+        <button data-kind="text" aria-pressed="false">贴字</button>
       </div>
 
       <div class="pane" data-pane="tree">
-        <label class="field"><span>树种</span><select id="treeSpecies"></select></label>
+        <div class="thumb-grid" id="treeGrid"></div>
+        <select id="treeSpecies" hidden></select>
         <label class="field"><span>朝向（度，留空随机）</span><input id="treeBearing" type="number" min="0" max="359" step="1" placeholder="随机"></label>
-        <p class="tip">左键点一下地图就种一棵，挨着上一排点会自动对齐。最后一起保存。</p>
+        <p class="tip">选好树种卡片，左键点地图就种一棵，挨着上一排点会自动对齐。</p>
       </div>
 
       <div class="pane" data-pane="lamp" hidden>
-        <label class="field"><span>灯型</span>
-          <select id="lampVariant">
-            <option value="street">道路灯 · 6.5 米</option>
-            <option value="path">步道灯 · 3.4 米</option>
-          </select>
-        </label>
+        <div class="thumb-grid" id="lampGrid"></div>
+        <select id="lampVariant" hidden>
+          <option value="street">道路灯 · 6.5 米</option>
+          <option value="path">步道灯 · 3.4 米</option>
+        </select>
         <label class="field"><span>灯臂朝向（度）</span><input id="lampBearing" type="number" min="0" max="359" step="1" value="0"></label>
-        <p class="tip">灯杆立起来的同时灯光亮起，游戏里同款灯杆。</p>
+        <p class="tip">点地图直接立灯，按 L 可切换夜晚预览灯光效果。</p>
       </div>
 
       <div class="pane" data-pane="vehicle" hidden>
         <div class="pane-head" id="rowTitle">单车 · 成排投放</div>
+        <div class="thumb-grid" id="vehicleGrid"></div>
         <div class="two">
           <label class="field"><span>一排几辆</span><input id="rowCount" type="number" min="1" max="12" step="1" value="4"></label>
           <label class="field"><span>车距（米）</span><input id="rowGap" type="number" min="0.5" max="3" step="0.05" value="0.75"></label>
         </div>
         <label class="field"><span>车头朝向（度）</span><input id="rowBearing" type="number" min="0" max="359" step="1" value="180"></label>
-        <p class="tip">点一下地图，一次排好几辆车。<b>点在已有车排旁边会沿同一排接着放</b>，间距自动对齐。右侧可以整排选中改朝向。</p>
+        <p class="tip">点一下地图一次排好几辆车；点在已有车排旁会自动接上。</p>
       </div>
 
       <div class="pane" data-pane="npc" hidden>
+        <div class="thumb-grid" id="npcGrid"></div>
         <label class="field"><span>NPC 名称</span><input id="npcName" maxlength="24" placeholder="例如 巡逻的保安"></label>
         <div class="two">
           <label class="field"><span>速度（米/秒）</span><input id="npcSpeed" type="number" min="0.2" max="4" step="0.1" value="1.1"></label>
@@ -405,11 +548,12 @@
           </label>
         </div>
         <button class="btn" id="npcFinish" disabled>结束画线</button>
-        <p class="tip">第一次点地图放人，<b>后面每点一下就加一个巡逻路径点</b>；Enter 收尾，Esc 取消。选中 NPC 后右侧能改速度、走法，也能重新画线。</p>
+        <p class="tip">第一次点地图放人，后面每点一下加一个巡逻路径点；Enter 收尾。</p>
       </div>
 
       <div class="pane" data-pane="prop" hidden>
-        <label class="field"><span>模型库</span><select id="propType"></select></label>
+        <div class="thumb-grid" id="propGrid"></div>
+        <select id="propType" hidden></select>
         <a class="btn" id="propLibraryLink" href="./admin-glb.html" target="_blank" rel="noopener"
            style="display:flex;align-items:center;justify-content:center;text-decoration:none;white-space:nowrap;">GLB 模型库 · 批量上传</a>
         <div class="divider"></div>
@@ -429,7 +573,38 @@
           </div>
           <span id="propProgressText"></span>
         </div>
-        <p class="tip">先选（或上传）模型 → 调好大小 → 点地图直接生成。<b>大小是该模型的实际米数</b>。一次要传很多个就去「GLB 模型库」。</p>
+      </div>
+
+      <div class="pane" data-pane="text" hidden>
+        <label class="field"><span>贴字内容</span><input id="textContent" maxlength="60" value="河北工程大学" placeholder="输入要贴在墙面或地面的文字"></label>
+        <div class="two">
+          <label class="field"><span>字号（米）</span><input id="textFontSize" type="number" min="0.3" max="15" step="0.2" value="2.0"></label>
+          <label class="field"><span>排布方向</span>
+            <select id="textDir">
+              <option value="h">横排</option>
+              <option value="v">竖排</option>
+            </select>
+          </label>
+        </div>
+        <div class="two">
+          <label class="field"><span>背景底板</span>
+            <select id="textBg">
+              <option value="none">透明无底</option>
+              <option value="dark">深色牌底</option>
+              <option value="light">暖白牌底</option>
+            </select>
+          </label>
+          <label class="field"><span>字体颜色</span><input id="textColor" type="color" value="#ffffff" style="padding:2px 4px;"></label>
+        </div>
+        <div class="swatches" id="textSwatches">
+          <button type="button" class="swatch" data-color="#ffffff" style="background:#ffffff" aria-pressed="true" title="纯白"></button>
+          <button type="button" class="swatch" data-color="#1f1b16" style="background:#1f1b16" title="墨黑"></button>
+          <button type="button" class="swatch" data-color="#f59e0b" style="background:#f59e0b" title="暖金"></button>
+          <button type="button" class="swatch" data-color="#dc2626" style="background:#dc2626" title="中国红"></button>
+          <button type="button" class="swatch" data-color="#2563eb" style="background:#2563eb" title="湖蓝"></button>
+          <button type="button" class="swatch" data-color="#16a34a" style="background:#16a34a" title="翠绿"></button>
+        </div>
+        <p class="tip"><b>点击任意建筑墙面或地面</b>，文字会自动贴合平面方向吸附上去。选中后可用 X/Y/Z 移动、T 缩放或右侧改样式。</p>
       </div>
     </section>
 

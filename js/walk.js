@@ -207,6 +207,7 @@ export class Walk extends THREE.EventDispatcher {
     this.fallStartFoot = undefined;
     this.waterMotion = null;
     this.rotation.set(THREE.MathUtils.degToRad(pitch), -THREE.MathUtils.degToRad(bearing), 0, 'YXZ');
+    this.seatYaw = -THREE.MathUtils.degToRad(bearing);
     this.camera.rotation.copy(this.rotation);
     const m = this.model, s = this.scale;
     const px = m.position.x + x * s;
@@ -425,7 +426,7 @@ export class Walk extends THREE.EventDispatcher {
     this.waterMotion = null;
     this.jumping = true;
     this.wadeJump = Boolean(wading);
-    this.velocity = wading ? WADE_JUMP_SPEED : 4.5;
+    this.velocity = (wading ? WADE_JUMP_SPEED : 4.5) * (Number.isFinite(this.jumpBoost) && this.jumpBoost > 0 ? this.jumpBoost : 1);
     this.grounded = false;
   }
 
@@ -769,11 +770,15 @@ export class Walk extends THREE.EventDispatcher {
       this.bikeSteer=THREE.MathUtils.damp(previousSteer,-r*maxSteer,12,dt);
       const averageSteer=(previousSteer+this.bikeSteer)*.5;
       yawDelta=movement*Math.tan(averageSteer)/wheelbase*dt;
-      // 速度越快，方向键能带出的转角越小：低速灵活，高速只给一点点修正，
-      // 免得踩着冲刺一按方向键就甩出去。上限按弧度/秒算，和帧率无关。
-      const maxYawRate=THREE.MathUtils.lerp(1,.40,THREE.MathUtils.smoothstep(Math.abs(movement),2,15));
-      const yawLimit=maxYawRate*dt;
-      yawDelta=THREE.MathUtils.clamp(yawDelta,-yawLimit,yawLimit);
+      // 满舵时允许的转角是条曲线：转弯半径随速度线性变大（1.2 m → 16 m），
+      // 角速度 = v / R 所以低速灵活、高速变钝但始终转得动；接近上限才压，
+      // 不是硬砍，手感上不会突然"打滑"。
+      const speedAbs=Math.abs(movement);
+      const maxYawRate=speedAbs/(1.2+.70*speedAbs);
+      const natural=Math.abs(yawDelta)/Math.max(dt,1e-6);
+      const blend=THREE.MathUtils.smoothstep(natural,maxYawRate*.55,maxYawRate*1.4);
+      const rate=THREE.MathUtils.lerp(natural,Math.min(natural,maxYawRate),blend);
+      yawDelta=Math.sign(yawDelta)*rate*dt;
       const middle=priorYaw+yawDelta*.5, yaw=priorYaw+yawDelta;
       // Integrate the rear contact patch, then recover the frame center.
       dx=-Math.sin(middle)*movement*dt+rig.rear*(Math.sin(priorYaw)-Math.sin(yaw));
@@ -837,7 +842,7 @@ export class Walk extends THREE.EventDispatcher {
     const changedEye=(this.eyeHeight??EYE_HEIGHT)!==EYE_HEIGHT;
     this.adjustEyeHeight(EYE_HEIGHT);
     if(!(f||r||changedEye)&&this.grounded&&this.velocity===0) return false;
-    const speed=(this.wadeJump?WADE_SPEED:boost?RUN_SPEED:WALK_SPEED)/diagonal;
+    const speed=(this.wadeJump?WADE_SPEED:boost?RUN_SPEED:WALK_SPEED)*(Number.isFinite(this.speedBoost)&&this.speedBoost>0?this.speedBoost:1)/diagonal;
     const walked=this.gravityStep(dt,vx*speed,vz*speed,EYE_HEIGHT);
     return this.swimStep(0,0,dt)||walked||changedEye;
   }

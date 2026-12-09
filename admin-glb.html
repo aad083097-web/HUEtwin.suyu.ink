@@ -166,6 +166,21 @@
     .grid { grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); }
     .bar .stat { display: none; }
   }
+  .ap-panel { padding: 14px 16px; display: grid; gap: 12px; }
+  .ap-head { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+  .ap-head h2 { margin: 0; font-size: 15px; }
+  .ap-head span { font-size: 12px; color: var(--quiet); }
+  .ap-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 10px; }
+  .ap-card { border: 1px solid var(--line); border-radius: 10px; background: #fffdf8; padding: 10px 12px; display: grid; gap: 8px; }
+  .ap-card-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+  .ap-card-head strong { font-size: 13.5px; }
+  .ap-card-head em { font-style: normal; font-size: 11px; padding: 1px 7px; border-radius: 999px; background: var(--gold-soft); color: #7a521b; }
+  .ap-row { display: grid; grid-template-columns: 1fr auto; gap: 6px; align-items: center; }
+  .ap-row input[type="text"], .ap-coords input { height: 30px; padding: 0 8px; border-radius: 7px; border: 1px solid var(--line); background: #fff; font-size: 12.5px; width: 100%; }
+  .ap-row input[type="color"] { width: 34px; height: 30px; padding: 2px; border-radius: 7px; border: 1px solid var(--line); background: #fff; cursor: pointer; }
+  .ap-coords { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
+  .ap-coords label { display: grid; gap: 2px; font-size: 11px; color: var(--quiet); }
+  .ap-actions { display: flex; gap: 6px; justify-content: flex-end; }
 </style>
 <script src="./js/disable-zoom.js"></script>
 <script type="importmap">
@@ -228,6 +243,14 @@
 
     <div class="grid" id="grid"></div>
     <div class="empty" id="empty" hidden>模型库还是空的。拖几个 .glb 进来，或者点右上角「选择 GLB 文件」。</div>
+
+    <section class="panel ap-panel" id="activityPropsSection">
+      <div class="ap-head">
+        <h2>内置校园活动与设施模型（餐车 / 跳蚤集市 / 舞台 / 公告板 / 打卡柱）</h2>
+        <span>可直接修改地图坐标 X / Z / 朝向、顶部名称、介绍与名称颜色，保存后游戏实时生效</span>
+      </div>
+      <div class="ap-grid" id="activityPropsGrid"></div>
+    </section>
   </div>
 
   <footer class="foot">

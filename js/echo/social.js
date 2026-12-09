@@ -5,14 +5,30 @@ import { icon } from './interface.js';
 import { EMOTES, WORDS } from './live.js';
 import { createPreview } from './appearance.js';
 import { loadProfile, saveProfile } from './appearance.js';
+import { AFFINITY_RULES, getAffinityTier, readAffinityMap, writeAffinityMap, applyAffinityGain } from './friend-affinity.mjs';
+import { SHOP_ITEMS } from './campus-bag.mjs';
+import { uiIcon } from './ui-icons.mjs';
+import { checkSensitiveText } from './sensitive-words.mjs';
+
+const GIFT_ITEMS = SHOP_ITEMS.filter(item => item.category === 'gift');
 
 const NOTICE_KEY = 'campus-live-notice-seen';
 const CHAT_LIMIT = 100;
 const CHAT_PREVIEW_MS = 4000;
+const WORLD_CHAT_TTL_MS = 24 * 3600 * 1000;
 
 const esc = value => String(value ?? '').replace(/[&<>"']/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
 const hhmm = at => new Date(at || Date.now()).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit', hour12: false });
 const dayText = at => new Date(at || Date.now()).toLocaleDateString('zh-CN', { month: 'numeric', day: 'numeric' });
+function formatLastSeen(online, lastSeen) {
+  if (online) return '<span class="s-seen is-on"><i></i>在线</span>';
+  if (!lastSeen) return '<span class="s-seen"><i></i>离线</span>';
+  const diffMin = Math.max(1, Math.floor((Date.now() - lastSeen) / 60000));
+  const label = diffMin < 60 ? `${diffMin}分钟前在线`
+    : diffMin < 1440 ? `${Math.floor(diffMin / 60)}小时前在线`
+    : `${Math.floor(diffMin / 1440)}天前在线`;
+  return `<span class="s-seen"><i></i>${label}</span>`;
+}
 
 function toast(text) {
   let line = document.querySelector('.social-toast');
@@ -40,10 +56,25 @@ export function createSocial({
     unread: new Map(),
     dmWith: null,
     dmTarget: null,      // 聊天面板「个人」频道里正在看的那个人
+    giftTarget: null,
     sheet: '',
     card: null,
     scenePeer: false
   };
+  let bagRef = null;
+  const affinityMap = readAffinityMap();
+  function bumpAffinity(uid, delta, kind, friendDisplay) {
+    if (!uid || !(delta > 0)) return null;
+    const res = applyAffinityGain(affinityMap, uid, delta, kind);
+    if (res.added > 0) {
+      writeAffinityMap(affinityMap);
+      if (res.upgraded) {
+        toast(`🎉 与「${friendDisplay || friendName(uid)}」友情升级为「${res.upgraded.to}」！`);
+      }
+      if (state.sheet === 'friends') paintFriends();
+    }
+    return res;
+  }
   const profile = () => live.profile || loadProfile();
 
   // ---------------- 骨架 ----------------
@@ -69,6 +100,7 @@ export function createSocial({
           <button type="button" data-ch="team">队伍</button>
           <button type="button" data-ch="dm">个人<em data-badge="dm" hidden></em></button>
           <button type="button" data-ch="sys">系统</button>
+          <button type="button" data-panel="notice" class="social-tab-notice" aria-keyshortcuts="9" title="公告（9）">公告<em data-badge="notice" hidden></em></button>
           <span class="social-online social-mobile-online"><i></i><b data-online>0</b> 人在线</span>
         </div>
         <div class="social-log" data-log></div>
@@ -76,11 +108,6 @@ export function createSocial({
           <input maxlength="80" placeholder="对世界说点什么…（/w 世界 /n 附近）" autocomplete="off" />
           <button type="submit">发送</button>
         </form>
-        <div class="social-links" role="group" aria-label="社交">
-          <button type="button" data-panel="friends" aria-keyshortcuts="7" title="好友（7）"><span>好友</span><em data-badge="friends" hidden></em></button>
-          <button type="button" data-panel="board" aria-keyshortcuts="8" title="留言板（8）"><span>留言板</span><em data-badge="board" hidden></em></button>
-          <button type="button" data-panel="notice" aria-keyshortcuts="9" title="公告（9）"><span>公告</span><em data-badge="notice" hidden></em></button>
-        </div>
       </div>
     </section>
     <div class="social-sheet" hidden><div class="social-card" role="dialog" aria-modal="true"></div></div>`;
@@ -180,6 +207,10 @@ export function createSocial({
 
   function paintChat() {
     if (state.ch === 'dm') { paintDmChannel(); return; }
+    if (state.ch === 'world') {
+      const cutoff = Date.now() - WORLD_CHAT_TTL_MS;
+      state.chats.world = state.chats.world.filter(line => (line.at || 0) >= cutoff);
+    }
     const list = state.chats[state.ch];
     log.innerHTML = list.length
       ? list.map(line => `<p class="social-line${line.self ? ' self' : ''}">
@@ -187,41 +218,73 @@ export function createSocial({
           <button type="button" class="who" data-uid="${esc(line.uid || '')}" data-name="${esc(line.name)}">${esc(line.name)}</button>
           <span>${esc(line.text)}</span></p>`).join('')
       : `<p class="social-empty">${state.ch === 'near' ? '附近还没有人说话'
-        : state.ch === 'team' ? (state.team.id ? '队伍里还没人说话' : '还没有组队。去「好友」里点「组队」拉人')
-        : state.ch === 'sys' ? '系统消息会出现在这里' : '还没有人说话，你先来一句'}</p>`;
+        : state.ch === 'team' ? (state.team.id ? '队伍里还没人说话' : '还没有组队。在「个人」好友列表里拉人组队')
+        : state.ch === 'sys' ? '系统消息会出现在这里' : '24 小时内还没有人说话，你先来一句'}</p>`;
     log.scrollTop = log.scrollHeight;
   }
 
-  // 「个人」频道：先列会话，点进去就是和那个人的对话
+  // 「个人」频道：默认显示好友列表（含在线状态/几分钟前在线），点击直接私聊，也可随时返回列表
   function paintDmChannel() {
     const target = state.dmTarget;
+    const friendByUid = new Map(state.friends.list.map(f => [f.uid, f]));
     if (!target) {
-      const ids = [...new Set([...state.dms.keys(), ...state.unread.keys()])];
-      const items = ids.map(uid => ({ uid, list: state.dms.get(uid) || [], unread: state.unread.get(uid) || 0 }))
-        .sort((a, b) => (b.list.at(-1)?.at || 0) - (a.list.at(-1)?.at || 0));
-      const others = state.friends.list.filter(item => !ids.includes(item.uid));
+      const allUids = [...new Set([
+        ...state.friends.list.map(f => f.uid),
+        ...state.dms.keys(),
+        ...state.unread.keys(),
+      ])];
+      const rows = allUids.map(uid => {
+        const f = friendByUid.get(uid);
+        const list = state.dms.get(uid) || [];
+        const last = list.at(-1);
+        const unread = state.unread.get(uid) || 0;
+        const aff = getAffinityTier((affinityMap[uid]?.score) || 0);
+        return {
+          uid,
+          name: f?.name || friendName(uid),
+          online: Boolean(f?.online),
+          lastSeen: f?.lastSeen || 0,
+          unread,
+          last,
+          tier: aff.name,
+        };
+      }).sort((a, b) =>
+        (b.online ? 1 : 0) - (a.online ? 1 : 0)
+        || b.unread - a.unread
+        || (b.last?.at || 0) - (a.last?.at || 0)
+        || (b.lastSeen || 0) - (a.lastSeen || 0)
+      );
+      const onlineCount = rows.filter(r => r.online).length;
+      const reqCount = state.friends.in.length;
       log.innerHTML = `
-        ${items.length ? `<ul class="social-dm-list">${items.map(({ uid, list: rows, unread }) => {
-          const last = rows.at(-1);
-          return `<li><button type="button" data-dm-target="${esc(uid)}">
-            <b>${esc(friendName(uid))}</b>${unread ? `<em>${unread > 99 ? '99+' : unread}</em>` : ''}
-            <span>${esc(last ? last.text : '')}</span><time>${last ? hhmm(last.at) : ''}</time>
-          </button></li>`;
-        }).join('')}</ul>`
-          : '<p class="social-empty">还没有私聊记录</p>'}
-        ${others.length ? `<p class="social-dm-title">好友 · 点一个开始私聊</p>
-        <ul class="social-dm-list others">${others.slice(0, 20).map(item => `
-          <li><button type="button" data-dm-target="${esc(item.uid)}">
-            <b>${esc(item.name)}</b><span>${item.online ? '在线' : '离线'}</span>
-          </button></li>`).join('')}</ul>` : ''}`;
+        <div class="social-dm-bar">
+          <span>好友 ${onlineCount}/${rows.length} 在线</span>
+          <button type="button" data-panel="friends">${reqCount ? `好友申请 (${reqCount})` : '+ 加好友 / 管理'}</button>
+        </div>
+        ${rows.length ? `<ul class="social-dm-list">${rows.map(r => `
+          <li><button type="button" data-dm-target="${esc(r.uid)}">
+            <div class="sdm-top">
+              <b>${esc(r.name)}</b>
+              <i class="sdm-tier">${esc(r.tier)}</i>
+              ${r.unread ? `<em>${r.unread > 99 ? '99+' : r.unread}</em>` : ''}
+              ${formatLastSeen(r.online, r.lastSeen)}
+            </div>
+            ${r.last ? `<div class="sdm-sub"><span>${esc(r.last.text)}</span><time>${hhmm(r.last.at)}</time></div>` : ''}
+          </button></li>`).join('')}</ul>`
+          : '<p class="social-empty">还没有好友，点右上角「+ 加好友」或点击路过同学添加吧</p>'}`;
       return;
     }
+    const f = friendByUid.get(target);
     const rows = state.dms.get(target) || [];
     log.innerHTML = `
-      <div class="social-dm-head"><button type="button" data-dm-back aria-label="返回会话列表">‹</button><b>${esc(friendName(target))}</b></div>
+      <div class="social-dm-head">
+        <button type="button" data-dm-back aria-label="返回好友列表">‹ 返回列表</button>
+        <b>${esc(f?.name || friendName(target))}</b>
+        ${formatLastSeen(Boolean(f?.online), f?.lastSeen || 0)}
+      </div>
       ${rows.length ? rows.map(line => `<p class="social-line${line.f === (state.you?.uid || '') ? ' self' : ''}">
         <time>${hhmm(line.at)}</time><span>${esc(line.text)}</span></p>`).join('')
-        : '<p class="social-empty">还没有聊天记录，说句话打个招呼</p>'}`;
+        : '<p class="social-empty">还没有聊天记录，说句话打个招呼吧</p>'}`;
     log.scrollTop = log.scrollHeight;
   }
 
@@ -255,7 +318,10 @@ export function createSocial({
     if (!text) return;
     if (state.ch === 'dm') {
       if (!state.dmTarget) { toast('先在列表里点一位好友'); return; }
+      const mod = checkSensitiveText(text);
+      if (!mod.ok) { toast(mod.reason); return; }
       if (!live.send({ t: 'dm', to: state.dmTarget, text })) { toast('先切到公共世界'); return; }
+      bumpAffinity(state.dmTarget, AFFINITY_RULES.chatDelta, 'chat');
       input.value = '';
       return;
     }
@@ -263,6 +329,8 @@ export function createSocial({
     if (text.startsWith('/w ')) { ch = 'world'; text = text.slice(3).trim(); }
     else if (text.startsWith('/n ')) { ch = 'near'; text = text.slice(3).trim(); }
     if (!text) return;
+    const mod = checkSensitiveText(text);
+    if (!mod.ok) { toast(mod.reason); return; }
     if (!live.send({ t: 'chat', ch, text })) { toast('先在地图下方切到公共世界'); return; }
     input.value = '';
   });
@@ -300,6 +368,7 @@ export function createSocial({
     state.sheet = name;
     sheet.hidden = false;
     if (name === 'friends') paintFriends();
+    if (name === 'gift') paintGift();
     else if (name === 'board') { live.send({ t: 'board', op: 'get' }); paintBoard(); }
     else if (name === 'notice') { live.send({ t: 'notice', op: 'get' }); paintNotices(); }
     else if (name === 'me') paintMe();
@@ -390,19 +459,25 @@ export function createSocial({
     card.className = 'social-card wide';
     card.dataset.tab = tab;
     const f = state.friends;
-    const rows = (list, kind) => list.length ? list.map(item => `
+    const rows = (list, kind) => list.length ? list.map(item => {
+      const aff = kind === 'list' ? getAffinityTier(affinityMap[item.uid]?.points || 0) : null;
+      const affHtml = aff
+        ? `<span class="friend-affinity" style="--aff:${aff.color}"><b>${aff.name}</b> ${aff.points}${aff.nextMin ? '/' + aff.nextMin : ' MAX'}</span>`
+        : '';
+      return `
       <li class="friend-row">
         <i class="dot${item.online ? ' on' : ''}"></i>
         <button type="button" class="friend-name" data-act="player" data-uid="${esc(item.uid)}" data-name="${esc(item.name)}">
-          ${esc(item.name)}<small>${esc(item.no ? `校园号 ${item.no}` : '')}${item.title ? ` · ${esc(item.title)}` : ''}</small>
+          ${esc(item.name)}${affHtml}<small>${esc(item.no ? `校园号 ${item.no}` : '')}${item.title ? ` · ${esc(item.title)}` : ''}</small>
         </button>
         ${kind === 'list' ? `${inTeam(item.uid)
           ? '<span class="wait">同队</span>'
-          : `<button type="button" data-act="team" data-uid="${esc(item.uid)}">组队</button>`}<button type="button" data-act="dm" data-uid="${esc(item.uid)}">私聊</button><button type="button" class="ghost" data-act="del" data-uid="${esc(item.uid)}">删除</button>` : ''}
+          : `<button type="button" data-act="team" data-uid="${esc(item.uid)}">组队</button>`}<button type="button" data-act="gift" data-uid="${esc(item.uid)}">送礼</button><button type="button" data-act="dm" data-uid="${esc(item.uid)}">私聊</button><button type="button" class="ghost" data-act="del" data-uid="${esc(item.uid)}">删除</button>` : ''}
         ${kind === 'in' ? `<button type="button" data-act="accept" data-uid="${esc(item.uid)}">同意</button><button type="button" class="ghost" data-act="reject" data-uid="${esc(item.uid)}">拒绝</button>` : ''}
         ${kind === 'out' ? '<span class="wait">等对方确认</span>' : ''}
         ${kind === 'bl' ? `<button type="button" data-act="unblock" data-uid="${esc(item.uid)}">解除屏蔽</button>` : ''}
-      </li>`).join('') : `<li class="social-empty">${kind === 'list' ? '还没有好友。点场景里的人，或输入校园号加一个' : '空'}</li>`;
+      </li>`;
+    }).join('') : `<li class="social-empty">${kind === 'list' ? '还没有好友。点场景里的人，或输入校园号加一个' : '空'}</li>`;
     card.innerHTML = `${header('好友')}
       ${teamBar()}
       <div class="social-tabs in-card">
@@ -421,6 +496,42 @@ export function createSocial({
       if (!no) return;
       if (!live.send({ t: 'friend', op: 'ask', no })) { toast('先切到公共世界'); return; }
       event.target.no.value = '';
+    });
+  }
+
+  // ---------------- 好友送礼 ----------------
+  function paintGift() {
+    const uid = state.giftTarget;
+    const friend = state.friends.list.find(f => f.uid === uid) || { uid, name: friendName(uid) };
+    const aff = getAffinityTier(affinityMap[uid]?.points || 0);
+    card.className = 'social-card wide';
+    card.innerHTML = `${header(`送礼物给 ${friend.name}`)}
+      <div class="gift-aff-summary">
+        <span class="friend-affinity" style="--aff:${aff.color}"><b>${aff.name}</b> ${aff.points}${aff.nextMin ? '/' + aff.nextMin : ' MAX'}</span>
+        <small>${aff.nextName ? `距离「${aff.nextName}」还差 ${aff.nextMin - aff.points} 好感度` : '已达成最高友情称号「管鲍之交」！'}</small>
+      </div>
+      <div class="gift-picker-list">${GIFT_ITEMS.map(g => {
+        const own = bagRef?.getItemCount?.(g.id) || 0;
+        return `<div class="gift-picker-row">
+          <span class="gp-ico">${uiIcon(g.icon, 'ui-ico md')}</span>
+          <div class="gp-info"><strong>${g.name}</strong><small>+${g.affinity} 好感度 · ${own > 0 ? `背包现有 ×${own}` : `${g.price} 校园币直购`}</small></div>
+          <button type="button" data-send-gift="${g.id}">${own > 0 ? `${uiIcon('gift')} 送出` : `${uiIcon('coin')} ${g.price}币送出`}</button>
+        </div>`;
+      }).join('')}</div>
+      <div style="margin-top:10px;display:flex;justify-content:flex-end">
+        <button type="button" class="ghost" data-back-friends>返回好友列表</button>
+      </div>`;
+    card.querySelector('[data-back-friends]')?.addEventListener('click', () => openSheet('friends'));
+    card.querySelectorAll('[data-send-gift]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        if (!bagRef) return;
+        const res = bagRef.consumeOrBuyGift(btn.dataset.sendGift);
+        if (!res.ok) { toast(res.error || '赠送失败'); return; }
+        const gain = bumpAffinity(uid, res.item.affinity, 'gift', friend.name);
+        live.send({ t: 'dm', to: uid, text: `送了你一份「${res.item.name}」（好感度 +${res.item.affinity}）` });
+        toast(`已向「${friend.name}」送出「${res.item.name}」，好感度 +${gain?.added || res.item.affinity}`);
+        paintGift();
+      });
     });
   }
 
@@ -445,6 +556,7 @@ export function createSocial({
       const text = event.target.querySelector('input').value.trim();
       if (!text) return;
       if (!live.send({ t: 'dm', to: uid, text })) { toast('先切到公共世界'); return; }
+      bumpAffinity(uid, AFFINITY_RULES.chatDelta, 'chat', friend.name);
       event.target.querySelector('input').value = '';
     });
     live.send({ t: 'dm_hist', with: uid });
@@ -563,7 +675,13 @@ export function createSocial({
     if (act === 'del') { live.send({ t: 'friend', op: 'del', uid }); toast('已删除好友'); return; }
     if (act === 'block') { live.send({ t: 'friend', op: 'block', uid }); closeSheet(); toast('已屏蔽'); return; }
     if (act === 'unblock') { live.send({ t: 'friend', op: 'unblock', uid }); return; }
-    if (act === 'team') { live.send({ t: 'team', op: 'invite', uid }); return; }
+    if (act === 'team') {
+      if (live.send({ t: 'team', op: 'invite', uid })) {
+        bumpAffinity(uid, AFFINITY_RULES.teamDelta, 'team');
+      }
+      return;
+    }
+    if (act === 'gift') { state.giftTarget = uid; openSheet('gift'); return; }
     if (act === 'team-leave') { live.send({ t: 'team', op: 'leave' }); return; }
     if (act === 'dm') { state.dmWith = uid; state.unread.delete(uid); paintBadges(); openSheet('dm'); return; }
     if (act === 'player') {
@@ -587,7 +705,10 @@ export function createSocial({
     if (msg.t === 'w') {
       state.you = msg.you || null;
       setOnline(msg.online || 1);
-      state.chats.world = (msg.chat || []).map(line => ({ name: line.name, text: line.text, at: line.at, uid: '' }));
+      const cutoff = Date.now() - WORLD_CHAT_TTL_MS;
+      state.chats.world = (msg.chat || [])
+        .filter(line => (line.at || 0) >= cutoff)
+        .map(line => ({ id: line.id || '', name: line.name, text: line.text, at: line.at, uid: '' }));
       state.notices = msg.notices || [];
       state.blog = undefined;
       paintChat(); paintChip();
@@ -598,15 +719,24 @@ export function createSocial({
     if (msg.t === 'l') { setOnline(state.online - 1); return; }
     if (msg.t === 'chat') {
       if (msg.ch !== 'world' && msg.ch !== 'near' && msg.ch !== 'team') return;
-      const entry = { name: msg.from?.name || '路过的', text: msg.text, at: msg.at, uid: msg.from?.uid, self: msg.from?.uid === state.you?.uid };
+      const entry = { id: msg.id || '', name: msg.from?.name || '路过的', text: msg.text, at: msg.at, uid: msg.from?.uid, self: msg.from?.uid === state.you?.uid };
       push(msg.ch, entry);
       showChatPreview(msg.ch, entry);
+      return;
+    }
+    if (msg.t === 'chat_delete') {
+      const dead = new Set(Array.isArray(msg.ids) ? msg.ids : []);
+      if (dead.size) {
+        state.chats.world = state.chats.world.filter(line => !line.id || !dead.has(line.id));
+        if (state.ch === 'world') paintChat();
+      }
       return;
     }
     if (msg.t === 'friends') {
       state.friends = { list: msg.list || [], in: msg.in || [], out: msg.out || [], bl: msg.bl || [] };
       paintBadges();
       if (state.sheet === 'friends') paintFriends();
+      if (state.ch === 'dm') paintChat();
       return;
     }
     if (msg.t === 'team') {
@@ -723,6 +853,7 @@ export function createSocial({
     toast,
     interactWithPeer,
     nearbyInteractions,
+    attachBag(bag) { bagRef = bag; },
     pushSystem(text) { push('sys', { name: '系统', text, at: Date.now() }); }
   };
 }

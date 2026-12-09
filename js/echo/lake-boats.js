@@ -1,7 +1,9 @@
 import * as THREE from 'three';
 
-const DECK = .16;
-const SEAT = {z:.20, top:.55};
+export const BOAT_DECK = .16;
+export const BOAT_SEAT = {z:.20, top:.55};
+const DECK = BOAT_DECK;
+const SEAT = BOAT_SEAT;
 const BOARD_REACH = 5;
 const HALF_LENGTH = 1.8;
 const HALF_WIDTH = .68;
@@ -78,6 +80,16 @@ function hullModel(color) {
     return {pivot,oar,side,grip:new THREE.Vector3()};
   });
   return {boat,paddles};
+}
+
+// 供联机公共世界复用：远端玩家划船时挂上与本机完全一致的小木船与船桨
+export function createPeerBoat(color = 0xb8523a) {
+  const { boat, paddles } = hullModel(color);
+  return {
+    boat,
+    paddles,
+    seat: { height: SEAT.top - DECK, grips: paddles.map(p => p.grip) },
+  };
 }
 
 export function createLakeBoats({scene,walk,requestRender}, say) {

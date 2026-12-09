@@ -6,10 +6,12 @@ import { createHash } from 'node:crypto';
 import { pathToFileURL } from 'node:url';
 import { verifySession, publicUser } from './wx-login.mjs';
 import {
-  createUser, userByToken, userByNo, getUser, rel, saveUser, saveStore,
+  loadStore, createUser, userByToken, userByNo, getUser, rel, saveUser, saveStore,
   chatLog, pushChat, boardList, pushBoard, noticeList, pushNotice,
   dmList, pushDm, stats
 } from './live-store.mjs';
+import { checkSensitiveText } from '../js/echo/sensitive-words.mjs';
+import { startModerationScheduler } from './moderation.mjs';
 
 const PORT = Number(process.env.LIVE_PORT || 9421);
 const MAX = Number(process.env.LIVE_MAX || 24);      // 一个房间最多几个人
@@ -22,7 +24,7 @@ const MODELS = new Set(['man-casual','man-basketball-player','man-cyclist','man-
   'woman-casual','woman-business','woman-cyclist','woman-skate']);
 const PHRASES = new Set(['一起走？', '这边', '谢谢', '等一下', '看上面', '再见', '你也是', '坐下来', '别急', '天黑前回来']);
 // 客户端能声明的载具码（新增载具时两边一起加）
-const VEHICLES = new Set(['bike', 'ebike', 'car', 'boat', 'swim', 'fish']);
+const VEHICLES = new Set(['bike', 'ebike', 'car', 'boat', 'swim', 'fish', 'sit']);
 const NEAR_RANGE = 60;              // 附近频道：60 米
 const FRIEND_RANGE = Number(process.env.LIVE_FRIEND_RANGE || 600); // 好友/队友的同步半径（米）
 const TEAM_MAX = 4;                  // 队伍最多几个人
@@ -141,13 +143,17 @@ function self(c) {
   };
 }
 
-// 好友列表（带在线状态）
+// 好友列表（带在线状态与最近在线时间）
 function friendView(uid) {
   const r = rel(uid);
   const onlineUids = new Set([...clients.values()].map(c => c.uid));
   const brief = other => {
     const u = getUser(other) || {};
-    return { uid: other, no: u.no || '', name: u.name || '路过的', model: u.model || '', online: onlineUids.has(other), title: u.title || '' };
+    const online = onlineUids.has(other);
+    return {
+      uid: other, no: u.no || '', name: u.name || '路过的', model: u.model || '',
+      online, lastSeen: online ? Date.now() : (u.lastSeen || u.at || 0), title: u.title || ''
+    };
   };
   return {
     list: r.list.map(brief),
@@ -321,6 +327,7 @@ server.on('upgrade', (req, socket) => {
   socket.on('close', () => { drop(c); });
   socket.on('error', () => { drop(c); });
 
+  if (c.user) { c.user.lastSeen = Date.now(); saveUser(c.user); }
   send(c, {
     t: 'w', you: self(c), peers: snapshot().filter(p => p.id !== id), max: MAX,
     online: clients.size, chat: chatLog(), notices: noticeList().slice(-10), stats: stats()
@@ -334,6 +341,7 @@ server.on('upgrade', (req, socket) => {
 function drop(gone) {
   if (clients.get(gone.id)!==gone) return;
   clients.delete(gone.id);
+  if (gone.user) { gone.user.lastSeen = Date.now(); saveUser(gone.user); }
   const known=recentSessions.get(gone.uid);
   if (known) known.until=Date.now()+SESSION_MEMORY;
   leaveTeam(gone, true);
@@ -403,13 +411,16 @@ function handle(c, msg) {
       const who = c.name;
       const text = cleanText(msg.text, 80);
       if (!text) return;
+      const mod = checkSensitiveText(text);
+      if (!mod.ok) { send(c, { t: 'social', ok: false, msg: mod.reason }); return; }
       if (now - c.chatAt < CHAT_GAP) { send(c, { t: 'slow', what: 'chat' }); return; }
       c.chatAt = now;
       // 频道：世界 / 附近 / 队伍（私聊走 dm 消息，不进这里，也不落盘）
       const ch = msg.ch === 'near' ? 'near' : msg.ch === 'team' ? 'team' : 'world';
-      const entry = { ch, from: { uid: c.uid, no: c.user.no, name: who }, text, at: now };
+      const id = `c${now}_${Math.random().toString(36).slice(2, 6)}`;
+      const entry = { id, ch, from: { uid: c.uid, no: c.user.no, name: who }, text, at: now };
       if (ch === 'world') {
-        pushChat({ name: who, text, at: now });
+        pushChat({ id, name: who, text, at: now });
         broadcastAll({ t: 'chat', ...entry });
       } else if (ch === 'team') {
         const t = teamOf(c);
@@ -541,18 +552,21 @@ function handle(c, msg) {
       const to = msg.to ? getUser(String(msg.to)) : null;
       const text = cleanText(msg.text, 300);
       if (!to || !text) return;
+      const mod = checkSensitiveText(text);
+      if (!mod.ok) { send(c, { t: 'social', ok: false, msg: mod.reason }); return; }
       if (!rel(c.uid).list.includes(to.uid)) { send(c, { t: 'social', ok: false, msg: '私聊只对好友开放' }); return; }
       const now = Date.now();
       if (now - c.dmAt < DM_GAP) { send(c, { t: 'slow', what: 'dm' }); return; }
       c.dmAt = now;
       if (now - c.dmWindow > 60000) { c.dmWindow = now; c.dmCount = 0; }
       if (++c.dmCount > 20) { send(c, { t: 'social', ok: false, msg: '说得太快了，歇一会儿' }); return; }
-      const entry = { f: c.uid, t: to.uid, text, at: now };
+      const id = `d${now}_${Math.random().toString(36).slice(2, 6)}`;
+      const entry = { id, f: c.uid, t: to.uid, text, at: now };
       pushDm(c.uid, to.uid, entry);
       const from = { uid: c.uid, no: u.no, name: c.name };
-      send(c, { t: 'dm', with: to.uid, from, text, at: now, self: true });
+      send(c, { t: 'dm', id, with: to.uid, from, text, at: now, self: true });
       const oc = findClient(to.uid);
-      if (oc) send(oc, { t: 'dm', with: c.uid, from, text, at: now, self: false });
+      if (oc) send(oc, { t: 'dm', id, with: c.uid, from, text, at: now, self: false });
       break;
     }
     case 'dm_hist': {
@@ -565,6 +579,8 @@ function handle(c, msg) {
       if (msg.op === 'post') {
         const text = cleanText(msg.text, 100);
         if (!text) return;
+        const mod = checkSensitiveText(text);
+        if (!mod.ok) { send(c, { t: 'social', ok: false, msg: mod.reason }); return; }
         if (Date.now() - c.boardAt < BOARD_GAP) { send(c, { t: 'slow', what: 'board' }); return; }
         c.boardAt = Date.now();
         pushBoard({ id: `b${Date.now()}`, uid: c.uid, name: c.name, text, at: Date.now() });
@@ -642,7 +658,20 @@ const keeper = setInterval(() => {
   }
 }, 10000);
 
-  return { clients, close() { clearInterval(ticker); clearInterval(keeper); } };
+  const moderator = startModerationScheduler({
+    getStore: loadStore,
+    saveStore,
+    onDeleted(summary) {
+      if (summary.deletedChatIds.length) {
+        broadcastAll({ t: 'chat_delete', ids: summary.deletedChatIds });
+      }
+      if (summary.deletedBoardIds.length) {
+        broadcastAll({ t: 'board', list: boardList().slice(-60) });
+      }
+    },
+  });
+
+  return { clients, close() { clearInterval(ticker); clearInterval(keeper); moderator.stop(); } };
 }
 
 // 单独跑：node echo-server/live.mjs

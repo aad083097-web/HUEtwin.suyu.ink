@@ -28,6 +28,7 @@ const paths = {
   phone: '<rect x="6" y="2" width="12" height="20" rx="2"/><path d="M10 18h4"/>',
   fishShape: '<path d="M3 12s4-5 9-5c3 0 5 3 5 5s-2 5-5 5c-5 0-9-5-9-5Zm14 0 4-4v8zM7 11h.1"/>',
   mouse: '<rect x="6" y="3" width="12" height="18" rx="6"/><path d="M12 3v7M6 10h12"/><path d="M8.5 6.5h1" stroke-width="2.5"/>',
+  sparkle: '<path d="m12 3 2.2 5.8L20 11l-5.8 2.2L12 19l-2.2-5.8L4 11l5.8-2.2z"/>',
 };
 
 export function icon(name) {
@@ -36,14 +37,12 @@ export function icon(name) {
 
 export const pages = [
   ['explore', '地图', 'map', 'M'],
-  ['story', '任务', 'log', 'J'],
-  ['survival', '挑战', 'flag', 'N'],
+  ['activities', '活动', 'sparkle', 'Y'],
+  ['plaza', '公告', 'log', 'H'],
   ['codex', '图鉴', 'atlas', '7'],
-  ['create', '工坊', 'build', '4'],
-  ['journal', '手记', 'journal', '5'],
-  ['partner', 'AI 搭档', 'chat', '6'],
   ['bag', '背包', 'bag', 'K'],
   ['status', '钱包', 'status', 'O'],
+  ['pause', '设置', 'settings', 'Esc'],
 ];
 
 const page = id => pages.find(item => item[0] === id);
@@ -54,13 +53,13 @@ const page = id => pages.find(item => item[0] === id);
 export const menuOrder = [
   ['phone', '拍照', 'camera', 'P'],
   page('explore'),
-  page('story'),
+  page('activities'),
+  ['plaza-notice', '公告板', 'log', null],
+  ['plaza-rank', '排行榜', 'flag', null],
+  ['plaza-flea', '跳蚤市场', 'bag', null],
   page('codex'),
-  page('survival'),
-  page('create'),
   page('bag'),
   page('status'),
-  page('partner'),
   ['time', '时间环境', 'clock', null, 'touch'],
   ['view', '切换视角', 'eye', null, 'touch'],
   ['profile', '我的校园', 'avatar', null, 'touch'],
@@ -159,8 +158,10 @@ export function mountInterface(touchMode) {
       <strong>自由视角</strong>
       <p class="echo-film-keyboard">W / S 沿准心飞行 · A / D 平移</p>
       <p class="echo-film-keyboard">空格上升 · C 下降 · Shift 双倍速 · 滚轮变焦</p>
-      <p class="echo-film-keyboard">右键锁定 / 释放 · 1–4 运镜 · I 退出</p>
+      <p class="echo-film-keyboard">右键锁定 / 释放 · 1–4 运镜 · M 巡游 · I 退出</p>
       <div class="echo-row">
+        <button type="button" data-film="tour">电影巡游 <kbd>M</kbd></button>
+        <button type="button" data-film="record">录制短片 <kbd>R</kbd></button>
         <button type="button" data-film="target">选目标 <kbd>T</kbd></button>
         <button type="button" data-film="manual">手动飞行 <kbd>G</kbd></button>
         <button type="button" data-film="photo">拍照 <kbd>P</kbd></button>

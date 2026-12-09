@@ -42,6 +42,7 @@ export function createMinimap(onOpen, host) {
   const views=[];
   let storyPoints=[];
   let teamPoints=[],teamSignature='';
+  let thiefPoint=null;
   let worker, grid;
   function attach(host,overview=false) {
     const map=toSvg('svg',{viewBox:bounds.join(' '),'aria-hidden':'true',class:overview?'echo-vector-full':'echo-vector-map',preserveAspectRatio:overview?'xMidYMid meet':'xMidYMid slice'});
@@ -56,13 +57,19 @@ export function createMinimap(onOpen, host) {
     const mark=toSvg('circle',{class:'echo-map-selection',r:12,visibility:'hidden','vector-effect':'non-scaling-stroke'});
     const stories=toSvg('g',{'pointer-events':'none'});
     const dots=toSvg('g',{'pointer-events':'none'});
-    plane.append(land,lineBack,line,stories,dots,target,pointer,mark);map.append(plane);
+    const thiefDot=toSvg('g',{'pointer-events':'none',visibility:'hidden'});
+    thiefDot.append(
+      toSvg('circle',{class:'echo-map-thief-halo',r:10,fill:'#ef4444',opacity:'0.28'}),
+      toSvg('circle',{class:'echo-map-thief',r:5.2,fill:'#ef4444',stroke:'#fffdf8','stroke-width':'1.6'})
+    );
+    plane.append(land,lineBack,line,stories,dots,thiefDot,target,pointer,mark);map.append(plane);
     host.prepend(map);
-    const view={map,land,lineBack,line,target,pointer,mark,overview,stories,dots};
+    const view={map,land,lineBack,line,target,pointer,mark,overview,stories,dots,thiefDot};
     if(layers) paint(view);
     views.push(view);
     paintStories(view);
     paintTeam(view);
+    paintThief(view);
     draw(view);
     return map;
   }
@@ -103,6 +110,25 @@ export function createMinimap(onOpen, host) {
       nodes.push(label);
     }
     view.dots.replaceChildren(...nodes);
+  }
+  function paintThief(view) {
+    if(!view.thiefDot) return;
+    if(!thiefPoint) {
+      view.thiefDot.setAttribute('visibility','hidden');
+      return;
+    }
+    const unit=unitPerPx(view);
+    const [halo,dot]=view.thiefDot.children;
+    halo.setAttribute('r',String(unit*(thiefPoint.hidden?6.5:9.5)));
+    halo.setAttribute('opacity',thiefPoint.hidden?'0.16':'0.3');
+    dot.setAttribute('r',String(unit*(thiefPoint.hidden?3.8:5.2)));
+    dot.setAttribute('stroke-width',String(unit*1.4));
+    view.thiefDot.setAttribute('transform',`translate(${thiefPoint.x} ${thiefPoint.z})`);
+    view.thiefDot.setAttribute('visibility','visible');
+  }
+  function setThiefMarker(point) {
+    thiefPoint=point&&Number.isFinite(point.x)&&Number.isFinite(point.z)?point:null;
+    views.forEach(paintThief);
   }
   function setTeam(points) {
     const signature=points.map(point=>`${point.uid}:${Math.round(point.x)}:${Math.round(point.z)}:${point.mate?1:0}`).join('|');
@@ -153,7 +179,7 @@ export function createMinimap(onOpen, host) {
   },{passive:true});
   attach(button);
   Promise.all([
-    fetch(new URL('../../assets/echo-campus-vector.svg?v=terrain-1',import.meta.url)).then(r=>{if(!r.ok)throw Error();return r.text();}),
+    fetch(new URL('../../assets/echo-campus-vector.svg?v=qgis-20261209b',import.meta.url)).then(r=>{if(!r.ok)throw Error();return r.text();}),
     loadNavigation(),
   ]).then(([markup,data])=>{
     const doc=new DOMParser().parseFromString(markup,'image/svg+xml');
@@ -296,10 +322,12 @@ export function createMinimap(onOpen, host) {
     }
     upper.addEventListener('contextmenu',event=>{event.preventDefault();dropMark(event);});
     upper.addEventListener('click',dropMark);
-    return show=>{
+    const toggleLabels=show=>{
       host.toggleAttribute('data-labels',show);
       if (show) layoutCaptions();
     };
+    toggleLabels.pick=place=>choose(place);
+    return toggleLabels;
   }
-  return {element:section,update,turn,placePins,walkableNear,setStoryPoints,setTeam,routeDistance:()=>route?.distance};
+  return {element:section,update,turn,placePins,walkableNear,setStoryPoints,setTeam,setThiefMarker,routeDistance:()=>route?.distance};
 }

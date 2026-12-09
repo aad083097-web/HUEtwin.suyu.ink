@@ -1,6 +1,7 @@
 import * as T from 'three';
 import { POINTER_LOCK_FAILURE } from './wechat.js';
 import { WORLD_HUD_LAYER } from './scene.js';
+import { createCinematicTour } from './cinematic-tour.js';
 
 const KEY = {
   forward:['KeyW','ArrowUp'], back:['KeyS','ArrowDown'],
@@ -47,6 +48,14 @@ export function createFreeCamera(twin,hud,capturePhoto,actors) {
   const forward=new T.Vector3(),right=new T.Vector3(),desired=new T.Vector3();
   const liftPoint=new T.Vector3(),look=new T.Vector3(),box=new T.Box3();
   let camera=null,selected=null,shot=null,press=null,lockPending=false,timer,zoomGoal=57;
+  const tour=createCinematicTour(twin,{
+    onHint:hint,
+    onStop:()=>{
+      if (!camera) return;
+      zoomGoal=camera.fov;
+      orientation.setFromQuaternion(camera.quaternion,'YXZ');
+    },
+  });
   const locked=()=>document.pointerLockElement===canvas;
   const photoHint=()=>twin.touchMode?'拖动屏幕转视角 · 左摇杆移动 · 右摇杆升降':
     locked()?'移动鼠标取景 · WASD / 方向键移动 · 左键或 Enter 拍照 · P 退出':'WASD / 方向键移动 · 拖动转动视角 · Enter 拍照';
@@ -76,11 +85,12 @@ export function createFreeCamera(twin,hud,capturePhoto,actors) {
     document.body.classList.add('echo-filming');
     toolbar.hidden=reticle.hidden=false;
     canvas.focus();
-    hint(twin.touchMode?'拖动视角 · 点按建筑选择运镜':'点建筑或按 T 选目标 · H 隐藏界面 · P 拍照 · I 退出');
+    hint(twin.touchMode?'拖动视角 · 点按建筑选运镜 · 电影巡游':'M 电影巡游 · R 录制短片 · 点建筑选目标 · H 隐藏界面 · I 退出');
     requestRender();
   }
   function close() {
     if (!camera) return;
+    tour.stop({silent:true});
     walk.releaseLock();
     camera=null;
     selected=shot=press=null;
@@ -95,6 +105,7 @@ export function createFreeCamera(twin,hud,capturePhoto,actors) {
     requestRender();
   }
   function stopShot() {
+    if (tour.active) tour.stop({silent:true});
     if (!shot) return;
     shot=null;
     zoomGoal=camera.fov;
@@ -439,6 +450,8 @@ export function createFreeCamera(twin,hud,capturePhoto,actors) {
     if (action&&action!=='close'&&e.detail>0) viewfinder.focus();
   });
   const tools={
+    tour:()=>{shot=null;clearPrompt();tour.toggle(camera);canvas.focus();},
+    record:()=>{shot=null;clearPrompt();tour.toggleRecord(camera);canvas.focus();},
     target:()=>selectBuilding(),
     manual:()=>{stopShot();clearPrompt();canvas.focus();},
     photo:togglePhone,
@@ -470,7 +483,12 @@ export function createFreeCamera(twin,hud,capturePhoto,actors) {
       if (!locked()) {e.preventDefault();close();}
       return;
     }
-    const menuKey={KeyT:'target',KeyG:'manual',KeyP:'photo',KeyH:'hide'}[e.code];
+    if (tour.active&&(e.code==='BracketLeft'||e.code==='BracketRight')&&!e.repeat) {
+      e.preventDefault();
+      tour.jumpShot(e.code==='BracketLeft'?-1:1,camera);
+      return;
+    }
+    const menuKey={KeyM:'tour',KeyR:'record',KeyT:'target',KeyG:'manual',KeyP:'photo',KeyH:'hide'}[e.code];
     const shotKey=/^Digit[1-4]$/.test(e.code)?modeKeys[Number(e.code.at(-1))-1]:null;
     if (!e.repeat&&(menuKey||shotKey)) {
       e.preventDefault();
@@ -570,13 +588,14 @@ export function createFreeCamera(twin,hud,capturePhoto,actors) {
       desired.normalize().multiplyScalar(speed*walk.scale*dt).add(camera.position);
       travel(desired);
       requestRender();
-    } else if (shot) tickShot(dt);
-    if (!shot&&Math.abs(camera.fov-zoomGoal)>.02) {
+    } else if (tour.active) tour.tick(dt,camera);
+    else if (shot) tickShot(dt);
+    if (!shot&&!tour.active&&Math.abs(camera.fov-zoomGoal)>.02) {
       updateProjection(T.MathUtils.damp(camera.fov,zoomGoal,14,dt));
       requestRender();
     }
   }
-  return {open,close,tick,togglePhone,get active(){return Boolean(camera);},get photoActive(){return !phone.hidden;},get camera(){
+  return {open,close,tick,togglePhone,tour,get active(){return Boolean(camera);},get photoActive(){return !phone.hidden;},get camera(){
     if (phone.hidden) return camera;
     composePhoto();
     return photoCamera;

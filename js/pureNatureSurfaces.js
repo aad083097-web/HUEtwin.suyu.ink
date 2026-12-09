@@ -64,7 +64,7 @@ export function shapeCampusLake(model) {
   lake.castShadow=false;
 }
 
-const LANDSCAPE_MESH = /草地|草坪|草坡|树池|绿篱底|地被种植带|草面/;
+const LANDSCAPE_MESH = /草地|草坪|草坡|土坡|树池|绿篱底|地被种植带|草面/;
 const SHORE_SIZE = 256;
 
 function withSurface(material, cacheKey, uniforms, common, surface) {
@@ -241,7 +241,7 @@ const WATER_SURFACE = /* glsl */ `
   roughnessFactor = mix(.17 + length(ripple) * .11, .40, foam);
 `;
 
-export function applyPureSurfaces(model, maps) {
+export function applyPureSurfaces(model, maps, { groundOnly = false } = {}) {
   const zones = [];
   const t = { value: 0 };
   model.updateMatrixWorld(true);
@@ -249,6 +249,8 @@ export function applyPureSurfaces(model, maps) {
     if (!mesh.isMesh) return;
     const name = mesh.userData.name || mesh.name;
     const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+    // groundOnly：只铺草皮，水面与岸石保持原样（手机端只补了地表贴图时走这条）
+    if (groundOnly && (name === LAKE_BED || PURE_WATER.test(name) || mats.some(m => PURE_WATER.test(m.name)))) return;
     if(name===LAKE_BED) {
       withSurface(mesh.material,'lake-bed',{pnSediment:{value:maps.Mud01_a},pnWaterTime:t},
         'uniform sampler2D pnSediment; uniform float pnWaterTime;', /* glsl */ `

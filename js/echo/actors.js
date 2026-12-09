@@ -13,6 +13,7 @@ import { DEVELOPING_CAST } from './developing-data.mjs';
 import { addDevelopingAccessory } from './developing-set.js';
 import { createCompanionDog } from './companion-dog.js';
 import { createPlacedNpcRoutes } from './campus-npc-route.js';
+import { localVehicleMode, buildAnimateOptions } from './avatar-pose.mjs';
 
 const npcModels={he:'man-cyclist',lin:'woman-casual',zhao:'woman-business',wen:'man-skate',
   xu:'man-basketball-player',lan:'woman-cyclist',song:'woman-skate',qiao:'man-lumberjack'};
@@ -76,7 +77,7 @@ export function createActors({scene,camera,walk,requestRender,audio,content,obst
     }
     headLabel=nameTag(headName,{compact:true,textOnly:true,sub:headTitle,className:'is-head',sizeScale:.72,lines:true});
     setWorldLabelSubColor(headLabel, headColor);
-    headLabel.position.y=2.05;
+    headLabel.position.y=1.82;
     player.root.add(headLabel);
     requestRender();
   }
@@ -421,7 +422,7 @@ export function createActors({scene,camera,walk,requestRender,audio,content,obst
     }
     const available=chase.position.distanceTo(chasePivot);
     playerOccluded=available<(playerOccluded?1.04:.76)*s;
-    player.root.visible=!playerOccluded;
+    player.root.visible=!playerOccluded||Boolean(walk.sitting);
     const frame=Math.min(1,available/fullArm);
     chaseAim.set(origin.x,pivotY+.08*s*frame,origin.z);
     if (available>.001*s) chase.lookAt(chaseAim);
@@ -484,10 +485,10 @@ export function createActors({scene,camera,walk,requestRender,audio,content,obst
         T.MathUtils.clamp(T.MathUtils.damp(prior,y,14,dt),y-.23*s,y+.23*s);
       if(prior!==undefined&&Math.abs(chaseHeight-prior)>.001*s) requestRender(1);
       const cart=walk.cartCabin;
-      const onSeat=walk.passenger||walk.riding||walk.boating;
+      const onSeat=walk.passenger||walk.riding||walk.boating||walk.sitting;
       const pedals=world.pedalAngle();
       const eyeHeight=walk.eyeHeight??1.68;
-      const footY=walk.boating?(walk.floor-group.position.y)/s:pedals!==undefined?(world.bikeFloor()??walk.rideFloor):walk.passenger?(walk.passengerSeatY??p.height-1.7):p.height-eyeHeight;
+      const footY=walk.boating||walk.sitting?(walk.floor-group.position.y)/s:pedals!==undefined?(world.bikeFloor()??walk.rideFloor):walk.passenger?(walk.passengerSeatY??p.height-1.7):p.height-eyeHeight;
       const buoyancy=water?water.blend*tread*(1.05+.025*Math.sin(strokePhase*2)):0;
       if(cart) player.root.position.copy(cart.seat);
       else player.root.position.set(p.x,footY-buoyancy,p.z);
@@ -500,12 +501,13 @@ export function createActors({scene,camera,walk,requestRender,audio,content,obst
       // 镜头不跟着转身；用碰撞求解后的移动方向更新人物朝向。
       if(walk.passenger||walk.riding) facing=walk.passenger?(walk.passengerYaw??cameraYaw):(walk.bikeYaw??cameraYaw);
       else if(walk.boating&&!walk.actorFishing) facing=walk.boatYaw;
+      else if(walk.sitting) facing=walk.seatYaw??cameraYaw;
       else if(viewIndex===2&&!walk.actorFishing&&!walk.swimming) facing=cameraYaw;
       else if(speed>.35&&!walk.actorFishing) facing=Math.atan2(-dx,-dz);
       if (pedals!==undefined) player.root.rotation.set(world.bikePitch(),facing,world.bikeLean(),'YXZ');
       headingTarget.setFromAxisAngle(up,facing);
       if(pedals===undefined&&player.root.quaternion.angleTo(headingTarget)>1e-4) {
-        if (walk.riding||walk.passenger||walk.boating&&!walk.actorFishing||viewIndex===2&&!walk.actorFishing&&!walk.swimming) {
+        if (walk.riding||walk.passenger||walk.sitting||walk.boating&&!walk.actorFishing||viewIndex===2&&!walk.actorFishing&&!walk.swimming) {
           player.root.quaternion.copy(headingTarget);
         }
         else player.root.quaternion.rotateTowards(headingTarget,16*dt);
@@ -514,14 +516,33 @@ export function createActors({scene,camera,walk,requestRender,audio,content,obst
       walkPhase+=Math.min(10,speed)*2.7*dt;
       airborne=!onSeat&&!walk.swimming&&!walk.grounded&&walk.lift>(airborne?.07:.13);
       const fishing=world.fishingPose(now);
-      if(player.animate(walkPhase,onSeat?0:speed,dt,{seated:Boolean(onSeat),boatSeat:walk.boatSeat,steering:cart?.grips,wheelTurn:cart?.wheelTurn,bike:pedals,scooter:walk.electricBike?SCOOTER_RIG:null,reverse:!walk.electricBike&&walk.bikeReversing,
-        bikeSteer:walk.bikeSteer||0,bikeLean:world.bikeLean(),bikePitch:world.bikePitch(),boost:!walk.electricBike&&walk.bikeBoosting,
-        bikeSpeed:walk.bikeSpeed||0,
-        bikeGrounded:walk.grounded && ((walk.bikeSpeed||0)<.24||walk.bikeReversing),physics:walk.physics,airborne,
-        crouch:walk.crouching&&!onSeat&&!walk.swimming&&!walk.actorFishing?1:0,
-        swim:water&&{blend:water.blend,phase:strokePhase,tread},fishing,reading:walk.actorReading&&walk.grounded&&!onSeat&&speed<.1,
-        firstPersonOnFoot:viewIndex===2&&!onSeat&&!walk.boating&&!walk.swimming&&!walk.actorFishing&&punch===undefined,
-        idle:!walk.actorFishing&&!walk.inputPaused&&walk.grounded&&!onSeat,punch,jump:T.MathUtils.smoothstep(walk.lift,.05,.58)})) requestRender(1);
+      const { moveSpeed, options: animOpts } = buildAnimateOptions({
+        mode: localVehicleMode(walk),
+        speed,
+        fishing,
+        swim: water&&{blend:water.blend,phase:strokePhase,tread},
+        airborne,
+        jump: T.MathUtils.smoothstep(walk.lift,.05,.58),
+        crouch: walk.crouching?1:0,
+        boatSeat: walk.boatSeat,
+        steering: cart?.grips,
+        wheelTurn: cart?.wheelTurn||0,
+        bike: pedals,
+        scooterRig: walk.electricBike?SCOOTER_RIG:null,
+        reverse: !walk.electricBike&&walk.bikeReversing,
+        bikeSteer: walk.bikeSteer||0,
+        bikeLean: world.bikeLean(),
+        bikePitch: world.bikePitch(),
+        boost: !walk.electricBike&&walk.bikeBoosting,
+        bikeSpeed: walk.bikeSpeed||0,
+        bikeGrounded: walk.grounded && ((walk.bikeSpeed||0)<.24||walk.bikeReversing),
+        physics: walk.physics,
+        reading: walk.actorReading&&walk.grounded&&speed<.1,
+        firstPersonOnFoot: viewIndex===2&&punch===undefined,
+        idle: !walk.actorFishing&&!walk.inputPaused&&walk.grounded&&!onSeat,
+        punch,
+      });
+      if(player.animate(walkPhase,moveSpeed,dt,animOpts)) requestRender(1);
       if (pedals===undefined&&!walk.boating) {
         const planted=walk.grounded&&!onSeat&&!water;
         if (!planted||!wasVisible||moved||now>=nextGroundFeet) {

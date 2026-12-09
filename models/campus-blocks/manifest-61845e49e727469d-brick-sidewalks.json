@@ -1,0 +1,65 @@
+{
+  "version": 2,
+  "style": "brick-sidewalks",
+  "model": {
+    "file": "campus-61845e49e727469d.glb",
+    "name": "河北工程大学_南门与体育中心改造",
+    "bytes": 8020488,
+    "revision": "61845e49e727469d"
+  },
+  "terrain": [
+    {
+      "id": 16,
+      "name": "精工湖",
+      "file": "block-16.glb",
+      "bytes": 151040,
+      "revision": "fcdebf9dd18fc048",
+      "primitives": 18,
+      "nodes": [
+        "lake_natural_bank__精工湖自然岸坡",
+        "lake_crescent_island__湖心岛自然土岸",
+        "lake_crescent_island__湖心岛植被",
+        "lake__校园湖水"
+      ]
+    },
+    {
+      "id": 19,
+      "name": "图书馆与南广场",
+      "file": "block-19.glb",
+      "bytes": 180084,
+      "revision": "c6382485500f0f24",
+      "primitives": 33,
+      "nodes": [
+        "central_square__草坪深色",
+        "courtyard_gardens__草坪深色",
+        "library_flower_meadow__图书馆西南花草地",
+        "library_square__图书馆广场低草坪",
+        "library_square__图书馆馆脚绿篱底"
+      ]
+    },
+    {
+      "id": 20,
+      "name": "能源与土木区",
+      "file": "block-20.glb",
+      "bytes": 313312,
+      "revision": "b148cdb47cb809f9",
+      "primitives": 28,
+      "nodes": [
+        "土木与农环学院道路__草坪深色",
+        "学院湖畔连体草坡__校园草地"
+      ]
+    },
+    {
+      "id": 34,
+      "name": "地形与公共景观",
+      "file": "block-34.glb",
+      "bytes": 1546312,
+      "revision": "d728e5cdf670421e",
+      "primitives": 258,
+      "nodes": [
+        "landscape__校园草地",
+        "site_base__模型底座"
+      ]
+    }
+  ]
+}

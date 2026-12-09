@@ -145,6 +145,25 @@ export async function loadPureNature() {
   return { maps, meshes };
 }
 
+// 地表着色只需要这几张：草皮、泥地、石头、水纹。
+// 手机端不加载整套纯自然植被（太重），但草皮贴图缺了整片草地就是一块纯色，所以单独补一份。
+const GROUND_MAPS = [
+  'Grass01_a', 'Grass01_n', 'Mud01_a', 'Boulders_a',
+  'Stones_a', 'Stones_n', 'Water01_n', 'Water01_foam_mask',
+];
+export async function loadGroundMaps() {
+  const maps = {};
+  const textures = new THREE.TextureLoader();
+  await Promise.all(GROUND_MAPS.map(async name => {
+    const map = await textures.loadAsync(new URL(name + '.webp', ROOT).href);
+    map.colorSpace = name.endsWith('_n') || name.endsWith('_mask') ? THREE.NoColorSpace : THREE.SRGBColorSpace;
+    map.wrapS = map.wrapT = THREE.RepeatWrapping;
+    map.anisotropy = 4;
+    maps[name] = map;
+  }));
+  return maps;
+}
+
 export async function loadMobileGrass() {
   const loader=new GLTFLoader();
   const names=GRASSES.slice(0,3);

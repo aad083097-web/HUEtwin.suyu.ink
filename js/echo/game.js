@@ -33,9 +33,17 @@ import { createSocial } from './social.js';
 import * as auth from './wxlogin.js';
 import { HUBS } from './service-routes.mjs';
 import { BIKE_POWER, CHALLENGES, FORKS, challengeResult, crossFork, runChallenge } from './challenge.mjs';
+import { createCampusActivities } from './campus-activities.js';
+import { createCampusBag } from './campus-bag-ui.js';
+import { createCampusPlaza } from './campus-hub-ui.js';
+import { FLEA_MARKET_SPOT } from './campus-hub-data.mjs';
+import { PLAYGROUND_SPOTS } from './campus-activities-data.mjs';
+import { uiIcon } from './ui-icons.mjs';
 
 const navigationArrows=['↑','↗','→','↘','↓','↙','←','↖'];
 const directions=['北','东北','东','东南','南','西南','西','西北'];
+// 旧版多线剧情已清空下线，保持干净底座等待后续全新主线接入
+const STORY_ENABLED = false;
 const dist=(a,b)=>Math.hypot(a.x-b.x,a.z-b.z);
 const timed=(seconds)=>[Math.floor(seconds/60),Math.floor(seconds%60)].map(n=>String(n).padStart(2,'0')).join(':');
 const installed=(new URL(location.href)).searchParams;
@@ -84,7 +92,7 @@ export async function startEcho(twin, { beginStory: startOnEntry = true } = {}) 
   const {closeMenu}=mountInterface(twin.touchMode);
   let onlineIntent=false, readyForStory=false;
   let worldFlight, nextJumpAt=0;
-  const JUMP_MIN_DISTANCE=200;
+  const JUMP_MIN_DISTANCE=10;
   const jumpCooldown=()=>Math.max(0,Math.ceil((nextJumpAt-performance.now())/1000));
   let isPublicWorld=()=>false, wantsPublic=()=>false;
   if(['online','resume-public','login','world','panel','story'].some(key=>installed.has(key))) {
@@ -253,7 +261,8 @@ export async function startEcho(twin, { beginStory: startOnEntry = true } = {}) 
   const minimap=createMinimap(()=>menus.open('explore'),byId('echo-mobile-left'));
   minimap.element.insertAdjacentHTML('beforeend',`
     <div class="echo-wallet-hud">
-      <button type="button" id="echo-wallet">钱包 <b>0</b></button>
+      <button type="button" id="echo-wallet" title="钱包" aria-label="钱包">${uiIcon('coin','echo-hud-ico')}<span>钱包</span></button>
+      <button type="button" id="echo-bag-shortcut" title="背包" aria-label="背包">${uiIcon('bag','echo-hud-ico')}<span>背包</span></button>
     </div>`);
   const worldHost=byId('echo-mobile-social')||minimap.element;
   async function loginAccount() {
@@ -342,22 +351,22 @@ export async function startEcho(twin, { beginStory: startOnEntry = true } = {}) 
       const st=document.createElement('style');
       st.id='echo-ach-style';
       st.textContent=`
-        .echo-ach-toast{position:fixed;top:68px;left:50%;transform:translateX(-50%);z-index:60;
-          display:flex;align-items:center;gap:12px;padding:11px 18px;border-radius:14px;cursor:pointer;
+        .echo-ach-toast{position:fixed;top:calc(var(--safe-top, 0px) + 8px);left:50%;transform:translateX(-50%);z-index:60;
+          display:flex;align-items:center;gap:10px;padding:8px 14px;border-radius:12px;cursor:pointer;
           background:linear-gradient(135deg,rgba(32,26,22,.94),rgba(54,36,24,.94));color:#fbf4e6;
-          border:1px solid rgba(235,193,96,.55);box-shadow:0 14px 36px rgba(0,0,0,.32);
+          border:1px solid rgba(235,193,96,.55);box-shadow:0 10px 28px rgba(0,0,0,.32);
           backdrop-filter:blur(10px);animation:echoAchIn .38s cubic-bezier(.22,1,.36,1);}
         @keyframes echoAchIn{from{opacity:0;transform:translate(-50%,-14px) scale(.96)}to{opacity:1;transform:translate(-50%,0) scale(1)}}
-        .echo-ach-badge{font-size:18px;line-height:1;}
+        .echo-ach-badge{display:inline-flex;color:#f5d276;line-height:1;}
         .echo-ach-body{display:flex;flex-direction:column;gap:2px;}
-        .echo-ach-body strong{font-size:14px;color:#f5d276;letter-spacing:.02em;}
-        .echo-ach-body small{font-size:12px;color:#e4d9c8;}
+        .echo-ach-body strong{font-size:13px;color:#f5d276;letter-spacing:.02em;}
+        .echo-ach-body small{font-size:11.5px;color:#e4d9c8;}
       `;
       document.head.appendChild(st);
     }
     const toast=document.createElement('div');
     toast.className='echo-ach-toast';
-    toast.innerHTML=`<span class="echo-ach-badge">🏆</span><div class="echo-ach-body"><strong>解锁称号 · 「${item.name}」</strong><small>${item.desc} · 点此进图鉴佩戴</small></div>`;
+    toast.innerHTML=`<span class="echo-ach-badge">${uiIcon('trophy','ui-ico md')}</span><div class="echo-ach-body"><strong>解锁称号 · 「${item.name}」</strong><small>${item.desc} · 点此进图鉴佩戴</small></div>`;
     toast.onclick=()=>{toast.remove();menus.open('codex');};
     document.body.appendChild(toast);
     audio.cue?.();
@@ -969,8 +978,9 @@ export async function startEcho(twin, { beginStory: startOnEntry = true } = {}) 
     const distance=dist(walk.pose(),point);
     const seconds=jumpCooldown();
     const nearby=distance<=JUMP_MIN_DISTANCE;
-    const text=[label,Math.round(distance)+' 米',nearby?'200 米以内请步行':null,seconds?'冷却 '+seconds+' 秒':null].filter(Boolean).join(' · ');
-    return {text,blocked:nearby||seconds>0};
+    const text=nearby ? label : [label,Math.round(distance)+' 米',seconds?'冷却 '+seconds+' 秒':null].filter(Boolean).join(' · ');
+    const reason=nearby ? '距离目标不足 10 米，走两步就到了' : (seconds ? `临时跳转冷却中，还需 ${seconds} 秒` : '');
+    return {text,blocked:nearby||seconds>0,nearby,reason};
   }
   function paintJumpButton(point) {
     if(!point) return;
@@ -983,14 +993,19 @@ export async function startEcho(twin, { beginStory: startOnEntry = true } = {}) 
   byId('echo-mobile-task')?.addEventListener('click',()=>openTasks());
   const missionDisplay=()=>{
     const q=state.quest, route=state.route, hud=story.hud();
-    const sceneGoal=developing.goal();
-    const tracked=sceneGoal||legacyGoal();
+    const sceneGoal=STORY_ENABLED?developing.goal():null;
+    const tracked=STORY_ENABLED?(sceneGoal||legacyGoal()):null;
     const inProgress=q||route;
-    byId('echo-current-mode').textContent=q?'骑行挑战':route?'寻宝路线':tracked?.side?'支线追踪':'主线追踪';
+    byId('echo-current-mode').textContent=q?'骑行挑战':route?'寻宝路线':tracked?.side?'支线追踪':'地点导航';
     const speaker=tracked?.step?.who||tracked?.step?.npc;
     actors.setStoryActor(!inProgress&&speaker?tracked:null,speaker,speaker?(sceneGoal?DEVELOPING_CAST[speaker]?.name:SPEAKERS[speaker]):null);
     developingSet.show(inProgress?null:sceneGoal);
     const panel=byId('echo-mission');
+    if(!STORY_ENABLED&&!inProgress&&!destination) {
+      panel.hidden=true;
+      world.target(null);
+      return;
+    }
     panel.hidden=Boolean((hud.finished||progress.get('play')?.storyTrack==='free')&&!tracked&&!inProgress&&!destination);
     taskButton.hidden=Boolean(inProgress);
     if(taskExit) taskExit.hidden=!(inProgress||tracked);
@@ -1055,6 +1070,7 @@ export async function startEcho(twin, { beginStory: startOnEntry = true } = {}) 
     const config=CHALLENGES[kind];
     if(!config) return;
     if(state.quest) stopMission();
+    campusActivities?.cancelEvent?.();
     state.route=null;
     const race=kind==='race';
     go(PLACE.gate);
@@ -1106,6 +1122,7 @@ export async function startEcho(twin, { beginStory: startOnEntry = true } = {}) 
       const g=state.route;
       return {...PLACE[g.stops[g.index]],objective:g.clues[g.index]};
     }
+    if(!STORY_ENABLED) return null;
     const storyGoal=trackedGoal();
     if(storyGoal) return {...storyGoal,...!storyGoal.escortFrom&&actors.storySpot(storyGoal),objective:storyGoal.objective||story.hud().objective};
     return null;
@@ -1216,9 +1233,66 @@ export async function startEcho(twin, { beginStory: startOnEntry = true } = {}) 
     dialog.close();
     say('已追踪 · '+hub.label);
   }
+  const nearestShopStall=()=>{
+    const p=walk.pose();
+    const stalls=[PLAYGROUND_SPOTS.gateSnack,PLAYGROUND_SPOTS.snackCart];
+    return dist(p,stalls[0])<=dist(p,stalls[1])?stalls[0]:stalls[1];
+  };
+  const isNearShopStall=()=>dist(walk.pose(),nearestShopStall())<=14;
+  const navigateToShopStall=()=>{
+    const st=nearestShopStall();
+    destination={x:st.x,z:st.z+2.8,name:st.name};
+    say(`已开启导航：前往「${st.name}」摊位`);
+  };
+  const jumpToShopStall=()=>{
+    const st=nearestShopStall();
+    go({id:st.id,name:st.name,x:st.x,z:st.z+2.8,bearing:Math.PI},{jump:true});
+    say(`已抵达「${st.name}」摊位前，现在可以选购商品啦！`);
+  };
+  let campusBag=null;
+  const campusActivities=createCampusActivities({
+    twin,say,go,navigateTo:pt=>{destination=pt;},wallet,audio,codex,
+    stopMission:()=>{if(state.quest||state.route) stopMission();},
+    hasRunningShoes:()=>campusBag?.hasEquipped?.('running-shoes'),
+    openFoodShop:()=>{campusBag.openShop('food');menus.open('bag');},
+    openNoticeBoard:()=>menus.open('plaza-notice'),
+    openFleaMarket:()=>menus.open('plaza-flea'),
+    getBag:()=>campusBag,
+    jumpToShopStall,
+    setThiefMarker:pt=>minimap.setThiefMarker?.(pt),
+    playerName:()=>loadProfile()?.name||'河工大同学',
+  });
+  let bagCountNode;
+  campusBag=createCampusBag({
+    wallet,life,activities:campusActivities,say,persist,
+    isNearShopStall,navigateToShopStall,jumpToShopStall,
+    onChange:()=>{if(bagCountNode) bagCountNode.textContent=String(campusBag.count());},
+  });
+  social.attachBag?.(campusBag);
+  const isNearFleaMarket=()=>dist(walk.pose(),FLEA_MARKET_SPOT)<=FLEA_MARKET_SPOT.tradeRadius;
+  const navigateToFleaMarket=()=>{
+    destination={x:FLEA_MARKET_SPOT.x,z:FLEA_MARKET_SPOT.z+3.6,name:FLEA_MARKET_SPOT.name};
+    say('已开启导航：前往图书馆南侧跳蚤集市摊位');
+  };
+  const jumpToFleaMarket=()=>{
+    go({id:FLEA_MARKET_SPOT.id,name:FLEA_MARKET_SPOT.name,x:FLEA_MARKET_SPOT.x,z:FLEA_MARKET_SPOT.z+3.6,bearing:Math.PI},{jump:true});
+    say('已抵达图书馆南侧跳蚤集市摊位，现在可以买卖与摆摊啦！');
+  };
+  const campusPlaza=createCampusPlaza({
+    wallet,bag:campusBag,activities:campusActivities,codex,life,live,say,persist,
+    playerName:()=>loadProfile()?.name||'河工大同学',
+    playerTitle:()=>codex.equippedTitleName(animals.title()?.name)||'新生',
+    isNearFleaMarket,navigateToFleaMarket,jumpToFleaMarket,
+  });
+  live.on(msg=>{
+    if(msg.t==='chat'&&typeof msg.text==='string'&&(msg.text.startsWith('【全服喊话】')||msg.text.startsWith('📣【全服喊话】'))) {
+      campusPlaza.showMegaphoneBanner(msg.name||'河工大同学','',msg.text.replace(/^📣?【全服喊话】/,''));
+    }
+  });
   const menus=createMenus({
     state,dialog,world,api:request,sync,resync,say,reportError,go,startMission,startRoute,stopMission,persist,twin,minimap,life,story,
-    progress,wallet,isPublicWorld,loginAccount,
+    progress,wallet,isPublicWorld,loginAccount,activities:campusActivities,bag:campusBag,plaza:campusPlaza,
+    isNearFleaMarket,navigateToFleaMarket,jumpToFleaMarket,
     checkIn() {
       const claim=()=>{
         if (progress.offline || adopting) return 'unsaved';
@@ -1276,7 +1350,11 @@ export async function startEcho(twin, { beginStory: startOnEntry = true } = {}) 
     mapAction(place,jump) {
       if (inMission()||services.passenger) return '请结束当前挑战或到站下车后再使用。';
       const availability=jump&&jumpStatus(place,'临时跳转');
-      if(availability?.blocked) return availability.text;
+      if(availability?.blocked) {
+        const msg=availability.reason||availability.text;
+        say(msg);
+        return msg;
+      }
       // 任意位置都能去：没有安全落点就落在标点本身，到达时再在附近找可站立位置
       const target=jump?jumpLanding(place):(mapLanding(place)||{...place,approach:undefined});
       if(jump) return startJump(target,place.name);
@@ -1356,8 +1434,10 @@ export async function startEcho(twin, { beginStory: startOnEntry = true } = {}) 
       requestRender();
     }
   });
-  story.attach(menus);
-  if(trackingLegacy()) story.restore();
+  if(STORY_ENABLED) {
+    story.attach(menus);
+    if(trackingLegacy()) story.restore();
+  }
   const flashlight=new THREE.SpotLight(0xffe7ba,0,36,.49,.78,1.25);
   flashlight.name='便携手电';
   const nightFill=new THREE.HemisphereLight(0xbed0f3,0x655646,0);
@@ -1419,8 +1499,80 @@ export async function startEcho(twin, { beginStory: startOnEntry = true } = {}) 
     actors.faceInteraction(action.target);
     action.run();
   }
+  let mobileSwapId=null;
+  let mobileSwapButton=null;
+  const isRideMountAction=a=>{
+    if(!a) return false;
+    const id=String(a.id||'');
+    const label=String(a.label||'');
+    if(label.includes('下车')||label.includes('归还')) return false;
+    return id.startsWith('bike')||id.startsWith('scooter')||id.startsWith('ebike')||label.includes('骑');
+  };
+  function dedupeRideActions(list) {
+    let seenRide=false;
+    return list.filter(a=>{
+      if(!isRideMountAction(a)) return true;
+      if(seenRide) return false;
+      seenRide=true;
+      return true;
+    });
+  }
   function paintActions(p=walk.pose()) {
-    interactionChoices=paused()?[]:assignInteractionKeys(rankNearbyInteractions(actions,p));
+    const ranked=paused()?[]:dedupeRideActions(rankNearbyInteractions(actions,p));
+    interactionChoices=paused()?[]:assignInteractionKeys(ranked);
+    if(twin.touchMode) {
+      const mainPrompt=interactionPrompts[0];
+      const sidePrompt=interactionPrompts[1];
+      if(sidePrompt) sidePrompt.element.hidden=true;
+      if(!ranked.length) {
+        mobileSwapId=null;
+        mainPrompt.element.hidden=true;
+        return;
+      }
+      // 保持当前手动切换的项，如果不在附近了则自动回到权重最高的第一项
+      let idx=mobileSwapId?ranked.findIndex(a=>a.id===mobileSwapId):0;
+      if(idx<0) { idx=0; mobileSwapId=null; }
+      // 把 ranked 同步映射到 interactionChoices 以便点击触发
+      interactionChoices=ranked.map(action=>({key:'F',action,side:false}));
+      // 左右最多直接显示 2 个按钮，3 个及以上时才显示切换按钮
+      const visibleCount=Math.min(2,ranked.length);
+      for(let slot=0;slot<visibleCount;slot++) {
+        const choiceIdx=(idx+slot)%ranked.length;
+        const act=ranked[choiceIdx];
+        let button=mainPrompt.buttons[slot];
+        if(!button) {
+          button=interactionButton.cloneNode(true);
+          button.removeAttribute('id');
+          mainPrompt.buttons.push(button);
+          mainPrompt.element.append(button);
+        }
+        button.dataset.choice=choiceIdx;
+        const badge=button.querySelector('kbd'), label=button.querySelector('span');
+        if(badge) badge.textContent='';
+        if(label.textContent!==act.label) label.textContent=act.label;
+        button.hidden=false;
+      }
+      for(let i=visibleCount;i<mainPrompt.buttons.length;i++) mainPrompt.buttons[i].hidden=true;
+      if(!mobileSwapButton) {
+        mobileSwapButton=document.createElement('button');
+        mobileSwapButton.type='button';
+        mobileSwapButton.className='echo-interact-swap';
+        mobileSwapButton.setAttribute('aria-label','切换交互目标');
+        mobileSwapButton.addEventListener('click',e=>{
+          e.stopPropagation();
+          if(interactionChoices.length<=2) return;
+          const cur=mobileSwapId?interactionChoices.findIndex(c=>c.action.id===mobileSwapId):0;
+          const next=(cur+1)%interactionChoices.length;
+          mobileSwapId=interactionChoices[next].action.id;
+          paintActions(walk.pose());
+        });
+      }
+      mainPrompt.element.append(mobileSwapButton);
+      mobileSwapButton.hidden=ranked.length<=2;
+      if(!mobileSwapButton.hidden) mobileSwapButton.textContent=`⇄ ${idx+1}/${ranked.length}`;
+      mainPrompt.element.hidden=false;
+      return;
+    }
     for(const {element,buttons,side} of interactionPrompts) {
       let count=0;
       for(const [index,choice] of interactionChoices.entries()) {
@@ -1452,8 +1604,12 @@ export async function startEcho(twin, { beginStory: startOnEntry = true } = {}) 
   byId('echo-bell').addEventListener('click',ringBell);
   const walletButton=byId('echo-wallet');
   const balance=walletButton.querySelector('b');
-  balance.textContent=wallet.data.coins;
+  if(balance) balance.textContent=wallet.data.coins;
   walletButton.addEventListener('click',()=>menus.open('status'));
+  const bagShortcut=byId('echo-bag-shortcut');
+  bagCountNode=byId('echo-bag-count');
+  if(bagCountNode) bagCountNode.textContent=String(campusBag.count());
+  bagShortcut?.addEventListener('click',()=>menus.open('bag'));
   const canFish=()=>!paused()&&!inMission()&&!state.utility&&!walk.riding&&!walk.passenger&&!walk.flying&&!walk.swimming&&walk.grounded
     &&(Boolean(world.fishingTarget())||world.onFishingIce());
   byId('echo-share').addEventListener('click',()=>menus.open('share'));
@@ -1718,21 +1874,20 @@ export async function startEcho(twin, { beginStory: startOnEntry = true } = {}) 
         <div class="echo-onboard-title"><span>选择你的逛校方式</span><button type="button" class="echo-onboard-close" aria-label="关闭">×</button></div>
         <p class="echo-onboard-desc">随时都可以自由切换，选一个现在最想体验的玩法：</p>
         <div class="echo-onboard-actions col">
-          <button type="button" class="echo-onboard-btn echo-onboard-choice" data-mode="story">
-            <span>📖 玩剧情</span><small>跟随《校园回声》主线故事，结识校园里的伙伴</small>
+          <button type="button" class="echo-onboard-btn echo-onboard-choice" data-mode="activities">
+            <span>${uiIcon('sparkles')} 玩校园活动</span><small>打卡护照、成语定向越野、操场灯光音乐会、抓外卖贼与漂流瓶</small>
           </button>
           <button type="button" class="echo-onboard-btn echo-onboard-choice" data-mode="explore">
-            <span>🚲 自由探索</span><small>漫游校园、骑小黄车、精工湖划船钓鱼与撸猫</small>
+            <span>${uiIcon('bike')} 自由探索</span><small>漫游校园、骑小黄车、精工湖划船钓鱼与撸猫</small>
           </button>
           <button type="button" class="echo-onboard-btn echo-onboard-choice" data-mode="scenic">
-            <span>🌄 欣赏风景</span><small>自由飞行视角，高空俯瞰全校四季与昼夜光影</small>
+            <span>${uiIcon('mountain')} 欣赏风景</span><small>自由飞行视角，高空俯瞰全校四季与昼夜光影</small>
           </button>
         </div>`;
       card.querySelector('.echo-onboard-close').onclick=clearCard;
-      card.querySelector('[data-mode="story"]').onclick=()=>{
+      card.querySelector('[data-mode="activities"]').onclick=()=>{
         clearCard();
-        if(developing.page().ending) menus.open('story');
-        else openDeveloping();
+        menus.open('activities');
       };
       card.querySelector('[data-mode="explore"]').onclick=()=>{
         clearCard();
@@ -1893,7 +2048,8 @@ export async function startEcho(twin, { beginStory: startOnEntry = true } = {}) 
       }
     }
     actors.tick(now,dt,{hours:time.hours,weather:weather.key},worldFlight?.camera||(filming.active||filming.photoActive?filming.camera:null));
-    developingSet.tick(dt);
+    if(STORY_ENABLED) developingSet.tick(dt);
+    campusActivities.tick(now,dt);
     tickWorldFlight(now);
     live.tick(now,dt);
     // 别人的脚步 / 车链 / 发动机 / 水声：按距离衰减、按方位分左右
@@ -1924,7 +2080,7 @@ export async function startEcho(twin, { beginStory: startOnEntry = true } = {}) 
       ||(dialog.open&&dialog.dataset.view==='pet'&&!actors.canPet())) dialog.close();
     const bikeSpeed=walk.bikeSpeed||0;
     walk.bikeBoostDisabled=Boolean(q&&!q.race&&q.energy<=BIKE_POWER.lowEnergy);
-    walk.storySprintDisabled=Boolean(!q&&trackingLegacy()&&story.state.tired);
+    walk.storySprintDisabled=STORY_ENABLED&&Boolean(!q&&trackingLegacy()&&story.state.tired);
     if(q?.index>0&&!isPaused) {
       const moving=bikeSpeed>.4;
       const failure=runChallenge(q,dt,moving,moving&&bikeSpeed>9.6);
@@ -1945,7 +2101,11 @@ export async function startEcho(twin, { beginStory: startOnEntry = true } = {}) 
       nextPositionSave=now+3000;
       savePosition();
     }
-    if(balance.textContent!==String(wallet.data.coins)) balance.textContent=wallet.data.coins;
+    if(balance&&balance.textContent!==String(wallet.data.coins)) balance.textContent=wallet.data.coins;
+    if(bagCountNode) {
+      const bc=String(campusBag.count());
+      if(bagCountNode.textContent!==bc) bagCountNode.textContent=bc;
+    }
     if(!document.hidden&&now-lastRefresh>60000) {lastRefresh=now;sync().catch(()=>{});}
     audio.setWeather(weather.key);
     const current=walk.pose();
@@ -1954,11 +2114,11 @@ export async function startEcho(twin, { beginStory: startOnEntry = true } = {}) 
     if(dist(current,nearest)<35&&!state.visited.has(nearest.id)) {
       state.visited.add(nearest.id);persist();
     }
-    if(storyTime>0&&developing.active()) {
+    if(STORY_ENABLED&&storyTime>0&&developing.active()) {
       if(!inMission()) developing.tick(storyTime);
       storyTime=0;
     }
-    if(storyTime>0&&trackingLegacy()) {
+    if(STORY_ENABLED&&storyTime>0&&trackingLegacy()) {
       const axes=walk.axes();
       story.tick(storyTime,now,current,{hours:time.hours,weather:weather.key,placeId:state.closest.id,day:clock?.sample?.().day,
         sprinting:!walk.storySprintDisabled&&axes.sprint&&Boolean(axes.f||axes.r),riding:Boolean(state.bike),visited:state.visited.size,paused:isPaused});
@@ -2031,14 +2191,14 @@ export async function startEcho(twin, { beginStory: startOnEntry = true } = {}) 
           offer('checkpoint',label,()=>advance(goal),goal,q?.race?20:13,'story');
         }
       } else {
-        const sceneGoal=developing.goal();
+        const sceneGoal=STORY_ENABLED?developing.goal():null;
         const actorPoint=sceneGoal&&actors.storySpot(sceneGoal);
-        const storyAction=state.bike||state.utility?null:sceneGoal
+        const storyAction=!STORY_ENABLED||state.bike||state.utility?null:sceneGoal
           ?developing.actionAt(current,actorPoint):trackingLegacy()?story.actionAt(current,goal):null;
         const questSpeaker=storyAction&&(sceneGoal?.step.who||
           (['talk','npc'].includes(goal?.step?.t)?goal.step.who||goal.step.npc:null));
         if(storyAction) offer('story',storyAction.label,storyAction.run,goal,Math.min(goal?.r??6,9),questSpeaker?'npc':'story');
-        if(canWaitForStars(current)) offer('wait','在坡上等到晴夜',waitForStars,story.goal(),9,'story');
+        if(STORY_ENABLED&&canWaitForStars(current)) offer('wait','在坡上等到晴夜',waitForStars,story.goal(),9,'story');
         if(station&&world.bicycleReady(station.id)&&unmounted?.phase!==station.id&&!state.bike&&!state.utility) offer('bike','借自行车',()=>mount(station),{x:station.bike[0],z:station.bike[1]},6.5,'board');
         if(!state.bike&&!state.utility) {
           boats.check(current,offer);
@@ -2081,10 +2241,12 @@ export async function startEcho(twin, { beginStory: startOnEntry = true } = {}) 
           const name=(point.label||point.title||'一张照片').slice(0,10);
           offer('story-'+point.id,'读「'+name+'」',()=>storyPoints.open(point),point,Math.max(7,point.gap+2),'story');
         }
+        campusActivities.collectInteractions(current,offer);
       }
     }
     paintActions(current);
   }
+  twin._openActivitiesHub=()=>menus.open('activities');
   missionDisplay();
-  return {tick,paused,state,viewCamera:()=>worldFlight?.camera||filming.camera||actors.viewCamera(),actors,minimap,story,services,audio,storyPoints,animals,boats};
+  return {tick,paused,state,viewCamera:()=>worldFlight?.camera||filming.camera||actors.viewCamera(),filming,actors,minimap,story,services,audio,storyPoints,animals,boats};
 }

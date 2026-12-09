@@ -3,6 +3,7 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { ACTIVITY_PROP_DEFAULTS } from './echo/campus-activities-data.mjs';
 import { compressGlb, parseGlb } from './glb-compress.js';
 
 const TOKEN_KEY = 'echo-story-token';
@@ -608,6 +609,7 @@ function wire() {
   on($('#refreshBtn'), 'click', async () => {
     state.thumbs.clear();
     await loadModels().catch(error => toast(error.message));
+    await loadActivityProps().catch(() => {});
     toast('已刷新');
   });
 
@@ -629,10 +631,98 @@ function wire() {
     state.token = value;
     localStorage.setItem(TOKEN_KEY, value);
     $('#gate').hidden = true;
-    try { await loadModels(); setStatus('就绪 · 拖几个 .glb 进来'); }
+    try { await loadModels(); await loadActivityProps().catch(() => {}); setStatus('就绪 · 拖几个 .glb 进来'); }
     catch (error) { toast(error.message); setStatus(error.message); }
   });
   on($('#tokenInput'), 'keydown', event => { if (event.key === 'Enter') $('#enterBtn').click(); });
+}
+
+// ---------- 内置校园活动与设施模型（位置 / 顶部介绍 / 名称颜色） ----------
+let activityPropOverrides = {};
+
+async function loadActivityProps() {
+  const grid = $('#activityPropsGrid');
+  if (!grid) return;
+  try {
+    const data = await call('/activity-props');
+    activityPropOverrides = data?.props || {};
+  } catch {
+    activityPropOverrides = {};
+  }
+  renderActivityProps();
+}
+
+function renderActivityProps() {
+  const grid = $('#activityPropsGrid');
+  if (!grid) return;
+  grid.innerHTML = '';
+  for (const def of ACTIVITY_PROP_DEFAULTS) {
+    const ov = activityPropOverrides[def.id] || {};
+    const name = ov.name ?? def.name;
+    const sub = ov.sub ?? def.sub;
+    const color = ov.color ?? def.color;
+    const x = Number.isFinite(ov.x) ? ov.x : def.x;
+    const z = Number.isFinite(ov.z) ? ov.z : def.z;
+    const yaw = Number.isFinite(ov.yaw) ? ov.yaw : def.yaw;
+    const card = document.createElement('div');
+    card.className = 'ap-card';
+    card.innerHTML = `
+      <div class="ap-card-head">
+        <strong>${def.id}</strong>
+        <em>${def.category}</em>
+      </div>
+      <div class="ap-row">
+        <input type="text" data-ap-name maxlength="40" placeholder="顶部名称">
+        <input type="color" data-ap-color title="顶部名称颜色">
+      </div>
+      <div class="ap-row" style="grid-template-columns:1fr">
+        <input type="text" data-ap-sub maxlength="64" placeholder="顶部介绍文字">
+      </div>
+      <div class="ap-coords">
+        <label>X 坐标<input type="number" step="0.5" data-ap-x></label>
+        <label>Z 坐标<input type="number" step="0.5" data-ap-z></label>
+        <label>朝向(弧度)<input type="number" step="0.1" data-ap-yaw></label>
+      </div>
+      <div class="ap-actions">
+        <button type="button" class="btn mini" data-ap-reset>恢复默认</button>
+        <button type="button" class="btn mini primary" data-ap-save>保存修改</button>
+      </div>`;
+    card.querySelector('[data-ap-name]').value = name;
+    card.querySelector('[data-ap-sub]').value = sub;
+    card.querySelector('[data-ap-color]').value = /^#[0-9a-fA-F]{6}$/.test(color) ? color : '#ffd43b';
+    card.querySelector('[data-ap-x]').value = String(x);
+    card.querySelector('[data-ap-z]').value = String(z);
+    card.querySelector('[data-ap-yaw]').value = String(yaw);
+
+    on(card.querySelector('[data-ap-save]'), 'click', async () => {
+      const payload = {
+        name: card.querySelector('[data-ap-name]').value.trim(),
+        sub: card.querySelector('[data-ap-sub]').value.trim(),
+        color: card.querySelector('[data-ap-color]').value,
+        x: Number(card.querySelector('[data-ap-x]').value),
+        z: Number(card.querySelector('[data-ap-z]').value),
+        yaw: Number(card.querySelector('[data-ap-yaw]').value),
+      };
+      try {
+        const saved = await call(`/activity-props/${def.id}`, 'PUT', payload);
+        activityPropOverrides[def.id] = saved;
+        toast(`已保存「${payload.name || def.name}」`);
+      } catch (err) {
+        toast(err.message);
+      }
+    });
+    on(card.querySelector('[data-ap-reset]'), 'click', async () => {
+      try {
+        await call(`/activity-props/${def.id}`, 'DELETE');
+        delete activityPropOverrides[def.id];
+        renderActivityProps();
+        toast(`已恢复「${def.name}」默认设置`);
+      } catch (err) {
+        toast(err.message);
+      }
+    });
+    grid.append(card);
+  }
 }
 
 wire();
@@ -643,11 +733,12 @@ if (urlToken && urlToken.trim().length >= 4) {
   localStorage.setItem(TOKEN_KEY, state.token);
 }
 if (state.token) {
-  loadModels().then(() => setStatus('就绪 · 拖几个 .glb 进来')).catch(error => {
+  loadModels().then(() => { loadActivityProps().catch(() => {}); setStatus('就绪 · 拖几个 .glb 进来'); }).catch(error => {
     setStatus(error.message);
     if (!state.token) return;
     toast(error.message);
   });
 } else {
   $('#gate').hidden = false;
+  renderActivityProps();
 }

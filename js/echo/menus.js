@@ -10,6 +10,19 @@ import { SPEAKERS, ARCHIVE_ECHOES } from './story-data.js';
 import { BIKE_POWER, CHALLENGES, FORKS } from './challenge.mjs';
 import { icon, pages as menuPages } from './interface.js';
 import { HUBS, STOPS } from './service-routes.mjs';
+import { uiIcon } from './ui-icons.mjs';
+import { PLAYGROUND_SPOTS, CONCERT_STAGES } from './campus-activities-data.mjs';
+import { compressToDataUrl } from './image-compress.js';
+import { checkSensitiveText } from './sensitive-words.mjs';
+
+const CAT_PHOTO_STORE = 'campus-echo-cat-photos-v1';
+const CAT_SUBMIT_STORE = 'campus-echo-cat-submissions-v1';
+const readJsonStore = (key, fallback) => {
+  try { return JSON.parse(localStorage.getItem(key) || 'null') || fallback; } catch { return fallback; }
+};
+const writeJsonStore = (key, value) => {
+  try { localStorage.setItem(key, JSON.stringify(value)); } catch {}
+};
 
 const el=(tag,value,cls)=>{
   const node=document.createElement(tag);
@@ -40,12 +53,29 @@ const date=(value)=>new Intl.DateTimeFormat('zh-CN',{month:'long',day:'numeric',
 export function createMenus(game) {
   const {state,dialog,world,api,sync,resync,say,go,startMission,startRoute,stopMission,persist,twin,life,story}=game;
   const contents=document.getElementById('echo-content');
+  // 手机端滑动列表（如图鉴卡片）时防误触：手指移动 >8px 或滚动位置变化则拦截随后的 click
+  let dragStart=null, dragBlocked=false;
+  contents.addEventListener('pointerdown',e=>{
+    dragStart={x:e.clientX,y:e.clientY,scroll:contents.scrollTop};
+    dragBlocked=false;
+  },{passive:true});
+  contents.addEventListener('pointermove',e=>{
+    if(!dragStart) return;
+    if(Math.hypot(e.clientX-dragStart.x,e.clientY-dragStart.y)>8||Math.abs(contents.scrollTop-dragStart.scroll)>4) {
+      dragBlocked=true;
+    }
+  },{passive:true});
+  contents.addEventListener('click',e=>{
+    if(dragBlocked) {e.preventDefault();e.stopPropagation();dragBlocked=false;}
+    dragStart=null;
+  },true);
   const close=document.getElementById('echo-close');
   const tabs=dialog.querySelector('.echo-tabs');
   const note=el('p','','echo-form-status');note.setAttribute('role','status');
   let pane;
   let view=0;
   let closeKey=null, dialogueKey=null, exitFishing=null;
+  let lastMenuPage=null, returnMenuPage=null;
   let atlasSelection=null, photoUrl, profilePreview, animalTarget;
   function clearProfilePreview() {
     profilePreview?.dispose();
@@ -57,7 +87,7 @@ export function createMenus(game) {
     photoUrl=undefined;
   }
   dialog.addEventListener('close',()=>{
-    if(!dialog.open) {clearPhotoUrl();clearProfilePreview();}
+    if(!dialog.open) {clearPhotoUrl();clearProfilePreview();lastMenuPage=null;returnMenuPage=null;dialog.classList.remove('echo-dialog-sub');}
   });
   const npcHistory=new Map();
   const convey=(text,isError=false)=>{
@@ -94,9 +124,21 @@ export function createMenus(game) {
     pane=el('div',undefined,'echo-pane');
     contents.replaceChildren(pane,note);
     const page=menuPages.find(([id])=>id===kind);
+    const SUB_DETAIL_VIEWS=new Set(['codex-place','codex-cat','place','photo-preview','photos','life','board','route']);
+    if(page) {
+      lastMenuPage=kind;
+      returnMenuPage=null;
+    } else if(lastMenuPage && SUB_DETAIL_VIEWS.has(kind)) {
+      returnMenuPage=lastMenuPage;
+    } else {
+      returnMenuPage=null;
+    }
+    const isSub=Boolean(returnMenuPage);
     document.getElementById('echo-dialog-title').textContent=page?'菜单 · '+page[1]:title;
     dialog.dataset.view=kind;
     dialog.classList.toggle('echo-dialog-pages',Boolean(page));
+    dialog.classList.toggle('echo-dialog-sub',isSub);
+    close.setAttribute('aria-label',isSub?'返回菜单':'关闭');
     const tabKey=page?.[3];
     closeKey=tabKey?(/^[0-9]$/.test(tabKey)?'Digit':'Key')+tabKey
       : ({place:'KeyM'})[kind]||null;
@@ -181,6 +223,12 @@ export function createMenus(game) {
   close.addEventListener('click',event=>{
     event.preventDefault();
     event.stopPropagation();
+    if(returnMenuPage && views[returnMenuPage]) {
+      const target=returnMenuPage;
+      returnMenuPage=null;
+      views[target]();
+      return;
+    }
     dialog.close();
   });
   function placeMenu(selected=state.closest.id) {
@@ -573,7 +621,9 @@ export function createMenus(game) {
       if(!control.isConnected||!dialog.open) return;
       const availability=game.jumpStatus(place,'临时跳转');
       if(label.textContent!==availability.text) label.textContent=availability.text;
-      control.disabled=blocked()||availability.blocked;
+      const hardBlocked=blocked();
+      control.disabled=hardBlocked;
+      control.classList.toggle('is-muted',!hardBlocked&&Boolean(availability.blocked));
       setTimeout(paint,240);
     }
     paint();
@@ -650,8 +700,16 @@ export function createMenus(game) {
       zoomIn.disabled=zoom===3;
     }
     zoomOut.disabled=true;
+    const quickBar=el('div',undefined,'echo-map-quick');
+    const quickSpots=[
+      { id:PLAYGROUND_SPOTS.gateSnack.id, name:'南门餐车', x:PLAYGROUND_SPOTS.gateSnack.x, z:PLAYGROUND_SPOTS.gateSnack.z, hint:'南门元气小吃车（小卖部摊位）', category:'校园摊位' },
+      { id:PLAYGROUND_SPOTS.snackCart.id, name:'操场餐车', x:PLAYGROUND_SPOTS.snackCart.x, z:PLAYGROUND_SPOTS.snackCart.z, hint:'操场能量小吃车（小卖部摊位）', category:'校园摊位' },
+      { id:PLAYGROUND_SPOTS.fleaMarket.id, name:'跳蚤集市', x:PLAYGROUND_SPOTS.fleaMarket.x, z:PLAYGROUND_SPOTS.fleaMarket.z, hint:'图书馆南侧跳蚤集市（游戏物品交易）', category:'校园集市' },
+      { id:CONCERT_STAGES[0].id, name:'西操场舞台', x:CONCERT_STAGES[0].x, z:CONCERT_STAGES[0].z, hint:'第一操场青春舞美大舞台（每晚 18:30 开演）', category:'校园舞台' },
+      { id:CONCERT_STAGES[1].id, name:'东操场舞台', x:CONCERT_STAGES[1].x, z:CONCERT_STAGES[1].z, hint:'第三操场青春舞美大舞台（每晚 18:30 开演）', category:'校园舞台' },
+    ];
     selected.append(subhead('选择目的地'),caption('点建筑选地点，或点空白处自定义标点。'));
-    locations.append(selected,status,row(zoomOut,scale,zoomIn));
+    locations.append(selected,status,row(zoomOut,scale,zoomIn),quickBar);
     const atlas=el('section',undefined,'echo-atlas');
     const legend=el('ul',undefined,'echo-map-legend');
     legend.setAttribute('aria-label','地图图例');
@@ -667,11 +725,16 @@ export function createMenus(game) {
     atlas.append(mapFrame);
     (twin.touchMode?locations:atlas).append(legend);
     const mapColumn=el('div',undefined,'echo-map-column');
-    const {here,away,plans}=mapSchedule();
-    mapColumn.append(atlas,here,away);
-    if(!twin.touchMode&&plans) locations.append(plans);
+    mapColumn.append(atlas);
     layout.append(mapColumn,locations);p.append(layout);
     const showLabels=game.minimap.placePins(map,game.atlasPlaces,pickDestination,atlasSelection);
+    for(const spot of quickSpots) {
+      quickBar.append(button(spot.name,()=>{showLabels.pick?.(spot);}));
+    }
+    requestAnimationFrame(()=>{
+      viewport.scrollLeft=Math.max(0,(viewport.scrollWidth-viewport.clientWidth)/2);
+      viewport.scrollTop=Math.max(0,(viewport.scrollHeight-viewport.clientHeight)/2);
+    });
     const labels=button('',()=>setLabels(labels.getAttribute('aria-pressed')!=='true'),'echo-map-label-toggle');
     mapShortcut(labels,'L',false);
     function setLabels(show) {
@@ -692,30 +755,6 @@ export function createMenus(game) {
     const routeControls=twin.touchMode?locations:p;
     if(!pause()&&game.destination()) routeControls.append(button('结束导航',()=>{game.navigate(null);explore();}));
     if(state.route) routeControls.append(row(button('显示下一站提示',game.routeHint),button('结束路线',()=>{stopMission('已回到探索');dialog.close();})));
-    let extras=p;
-    if(twin.touchMode) {
-      const tools=el('details',undefined,'echo-map-tools');
-      extras=el('div',undefined,'echo-map-tools-body');
-      tools.append(el('summary','更多校园功能'),extras);
-      locations.append(tools);
-    }
-    if(!pause()) extras.append(row(button('校园手账',campusLife),button(life.data.petName,pet),button('水边垂钓',fish),
-      button('追踪接驳站台',()=>game.markHub('dispatch'))));
-    const collect=button('拾取附近材料',()=>{
-      const here=state.closest;
-      const pose=twin.walk.pose();
-      if(Math.hypot(pose.x-here.x,pose.z-here.z)>32) return convey('靠近地点入口后可以拾取',true);
-      if(state.collected.has(here.id)) return convey('这里的材料已经拾取过了');
-      state.collected.add(here.id);state.resources.wood++;state.resources.parts++;persist();convey('拾取木料和零件各一份');
-    });
-    const challengePhoto=button('猜地点',quiz);challengePhoto.disabled=pause();
-    extras.append(row(collect,button('拍照 / 相册',photos),challengePhoto));
-    extras.append(subhead('校园故事和路线'));
-    const items=[...state.boards,...state.routes].slice(0,15);
-    if(!items.length) extras.append(caption('还没有故事。到创造面板放一块留言板。'));
-    for(const item of items) extras.append(button(item.title+' · '+(item.type==='route'?'寻宝路线':PLACE[item.place].name),()=>{
-      if(item.type==='route') route(item);else board(item);
-    },'echo-list-item'));
   }
   function campusLife() {
     const p=show('校园手账','life');
@@ -743,7 +782,11 @@ export function createMenus(game) {
     return card;
   }
   function fishBag() {
-    const p=show('背包','bag');
+    const p=show('背包与小卖部','bag');
+    if (game.bag) {
+      game.bag.render(p,{closeDialog:()=>dialog.close(),openFishDex:fishDex,goFish:fish});
+      return;
+    }
     const stock=fishTypes.filter(fish=>life.data.fish[fish.id]?.count>0);
     p.append(row(button('鱼类图鉴',fishDex),button('返回我的',mine)));
     p.append(subhead('渔获 · '+stock.reduce((total,fish)=>total+life.data.fish[fish.id].count,0)+' 条'));
@@ -977,6 +1020,7 @@ export function createMenus(game) {
       catchFish:()=>{
         const caught=life.catchFish({hours:twin.time.hours,season:twin.season.key,weather:twin.weather.key});
         if(game.legacyTracked()) story?.notify('fish',caught);
+        game.activities?.onFishCaught?.();
         updateHistory();
         return caught;
       }});
@@ -1013,7 +1057,77 @@ export function createMenus(game) {
       historyHeading.hidden=history.hidden=!data.history.length;
     }
     wallet.append(balance,checkIn,feedback,historyHeading,history);
-    p.append(wallet);
+
+    // 跳蚤集市快捷跳转卡片（图书馆南侧实体摊位，必须前往才能交易）
+    const atMarket=Boolean(game.isNearFleaMarket?.());
+    const marketCard=el('section',undefined,'echo-wallet-market');
+    marketCard.innerHTML=`
+      <div class="ewm-head">
+        <div class="ewm-title">${uiIcon('shop')} <strong>图书馆南侧 · 跳蚤集市</strong><em class="ewm-tag ${atMarket?'is-here':''}">${atMarket?'已在摊位旁':'须前往交易'}</em></div>
+        <p class="ewm-desc">仅支持游戏内物品与背包消耗品的校园币买卖，须亲自前往图书馆南侧集市摊位才可交易与上架。</p>
+      </div>
+      <div class="ewm-actions">
+        <button type="button" class="echo-primary" data-wm-jump>${uiIcon('zap')} 快捷跳转至集市</button>
+        <button type="button" data-wm-nav>${uiIcon('compass')} 导航前往</button>
+        <button type="button" data-wm-open>${uiIcon('bag')} ${atMarket?'立即摆摊交易':'预览货架'}</button>
+      </div>`;
+    marketCard.querySelector('[data-wm-jump]').addEventListener('click',()=>{
+      dialog.close();
+      game.jumpToFleaMarket?.();
+    });
+    marketCard.querySelector('[data-wm-nav]').addEventListener('click',()=>{
+      dialog.close();
+      game.navigateToFleaMarket?.();
+    });
+    marketCard.querySelector('[data-wm-open]').addEventListener('click',()=>views['plaza-flea']());
+
+    // 获取校园币指南与快捷入口
+    const guideSection=el('section',undefined,'echo-wallet-guide');
+    guideSection.append(subhead('获取校园币指南与入口'));
+    const guideGrid=el('div',undefined,'echo-wallet-guide-grid');
+    const guides=[
+      {
+        ico:'calendar', title:'南门公告板签到', reward:'+10 币 / 天',
+        desc:'每日查看公告板签到领校园币，连签不断档。',
+        btn:'打开公告板', action:()=>views['plaza-notice'](),
+      },
+      {
+        ico:'pin', title:'地标打卡 & 定向越野', reward:'+15~40 币',
+        desc:'打卡 8 处河工大地标或跑完每日成语定向路线。',
+        btn:'去校园活动', action:()=>views.activities(),
+      },
+      {
+        ico:'fish', title:'精工湖垂钓卖鱼', reward:'+10~80 币 / 条',
+        desc:'精工湖垂钓并在背包渔获区出售给小卖部换币。',
+        btn:'打开背包卖鱼', action:()=>views.bag(),
+      },
+      {
+        ico:'runner', title:'操场校园跑 & 趣味挑战', reward:'+20~50 币',
+        desc:'参与青春校园跑、点球大战、投篮与捉外卖贼。',
+        btn:'去操场挑战', action:()=>views.activities(),
+      },
+      {
+        ico:'shop', title:'跳蚤集市摆摊变现', reward:'自由定价',
+        desc:'前往图书馆南侧摊位，把多余道具上架换校园币。',
+        btn:'跳转去摆摊', action:()=>{dialog.close();game.jumpToFleaMarket?.();},
+      },
+      {
+        ico:'bike', title:'校园骑行 & 探索漫游', reward:'持续累积',
+        desc:'骑行电单车/单车游览校园即可自动累积校园币。',
+        btn:'打开地图', action:()=>views.explore(),
+      },
+    ];
+    for(const item of guides) {
+      const card=el('article',undefined,'echo-wallet-guide-card');
+      card.innerHTML=`
+        <div class="ewg-top">${uiIcon(item.ico)}<strong>${item.title}</strong><em>${item.reward}</em></div>
+        <p>${item.desc}</p>`;
+      card.append(button(item.btn,item.action));
+      guideGrid.append(card);
+    }
+    guideSection.append(guideGrid);
+
+    p.append(wallet,marketCard,guideSection);
     refresh();
   }
   function animal(creature) {
@@ -1152,9 +1266,8 @@ export function createMenus(game) {
       p.append(line);
     }
   }
-  function survival() {
-    const p=show('校园挑战','survival');
-    const [left,right]=columns(p,'骑行挑战','计时赛与当前挑战管理');
+  function renderChallengeSection(host) {
+    const [left,right]=columns(host,'骑行挑战','计时赛与当前挑战管理');
     if(state.quest) {
       const q=state.quest;
       left.append(subhead(q.name),caption(q.index?'面板开启时暂停计时。':'借车之后开始计时。'));
@@ -1197,6 +1310,10 @@ export function createMenus(game) {
       card.append(button('开始'+(kind==='race'?'计时骑行':config.name),()=>startMission(kind),'echo-primary'));
       (kind==='race'?right:left).append(card);
     }
+  }
+  function survival() {
+    game.activities?.openTab('challenges');
+    activitiesPage();
   }
 
   // ---------- 校园图鉴 ----------
@@ -1369,7 +1486,7 @@ export function createMenus(game) {
     const data=game.codex.data;
     const shot=data.shots[place.id];
     const p=show(place.name,'codex-place');
-    p.append(el('p',place.category||'校园地标','echo-kicker'));
+    const layout=el('div',undefined,'echo-codex-detail-layout');
     const frame=el('div',undefined,'echo-codex-shot');
     if(shot) {
       const img=el('img');
@@ -1377,21 +1494,24 @@ export function createMenus(game) {
       frame.append(img);
       codexShotImage(place.id,img);
     } else {
-      frame.append(el('p','还没有拍到','echo-codex-empty'),caption(twin.touchMode?
-        '走到楼下，打开相机，把这栋楼放进取景框再按快门。':
-        '走到楼下，按 P 打开相机，把这栋楼放进取景框再按快门。'));
+      frame.classList.add('is-empty');
+      frame.append(el('strong','还没有拍到','echo-codex-empty'),caption('走到楼下打开相机，把这栋楼放进取景框按下快门即可收录。'));
     }
-    p.append(frame);
-    if(shot) p.append(caption([
+    const side=el('div',undefined,'echo-codex-detail-side');
+    side.append(el('p',place.category||'校园地标','echo-kicker'));
+    if(shot) side.append(caption([
       '最近一次 '+shortDate(shot.at),
       shot.season?seasonText(shot.season)+'季':'',
       shot.weather?weatherName(shot.weather):'',
       Number.isFinite(shot.hours)?String(Math.floor(shot.hours)).padStart(2,'0')+':00':'',
     ].filter(Boolean).join(' · ')));
-    p.append(realBlock('place:'+place.id,place.name,()=>codexPlace(place)));
-    p.append(row(
-      button('导航过去',()=>{const text=game.mapAction(place,false);if(text) convey(text);},'echo-primary'),
-      button('回到图鉴',()=>codexPage('places'))));
+    else if(place.hint) side.append(caption(place.hint));
+    side.append(row(
+      button('导航过去',()=>{returnMenuPage=null;const text=game.mapAction(place,false);if(text) convey(text);},'echo-primary'),
+      button('返回图鉴',()=>codexPage('places'))));
+    side.append(realBlock('place:'+place.id,place.name,()=>codexPlace(place)));
+    layout.append(frame,side);
+    p.append(layout);
   }
 
   function realBlock(key,label,rerender) {
@@ -1436,12 +1556,14 @@ export function createMenus(game) {
   const catPhotoSrc=image=>new URL('echo-api/content/images/'+image,location.href).href;
   function catThumb(cat,profile,fallback) {
     const thumb=el('span',undefined,'echo-codex-thumb');
-    if(profile?.image) {
+    const customPhotos=readJsonStore(CAT_PHOTO_STORE,{});
+    const src=customPhotos[cat.id]||(profile?.image?catPhotoSrc(profile.image):'');
+    if(src) {
       const img=el('img');
       img.alt=cat.name;
       img.loading='lazy';
       img.decoding='async';
-      img.src=catPhotoSrc(profile.image);
+      img.src=src;
       thumb.append(img);
     } else {
       const dot=el('span',undefined,'echo-cat-dot');
@@ -1504,32 +1626,148 @@ export function createMenus(game) {
     }
   }
 
-  function codexCat(cat,profile,known) {
-    const p=show(cat.name,'codex-cat');
-    const frame=el('div',undefined,'echo-codex-shot echo-codex-cat-photo');
-    if(profile?.image) {
+  function catShowcase(cat,profile,known) {
+    const p=show(`${cat.name} · 校园猫咪档案`,'codex-cat');
+    const customPhotos=readJsonStore(CAT_PHOTO_STORE,{});
+    const subs=readJsonStore(CAT_SUBMIT_STORE,[]).filter(s=>s.catId===cat.id);
+    const src=customPhotos[cat.id]||(profile?.image?catPhotoSrc(profile.image):'');
+    const layout=el('div',undefined,'echo-codex-detail-layout');
+    const frame=el('div',undefined,'echo-codex-shot echo-codex-cat-photo'+(src?'':' is-empty'));
+    if(src) {
       const img=el('img');
       img.alt=cat.name;
-      img.src=catPhotoSrc(profile.image);
+      img.src=src;
       frame.append(img);
     } else {
       const swatch=el('div',undefined,'echo-cat-dot-big');
       swatch.style.background=catCoat(cat);
       frame.append(swatch);
     }
-    p.append(frame);
-    p.append(caption([cat.kind==='cat'?CAT_COATS[cat.coat]:'校园狗',known?'已经认识':'还没遇见'].join(' · ')));
-    if(profile?.intro) p.append(caption(profile.intro));
-    p.append(subhead('活动范围'),caption(`${cat.area}一带，半径约 ${Math.round(cat.radius)} 米。`));
+    const side=el('div',undefined,'echo-codex-detail-side');
+    side.append(
+      subhead(cat.name),
+      caption([cat.kind==='cat'?CAT_COATS[cat.coat]:'校园狗',known?'已认识':'还没遇见',`${cat.area} · 半径约 ${Math.round(cat.radius)} 米`].join(' · ')),
+    );
+    if(profile?.intro) side.append(caption(profile.intro));
+    if(subs.length) {
+      side.append(subhead(`同学投稿记录（${subs.length}）`));
+      for(const s of subs.slice(0,3)) {
+        side.append(caption(`「${s.nick||cat.name}」@ ${s.spot||cat.area}：${s.story}`));
+      }
+    } else {
+      side.append(caption('还没有同学投稿这只小猫的故事，点「我要投稿」来记录它吧！'));
+    }
+    side.append(row(
+      button('返回猫咪页',()=>codexCat(cat,profile,known),'echo-primary'),
+      button('回到图鉴',()=>codexPage('cats'))
+    ));
+    layout.append(frame,side);
+    p.append(layout);
+  }
+
+  function openCatSubmit(cat,profile,known) {
+    const p=show(`投稿猫咪 · ${cat.name}`,'codex-cat');
+    const wrap=el('div',undefined,'echo-codex-detail-side');
+    wrap.append(caption(`欢迎投稿你在河工大现实中拍到的「${cat.name}」或校园流浪猫故事，提交后会立即展示在该猫咪档案中。`));
+    const nickInput=el('input'); nickInput.type='text'; nickInput.maxLength=20; nickInput.value=cat.name; nickInput.placeholder='猫咪昵称';
+    const spotInput=el('input'); spotInput.type='text'; spotInput.maxLength=24; spotInput.value=cat.area||''; spotInput.placeholder='常出没地点（如：图书馆南草坪）';
+    const storyInput=el('textarea'); storyInput.maxLength=120; storyInput.placeholder='写点它的性格、毛色或偶遇趣事（最多 120 字）…';
+    const fileInput=el('input'); fileInput.type='file'; fileInput.accept='image/*';
+    wrap.append(
+      field('猫咪昵称',nickInput),
+      field('出没地点',spotInput),
+      field('猫咪故事',storyInput),
+      field('附带猫咪实拍图（可选）',fileInput),
+    );
+    const submitBtn=button('提交投稿并查看展示',async()=>{
+      const check=checkSensitiveText(storyInput.value.trim()||'超可爱的河工大校园猫！');
+      if(!check.ok) { convey(check.reason,true); return; }
+      const nickCheck=checkSensitiveText(nickInput.value.trim()||cat.name);
+      if(!nickCheck.ok) { convey(nickCheck.reason,true); return; }
+      submitBtn.disabled=true;
+      try {
+        if(fileInput.files?.[0]) {
+          const dataUrl=await compressToDataUrl(fileInput.files[0],{maxEdge:720,quality:0.82});
+          const photos=readJsonStore(CAT_PHOTO_STORE,{});
+          photos[cat.id]=dataUrl;
+          writeJsonStore(CAT_PHOTO_STORE,photos);
+        }
+        const subs=readJsonStore(CAT_SUBMIT_STORE,[]);
+        subs.unshift({
+          id:'sub-'+Date.now(), catId:cat.id,
+          nick:nickCheck.text, spot:spotInput.value.trim()||cat.area,
+          story:check.text, at:Date.now(),
+        });
+        writeJsonStore(CAT_SUBMIT_STORE,subs.slice(0,50));
+        convey('投稿成功！已收录到该猫咪展示档案中');
+        catShowcase(cat,profile,known);
+      } catch {
+        convey('图片处理失败，请换一张清晰图片再试',true);
+        submitBtn.disabled=false;
+      }
+    },'echo-primary');
+    wrap.append(row(submitBtn,button('返回',()=>codexCat(cat,profile,known))));
+    p.append(wrap);
+  }
+
+  function codexCat(cat,profile,known) {
+    const p=show(cat.name,'codex-cat');
+    const customPhotos=readJsonStore(CAT_PHOTO_STORE,{});
+    const src=customPhotos[cat.id]||(profile?.image?catPhotoSrc(profile.image):'');
+    const layout=el('div',undefined,'echo-codex-detail-layout');
+    const frame=el('div',undefined,'echo-codex-shot echo-codex-cat-photo'+(src?'':' is-empty'));
+    frame.style.cursor='pointer';
+    frame.title='点击查看猫咪详细展示';
+    frame.addEventListener('click',()=>catShowcase(cat,profile,known));
+    if(src) {
+      const img=el('img');
+      img.alt=cat.name;
+      img.src=src;
+      frame.append(img);
+    } else {
+      const swatch=el('div',undefined,'echo-cat-dot-big');
+      swatch.style.background=catCoat(cat);
+      frame.append(swatch);
+    }
+    const side=el('div',undefined,'echo-codex-detail-side');
+    side.append(caption([cat.kind==='cat'?CAT_COATS[cat.coat]:'校园狗',known?'已经认识':'还没遇见'].join(' · ')));
+    if(profile?.intro) side.append(caption(profile.intro));
+    side.append(subhead('活动范围'),caption(`${cat.area}一带，半径约 ${Math.round(cat.radius)} 米。`));
     const record=game.animals.records().find(item=>item.animal.id===cat.id);
-    if(record) p.append(caption([record.current.name,record.points+' 点',
+    if(record) side.append(caption([record.current.name,record.points+' 点',
       record.following?'跟着你':record.adopted?'住在宿舍附近':''].filter(Boolean).join(' · ')));
-    p.append(row(
+    side.append(row(
       button('导航过去',()=>{
         const text=game.mapAction({x:cat.x,z:cat.z,name:cat.name},false);
         if(text) convey(text);
       },'echo-primary'),
       button('回到图鉴',()=>codexPage('cats'))));
+
+    // 导航过去按钮下方新增：上传猫咪图 + 我要投稿（点击图片或提交后打开详细猫咪展示窗口）
+    const uploader=el('input');
+    uploader.type='file';
+    uploader.accept='image/*';
+    uploader.hidden=true;
+    uploader.addEventListener('change',async()=>{
+      const file=uploader.files?.[0];
+      if(!file) return;
+      try {
+        const dataUrl=await compressToDataUrl(file,{maxEdge:720,quality:0.82});
+        const photos=readJsonStore(CAT_PHOTO_STORE,{});
+        photos[cat.id]=dataUrl;
+        writeJsonStore(CAT_PHOTO_STORE,photos);
+        convey(`已上传「${cat.name}」的实拍图！`);
+        catShowcase(cat,profile,known);
+      } catch {
+        convey('图片读取失败，请重试',true);
+      }
+    });
+    side.append(uploader,row(
+      button('上传猫咪图',()=>uploader.click()),
+      button('我要投稿',()=>openCatSubmit(cat,profile,known))
+    ));
+    layout.append(frame,side);
+    p.append(layout);
   }
 
   function codexAnimals(p,data) {
@@ -1657,64 +1895,6 @@ export function createMenus(game) {
     p.append(row(button('再来一局',()=>startMission(q.kind),'echo-primary'),
       button('挑战档案',survival),button('回到校园',()=>dialog.close())));
   }
-  function create() {
-    const p=show('工坊','create');
-    const [left,right]=columns(p,'创造道具和路线','材料和公开作品');
-    left.append(caption('把道具放进校园，或做一条可以分享的寻宝路线。'),
-      button('摆放留言板或道具',()=>editBoard(),'echo-primary'),
-      button('制作三站寻宝路线',()=>editRoute()));
-    right.append(caption('材料袋 · 木料 '+state.resources.wood+' · 零件 '+state.resources.parts+'。摆放长椅、营灯或宝箱需要材料。'));
-    if(!state.visitor) return;
-    const own=[...state.boards,...state.routes].filter(item=>item.owner===state.visitor.id);
-    right.append(subhead('我的公开作品'));
-    if(!own.length) right.append(caption('发布后的板子和路线会显示在这里。'));
-    for(const item of own) right.append(button(item.title,()=>item.type==='board'?board(item):route(item),'echo-list-item'));
-  }
-  function editBoard(existing,locationId=state.closest.id,initial='') {
-    const p=show(existing?'编辑摆放':'摆放道具','placement');
-    const [left,right]=columns(p,'道具内容','位置、朝向与发布');
-    const where=placeMenu(existing?.place||locationId);
-    const kind=el('select');
-    for(const [value,label] of Object.entries(KINDS)) kind.add(new Option(label,value,value===existing?.kind,value===existing?.kind));
-    const title=entry('input',34,existing?.title||'');title.placeholder='给这块板起个名字';
-    const body=entry('textarea',360,existing?.text||initial);body.placeholder='留句话、指个方向，或写一条寻宝线索';
-    const turn=el('input');turn.type='range';turn.min='0';turn.max='359';turn.value=existing?.angle||'0';
-    const offset=existing?[existing.x-PLACE[existing.place].spot[0],existing.z-PLACE[existing.place].spot[1]]:[0,0];
-    function item() {
-      const place=PLACE[where.value];
-      return {place:where.value,kind:kind.value,title:title.value,text:body.value,
-        x:Math.round((place.spot[0]+offset[0])*100)/100,z:Math.round((place.spot[1]+offset[1])*100)/100,angle:Number(turn.value)};
-    }
-    const preview=()=>{
-      const data=item();
-      world.preview(data);
-      if(!pause()&&world.canPlace(data.x,data.z)) {
-        const forward=Number(turn.value)*Math.PI/180;
-        twin.walk.landAt({x:data.x+Math.sin(forward)*5,z:data.z+Math.cos(forward)*5,bearing:Number(turn.value)+360,pitch:-4});
-      }
-    };
-    for(const control of [kind,turn]) control.addEventListener('input',preview);
-    where.addEventListener('change',()=>{offset[0]=offset[1]=0;preview();});
-    const step=(label,x,z)=>button(label,()=>{
-      if(Math.hypot(offset[0]+x,offset[1]+z)>5) return convey('已到摆放区域边缘');
-      offset[0]+=x;offset[1]+=z;preview();
-    });
-    left.append(row(field('地点',where),field('道具',kind)),field('标题',title),field('留言',body));
-    right.append(field('朝向',turn),row(step('向西',-1,0),step('向北',0,-1),step('向南',0,1),step('向东',1,0)),
-      action('确认并公开',async()=>{
-        const data=item();
-        if(!world.canPlace(data.x,data.z)) throw Error('道具要摆在平整的陆地，请挪一下');
-        if(state.boards.some(b=>b.id!==existing?.id&&b.id!=='intro'&&Math.hypot(b.x-data.x,b.z-data.z)<1.4)) throw Error('这里已有道具，再挪一点');
-        const cost={bench:'wood',lantern:'parts',chest:'wood'}[data.kind];
-        const craft=cost&&(!existing||existing.kind!==data.kind);
-        if(craft&&!state.resources[cost]) throw Error('材料不足。在探索菜单拾取附近材料，或完成一局挑战。');
-        await ready();
-        const response=await api(existing?'item/'+existing.id:'boards',{method:existing?'PATCH':'POST',data});
-        if(craft) {state.resources[cost]--;persist();}
-        await sync();board(response.item);
-      },'echo-primary'));
-    preview();
-  }
   async function appendReplies(panel,item) {
     const stamp=view;
     const result=await api('item/'+item.id);
@@ -1750,7 +1930,7 @@ export function createMenus(game) {
     }
     if(!pause()) left.append(button('到留言板旁',()=>go({...PLACE[item.place],x:item.x,z:item.z+4})));
     right.append(shareField(item));
-    if(state.visitor?.id===item.owner) right.append(row(button('编辑',()=>editBoard(item)),remove(item,create)));
+    if(state.visitor?.id===item.owner) right.append(remove(item,()=>dialog.close()));
     appendReplies(right,item).catch(error=>convey(error.message,true));
   }
   function route(item) {
@@ -1759,165 +1939,8 @@ export function createMenus(game) {
     left.append(caption('三站寻宝'+(item.author?' · '+item.author:'')),el('p',item.clues[0],'echo-story'),
       button('开始探索路线',()=>startRoute(item),'echo-primary'));
     right.append(shareField(item));
-    if(state.visitor?.id===item.owner) right.append(remove(item,create));
+    if(state.visitor?.id===item.owner) right.append(remove(item,()=>dialog.close()));
     appendReplies(right,item).catch(error=>convey(error.message,true));
-  }
-  function editRoute() {
-    const p=show('制作寻宝路线','route-editor');
-    const [left,right]=columns(p,'路线草稿与发布','站点和终点留言');
-    const title=entry('input',34);title.placeholder='这条路线叫什么';
-    const stops=['gate','lake','j01'].map(placeMenu);
-    const clues=['从校门出发。','到水边看岛。','找到有红砖步桥的教学楼。'].map(value=>entry('input',100,value));
-    const ending=entry('textarea',200);ending.placeholder='完成后才能看到的留言';
-    const prompt=entry('textarea',800);prompt.placeholder='从南门出发，第二站看湖，终点去 J01。留一句话给室友。';
-    const setDraft=draft=>{
-      title.value=draft.title;ending.value=draft.ending||'';
-      for(let i=0;i<3;i++) {stops[i].value=draft.stops[i];clues[i].value=draft.clues[i];}
-    };
-    if(state.routeDraft) setDraft(state.routeDraft);
-    left.append(field('想做怎样的寻宝',prompt),action('让 AI 起草路线',async()=>{
-      await ready();const stamp=view;
-      convey('搭档正在起草，可以等一会儿…');
-      const {draft}=await api('ai',{method:'POST',data:{action:'route',text:prompt.value}});
-      if(view!==stamp) return;
-      setDraft(draft);convey('草稿已写好。检查每站地点和线索后再发布。');
-    }),field('路线标题',title));
-    for(let i=0;i<3;i++) right.append(row(field('第 '+(i+1)+' 站',stops[i]),field('线索',clues[i])));
-    const draft=()=>({title:title.value,ending:ending.value,stops:stops.map(e=>e.value),clues:clues.map(e=>e.value)});
-    const walkDraft=()=>{
-      const q=draft();
-      if(new Set(q.stops).size!==3||q.clues.some(c=>!c.trim())) return convey('先选三个不同地点并填好线索',true);
-      state.routeDraft=q;persist();
-      startRoute({...q,title:q.title||'未发布的路线',unpublished:true});
-    };
-    right.append(field('终点留言',ending));
-    left.append(row(button('试玩草稿',walkDraft),action('发布路线',async()=>{
-      await ready();const result=await api('routes',{method:'POST',data:draft()});
-      state.routeDraft=null;persist();await sync();route(result.item);
-    },'echo-primary')));
-  }
-  function journal() {
-    const p=show('我的地点日记','journal');
-    const [left,right]=columns(p,'写日记和未来信','已有日记');
-    left.append(caption('日记只显示在你的账号里。也可以在某个地点放一封未来信。'),
-      row(button('写新日记',()=>writeJournal(),'echo-primary'),button('写未来信',()=>writeJournal('',true))),
-      row(button('换设备继续',()=>transfer())));
-    if(!state.journal.length) right.append(caption('还没有记录。先把今天的一小段留在这里。'));
-    for(const item of state.journal) right.append(button(item.title+' · '+PLACE[item.place].name+(item.unlock>Date.now()?' · '+date(item.unlock)+'开启':''),()=>readJournal(item),'echo-list-item'));
-    right.append(subhead('回声时间线'));
-    const events=story.timeline();
-    if(!events.length) right.append(caption('这里会记下你不在场时，校园发生了什么。'));
-    for(const event of events.slice(0,12)) right.append(el('p',`第 ${event.day} 天 ${event.clock} · ${event.text}`,'echo-caption'));
-  }
-  function transfer() {
-    const p=show('换设备继续','transfer');
-    const [left,right]=columns(p,'从这台设备转出','在这台设备认领');
-    const out=el('p','','echo-story');
-    const code=entry('input',6);
-    code.placeholder='六位码';
-    code.setAttribute('autocapitalize','characters');
-    left.append(caption('换手机、换浏览器的时候用它把游客身份带过去。存档码只管身份，不含日记内容，24 小时内有效，用一次就作废。'),
-      row(action('生成存档码',async()=>{
-        try{
-          const result=await api('transfer',{method:'POST',data:{action:'create'}});
-          out.textContent='这台设备的存档码：'+result.code+'（24 小时内有效，用过一次就失效）';
-          if(out.parentNode!==left) left.prepend(out);
-        }catch(error){convey(error.message);}
-      },'echo-primary')));
-    right.append(row(field('已有存档码',code),action('认领',async()=>{
-        try{
-          await api('transfer',{method:'POST',data:{action:'claim',code:code.value}});
-          out.textContent='已经换到这台设备，正在重新读取记录…';
-          if(out.parentNode!==right) right.prepend(out);
-          await resync();
-          journal();
-        }catch(error){convey(error.message);}
-      })));
-  }
-  function writeJournal(initial='',capsule=false) {
-    const p=show(capsule?'给未来的自己':'写日记','journal-editor');
-    const [left,right]=columns(p,'日记信息','正文与保存');
-    const place=placeMenu();
-    const title=entry('input',34);title.placeholder=capsule?'这封信的名字':'今天这一段的标题';
-    const body=entry('textarea',900,initial);body.placeholder='今天在这里发生了什么？';
-    const when=el('input');when.type='date';
-    left.append(row(field('地点',place),field('标题',title)));
-    if(capsule && twin.touchMode) left.append(field('开启日期',when));
-    right.append(field('正文',body));
-    if(capsule && !twin.touchMode) right.append(field('开启日期',when));
-    right.append(row(action('请 AI 整理原话',async()=>{
-      await ready();const stamp=view;
-      convey('搭档正在整理原话…');
-      const {draft,draftTitle}=await api('ai',{method:'POST',data:{action:'journal',text:body.value,place:place.value}});
-      if(view===stamp) {
-        body.value=draft;
-        if(!title.value.trim()&&draftTitle) title.value=draftTitle;
-        convey('已建议标题和分段。确认后再保存。');
-      }
-    }),action(capsule?'封存私信':'私密保存',async()=>{
-      await ready();
-      if(capsule&&!when.value) throw Error('请选择开启日期');
-      const unlock=capsule?Date.parse(when.value+'T08:00:00+08:00'):0;
-      await api('journal',{method:'POST',data:{title:title.value,text:body.value,place:place.value,unlock,season:twin.season.key,weather:twin.weather.key,hours:twin.time.hours,pose:twin.walk.pose()}});
-      await sync();journal();
-    },'echo-primary')));
-  }
-  function readJournal(item) {
-    const p=show(item.title,'journal-entry');
-    const [left,right]=columns(p,'日记内容','地点与分享');
-    left.append(caption(PLACE[item.place].name+' · '+date(item.date)));
-    if(item.unlock>Date.now()) {
-      left.append(el('p','这封信在 '+date(item.unlock)+' 开启。'));
-      right.append(remove(item,journal));return;
-    }
-    left.append(el('p',item.text,'echo-story'));
-    if(!pause()) right.append(button('前往记录地点',()=>{
-      const where={...PLACE[item.place],...item.pose};
-      if(!world.canPlace(where.x,where.z)) go(PLACE[item.place]);else go(where);
-    }));
-    const pick=entry('textarea',360);pick.placeholder='粘贴你愿意公开的一句话';
-    right.append(field('只分享选中的片段',pick),row(button('用这一句做故事板',()=>{
-      if(!pick.value.trim()) return convey('先填一句愿意分享的话',true);
-      editBoard(undefined,item.place,pick.value);
-    }),remove(item,journal)));
-  }
-  function partner() {
-    const p=show('AI 搭档','partner');
-    p.append(caption('AI 角色回复 · 内容为虚构'));
-    const log=el('div',undefined,'echo-chat');
-    log.setAttribute('role','log');
-    const draw=()=>{
-      log.replaceChildren(...state.conversation.map(line=>el('p',line.content,'echo-chat-'+line.role)));
-      log.scrollTop=log.scrollHeight;
-    };
-    draw();
-    const talk=entry('textarea',800);talk.placeholder='跟搭档说说今天的事';
-    const listen=el('input');listen.type='checkbox';
-    const check=el('label','只想说说','echo-check');check.prepend(listen);
-    p.append(log,field('你想说的话',talk),
-      row(action('发给搭档',async()=>{
-        await ready();
-        if(!talk.value.trim()) throw Error('先写下你想说的那一句');
-        const stamp=view,original=talk.value;
-        const recent=state.conversation.slice(-4);
-        state.conversation.push({role:'user',content:original});draw();
-        convey('搭档正在听…');
-        try {
-          const result=await api('ai',{method:'POST',data:{action:'chat',place:state.closest.id,text:original,recent,listen:listen.checked,quest:state.quest&&{name:state.quest.name,index:state.quest.index,battery:state.quest.battery}}});
-          state.conversation.push({role:'assistant',content:result.answer});
-          if(stamp!==view) return;
-          talk.value='';draw();convey('');
-          if(result.memory) {
-            const m=state.journal.find(item=>item.id===result.memory.id);
-            if(m) log.after(button('查看这次带入的记忆 · '+date(m.date),()=>readJournal(m),'echo-list-item'));
-          }
-        } catch(error) {
-          const index=state.conversation.findLastIndex(line=>line.role==='user'&&line.content===original);
-          if(index>=0) state.conversation.splice(index,1);
-          if(stamp===view) draw();
-          throw error;
-        }
-      },'echo-primary'),button('整理成日记',()=>writeJournal(talk.value||state.conversation.filter(m=>m.role==='user').slice(-2).map(m=>m.content).join('\n'))),check));
   }
   function npc(character) {
     const p=show(character.name,'npc');
@@ -2163,11 +2186,9 @@ export function createMenus(game) {
       convey('答对了。这里是 '+answer.name+'。');p.append(button('再猜一个',quiz));
     },'echo-list-item'));
   }
-  function completed(title,text,at,unpublished=false) {
+  function completed(title,text) {
     const p=show(title,'completed');
-    p.append(el('p',text,'echo-story'),row(button('继续探索',()=>dialog.close(),'echo-primary'),
-      at&&button('在这里放块留言板',()=>editBoard(undefined,at.id)),
-      unpublished&&button('返回编辑并发布',editRoute)));
+    p.append(el('p',text,'echo-story'),row(button('继续探索',()=>dialog.close(),'echo-primary')));
   }
   // ---------------- 剧情 ----------------
   const statBar=(label,value,max=100)=>{
@@ -2181,56 +2202,23 @@ export function createMenus(game) {
     const left=Math.max(0,Math.ceil(ms/1000));
     return String(Math.floor(left/60)).padStart(2,'0')+':'+String(left%60).padStart(2,'0');
   };
-  function developingStoryPage(d) {
-    const p=show('主线 · 显影','story');
-    document.getElementById('echo-dialog-title').textContent='主线 · 显影';
-    const [left,right]=columns(p,'当前剧情','照片和结局');
-    left.append(el('h3',d.ending?'已完成 · '+d.ending.title:d.title||'那一卷还在吗','echo-title'),
-      caption([d.date,d.route?.name??'序章'].filter(Boolean).join(' · ')));
-    if(d.goal) {
-      left.append(caption(d.goal.objective),
-        row(button('回到剧情',()=>dialog.close(),'echo-primary'),
-          button(d.goal.arrival?'跳转到下一章地点':'前往当前任务',game.jumpToDeveloping)));
-    } else if(d.ending) {
-      left.append(caption(d.ending.text),row(
-        button('从序章选另一条线',game.restartDeveloping,'echo-primary'),
-        button('回到校园',()=>dialog.close())));
-    } else {
-      left.append(caption(d.started?'主线进度已保留。':'去精工湖找程野，翻开那卷没拍完的胶片。'),
-        row(button(d.started?'继续《显影》':'开始《显影》',game.openDeveloping,'echo-primary')));
-    }
-    if(d.started&&!d.ending) left.append(row(button('从序章重走',()=>{
-      if(window.confirm('要从头体验《显影》吗？当前路线的章节进度将重置。')) game.restartDeveloping();
-    })));
-    const legacy=el('section',undefined,'echo-task-card');
-    legacy.append(subhead('支线 · 旧磁带'),
-      caption('从南门报到开始，调查随身听和旧广播的来历。'),
-      row(button('查看旧磁带任务',()=>storyPage(true))));
-    right.append(legacy);
-    if(d.endings.length) {
-      right.append(subhead('已解锁结局'),row(...d.endings.map(ending=>el('span',ending.title,'echo-badge'))));
-    }
-    if(d.photos.length) {
-      right.append(subhead('这卷胶片'));
-      const gallery=el('div',undefined,'echo-developing-photos');
-      right.append(gallery);
-      for(const photo of d.photos) {
-        const shot=el('figure');
-        shot.append(el('figcaption',photo.label+' · '+photo.date));
-        gallery.append(shot);
-        void game.readOriginal(photo).then(blob=>{
-          if(!blob||!shot.isConnected) return;
-          const url=URL.createObjectURL(blob), img=el('img');
-          img.alt=photo.label;
-          for(const event of ['load','error']) img.addEventListener(event,()=>URL.revokeObjectURL(url),{once:true});
-          img.src=url;
-          shot.prepend(img);
-        }).catch(()=>{});
-      }
-    }
+  function developingStoryPage() {
+    storyPage();
   }
 
-  function storyPage(legacy=false) {
+  function storyPage() {
+    const p=show('校园剧情','story');
+    p.append(
+      subhead('📖 全新校园剧情筹备中'),
+      caption('旧版多线剧情已清空下线，等待后续全新河工大主线定稿后干净接入。当前可以畅玩校园活动、操场灯光音乐会、精工湖钓鱼漂流瓶与自由探索！'),
+      row(
+        button('🎉 打开校园活动',()=>activitiesPage(),'echo-primary'),
+        button('🚲 返回自由探索',()=>dialog.close()),
+      ),
+    );
+  }
+
+  function _unusedLegacyStoryPage(legacy=false) {
     if(!legacy) return developingStoryPage(game.developingPage());
     const p=show('支线 · 旧磁带','story');
     document.getElementById('echo-dialog-title').textContent='支线 · 旧磁带';
@@ -2538,7 +2526,16 @@ export function createMenus(game) {
     },'echo-primary'));
     if(/MicroMessenger/i.test(navigator.userAgent)) p.append(caption('也可以点微信右上角的「···」转发。'));
   }
-  const views={legacyStory:()=>storyPage(true),developing:()=>developingStoryPage(game.developingPage()),bag:fishBag,status:statusPage,pause:pauseMenu,share:shareMenu,mine,time:timeMenu,explore,story:storyPage,survival,codex:()=>codexPage(),create,journal,partner};
+  function activitiesPage() {
+    const p=show('活动与挑战','activities');
+    game.activities?.renderHub(p,()=>dialog.close(),renderChallengeSection);
+  }
+  function plazaPage(subTab) {
+    if(subTab) game.plaza?.openTab(subTab);
+    const p=show('公告与排行','plaza');
+    game.plaza?.render(p,{closeDialog:()=>dialog.close()});
+  }
+  const views={legacyStory:()=>storyPage(),developing:()=>storyPage(),activities:activitiesPage,plaza:()=>plazaPage(),'plaza-notice':()=>plazaPage('notice'),'plaza-rank':()=>plazaPage('rank'),'plaza-flea':()=>plazaPage('flea'),bag:fishBag,status:statusPage,pause:pauseMenu,share:shareMenu,mine,time:timeMenu,explore,story:storyPage,survival,codex:()=>codexPage()};
   tabs.addEventListener('click',event=>{
     const tab=event.target.closest('[data-panel]');
     if(tab) views[tab.dataset.panel]?.();

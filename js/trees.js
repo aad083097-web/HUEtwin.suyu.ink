@@ -17,7 +17,7 @@ const SPECIES = {
   maple:     { preset: 'Oak Small', height: [3.8, 5.8], green: '#58793c', autumn: '#bd6027', bark: '#695446', lobed: true },
   bush:      { preset: 'Bush 2', height: [1.2, 2.0], green: '#4f7637', autumn: '#8e863f', bark: '#6a523c', shrub: true },
   willow:    { preset: 'Ash Medium', height: [5.5, 8.5], green: '#6b873c', autumn: '#ad992e', bark: '#746555', droop: true },
-  bamboo:    { preset: 'Aspen Small', height: [3.2, 7.5], green: '#46722d', autumn: '#567c35', bark: '#5a8638', bamboo: true },
+  bamboo:    { preset: 'Aspen Small', height: [3.2, 7.5], green: '#46722d', autumn: '#9ba136', bark: '#5a8638', bamboo: true },
 };
 
 function generate(sp, seed, detail) {

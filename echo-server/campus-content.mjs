@@ -2,11 +2,11 @@ import { createHash } from 'node:crypto';
 import { CAT_COATS } from '../js/echo/campus-cats.mjs';
 import { animalCatalog, storyCatalog, storyFieldIds } from '../js/echo/campus-content.mjs';
 
-const kinds = new Set(['tree','lamp','prop','cat','dog','bicycle','scooter','npc']);
+const kinds = new Set(['tree','lamp','prop','cat','dog','bicycle','scooter','npc','text']);
 const treeSpecies = ['broad','bush','cherry','crabapple','ginkgo','golden','maple','plane','willow'];
 const stockAnimals = new Map(animalCatalog.map(animal=>[animal.id,animal.kind]));
 const stockById = new Map(animalCatalog.map(animal=>[animal.id,animal]));
-const blank = {placements:[], animals:[], story:[], types:[]};
+const blank = {placements:[], animals:[], story:[], types:[], sceneEdits:{trees:{}, lamps:{}}};
 const json = (res,status,data) => {
   res.writeHead(status,{'content-type':'application/json; charset=utf-8','cache-control':'no-store'});
   return res.end(JSON.stringify(data));
@@ -52,7 +52,7 @@ function cleanContent(input, assetExists) {
   });
   const customTypes=new Map(types.map(type=>[type.id,type.kind]));
   const draftAnimals=new Set(stockAnimals.keys());
-  const placements=checkedList(input.placements,400,({id,kind,x,z,name,species,variant,bearing,type,path,speed,loop,sit,radius,area})=>{
+  const placements=checkedList(input.placements,400,({id,kind,x,y,z,yOffset,scale,aspectX,aspectY,aspectZ,name,species,variant,bearing,type,path,speed,loop,sit,radius,area,nx,ny,nz,text,color,fontSize,direction,bg})=>{
     if (!kinds.has(kind)||!(/^placement-[a-f0-9-]{36}$/.test(id)||stockAnimals.get(id)===kind)) throw fail(400,'投放编号或类别有误');
     if (!Number.isFinite(x)||x< -900||x>900||!Number.isFinite(z)||z< -700||z>700) throw fail(400,'请在游戏底图内标点');
     bearing??=0;
@@ -60,6 +60,12 @@ function cleanContent(input, assetExists) {
     if (type&&customTypes.get(type)!==kind) throw fail(400,'类型和投放物不匹配');
     const row={id,kind,x:Math.round(x*100)/100,z:Math.round(z*100)/100,name:cleanText(name,36,{required:true}),bearing};
     if (type) row.type=type;
+    // 通用变换：高度微调、整体缩放、长宽比
+    if (Number.isFinite(yOffset)&&yOffset>=-5&&yOffset<=40&&Math.abs(yOffset)>=0.005) row.yOffset=Math.round(yOffset*100)/100;
+    if (Number.isFinite(scale)&&scale>=0.1&&scale<=10&&Math.abs(scale-1)>=0.005) row.scale=Math.round(scale*100)/100;
+    if (Number.isFinite(aspectX)&&aspectX>=0.2&&aspectX<=5&&Math.abs(aspectX-1)>=0.005) row.aspectX=Math.round(aspectX*100)/100;
+    if (Number.isFinite(aspectY)&&aspectY>=0.2&&aspectY<=5&&Math.abs(aspectY-1)>=0.005) row.aspectY=Math.round(aspectY*100)/100;
+    if (Number.isFinite(aspectZ)&&aspectZ>=0.2&&aspectZ<=5&&Math.abs(aspectZ-1)>=0.005) row.aspectZ=Math.round(aspectZ*100)/100;
     // 能坐的摆件：游戏里走近会多一个「坐下」，坐下位置按模型外框算
     if (sit === true) row.sit = true;
     if (kind==='tree') {
@@ -68,6 +74,18 @@ function cleanContent(input, assetExists) {
     } else if (kind==='lamp') {
       if (!['street','path'].includes(variant ?? 'street')) throw fail(400,'请选择路灯款式');
       row.variant=variant ?? 'street';
+    } else if (kind==='text') {
+      row.text=cleanText(text ?? name,60,{required:true});
+      row.color=/^#[0-9a-fA-F]{6}$/.test(color || '')?color:'#ffffff';
+      row.fontSize=Number.isFinite(fontSize)?Math.round(Math.min(15,Math.max(0.3,fontSize))*100)/100:1.6;
+      row.direction=direction==='v'?'v':'h';
+      row.bg=['dark','light'].includes(bg)?bg:'none';
+      if (Number.isFinite(y)&&y>=-5&&y<=120) row.y=Math.round(y*100)/100;
+      if (Number.isFinite(nx)&&Number.isFinite(ny)&&Number.isFinite(nz)) {
+        row.nx=Math.round(nx*1000)/1000;
+        row.ny=Math.round(ny*1000)/1000;
+        row.nz=Math.round(nz*1000)/1000;
+      }
     } else if (kind==='cat'||kind==='dog') {
       const coat=variant ?? 0;
       if (!Number.isInteger(coat)||coat<0||coat>(kind==='cat'?18:0)) throw fail(400,'宠物款式无效');
@@ -97,7 +115,36 @@ function cleanContent(input, assetExists) {
     if (!storyFieldIds.has(id)) throw fail(400,'剧情字段不存在');
     return {id,text:cleanText(text,1600,{required:true})};
   });
-  return {placements,animals,story,types};
+  // 内置树木/路灯修改覆盖层（支持在地图投放工作台中修改或删除每一棵已有树与每一盏已有灯）
+  const rawEdits=input.sceneEdits&&typeof input.sceneEdits==='object'?input.sceneEdits:{};
+  const cleanTreeEdits={};
+  if (rawEdits.trees&&typeof rawEdits.trees==='object') {
+    for (const [k,v] of Object.entries(rawEdits.trees).slice(0,5000)) {
+      if (!/^\d{1,5}$/.test(k)||!v||typeof v!=='object') continue;
+      const item={};
+      if (v.deleted) { item.deleted=true; cleanTreeEdits[k]=item; continue; }
+      if (Number.isFinite(v.x)&&v.x>=-900&&v.x<=900) item.x=Math.round(v.x*100)/100;
+      if (Number.isFinite(v.z)&&v.z>=-700&&v.z<=700) item.z=Math.round(v.z*100)/100;
+      if (typeof v.species==='string'&&treeSpecies.includes(v.species)) item.species=v.species;
+      if (Number.isFinite(v.height)&&v.height>=0.8&&v.height<=28) item.height=Math.round(v.height*100)/100;
+      if (Number.isFinite(v.bearing)) item.bearing=((Math.round(v.bearing)%360)+360)%360;
+      if (Object.keys(item).length) cleanTreeEdits[k]=item;
+    }
+  }
+  const cleanLampEdits={};
+  if (rawEdits.lamps&&typeof rawEdits.lamps==='object') {
+    for (const [k,v] of Object.entries(rawEdits.lamps).slice(0,2000)) {
+      if (!/^\d{1,5}$/.test(k)||!v||typeof v!=='object') continue;
+      const item={};
+      if (v.deleted) { item.deleted=true; cleanLampEdits[k]=item; continue; }
+      if (Number.isFinite(v.x)&&v.x>=-900&&v.x<=900) item.x=Math.round(v.x*100)/100;
+      if (Number.isFinite(v.z)&&v.z>=-700&&v.z<=700) item.z=Math.round(v.z*100)/100;
+      if (typeof v.type==='string'&&v.type.length<=32) item.type=v.type;
+      if (Number.isFinite(v.bearing)) item.bearing=((Math.round(v.bearing)%360)+360)%360;
+      if (Object.keys(item).length) cleanLampEdits[k]=item;
+    }
+  }
+  return {placements,animals,story,types,sceneEdits:{trees:cleanTreeEdits,lamps:cleanLampEdits}};
 }
 
 const hashId=id=>typeof id==='string'&&/^[a-f0-9]{64}$/.test(id);
@@ -170,7 +217,10 @@ export function createCampusContent(db,authorize) {
     CREATE TABLE IF NOT EXISTS campus_models (
       id TEXT PRIMARY KEY, name TEXT NOT NULL, kind TEXT NOT NULL DEFAULT 'prop',
       size REAL NOT NULL DEFAULT 2, bytes INTEGER NOT NULL, original INTEGER,
-      source TEXT, note TEXT, meta TEXT, created INTEGER NOT NULL);`);
+      source TEXT, note TEXT, meta TEXT, created INTEGER NOT NULL);
+    CREATE TABLE IF NOT EXISTS campus_activity_props (
+      id TEXT PRIMARY KEY, name TEXT, sub TEXT, color TEXT,
+      x REAL, z REAL, yaw REAL, updated INTEGER NOT NULL);`);
   db.prepare('INSERT OR IGNORE INTO campus_content VALUES (1,0,?)').run(JSON.stringify(blank));
   const current=db.prepare('SELECT revision,data FROM campus_content WHERE id=1');
   const update=db.prepare('UPDATE campus_content SET revision=revision+1,data=? WHERE id=1 AND revision=?');
@@ -186,6 +236,17 @@ export function createCampusContent(db,authorize) {
       source=COALESCE(excluded.source, campus_models.source), meta=excluded.meta`);
   const patchModel=db.prepare('UPDATE campus_models SET name=COALESCE(?,name), size=COALESCE(?,size), note=COALESCE(?,note) WHERE id=?');
   const dropModel=db.prepare('DELETE FROM campus_models WHERE id=?');
+  const listActivityProps=db.prepare('SELECT id,name,sub,color,x,z,yaw,updated FROM campus_activity_props');
+  const upsertActivityProp=db.prepare(`INSERT INTO campus_activity_props (id,name,sub,color,x,z,yaw,updated)
+    VALUES (?,?,?,?,?,?,?,?)
+    ON CONFLICT(id) DO UPDATE SET name=excluded.name, sub=excluded.sub, color=excluded.color,
+      x=excluded.x, z=excluded.z, yaw=excluded.yaw, updated=excluded.updated`);
+  const deleteActivityProp=db.prepare('DELETE FROM campus_activity_props WHERE id=?');
+  const activityPropsMap=()=>{
+    const out={};
+    for (const row of listActivityProps.all()) out[row.id]=row;
+    return out;
+  };
 
   function snapshot() {
     const {revision,data}=current.get();
@@ -310,6 +371,7 @@ export function createCampusContent(db,authorize) {
 
   return async function handle(req,res,path,url) {
     if (path==='/echo-api/content'&&req.method==='GET') return json(res,200,snapshot());
+    if (path==='/echo-api/content/activity-props'&&req.method==='GET') return json(res,200,{props:activityPropsMap()});
     const image=/^\/echo-api\/content\/(images|models)\/([a-f0-9]{64})$/.exec(path);
     if (image&&(req.method==='GET'||req.method==='HEAD')) {
       const row=lookup.get(image[2]);
@@ -353,6 +415,32 @@ export function createCampusContent(db,authorize) {
       const raw=await read(req,64*1024);
       let payload; try {payload=JSON.parse(raw);} catch {throw fail(400,'无法读取内容');}
       return json(res,200,patchCat(oneCat[1],payload??{}));
+    }
+
+    // ---- 内置活动/设施 3D 模型位置与顶部招牌配置 ----
+    if (path==='/echo-api/content/admin/activity-props'&&req.method==='GET') {
+      return json(res,200,{props:activityPropsMap()});
+    }
+    const oneProp=/^\/echo-api\/content\/admin\/activity-props\/([a-z0-9-]{2,48})$/.exec(path);
+    if (oneProp&&req.method==='PUT') {
+      if (!req.headers['content-type']?.startsWith('application/json')) throw fail(415,'需要 JSON 请求');
+      const raw=await read(req,8*1024);
+      let payload; try {payload=JSON.parse(raw);} catch {throw fail(400,'无法读取内容');}
+      const id=oneProp[1];
+      const name=payload.name===undefined?null:cleanText(String(payload.name),40);
+      const sub=payload.sub===undefined?null:cleanText(String(payload.sub),64);
+      const color=typeof payload.color==='string'&&/^#[0-9a-fA-F]{6}$/.test(payload.color.trim())?payload.color.trim():null;
+      const numOrNull=v=>v===undefined||v===null||v===''?null:(Number.isFinite(Number(v))?Math.max(-2000,Math.min(2000,Number(v))):null);
+      const x=numOrNull(payload.x);
+      const z=numOrNull(payload.z);
+      const yaw=numOrNull(payload.yaw);
+      const updated=Date.now();
+      upsertActivityProp.run(id,name,sub,color,x,z,yaw,updated);
+      return json(res,200,{id,name,sub,color,x,z,yaw,updated});
+    }
+    if (oneProp&&req.method==='DELETE') {
+      deleteActivityProp.run(oneProp[1]);
+      return json(res,200,{ok:true});
     }
 
     // ---- GLB 模型库 ----

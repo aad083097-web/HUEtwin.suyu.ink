@@ -1,6 +1,7 @@
 import { getCampusContent } from './echo/campus-content-fetch.js';
 import { makeContentModel } from './echo/campus-content-model.js';
 import { createObstacleField } from './echo/campus-obstacles.js';
+import { createTextDecalMesh } from './text-decal.js';
 // 入口：创建渲染器/相机 → 加载模型 → 搭环境 → 接天气/季节/交互/UI → 按需渲染循环
 import * as THREE from 'three';
 import './fog.js';                      // 必须最先执行：替换 three 内置的雾着色器（朝日染色），所有材质编译前生效
@@ -36,7 +37,7 @@ import { addCampusHedges, isHedgePlaceholder } from './campusHedges.js';
 import { createNight, createSurfaceHeight } from './night.js';
 import { createCity } from './city.js';
 import { applyLibraryPreview } from './libraryPreview.js';
-import { loadPureNature, loadMobileGrass } from './pureNatureAssets.js';
+import { loadPureNature, loadMobileGrass, loadGroundMaps } from './pureNatureAssets.js';
 import { createPureNaturePlants } from './pureNaturePlants.js';
 import { applyPureSurfaces, PURE_WATER, shapeCampusLake } from './pureNatureSurfaces.js';
 import { createPerformance, MODE_NAMES, MODE_SHORT_SIDE, resizeRenderer } from './performance.js';
@@ -175,7 +176,7 @@ let environmentLoading;
 let modelProgress;
 async function loadEnvironmentData(file) {
   try {
-    const response = await fetch(new URL('./data/'+file+'.json?v=20261208-12', import.meta.url));
+    const response = await fetch(new URL('./data/'+file+'.json?v=20261208-15', import.meta.url));
     if (!response.ok) throw new Error(`HTTP ${response.status}`);
     return { data: await response.json() };
   } catch (error) {
@@ -216,6 +217,11 @@ async function start() {
     console.error('Pure Nature 资源加载失败，已切回原版环境', error);
     return null;
   });
+  // 手机上整套纯自然植被会跳过（太重），但地表的草皮着色只有 8 张贴图，
+  // 不补这份的话整片草地就是一块纯色 —— 这正是「很多地方草没显示」的原因。
+  const groundMapsLoading = skipNature && q.get('nature') !== 'original'
+    ? loadGroundMaps().catch(error => { console.warn('[地表草皮] 贴图加载失败', error); return null; })
+    : null;
   const campusRequest = prepareCampus();
   const gameModule = echoMode ? import('./echo/game.js').catch(error => ({error})) : null;
   const treesModule = import('./trees.js').catch(error => ({ error }));
@@ -244,7 +250,10 @@ async function start() {
   const flagWind=createLibraryFlagWind(model);
 
   const nature = await natureLoading;
-  const natureSurfaces = nature ? applyPureSurfaces(model, nature.maps) : null;
+  const surfaceMaps = nature?.maps ?? (groundMapsLoading ? await groundMapsLoading : null);
+  // 整套纯自然资源在的时候，水面/岸石也一起换；只有地表贴图时只铺草皮，水和岸保持原样
+  const natureSurfaces = nature && surfaceMaps ? applyPureSurfaces(model, surfaceMaps) : null;
+  if (!nature && surfaceMaps) applyPureSurfaces(model, surfaceMaps, { groundOnly: true });
   const underwaterFog=new THREE.FogExp2('#406d74',.16/campus.scale);
   const waterTint=new THREE.Color('#406d74');
   const underwaterBackground=new THREE.Color();
@@ -358,7 +367,13 @@ async function start() {
     if (!type||y===undefined) return;
     void makeContentModel(type).then(({root})=>{
       root.name=point.name;
-      root.position.set(point.x,y,point.z);
+      const yOff = Number.isFinite(point.yOffset) ? point.yOffset : 0;
+      const sc = Math.max(0.1, Math.min(10, Number(point.scale) || 1));
+      const ax = Math.max(0.2, Math.min(5, Number(point.aspectX) || 1));
+      const ay = Math.max(0.2, Math.min(5, Number(point.aspectY) || 1));
+      const az = Math.max(0.2, Math.min(5, Number(point.aspectZ) || 1));
+      root.position.set(point.x, y + yOff, point.z);
+      root.scale.multiply(new THREE.Vector3(sc * ax, sc * ay, sc * az));
       staticContent.add(root);
       // 先量没转向时的外框，再把朝向转回去 —— 这样盒子的长宽才是模型自己的。
       // 注意要先把父链的世界矩阵刷一遍，否则量出来的是本地坐标，再除一次缩放就偏到天边了。
@@ -402,7 +417,25 @@ async function start() {
     if (treesError) throw treesError;
     const lampData = await environmentLoading.night;
     lampClearance = (lampData?.data?.lamps ?? []).map(([x, z]) => [x, z]);
-    data.trees = data.trees.filter(treeOnLand);
+    const treeEdits = content?.sceneEdits?.trees || {};
+    data.trees = data.trees.reduce((out, row, idx) => {
+      const ed = treeEdits[String(idx)];
+      if (ed?.deleted) return out;
+      let next = row;
+      if (ed) {
+        next = [...row];
+        if (Number.isFinite(ed.x)) next[0] = ed.x;
+        if (Number.isFinite(ed.z)) next[1] = ed.z;
+        if (typeof ed.species === 'string') {
+          const si = data.species.indexOf(ed.species);
+          if (si >= 0) next[5] = si;
+        }
+        if (Number.isFinite(ed.height)) next[4] = ed.height;
+        if (Number.isFinite(ed.bearing)) next[7] = ed.bearing;
+      }
+      if (treeOnLand(next)) out.push(next);
+      return out;
+    }, []);
     treeRows = data.trees;
     if (nature) {
       const localPlants = await meadowPlants;
@@ -469,12 +502,29 @@ async function start() {
       const surface = surfaceAt(x, z);
       return ground !== undefined && (surface === undefined || surface - ground > .6) ? ground : surface;
     };
+    const lampEdits = content?.sceneEdits?.lamps || {};
+    const baseLamps = (data.lamps ?? []).reduce((out, row, idx) => {
+      const ed = lampEdits[String(idx)];
+      if (ed?.deleted) return out;
+      if (!ed) { out.push(row); return out; }
+      const next = [...row];
+      if (Number.isFinite(ed.x)) next[0] = ed.x;
+      if (Number.isFinite(ed.z)) next[1] = ed.z;
+      if (Number.isFinite(ed.bearing)) {
+        const yaw = THREE.MathUtils.degToRad(ed.bearing);
+        next[2] = Math.sin(yaw);
+        next[3] = -Math.cos(yaw);
+      }
+      if (typeof ed.type === 'string' && ed.type) next[4] = ed.type;
+      out.push(next);
+      return out;
+    }, []);
     const lampPoints=content.placements.filter(point=>point.kind==='lamp');
     const lampRows=lampPoints.map(point=>{
       const yaw=THREE.MathUtils.degToRad(point.bearing), height=customTypes.get(point.type)?.size??(point.variant==='path'?3.4:6.55);
       return [point.x,point.z,Math.sin(yaw),-Math.cos(yaw),point.id,height];
     });
-    night = createNight({...data,lamps:[...data.lamps,...lampRows]}, surfaceAt, { mobile: isMobile, lampGround });
+    night = createNight({...data,lamps:[...baseLamps,...lampRows]}, surfaceAt, { mobile: isMobile, lampGround });
     night.attach(model);
     for(const point of lampPoints) attachPlacement(point,lampGround(point.x,point.z),()=>night.hidePost(point.id));
     scene.add(night.group);
@@ -483,11 +533,14 @@ async function start() {
     console.error('夜景加载失败', error);
   }
 
-  // 摆件（管理端「其他投放」）：自定义 GLB 立在最近的地面上
+  // 摆件（管理端「其他投放」）：自定义 GLB 立在最近的地面上；贴字吸附在对应墙面/地面
   for (const point of content.placements) {
-    if (point.kind !== 'prop') continue;
-    const y = surfaceAt(point.x, point.z) ?? plantHeight(point.x, point.z);
-    attachPlacement(point, y);
+    if (point.kind === 'prop') {
+      const y = surfaceAt(point.x, point.z) ?? plantHeight(point.x, point.z);
+      attachPlacement(point, y);
+    } else if (point.kind === 'text') {
+      staticContent.add(createTextDecalMesh(point));
+    }
   }
 
   const env = new Environment(renderer, scene, box, { shadowMapSize: 1024, ground: model.position.y, natureMaps: nature?.maps, mobile: isMobile });
@@ -784,7 +837,7 @@ async function start() {
     try {
       const { startEcho, error } = await gameModule;
       if (error) throw error;
-      game = await startEcho(twin);
+      game = await startEcho(twin, { beginStory: false });
       twin.echo = game;
       // 调试用：?debug=1 时把场景挂到 window，方便在控制台/自动化里查位置、碰撞体和座位
       if (new URLSearchParams(location.search).has('debug')) globalThis.__twin = twin;
@@ -799,6 +852,17 @@ async function start() {
     }
   } else {
     document.getElementById('gallery').hidden = false;
+  }
+
+  // 极速入校后后台流式加载远区建筑模型：不阻塞首屏，加载完自动合入渲染、拾取与物理碰撞
+  if (campus.deferredCount) {
+    void campus.streamDeferred((zone, block) => {
+      if (isMobile) slimTextures(zone, 1024);
+      if (surfaceMaps) applyPureSurfaces(zone, surfaceMaps, { groundOnly: !nature });
+      walk?.physics?.addStaticGroup?.(zone);
+      console.info('[model] 后台区块已加载', block.name);
+      requestRender(3);
+    });
   }
 
   const hudFps = document.getElementById('echo-fps');
@@ -864,7 +928,8 @@ async function start() {
     const idleFor = frameNow - lastMotion;
     const nextDeep = idleFor >= IDLE_DEEP_MS;
     if (nextDeep !== deepIdle) setDeepIdle(nextDeep);
-    const throttleMs = nextDeep ? 1000 / 3 : idleFor >= IDLE_SOFT_MS ? 1000 / 30 : 0;
+    // 正常游玩锁 60 帧（高刷屏上不白烧电），静止降到 30，久闲降到 3
+    const throttleMs = nextDeep ? 1000 / 3 : idleFor >= IDLE_SOFT_MS ? 1000 / 30 : 1000 / 60;
     if (throttleMs && frameNow - lastFrameAt < throttleMs - 3) return;
     lastFrameAt = frameNow;
     const elapsed = timer.getDelta();

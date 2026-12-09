@@ -37,9 +37,9 @@ function simulator(initial) {
 }
 
 const paths = [
-  ['archive','exposure','显影'],['archive','blank','留白'],
-  ['meeting','group','合影'],['meeting','stay','停留'],
-  ['rewrite','replace','替换'],['rewrite','return','归还'],
+  ['archive','exposure','锦上添花'],['archive','blank','留白生辉'],
+  ['meeting','group','余音绕梁'],['meeting','stay','流连忘返'],
+  ['rewrite','replace','完璧归赵'],['rewrite','return','黄粱一梦'],
 ];
 for(const [route,id,title] of paths) test('The developing story reaches '+title,()=>{
   const game=simulator();
@@ -62,7 +62,7 @@ for(const [route,id,title] of paths) test('The developing story reaches '+title,
       if(options[0].route) return options.find(option=>option.route===route);
       if(options.some(option=>option.next==='meetingPortrait')) return options.find(option=>id==='group'?option.next==='meetingPortrait':option.ending===id);
       if(options[0].ending) return options.find(option=>option.ending===id);
-      if(options[0].next==='rewriteChanged') return options[id==='replace'?0:1];
+      if(options[0].next==='rewriteChanged') return options[id==='replace'?0:2];
       if(options[0].set?.quietPhoto!==undefined) return options[id==='exposure'?0:1];
       if(options[0].set?.graduationTogether!==undefined) return options[id==='exposure'?0:1];
       if(options[0].set?.portrait!==undefined) return options[id==='group'?0:1];
@@ -76,10 +76,10 @@ for(const [route,id,title] of paths) test('The developing story reaches '+title,
 });
 
 test('A chosen route resumes at its checkpoint and can yield tracking without losing progress',()=>{
-  const snapshot={scene:'meeting2',step:0,route:'meeting',flags:{},endings:['blank'],photos:[]};
+  const snapshot={scene:'meeting2',step:1,route:'meeting',flags:{},endings:['blank'],photos:[]};
   const game=simulator(snapshot);
   assert.equal(game.script.resume(),true);
-  assert.equal(game.sky.date,'2024 年 11 月 17 日');
+  assert.equal(game.sky.date,'夏日 · 有琴亭畔');
   game.advance(options=>options[1]);
   assert.equal(game.save.flags.path,'lamps');
   game.script.pause();
@@ -87,7 +87,7 @@ test('A chosen route resumes at its checkpoint and can yield tracking without lo
   const restored=simulator(game.save);
   assert.equal(restored.script.goal(),null);
   assert.equal(restored.script.resume(),true);
-  assert.equal(restored.script.goal().label,'陪沈知遥到接人点');
+  assert.equal(restored.script.goal().label,'前往选定的精工湖观景点');
   assert.deepEqual(restored.save.endings,['blank']);
 });
 
@@ -102,7 +102,7 @@ test('An overexposed attempt leaves the player at the same choice',()=>{
 test('The meeting continues at the selected pickup point after the escort',()=>{
   const point=(game)=>{const {x,z}=game.script.goal();return {x,z};};
   const stops=['shore','lamps'].map(path=>{
-    const game=simulator({scene:'meeting2',step:1,route:'meeting',flags:{path}});
+    const game=simulator({scene:'meeting2',step:2,route:'meeting',flags:{path}});
     const stop=point(game);
     game.advance();
     assert.deepEqual(point(game),stop);
@@ -123,7 +123,7 @@ test('Choosing a route leaves the current chapter in place until the player reac
   assert.equal(game.save.scene,'opening');
   assert.equal(game.save.nextScene,'archive1');
   assert.equal(game.sky,undefined);
-  assert.equal(waypoint.name,'图书馆东侧档案桌');
+  assert.equal(waypoint.name,'图书馆南广场');
   assert.equal(game.script.actionAt({x:7,z:-62}),null);
   assert.equal(game.script.actionAt({...waypoint,flying:true}),null);
   const restored=simulator(game.save);

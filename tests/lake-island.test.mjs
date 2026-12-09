@@ -48,7 +48,7 @@ const covers = (triangles, x, z) => triangles.some(points => {
 });
 
 test('brick-sidewalk campus reuses the original island cap in the lake opening', async () => {
-  const manifest = JSON.parse(asset('manifest-093c5490f996e16b-brick-sidewalks.json'));
+  const manifest = JSON.parse(asset('manifest-f07a2286f701a21e-brick-sidewalks.json'));
   const lake = manifest.terrain.find(block => block.id === 16);
   assert.ok(lake.nodes.includes(CAP), 'the selected terrain nodes must fill the island top');
   assert.ok(lake.nodes.includes(BANK));

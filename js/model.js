@@ -6,7 +6,7 @@ import { patchMaterial } from './materialFx.js';
 import { isWindowGlass, addWindowCharts } from './windowGlass.js';
 import { BUILDINGS } from './data/buildings.js';
 
-export const MODEL_URL = './models/campus-blocks/manifest-093c5490f996e16b-brick-sidewalks.json';
+export const MODEL_URL = './models/campus-blocks/manifest-f07a2286f701a21e-brick-sidewalks.json';
 const TARGET_SIZE = 1000;                     // 归一化后模型最大边长
 // 模型自带的 10km 浅色展示地面，会撑大包围盒，也和深色场景冲突，加载后移除，由 environment.js 提供地面
 const HIDDEN_NODES = new Set([
@@ -15,6 +15,7 @@ const HIDDEN_NODES = new Set([
   'library_square__图书馆广场石砖细缝',
   'garden_shrubs__夏季树冠 · hedge',
   '南门校正 · 入口绿岛四处灌木',
+  'QGIS 水面 · 精工湖',
 ]);
 export const LIBRARY_PLAZA_LAWN = /^(?:南门校正 · 图书馆南广场绿地|library_square__图书馆馆脚绿篱底)$/;
 const LIBRARY_HEDGE_BED = 'library_square__图书馆馆脚绿篱底';
@@ -85,10 +86,13 @@ const rootId = (obj) => (obj.userData.name || obj.name).split(' | ')[0].trim();
 // 换成真正受光的标准材质：砖纹贴图当底色，同一张图当凹凸（bump），斜射的阳光下砖缝有明暗，背阴面和夜里自然变暗。
 const unlitSwaps = new Map();
 function litFromUnlit(m) {
-  if (!m.isMeshBasicMaterial || !m.map) return m;
+  const emissiveOnly = m.isMeshStandardMaterial && !m.map && m.emissiveMap
+    && m.color.r < 0.01 && m.color.g < 0.01 && m.color.b < 0.01;
+  if ((!m.isMeshBasicMaterial || !m.map) && !emissiveOnly) return m;
   if (!unlitSwaps.has(m)) {
+    const tex = emissiveOnly ? m.emissiveMap : m.map;
     const swapped = new THREE.MeshStandardMaterial({
-      name: m.name, color: 0xffffff, map: m.map, bumpMap: m.map, bumpScale: 1.2,
+      name: m.name, color: 0xffffff, map: tex, bumpMap: tex, bumpScale: 1.2,
       roughness: 0.92, metalness: 0, side: m.side, transparent: m.transparent, opacity: m.opacity, alphaTest: m.alphaTest,
     });
     swapped.userData.fromUnlit = true;
@@ -275,7 +279,7 @@ export async function loadCampus(onProgress, { mobile = false } = {}) {
   const manifestUrl = new URL(MODEL_URL, location.href);
   const response = await fetch(manifestUrl, { cache: 'no-cache' });
   if (!response.ok) throw new Error(`模型清单 HTTP ${response.status}`);
-  const { version, style, model: single, terrain = [], facades, blocks: primary } = await response.json();
+  const { version, style, model: single, terrain = [], facades, deferred = [], blocks: primary } = await response.json();
   const validAsset = asset => asset && Number.isSafeInteger(asset.bytes) && asset.bytes > 0 && /^[a-f0-9]{16}$/.test(asset.revision);
   const blockFilename = id => `block-${String(id).padStart(2, '0')}.glb`;
   const validFacades = !facades || (validAsset(facades) && facades.file === `facades-${facades.revision}.glb` &&
@@ -356,7 +360,40 @@ export async function loadCampus(onProgress, { mobile = false } = {}) {
   const stats = { ...fixModel(model, brickSidewalks), blocks: blocks.length };
   const { box, scale } = normalize(model);
   const pick = buildPickMap(model);
-  return { model, animations: [], box, scale, pick, stats };
+  const deferredList = Array.isArray(deferred) ? deferred.filter(block => validAsset(block) && typeof block.file === 'string') : [];
+  let deferredPromise = null;
+  function streamDeferred(onZone) {
+    if (deferredPromise || !deferredList.length) return deferredPromise ?? Promise.resolve([]);
+    deferredPromise = (async () => {
+      const zDraco = new DRACOLoader().setDecoderPath('./libs/draco/');
+      if (mobile) zDraco.setWorkerLimit(1);
+      const zLoader = new GLTFLoader().setDRACOLoader(zDraco);
+      const loadedZones = [];
+      for (const block of deferredList) {
+        try {
+          const url = new URL(block.file, manifestUrl);
+          url.searchParams.set('v', block.revision);
+          const gltf = await loadCampusBlock(zLoader, cache, url, block.bytes, () => {});
+          const zone = gltf.scene;
+          zone.name = block.name || block.file;
+          if (brickSidewalks) prepareBrickSidewalks(zone);
+          zone.userData.paperAppearance = paper;
+          fixModel(zone, brickSidewalks);
+          model.add(zone);
+          model.updateMatrixWorld(true);
+          appendPickMap(zone, pick);
+          loadedZones.push(zone);
+          onZone?.(zone, block);
+        } catch (err) {
+          console.warn('[model] 远区模型后台加载失败', block.name || block.file, err);
+        }
+      }
+      zDraco.dispose();
+      return loadedZones;
+    })();
+    return deferredPromise;
+  }
+  return { model, animations: [], box, scale, pick, stats, deferredCount: deferredList.length, streamDeferred };
 }
 
 // 精确地形和窗框沿用现有几何，颜色优先采用新模型的同名材质。
@@ -419,6 +456,12 @@ function fixModel(model, brickSidewalks) {
       // above the adjacent stone's tessellation so it cannot win the depth test.
       o.position.y += .035;
     }
+    if ((o.userData.name || o.name) === 'library_square__夏季树冠 · hedge') {
+      // 图书馆南侧灌木网格原模型底面偏高导致悬空，按包围盒贴实压入草坪基床
+      g.computeBoundingBox();
+      const minY = g.boundingBox ? g.boundingBox.min.y : 0.6;
+      o.position.y -= Math.max(0.45, minY - 0.08);
+    }
     if (!g.attributes.normal) { g.computeVertexNormals(); stats.fixedNormals++; }
     o.castShadow = true;
     o.receiveShadow = true;
@@ -440,7 +483,7 @@ function fixModel(model, brickSidewalks) {
     }
     o.material = Array.isArray(o.material) ? o.material.map(litFromUnlit) : litFromUnlit(o.material);
     if (model.userData.paperAppearance) {
-      const lawnNode=/草地|草坪|草坡|草面|绿篱底|地被种植带|绿化带|院落绿地|^南门校正 · (?:入口方格绿格|入口绿岛$|图书馆南广场绿地)/.test(name);
+      const lawnNode=/草地|草坪|草坡|土坡|草面|绿篱底|地被种植带|绿化带|院落绿地|^南门校正 · (?:入口方格绿格|入口绿岛$|图书馆南广场绿地)/.test(name);
       const restoreGrass=material=>{
         if (!lawnNode&&!LAWN_MATERIALS.has(material.name)&&material.name!=='裸地 · 土色') return material;
         if (!paperLawn.has(material)) {
@@ -599,9 +642,8 @@ function normalize(model) {
 }
 
 /** 拾取映射：mesh → 所属根节点 → 映射表里的名称与介绍 */
-function buildPickMap(model) {
-  const meshes = [];
-  const byId = new Map();
+function appendPickMap(root, pick) {
+  const { meshes, byId } = pick;
   function visit(node, owner) {
     const id = node.userData.id || rootId(node);
     const meta = Object.hasOwn(BUILDINGS, id) ? BUILDINGS[id] : null;
@@ -618,8 +660,13 @@ function buildPickMap(model) {
     }
     for (const child of node.children) visit(child, owner);
   }
-  visit(model, null);
-  return { meshes, byId };
+  visit(root, null);
+}
+
+function buildPickMap(model) {
+  const pick = { meshes: [], byId: new Map() };
+  appendPickMap(model, pick);
+  return pick;
 }
 
 /** 节点路径（给信息面板展示）*/

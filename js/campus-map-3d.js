@@ -9,6 +9,7 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { DRACOLoader } from 'three/addons/loaders/DRACOLoader.js';
 import { createTrees } from './trees.js';
+import { spaceCampusTrees } from './tree-spacing.mjs';
 import { addCampusHedges } from './campusHedges.js';
 import { createNight, createSurfaceHeight } from './night.js';
 import { createGrass } from './grass.js';
@@ -18,13 +19,14 @@ import { makeContentModel } from './echo/campus-content-model.js';
 import { drawScaleFor } from './render-scale.mjs';
 import { bikeModel } from './echo/bicycle-model.js';
 import { makeElectricScooter } from './echo/electric-scooter.js';
+import { createTextDecalMesh } from './text-decal.js';
 
-const DEFAULT_MANIFEST = './models/campus-blocks/manifest-093c5490f996e16b-brick-sidewalks.json';
+const DEFAULT_MANIFEST = './models/campus-blocks/manifest-f07a2286f701a21e-brick-sidewalks.json';
 const DEFAULT_TREES = './js/data/trees.json';
 const DEFAULT_NIGHT = './js/data/night.json';
 
-export const KINDS = { tree: '树木', lamp: '路灯', prop: '摆件', cat: '流浪猫', dog: '流浪狗', bicycle: '自行车', scooter: '电单车', npc: 'NPC' };
-const COLORS = { tree: '#237456', lamp: '#b96e09', prop: '#7a5c3e', cat: '#a33e66', dog: '#8b532f', bicycle: '#276ec5', scooter: '#624ec4', npc: '#2f7d8a' };
+export const KINDS = { tree: '树木', lamp: '路灯', prop: '摆件', text: '贴字', cat: '流浪猫', dog: '流浪狗', bicycle: '自行车', scooter: '电单车', npc: 'NPC' };
+const COLORS = { tree: '#237456', lamp: '#b96e09', prop: '#7a5c3e', text: '#c2410c', cat: '#a33e66', dog: '#8b532f', bicycle: '#276ec5', scooter: '#624ec4', npc: '#2f7d8a' };
 
 // 水面：判定树、灯不能落在水里（和游戏里的 PURE_WATER 一致）
 const WATER = /湖水$|湿地水$|景观池塘灰绿水$|池塘\s*·\s*清蓝水面$/;
@@ -158,7 +160,8 @@ export function createCampusMap3d(host, options = {}) {
   controls.addEventListener('change', () => { dirty = true; });
 
   // 和游戏一致的朝向：太阳在南偏西、天光偏冷
-  scene.add(new THREE.HemisphereLight(0xfffdf6, 0x9e937f, 2.0));
+  const hemi = new THREE.HemisphereLight(0xfffdf6, 0x9e937f, 2.0);
+  scene.add(hemi);
   const sun = new THREE.DirectionalLight(0xfff3dc, 2.3);
   sun.position.set(-620, 980, 520);
   scene.add(sun);
@@ -178,14 +181,288 @@ export function createCampusMap3d(host, options = {}) {
   const routeLayer = new THREE.Group();     // NPC 巡逻路线与行进预览
   const placedTreeLayer = new THREE.Group();// 投放出来的树
   const placedLampLayer = new THREE.Group();// 投放出来的路灯
-  treeLayer.add(placedTreeLayer);
-  lampLayer.add(placedLampLayer);
+  const toolLayer = new THREE.Group();      // 编辑器工具层：网格 + XY/Z 坐标轴 Gizmo + 测距尺
   scene.add(modelGroup, hedgeLayer, treeLayer, lampLayer, grassLayer, animalLayer, contentLayer,
-    vehicleLayer, routeLayer, markerLayer);
+    vehicleLayer, routeLayer, markerLayer, placedTreeLayer, placedLampLayer, toolLayer);
+
+  // ---- 编辑器专业工具状态（模式 / 可调密度与大小的全校园网格 / 3D 坐标轴 Gizmo / 多点测距面积 / 昼夜） ----
+  let editorTool = 'select'; // 'select' | 'marquee' | 'lasso' | 'place' | 'eyedropper' | 'measure'
+  const gridState = { on: false, step: 2, span: 1200, opacity: 0.32, snap: true };
+  const snapVal = v => (gridState.on && gridState.snap && gridState.step > 0 ? Math.round(v / gridState.step) * gridState.step : Math.round(v * 100) / 100);
+  let gridGroup = null;
+  function rebuildGrid(cx = 0, cz = 0) {
+    if (gridGroup) { toolLayer.remove(gridGroup); disposeGroup(gridGroup); gridGroup = null; }
+    if (!gridState.on) { dirty = true; return; }
+    const step = Math.max(0.5, Number(gridState.step) || 2);
+    const span = Math.max(100, Math.min(2000, Number(gridState.span) || 1200));
+    const opacity = Math.max(0.08, Math.min(0.85, Number(gridState.opacity) || 0.32));
+    // 单一均匀网格，不再叠加不同尺寸的方块产生截断边缘；限制最大线数防摩尔纹卡顿
+    const maxLines = 420;
+    const effStep = Math.max(step, span / maxLines);
+    const divisions = Math.max(4, Math.round(span / effStep));
+    const actualSize = divisions * effStep;
+    const grid = new THREE.GridHelper(actualSize, divisions, 0xb9853a, 0x6b7280);
+    grid.material.transparent = true;
+    grid.material.opacity = opacity;
+    grid.material.depthWrite = false;
+    const gx = span >= 1800 ? 0 : Math.round(cx / effStep) * effStep;
+    const gz = span >= 1800 ? 0 : Math.round(cz / effStep) * effStep;
+    grid.position.set(gx, groundAt(gx, gz) + 0.08, gz);
+    gridGroup = new THREE.Group();
+    gridGroup.add(grid);
+    toolLayer.add(gridGroup);
+    dirty = true;
+  }
+
+  // 3D 极简半透明 XYZ 坐标轴 Gizmo + 单根细旋转环（隐藏厚重实心圆盘，保留大范围隐形碰撞体方便抓取）
+  const gizmoGroup = new THREE.Group();
+  gizmoGroup.visible = false;
+  const gizmoHandles = [];
+  {
+    const hitMat = new THREE.MeshBasicMaterial({ transparent: true, opacity: 0, depthWrite: false, depthTest: false, side: THREE.DoubleSide });
+    const mkAxis = (axis, color, dir) => {
+      const mat = new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.56, depthTest: false, depthWrite: false });
+      const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.07, 3.6, 10), mat);
+      const cone = new THREE.Mesh(new THREE.ConeGeometry(0.24, 0.72, 12), mat);
+      const hit = new THREE.Mesh(new THREE.CylinderGeometry(0.36, 0.36, 4.3, 8), hitMat);
+      const g = new THREE.Group();
+      shaft.position.y = 1.8;
+      cone.position.y = 3.96;
+      hit.position.y = 2.15;
+      hit.userData.gizmoAxis = axis;
+      shaft.userData.gizmoAxis = axis;
+      cone.userData.gizmoAxis = axis;
+      g.add(shaft, cone, hit);
+      if (dir === 'x') g.rotation.z = -Math.PI / 2;
+      if (dir === 'z') g.rotation.x = Math.PI / 2;
+      g.renderOrder = 21;
+      gizmoGroup.add(g);
+      gizmoHandles.push(hit, shaft, cone);
+    };
+    mkAxis('x', 0xef4444, 'x'); // 红 = X 东
+    mkAxis('y', 0x22c55e, 'y'); // 绿 = Y 高
+    mkAxis('z', 0x3b82f6, 'z'); // 蓝 = Z 南
+
+    // 隐形中心自由平移区（不遮挡模型，按住中心仍可平面拖动）
+    const centerHit = new THREE.Mesh(new THREE.CircleGeometry(0.48, 16), hitMat);
+    centerHit.rotation.x = -Math.PI / 2;
+    centerHit.position.y = 0.08;
+    centerHit.userData.gizmoAxis = 'xz';
+    gizmoGroup.add(centerHit);
+    gizmoHandles.push(centerHit);
+
+    // 唯一一根半透明小细圆环（绕竖直轴旋转）
+    const rotRing = new THREE.Mesh(
+      new THREE.TorusGeometry(1.75, 0.042, 8, 48),
+      new THREE.MeshBasicMaterial({ color: 0x06b6d4, depthTest: false, depthWrite: false, transparent: true, opacity: 0.62 })
+    );
+    rotRing.rotation.x = Math.PI / 2;
+    rotRing.position.y = 0.08;
+    rotRing.renderOrder = 20;
+    rotRing.userData.gizmoAxis = 'rot';
+    const rotHit = new THREE.Mesh(new THREE.TorusGeometry(1.75, 0.28, 8, 32), hitMat);
+    rotHit.rotation.x = Math.PI / 2;
+    rotHit.position.y = 0.08;
+    rotHit.userData.gizmoAxis = 'rot';
+    gizmoGroup.add(rotRing, rotHit);
+    gizmoHandles.push(rotHit, rotRing);
+  }
+  toolLayer.add(gizmoGroup);
+
+  // 原有树木/路灯多选高亮圈层
+  const sceneSelLayer = new THREE.Group();
+  toolLayer.add(sceneSelLayer);
+  function setSceneHighlights(items = []) {
+    disposeGroup(sceneSelLayer);
+    if (!items.length) { dirty = true; return; }
+    const mat = new THREE.MeshBasicMaterial({ color: 0x06b6d4, side: THREE.DoubleSide, depthTest: false, transparent: true, opacity: 0.92 });
+    const geo = new THREE.RingGeometry(1.4, 2.0, 28);
+    for (const it of items) {
+      if (!Number.isFinite(it.x) || !Number.isFinite(it.z)) continue;
+      const m = new THREE.Mesh(geo, mat);
+      m.rotation.x = -Math.PI / 2;
+      m.position.set(it.x, groundAt(it.x, it.z) + 0.15, it.z);
+      m.renderOrder = 18;
+      sceneSelLayer.add(m);
+    }
+    dirty = true;
+  }
+  let gizmoTarget = null; // { kind: 'placement'|'tree'|'lamp', id, x, z }
+  function updateGizmoTransform() {
+    if (!gizmoTarget || !Number.isFinite(gizmoTarget.x) || !Number.isFinite(gizmoTarget.z)) {
+      gizmoGroup.visible = false;
+      return;
+    }
+    gizmoGroup.visible = true;
+    const gy = Number.isFinite(gizmoTarget.y) ? gizmoTarget.y : groundAt(gizmoTarget.x, gizmoTarget.z);
+    gizmoGroup.position.set(gizmoTarget.x, gy + 0.12, gizmoTarget.z);
+    const dist = state.mode === 'plan' ? planExtent().halfH * 0.7 : camera.position.distanceTo(gizmoGroup.position);
+    const sc = clamp(dist / 36, 0.55, 8);
+    gizmoGroup.scale.setScalar(sc);
+  }
+
+  // 3D 多点测距尺 & 闭合多边形面积/周长计算
+  const measureGroup = new THREE.Group();
+  toolLayer.add(measureGroup);
+  let measurePts = [];
+  let measureClosed = false;
+  function polygonAreaXZ(pts) {
+    if (pts.length < 3) return 0;
+    let sum = 0;
+    for (let i = 0; i < pts.length; i++) {
+      const a = pts[i], b = pts[(i + 1) % pts.length];
+      sum += a.x * b.z - b.x * a.z;
+    }
+    return Math.abs(sum) * 0.5;
+  }
+  function measureSummary() {
+    const segments = [];
+    let totalDist = 0;
+    for (let i = 1; i < measurePts.length; i++) {
+      const a = measurePts[i - 1], b = measurePts[i];
+      const d = Math.hypot(b.x - a.x, b.z - a.z);
+      segments.push(d);
+      totalDist += d;
+    }
+    if (measureClosed && measurePts.length >= 3) {
+      const a = measurePts[measurePts.length - 1], b = measurePts[0];
+      const d = Math.hypot(b.x - a.x, b.z - a.z);
+      segments.push(d);
+      totalDist += d;
+    }
+    const area = measureClosed && measurePts.length >= 3 ? polygonAreaXZ(measurePts) : 0;
+    const lastA = measurePts.length >= 2 ? measurePts[measurePts.length - 2] : measurePts[0];
+    const lastB = measurePts[measurePts.length - 1];
+    const dx = lastA && lastB ? lastB.x - lastA.x : 0;
+    const dz = lastA && lastB ? lastB.z - lastA.z : 0;
+    return {
+      points: measurePts.map(p => ({ x: p.x, z: p.z, y: p.y })),
+      segments,
+      totalDist,
+      dist: totalDist,
+      dx,
+      dz,
+      area,
+      closed: measureClosed,
+      step: measurePts.length,
+      a: measurePts[0] ? { x: measurePts[0].x, z: measurePts[0].z } : null,
+      b: lastB ? { x: lastB.x, z: lastB.z } : null,
+    };
+  }
+  function redrawMeasure() {
+    disposeGroup(measureGroup);
+    if (!measurePts.length) {
+      options.onMeasure?.(null);
+      dirty = true;
+      return;
+    }
+    const pinMat = new THREE.MeshBasicMaterial({ color: 0xf97316, depthTest: false });
+    const startMat = new THREE.MeshBasicMaterial({ color: 0x16a34a, depthTest: false });
+    for (let i = 0; i < measurePts.length; i++) {
+      const p = measurePts[i];
+      const pin = new THREE.Mesh(new THREE.SphereGeometry(i === 0 ? 0.55 : 0.42, 12, 10), i === 0 ? startMat : pinMat);
+      pin.position.set(p.x, p.y, p.z);
+      pin.renderOrder = 22;
+      measureGroup.add(pin);
+    }
+    if (measurePts.length >= 2) {
+      const linePts = measureClosed ? [...measurePts, measurePts[0]] : measurePts;
+      const line = new THREE.Line(
+        new THREE.BufferGeometry().setFromPoints(linePts),
+        new THREE.LineBasicMaterial({ color: 0xf97316, depthTest: false })
+      );
+      line.renderOrder = 22;
+      measureGroup.add(line);
+    }
+    if (measureClosed && measurePts.length >= 3) {
+      const shape = new THREE.Shape(measurePts.map(p => new THREE.Vector2(p.x, -p.z)));
+      const geo = new THREE.ShapeGeometry(shape);
+      const fill = new THREE.Mesh(
+        geo,
+        new THREE.MeshBasicMaterial({ color: 0xf59e0b, transparent: true, opacity: 0.24, side: THREE.DoubleSide, depthTest: false })
+      );
+      fill.rotation.x = -Math.PI / 2;
+      const avgY = measurePts.reduce((s, p) => s + p.y, 0) / measurePts.length;
+      fill.position.y = avgY + 0.05;
+      fill.renderOrder = 21;
+      measureGroup.add(fill);
+    }
+    const info = measureSummary();
+    options.onMeasure?.(info);
+    if (info.closed) {
+      options.onStatus?.(`多边形已闭合 · 周长 ${info.totalDist.toFixed(2)} m · 面积 ${info.area.toFixed(2)} ㎡（${(info.area / 666.67).toFixed(3)} 亩）`);
+    } else if (measurePts.length >= 2) {
+      options.onStatus?.(`已测 ${measurePts.length} 点 · 总长 ${info.totalDist.toFixed(2)} m（按住 ⌘/Shift 继续连点，点绿色起点可闭合算面积）`);
+    } else {
+      options.onStatus?.(`测距起点 (${measurePts[0].x.toFixed(1)}, ${measurePts[0].z.toFixed(1)}) · 按住 ⌘/Shift 可连续多点测距`);
+    }
+    dirty = true;
+  }
+  function clearMeasure() {
+    measurePts = [];
+    measureClosed = false;
+    redrawMeasure();
+  }
+  function closeMeasure() {
+    if (measurePts.length < 3) return;
+    measureClosed = true;
+    redrawMeasure();
+  }
+  function undoMeasurePoint() {
+    if (!measurePts.length) return;
+    if (measureClosed) { measureClosed = false; redrawMeasure(); return; }
+    measurePts.pop();
+    redrawMeasure();
+  }
+  function pushMeasurePoint(x, z, { keepChain = false } = {}) {
+    if (measureClosed) { measurePts = []; measureClosed = false; }
+    else if (!keepChain && measurePts.length >= 2) { measurePts = []; }
+    if (measurePts.length >= 3) {
+      const first = measurePts[0];
+      if (Math.hypot(first.x - x, first.z - z) < 3.0) {
+        measureClosed = true;
+        redrawMeasure();
+        return;
+      }
+    }
+    const y = groundAt(x, z) + 0.2;
+    measurePts.push(new THREE.Vector3(x, y, z));
+    redrawMeasure();
+  }
+
+  // 内置树/灯可编辑原始数据与覆盖层
+  let rawTreeData = null;
+  let activeTrees = []; // [{ idx, x, z, species, height, bearing }]
+  let rawLampData = null;
+  let activeLamps = []; // [{ idx, x, z, type, bearing }]
+  let nightObj = null;
+  let sceneEdits = { trees: {}, lamps: {} };
+  let timeOfDay = 'day';
+
+  function pickBuiltInSceneItem(x, z) {
+    let bestLamp = null, bestLampD = 2.8;
+    if (state.layers.lamps) {
+      for (const l of activeLamps) {
+        const d = Math.hypot(l.x - x, l.z - z);
+        if (d < bestLampD) { bestLampD = d; bestLamp = l; }
+      }
+    }
+    if (bestLamp) return { kind: 'lamp', ...bestLamp };
+    let bestTree = null, bestTreeD = 3.8;
+    if (state.layers.trees) {
+      for (const t of activeTrees) {
+        const d = Math.hypot(t.x - x, t.z - z);
+        if (d < bestTreeD) { bestTreeD = d; bestTree = t; }
+      }
+    }
+    if (bestTree) return { kind: 'tree', ...bestTree };
+    return null;
+  }
 
   const surfaces = [];                      // 可落点的模型 mesh
   const land = [];                          // 落地高度查询用的非水面 mesh
   const waterMeshes = [];                   // 水面：树和灯不能长在水里
+  const lawnMeshes = [];                    // 校园草坪地表网格（图层「草坪」开关同步控制）
   const markers = new Map();                // id → group
   const contentModels = new Map();          // type.model → Promise<{root}>
   const state = {
@@ -204,7 +481,7 @@ export function createCampusMap3d(host, options = {}) {
   if (state.mode === 'plan') scene.fog = null;
 
   // ---- 高度查询：和游戏一样，把朝上的三角面建成网格索引，查询是 O(1)（逐点射线在上万网格上太慢）----
-  let surfaceQuery = null, waterQuery = null, lawnQuery = null;
+  let surfaceQuery = null, waterQuery = null, lawnQuery = null, blockedAt = null;
   function buildGroundIndex() {
     const roof = /屋面|屋盖|围墙|外墙/;
     const isWaterMesh = mesh => {
@@ -215,6 +492,27 @@ export function createCampusMap3d(host, options = {}) {
     surfaceQuery = createSurfaceHeight(modelGroup, mesh => mesh.visible && !isWaterMesh(mesh) && !roof.test(mesh.userData.name || mesh.name));
     waterQuery = createSurfaceHeight(modelGroup, mesh => isWaterMesh(mesh), 0.2);
     lawnQuery = createSurfaceHeight(modelGroup, mesh => mesh.visible && /草坪|草地|绿地|草坡|花草地|种植/.test(mesh.userData.name || mesh.name));
+    // 与游戏主程序 main.js 完全一致的硬化/道路/广场铺装遮罩，确保道路和硬地一根草都不长
+    const namedRoad = /^(?:道路 · |道路改版 · (?!内环1米绿化带))/;
+    const hardscapeAt = createSurfaceHeight(modelGroup, mesh => {
+      if (!mesh.visible) return false;
+      const name = mesh.userData.name || mesh.name;
+      if (namedRoad.test(name) || /^(校园道路[ ·]|校园车行路网|校园支路|roads__|.*_(?:earth|concrete)_path__|.*boardwalk__)|步道|土径|人行道|屋盖|屋面|台阶|桥面/.test(name)) return true;
+      return !/草坪|草地|绿地|草坡|花草地/.test(name) && /铺装|地砖|硬化|盲道|栈道|停车|球场|塑胶跑道|水泥地/.test(name);
+    }, 0.35);
+    const streetAt = createSurfaceHeight(modelGroup, mesh =>
+      mesh.visible && /^(?:道路 · |道路改版 · (?:连续沥青车行面|路侧同色沥青)|人行道 · )/.test(mesh.userData.name || mesh.name), 0.35);
+    const plazaPavingAt = createSurfaceHeight(modelGroup, mesh =>
+      mesh.visible && /^(?:南门校正 · 图书馆南广场|library_square__图书馆广场(?:浅灰石砖|深灰铺装))$/.test(mesh.userData.name || mesh.name), 0.35);
+    const plazaLawn = createSurfaceHeight(modelGroup, mesh => {
+      if (!mesh.visible) return false;
+      const name = mesh.userData.name || mesh.name;
+      return /^(?:南门校正 · 图书馆南广场绿地|library_square__图书馆馆脚绿篱底)$/.test(name) || /(?:square__|plaza|广场).*(?:草坪|草地|种植池|绿篱底)/i.test(name);
+    });
+    blockedAt = (x, z, ground) =>
+      (plazaPavingAt(x, z) !== undefined && plazaLawn(x, z) === undefined) ||
+      (hardscapeAt(x, z) ?? -Infinity) >= ground + 0.004 ||
+      (streetAt(x, z) ?? -Infinity) >= ground - 0.018;
   }
   const surfaceAt = (x, z) => (surfaceQuery ? surfaceQuery(x, z) : undefined);
   const groundAt = (x, z) => surfaceAt(x, z) ?? 0;
@@ -261,13 +559,21 @@ export function createCampusMap3d(host, options = {}) {
   function applyMarkerStyle(group, { selected, hovered }) {
     const parts = group.userData.marker;
     if (!parts) return;
-    const lit = selected || hovered;
-    parts.halo.visible = lit;
-    parts.haloMaterial.color.set(hovered ? '#e6b466' : HALO);
-    parts.haloMaterial.opacity = hovered ? 1 : .82;
-    parts.material.opacity = lit ? .98 : .78;
-    parts.ring.scale.setScalar(selected ? 1.18 : 1);
-    parts.dot.scale.setScalar(lit ? 1.4 : 1);
+    // 选中项已有半透明 XYZ 轴与细环，隐藏厚重的紫色/棕色叠环，避免遮挡物体
+    if (selected) {
+      parts.halo.visible = false;
+      parts.ring.visible = false;
+      parts.dot.visible = false;
+      return;
+    }
+    parts.ring.visible = true;
+    parts.dot.visible = true;
+    parts.halo.visible = hovered;
+    parts.haloMaterial.color.set('#e6b466');
+    parts.haloMaterial.opacity = 0.65;
+    parts.material.opacity = hovered ? 0.85 : 0.45;
+    parts.ring.scale.setScalar(1);
+    parts.dot.scale.setScalar(hovered ? 1.2 : 0.9);
   }
 
   function applySelection() {
@@ -297,6 +603,19 @@ export function createCampusMap3d(host, options = {}) {
     return contentModels.get(type.id);
   }
 
+  function applyPlacementTransform(model, placement, y) {
+    const yOff = Number.isFinite(placement.yOffset) ? placement.yOffset : 0;
+    const sc = Math.max(0.1, Math.min(10, Number(placement.scale) || 1));
+    const ax = Math.max(0.2, Math.min(5, Number(placement.aspectX) || 1));
+    const ay = Math.max(0.2, Math.min(5, Number(placement.aspectY) || 1));
+    const az = Math.max(0.2, Math.min(5, Number(placement.aspectZ) || 1));
+    model.position.set(placement.x, y + yOff, placement.z);
+    model.rotation.y = -THREE.MathUtils.degToRad(Number(placement.bearing) || 0);
+    const base = model.userData.baseScale;
+    if (base) model.scale.set(base.x * sc * ax, base.y * sc * ay, base.z * sc * az);
+    else model.scale.set(sc * ax, sc * ay, sc * az);
+  }
+
   function attachContent(placement, y) {
     const point = contentFor(placement.type);
     if (!point) return;
@@ -308,16 +627,36 @@ export function createCampusMap3d(host, options = {}) {
       }
       // 同一个类型可能被投放多次，每次都要单独克隆，不能共用同一个对象
       const model = root.clone(true);
-      model.position.set(placement.x, y, placement.z);
-      model.rotation.y = -THREE.MathUtils.degToRad(Number(placement.bearing) || 0);
+      model.userData.baseScale = root.scale.clone();
       model.userData.content = placement.id;
+      applyPlacementTransform(model, placement, y);
       contentLayer.add(model);
       dirty = true;
     }).catch(error => console.warn('[三维投放] 自定义模型未加载', placement.name, error));
   }
 
+  // ---- 贴字（墙面/地面 3D 文字贴花）----
+  const textDecalLayer = new THREE.Group();
+  scene.add(textDecalLayer);
+  let textDecalSig = '';
+  function rebuildTextDecals() {
+    const list = state.placements.filter(p => p.kind === 'text');
+    const sig = JSON.stringify(list);
+    if (sig === textDecalSig) return;
+    textDecalSig = sig;
+    disposeGroup(textDecalLayer);
+    for (const point of list) {
+      const mesh = createTextDecalMesh(point);
+      mesh.userData.id = point.id;
+      mesh.traverse(n => { if (n.isMesh) n.userData.id = point.id; });
+      textDecalLayer.add(mesh);
+    }
+    textDecalLayer.visible = state.layers.placements;
+    dirty = true;
+  }
+
   // ---- 投放标记 ----
-  /** 让自定义模型图层和当前投放列表对齐：缺的补上、多的删掉、已有的不动 */
+  /** 让自定义模型图层和当前投放列表对齐：缺的补上、多的删掉、已有的同步更新坐标/旋转/缩放 */
   function syncContent() {
     const wanted = new Map();
     for (const point of state.placements) if (point.type) wanted.set(point.id, point);
@@ -325,10 +664,16 @@ export function createCampusMap3d(host, options = {}) {
       if (!wanted.has(child.userData.content)) { contentLayer.remove(child); disposeGroup(child); }
     }
     for (const [id, point] of wanted) {
-      if (contentLayer.children.some(child => child.userData.content === id)) continue;
+      const existing = contentLayer.children.find(child => child.userData.content === id);
       const y = Number.isFinite(point.ground) ? point.ground : groundAt(point.x, point.z);
+      if (existing) {
+        applyPlacementTransform(existing, point, y);
+        dirty = true;
+        continue;
+      }
       attachContent(point, y);
     }
+    rebuildTextDecals();
   }
 
   // 每次投放/移动都全量重建的话，几十个投放点就要重建几百个网格，点一下卡两百毫秒。
@@ -395,7 +740,7 @@ export function createCampusMap3d(host, options = {}) {
       if (point.kind !== 'tree' || point.type) continue;
       if (String(point.species ?? 'broad') !== species) continue;
       const ground = groundAt(point.x, point.z);
-      const height = 8;
+      const height = 8 * Math.max(0.2, Math.min(4, Number(point.scale) || 1));
       rows.push([point.x, point.z, ground, 5, height, 0, ground, Number.isFinite(point.bearing) ? point.bearing : undefined]);
     }
     return rows;
@@ -468,6 +813,9 @@ export function createCampusMap3d(host, options = {}) {
       night.setQuality(0);      // 管理端不要六盏聚光灯抢性能
       night.setWeight(1);       // 但灯泡、光晕、光池要看得见
       night.group.name = '投放路灯';
+      for (const point of state.placements) {
+        if (point.kind === 'lamp' && point.type) night.hidePost?.(point.id);
+      }
       placedLampLayer.add(night.group);
       placedLamp = night;
     } catch (error) {
@@ -494,15 +842,21 @@ export function createCampusMap3d(host, options = {}) {
       if (!Number.isFinite(point.x) || !Number.isFinite(point.z)) continue;
       seen.add(point.id);
       // 车模是合并几何 + 共享材质的克隆，一次 clone 不便宜：位置朝向没变就原地不动
-      const key = `${point.kind}|${point.x}|${point.z}|${Number(point.bearing) || 0}`;
+      const sc = Math.max(0.1, Math.min(10, Number(point.scale) || 1));
+      const ax = Math.max(0.2, Math.min(5, Number(point.aspectX) || 1));
+      const ay = Math.max(0.2, Math.min(5, Number(point.aspectY) || 1));
+      const az = Math.max(0.2, Math.min(5, Number(point.aspectZ) || 1));
+      const yOff = Number.isFinite(point.yOffset) ? point.yOffset : 0;
+      const key = `${point.kind}|${point.x}|${point.z}|${yOff}|${Number(point.bearing) || 0}|${sc}|${ax}|${ay}|${az}`;
       const existing = vehicleModels.get(point.id);
       count++;
       if (existing?.key === key) continue;
       if (existing) { vehicleLayer.remove(existing.model); vehicleModels.delete(point.id); }
       const model = vehicleSource(point.kind).clone(true);
-      model.position.set(point.x, groundAt(point.x, point.z), point.z);
-      // 和游戏里 parkBike(..., -bearing) 一致：正面朝 -Z，转 -bearing 度
+      model.position.set(point.x, groundAt(point.x, point.z) + yOff, point.z);
+      // 和游戏里 parkBike(..., -bearing) 一致：正面朝 -Z，转 -bearing 度；底部中心向上缩放
       model.rotation.y = -THREE.MathUtils.degToRad(Number(point.bearing) || 0);
+      model.scale.set(sc * ax, sc * ay, sc * az);
       model.userData.vehicle = point.id;
       vehicleLayer.add(model);
       vehicleModels.set(point.id, { model, key });
@@ -630,18 +984,52 @@ export function createCampusMap3d(host, options = {}) {
     return moved;
   }
 
+  function makeAnimalSprite(animal) {
+    const isDog = animal.kind === 'dog';
+    const label = animal.name || (isDog ? '校园小狗' : '校园小猫');
+    const c = document.createElement('canvas');
+    c.width = 160; c.height = 64;
+    const ctx = c.getContext('2d');
+    ctx.fillStyle = isDog ? 'rgba(139,83,47,0.92)' : 'rgba(163,62,102,0.92)';
+    ctx.beginPath();
+    ctx.roundRect(6, 10, 148, 44, 22);
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(255,250,240,0.95)';
+    ctx.lineWidth = 3;
+    ctx.stroke();
+    ctx.fillStyle = '#fffaf0';
+    ctx.font = '700 22px "PingFang SC", "Microsoft YaHei", system-ui, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText((isDog ? '狗 · ' : '猫 · ') + label.slice(0, 5), 80, 33);
+    const tex = new THREE.CanvasTexture(c);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    const mat = new THREE.SpriteMaterial({ map: tex, transparent: true, depthTest: false, depthWrite: false });
+    const sp = new THREE.Sprite(mat);
+    sp.scale.set(9.5, 3.8, 1);
+    sp.renderOrder = 14;
+    return sp;
+  }
+
   function rebuildAnimals() {
     clearGroup(animalLayer);
     const list = state.animals.filter(animal => Number.isFinite(animal?.x) && Number.isFinite(animal?.z));
-    if (!list.length) { dirty = true; return; }
-    const geometry = new THREE.SphereGeometry(1.6, 12, 9);
-    const catMaterial = new THREE.MeshBasicMaterial({ color: COLORS.cat, toneMapped: false });
-    const dogMaterial = new THREE.MeshBasicMaterial({ color: COLORS.dog, toneMapped: false });
+    if (!list.length) { animalCount = 0; dirty = true; return; }
+    const pinGeo = new THREE.SphereGeometry(0.85, 10, 8);
+    const catMat = new THREE.MeshBasicMaterial({ color: COLORS.cat, depthTest: false, toneMapped: false });
+    const dogMat = new THREE.MeshBasicMaterial({ color: COLORS.dog, depthTest: false, toneMapped: false });
     for (const animal of list) {
-      const dot = new THREE.Mesh(geometry, animal.kind === 'dog' ? dogMaterial : catMaterial);
-      dot.position.set(animal.x, groundAt(animal.x, animal.z) + 2.4, animal.z);
-      dot.userData.animal = animal;
-      animalLayer.add(dot);
+      const y = groundAt(animal.x, animal.z);
+      const g = new THREE.Group();
+      g.position.set(animal.x, y, animal.z);
+      g.userData.animal = animal;
+      const pin = new THREE.Mesh(pinGeo, animal.kind === 'dog' ? dogMat : catMat);
+      pin.position.y = 1.0;
+      pin.renderOrder = 13;
+      const badge = makeAnimalSprite(animal);
+      badge.position.y = 4.2;
+      g.add(pin, badge);
+      animalLayer.add(g);
     }
     animalLayer.visible = state.layers.animals;
     animalCount = list.length;
@@ -686,26 +1074,48 @@ export function createCampusMap3d(host, options = {}) {
     const rect = canvas.getBoundingClientRect();
     pointer.set(((clientX - rect.left) / rect.width) * 2 - 1, -((clientY - rect.top) / rect.height) * 2 + 1);
     raycaster.setFromCamera(pointer, activeCamera());
-    const onMarker = raycaster.intersectObjects([markerLayer], true);
+    const onMarker = raycaster.intersectObjects([markerLayer, textDecalLayer, contentLayer, vehicleLayer], true);
     if (onMarker.length) {
       let node = onMarker[0].object;
-      while (node && !node.userData.id && node.parent) node = node.parent;
-      if (node?.userData?.id) return { id: node.userData.id };
+      while (node && !node.userData.id && !node.userData.content && !node.userData.vehicle && node.parent) node = node.parent;
+      const pickedId = node?.userData?.id || node?.userData?.content || node?.userData?.vehicle;
+      if (pickedId) return { id: pickedId };
     }
     const hits = raycaster.intersectObjects(surfaces, true);
     if (!hits.length) return null;
+    const wantSurfaceNormal = editorTool === 'place' && state.placing === 'text';
     let chosen = null;
-    for (const hit of hits) {
-      const normal = hit.face?.normal;
-      if (!normal || Math.abs(normal.y) > 0.42) { chosen = hit; break; }
+    if (wantSurfaceNormal) {
+      chosen = hits[0];
+    } else {
+      for (const hit of hits) {
+        const normal = hit.face?.normal;
+        if (!normal || Math.abs(normal.y) > 0.42) { chosen = hit; break; }
+      }
     }
     const point = chosen ?? hits[0];
     const x = clamp(point.point.x, -900, 900);
     const z = clamp(point.point.z, -700, 700);
+    const y = Number(point.point.y.toFixed(2));
+    const wn = point.face?.normal
+      ? point.face.normal.clone().transformDirection(point.object.matrixWorld).normalize()
+      : new THREE.Vector3(0, 1, 0);
+    // 确保法线朝向相机一侧，避免贴字反贴进墙里
+    const toCam = activeCamera().position.clone().sub(point.point);
+    if (wn.dot(toCam) < 0) wn.negate();
     // 点到的可能是楼顶、雨棚、台阶顶面：实体按地面高度落地会钻进去，所以先把高差报出去
     const ground = surfaceAt(x, z);
     const raised = ground === undefined ? 0 : Math.max(0, point.point.y - ground);
-    return { x: Math.round(x * 100) / 100, z: Math.round(z * 100) / 100, water: inWater(x, z), raised };
+    return {
+      x: Math.round(x * 100) / 100,
+      y,
+      z: Math.round(z * 100) / 100,
+      nx: Number(wn.x.toFixed(3)),
+      ny: Number(wn.y.toFixed(3)),
+      nz: Number(wn.z.toFixed(3)),
+      water: inWater(x, z),
+      raised,
+    };
   }
 
   /** 矩形框选：落在框里的投放点全部返回（用屏幕坐标判断，跟视觉一致） */
@@ -742,11 +1152,95 @@ export function createCampusMap3d(host, options = {}) {
     return ids;
   }
 
+  function pointInPoly(screen, points) {
+    let inside = false;
+    for (let i = 0, j = points.length - 1; i < points.length; j = i++) {
+      const a = points[i], b = points[j];
+      if ((a.y > screen.y) === (b.y > screen.y)) continue;
+      if (screen.x >= (b.x - a.x) * (screen.y - a.y) / (b.y - a.y) + a.x) continue;
+      inside = !inside;
+    }
+    return inside;
+  }
+
+  /** 矩形框选校园原有树木与路灯（支持 3D 透视与正射图） */
+  function pickSceneInRect(rect) {
+    const left = Math.min(rect.x1, rect.x2), right = Math.max(rect.x1, rect.x2);
+    const top = Math.min(rect.y1, rect.y2), bottom = Math.max(rect.y1, rect.y2);
+    const found = [];
+    if (state.layers.trees) {
+      for (const t of activeTrees) {
+        const s = projectToScreen(t.x, groundAt(t.x, t.z) + 1.2, t.z);
+        if (!s || s.x < left || s.x > right || s.y < top || s.y > bottom) continue;
+        found.push({ kind: 'tree', idx: t.idx });
+      }
+    }
+    if (state.layers.lamps) {
+      for (const l of activeLamps) {
+        const s = projectToScreen(l.x, groundAt(l.x, l.z) + 1.2, l.z);
+        if (!s || s.x < left || s.x > right || s.y < top || s.y > bottom) continue;
+        found.push({ kind: 'lamp', idx: l.idx });
+      }
+    }
+    return found;
+  }
+
+  /** 套索框选校园原有树木与路灯 */
+  function pickSceneInPolygon(points) {
+    if (points.length < 3) return [];
+    const found = [];
+    if (state.layers.trees) {
+      for (const t of activeTrees) {
+        const s = projectToScreen(t.x, groundAt(t.x, t.z) + 1.2, t.z);
+        if (s && pointInPoly(s, points)) found.push({ kind: 'tree', idx: t.idx });
+      }
+    }
+    if (state.layers.lamps) {
+      for (const l of activeLamps) {
+        const s = projectToScreen(l.x, groundAt(l.x, l.z) + 1.2, l.z);
+        if (s && pointInPoly(s, points)) found.push({ kind: 'lamp', idx: l.idx });
+      }
+    }
+    return found;
+  }
+
   function placeAt(clientX, clientY, extra = {}) {
     const hit = pick(clientX, clientY);
     if (!hit) return;
-    if (hit.id) { options.onSelect?.(hit.id, extra); return; }
-    if (Number.isFinite(hit.x)) options.onPick?.(hit.x, hit.z, { water: hit.water, raised: hit.raised });
+    if (editorTool === 'measure') {
+      if (Number.isFinite(hit.x)) pushMeasurePoint(snapVal(hit.x), snapVal(hit.z), { keepChain: Boolean(extra.keepChain) });
+      return;
+    }
+    if (editorTool === 'eyedropper') {
+      if (hit.id) { options.onEyedropper?.({ kind: 'placement', id: hit.id }); return; }
+      if (Number.isFinite(hit.x)) {
+        const built = pickBuiltInSceneItem(hit.x, hit.z);
+        if (built) { options.onEyedropper?.(built); return; }
+      }
+      options.onStatus?.('未吸取到树木、路灯或投放物体');
+      return;
+    }
+    if ((editorTool === 'select' || editorTool === 'marquee' || editorTool === 'lasso') && !state.route) {
+      if (hit.id) { options.onSelect?.(hit.id, extra); return; }
+      if (Number.isFinite(hit.x)) {
+        const built = pickBuiltInSceneItem(hit.x, hit.z);
+        if (built) { options.onSelectSceneItem?.(built, extra); return; }
+      }
+      options.onSelectSceneItem?.(null, extra);
+      return;
+    }
+    if (hit.id && !state.route) { options.onSelect?.(hit.id, extra); return; }
+    if (Number.isFinite(hit.x)) {
+      const sx = snapVal(hit.x), sz = snapVal(hit.z);
+      options.onPick?.(sx, sz, {
+        water: inWater(sx, sz),
+        raised: hit.raised,
+        y: hit.y,
+        nx: hit.nx,
+        ny: hit.ny,
+        nz: hit.nz,
+      });
+    }
   }
 
   // ---- 正射图的平移 / 缩放 ----
@@ -809,8 +1303,77 @@ export function createCampusMap3d(host, options = {}) {
       hint.textContent = hintText();
       return;
     }
+    // 鼠标中键在正射图下随时平移画面
+    if (event.button === 1 && state.mode === 'plan') {
+      event.preventDefault();
+      drag = { x: event.clientX, y: event.clientY, time: performance.now(), moved: 0, pan: true };
+      try { canvas.setPointerCapture(event.pointerId); } catch { /* 忽略 */ }
+      return;
+    }
     if (event.button !== 0) return;
-    drag = { x: event.clientX, y: event.clientY, time: performance.now(), moved: 0, pan: state.mode === 'plan' && !fly.on };
+    const unlocked = document.pointerLockElement !== canvas;
+    // 正射图下按住空格键 + 左键，随时平移画面
+    if (state.mode === 'plan' && spacePanHeld) {
+      drag = { x: event.clientX, y: event.clientY, time: performance.now(), moved: 0, pan: true };
+      try { canvas.setPointerCapture(event.pointerId); } catch { /* 忽略 */ }
+      event.preventDefault();
+      return;
+    }
+    // 1) 仅在选择/框选/套索模式下检测 3D 坐标轴 Gizmo 手柄（投放/测距/吸管模式不抢点击）
+    const gizmoActive = editorTool === 'select' || editorTool === 'marquee' || editorTool === 'lasso';
+    if (gizmoActive && gizmoGroup.visible && gizmoTarget && unlocked) {
+      gizmoGroup.updateMatrixWorld(true);
+      const rect = canvas.getBoundingClientRect();
+      ndc.set(((event.clientX - rect.left) / rect.width) * 2 - 1, -((event.clientY - rect.top) / rect.height) * 2 + 1);
+      raycaster.setFromCamera(ndc, activeCamera());
+      const ghits = raycaster.intersectObjects(gizmoHandles, false);
+      const axis = ghits[0]?.object?.userData?.gizmoAxis;
+      if (axis === 'x' || axis === 'y' || axis === 'z' || axis === 'xz' || axis === 'rot') {
+        const plane = new THREE.Plane(new THREE.Vector3(0, 1, 0), -gizmoGroup.position.y);
+        const pt = new THREE.Vector3();
+        raycaster.ray.intersectPlane(plane, pt);
+        const ox = Number.isFinite(pt.x) ? pt.x : gizmoTarget.x;
+        const oz = Number.isFinite(pt.z) ? pt.z : gizmoTarget.z;
+        drag = {
+          gizmoAxis: axis,
+          startX: gizmoTarget.x,
+          startY: gizmoTarget.y ?? groundAt(gizmoTarget.x, gizmoTarget.z),
+          startZ: gizmoTarget.z,
+          originX: ox,
+          originZ: oz,
+          startClientY: event.clientY,
+          startAngle: Math.atan2(ox - gizmoTarget.x, -(oz - gizmoTarget.z)),
+          x: event.clientX, y: event.clientY, time: performance.now(), moved: 0,
+        };
+        controls.enabled = false;
+        try { canvas.setPointerCapture(event.pointerId); } catch { /* 忽略 */ }
+        event.preventDefault();
+        return;
+      }
+    }
+    // 2) 处于框选/套索模式时，即使鼠标处于锁定状态，左键拖动也可直接框选或套索，并自动解锁鼠标
+    const shouldDragSelect = state.mode === 'plan'
+      ? (editorTool === 'marquee' || editorTool === 'lasso')
+      : (editorTool === 'select' || editorTool === 'marquee' || editorTool === 'lasso');
+    if (shouldDragSelect && !state.route) {
+      const wasLocked = !unlocked;
+      const rect = canvas.getBoundingClientRect();
+      const sx = wasLocked ? rect.left + rect.width / 2 : event.clientX;
+      const sy = wasLocked ? rect.top + rect.height / 2 : event.clientY;
+      if (wasLocked) document.exitPointerLock?.();
+      drag = {
+        dragSelect: editorTool === 'lasso' ? 'lasso' : 'marquee',
+        startedSelect: false,
+        wasLocked,
+        additive: event.metaKey === true || event.ctrlKey === true || event.shiftKey === true,
+        startX: sx, startY: sy,
+        x: sx, y: sy, time: performance.now(), moved: 0,
+      };
+      try { canvas.setPointerCapture(event.pointerId); } catch { /* 忽略 */ }
+      event.preventDefault();
+      return;
+    }
+    drag = { x: event.clientX, y: event.clientY, time: performance.now(), moved: 0, pan: state.mode === 'plan' && !fly.on && editorTool === 'select' };
     if (drag.pan) {
       try { canvas.setPointerCapture(event.pointerId); } catch { /* 忽略 */ }
       event.preventDefault();
@@ -818,6 +1381,60 @@ export function createCampusMap3d(host, options = {}) {
   });
   let hoverPickAt = 0;
   canvas.addEventListener('pointermove', event => {
+    if (drag?.gizmoAxis && event.buttons) {
+      drag.moved += Math.abs(event.clientX - drag.x) + Math.abs(event.clientY - drag.y);
+      drag.x = event.clientX; drag.y = event.clientY;
+      if (drag.gizmoAxis === 'y') {
+        const dist = state.mode === 'plan' ? 40 : camera.position.distanceTo(gizmoGroup.position);
+        const dy = Number((((drag.startClientY - event.clientY) / 180) * Math.max(4, dist * 0.28)).toFixed(2));
+        gizmoTarget.y = drag.startY + dy;
+        updateGizmoTransform();
+        options.onGizmoMove?.({ ...gizmoTarget, dx: 0, dy, dz: 0 });
+        dirty = true;
+        return;
+      }
+      const rect = canvas.getBoundingClientRect();
+      ndc.set(((event.clientX - rect.left) / rect.width) * 2 - 1, -((event.clientY - rect.top) / rect.height) * 2 + 1);
+      raycaster.setFromCamera(ndc, activeCamera());
+      const plane = new THREE.Plane(new THREE.Vector3(0, 1, 0), -gizmoGroup.position.y);
+      const pt = new THREE.Vector3();
+      if (raycaster.ray.intersectPlane(plane, pt)) {
+        if (drag.gizmoAxis === 'rot') {
+          const curAngle = Math.atan2(pt.x - gizmoTarget.x, -(pt.z - gizmoTarget.z));
+          let deltaDeg = THREE.MathUtils.radToDeg(curAngle - drag.startAngle);
+          if (gridState.on && !event.shiftKey) deltaDeg = Math.round(deltaDeg / 15) * 15;
+          else deltaDeg = Math.round(deltaDeg);
+          options.onGizmoRotate?.({ ...gizmoTarget, deltaDeg, shiftKey: event.shiftKey === true });
+          dirty = true;
+        } else {
+          const rawX = (drag.gizmoAxis === 'x' || drag.gizmoAxis === 'xz') ? drag.startX + (pt.x - drag.originX) : drag.startX;
+          const rawZ = (drag.gizmoAxis === 'z' || drag.gizmoAxis === 'xz') ? drag.startZ + (pt.z - drag.originZ) : drag.startZ;
+          const nx = clamp(snapVal(rawX), -900, 900);
+          const nz = clamp(snapVal(rawZ), -700, 700);
+          const dx = nx - drag.startX;
+          const dz = nz - drag.startZ;
+          gizmoTarget.x = nx;
+          gizmoTarget.z = nz;
+          updateGizmoTransform();
+          options.onGizmoMove?.({ ...gizmoTarget, dx, dy: 0, dz });
+          dirty = true;
+        }
+      }
+      return;
+    }
+    if (drag?.dragSelect && event.buttons) {
+      const dx = event.clientX - drag.x, dy = event.clientY - drag.y;
+      drag.x = event.clientX; drag.y = event.clientY;
+      drag.moved += Math.abs(dx) + Math.abs(dy);
+      if (!drag.startedSelect && drag.moved > 6) {
+        drag.startedSelect = true;
+        options.onDragSelect?.({ phase: 'start', mode: drag.dragSelect, x: drag.startX, y: drag.startY, additive: drag.additive });
+      }
+      if (drag.startedSelect) {
+        options.onDragSelect?.({ phase: 'move', mode: drag.dragSelect, x: event.clientX, y: event.clientY, additive: drag.additive });
+      }
+      return;
+    }
     if (drag?.pan && event.buttons) {
       const dx = event.clientX - drag.x, dy = event.clientY - drag.y;
       drag.x = event.clientX; drag.y = event.clientY;
@@ -825,21 +1442,49 @@ export function createCampusMap3d(host, options = {}) {
       panPlan(dx, dy);
       return;
     }
-    if (fly.on || event.buttons) return;
+    if (document.pointerLockElement === canvas || event.buttons) return;
     // 全模型射线检测很贵：悬停光标 100ms 更新一次就够了，别每个 mousemove 都做
     const now = performance.now();
     if (now - hoverPickAt < 100) return;
     hoverPickAt = now;
     const hit = pick(event.clientX, event.clientY);
-    canvas.style.cursor = hit?.id ? 'pointer' : (state.placing || hit) ? 'crosshair' : 'default';
+    if (hit && Number.isFinite(hit.x)) {
+      options.onCursor?.({ x: hit.x, z: hit.z, y: groundAt(hit.x, hit.z) });
+    }
+    canvas.style.cursor = hit?.id ? 'pointer' : (editorTool === 'select' || editorTool === 'lasso') ? 'default' : 'crosshair';
   });
   const endDrag = event => {
     if (!drag) return;
+    if (drag.gizmoAxis) {
+      const moved = drag.moved;
+      const axis = drag.gizmoAxis;
+      drag = null;
+      if (moved > 4 && gizmoTarget) {
+        options.onGizmoEnd?.({ ...gizmoTarget, axis });
+        return;
+      }
+      // 只是轻轻点了一下（没有拖动），说明用户想点击选中其它模型，放行给 placeAt
+      const add = event.metaKey === true || event.ctrlKey === true || event.shiftKey === true;
+      placeAt(event.clientX, event.clientY, { additive: add });
+      return;
+    }
+    if (drag.dragSelect) {
+      const d = drag;
+      drag = null;
+      if (document.pointerLockElement === canvas) document.exitPointerLock?.();
+      if (d.startedSelect) {
+        options.onDragSelect?.({ phase: 'end', mode: d.dragSelect, x: event.clientX, y: event.clientY, additive: d.additive });
+        return;
+      }
+      const add = event.metaKey === true || event.ctrlKey === true || event.shiftKey === true || d.additive;
+      placeAt(d.wasLocked ? d.startX : event.clientX, d.wasLocked ? d.startY : event.clientY, { additive: add });
+      return;
+    }
     const moved = drag.moved;
     const elapsed = performance.now() - drag.time;
     drag = null;
     if (moved > 6 || elapsed > 700) return;
-    const additive = { additive: event.shiftKey === true };
+    const additive = { additive: event.metaKey === true || event.ctrlKey === true || event.shiftKey === true, keepChain: event.metaKey === true || event.ctrlKey === true || event.shiftKey === true };
     if (fly.on) {
       const locked = document.pointerLockElement === canvas;
       const rect = canvas.getBoundingClientRect();
@@ -892,33 +1537,39 @@ export function createCampusMap3d(host, options = {}) {
   }
   document.addEventListener('pointerlockchange', onPointerLockChange);
 
-  let lookDrag = false;
   function onMouseMove(event) {
-    if (!fly.on) return;
-    const locked = document.pointerLockElement === canvas;
-    if (!locked) {
-      if (!event.buttons) { lookDrag = false; return; }
-      lookDrag = true;
-    }
-    const dx = locked ? event.movementX : (lookDrag ? event.movementX : 0);
-    const dy = locked ? event.movementY : (lookDrag ? event.movementY : 0);
-    fly.yaw -= dx * 0.0022;
-    fly.pitch = clamp(fly.pitch - dy * 0.0021, -1.45, 1.45);
+    // 严格要求：必须右键绑定锁定鼠标后才能转动视角，松开鼠标时左键拖动留给框选/套索/拖拽坐标轴
+    if (!fly.on || document.pointerLockElement !== canvas) return;
+    fly.yaw -= event.movementX * 0.0022;
+    fly.pitch = clamp(fly.pitch - event.movementY * 0.0021, -1.45, 1.45);
     camera.quaternion.setFromEuler(euler.set(fly.pitch, fly.yaw, 0, 'YXZ'));
     dirty = true;
   }
   document.addEventListener('mousemove', onMouseMove);
 
+  let spacePanHeld = false;
   function onKeyDown(event) {
     // Esc 退出锁定但留在飞行模式，再按一次才回到普通浏览
     if (event.code === 'Escape') { if (document.pointerLockElement === canvas) document.exitPointerLock?.(); return; }
+    if (event.code === 'Space' && state.mode === 'plan') {
+      const tag = event.target?.tagName;
+      if (tag !== 'INPUT' && tag !== 'TEXTAREA' && tag !== 'SELECT') {
+        spacePanHeld = true;
+        canvas.style.cursor = 'grab';
+        event.preventDefault();
+      }
+      return;
+    }
     if (!fly.on) return;
     if (['KeyW', 'KeyA', 'KeyS', 'KeyD', 'KeyC', 'Space', 'ShiftLeft', 'ShiftRight'].includes(event.code)) {
       fly.keys.add(event.code);
       event.preventDefault();
     }
   }
-  function onKeyUp(event) { fly.keys.delete(event.code); }
+  function onKeyUp(event) {
+    if (event.code === 'Space') { spacePanHeld = false; if (state.mode === 'plan') canvas.style.cursor = ''; }
+    fly.keys.delete(event.code);
+  }
   window.addEventListener('keydown', onKeyDown);
   window.addEventListener('keyup', onKeyUp);
 
@@ -1147,6 +1798,7 @@ export function createCampusMap3d(host, options = {}) {
     grass?.update(camera.position, now / 1000);
     if (state.mode === 'plan') applyPlanCamera();
     updateMarkerScale();
+    updateGizmoTransform();
     const started = performance.now();
     renderer.render(scene, activeCamera());
     sampleFrame(performance.now() - started);
@@ -1186,40 +1838,115 @@ export function createCampusMap3d(host, options = {}) {
     }
   }
 
-  async function buildTrees() {
-    const data = await (await fetch(treesUrl, { cache: 'no-cache' })).json();
-    const rows = (data?.trees ?? []).filter(([x, z]) => Number.isFinite(x) && Number.isFinite(z)
-      && surfaceAt(x, z) !== undefined && !inWater(x, z));
-    if (!rows.length) return 0;
-    setProgress('正在生成校园树木…');
-    trees = createTrees({ species: data.species ?? [], trees: rows }, (x, z) => surfaceAt(x, z));
+  function rebuildBaseTrees() {
+    if (!rawTreeData) return 0;
+    if (trees) {
+      treeLayer.remove(trees.group);
+      disposeGroup(trees.group);
+      trees = null;
+    }
+    const speciesList = rawTreeData.species ?? [];
+    const edits = sceneEdits?.trees || {};
+    const indexed = [];
+    const rawList = rawTreeData.trees ?? [];
+    for (let idx = 0; idx < rawList.length; idx++) {
+      const ed = edits[String(idx)];
+      if (ed?.deleted) continue;
+      let row = rawList[idx];
+      if (ed) {
+        row = [...row];
+        if (Number.isFinite(ed.x)) row[0] = ed.x;
+        if (Number.isFinite(ed.z)) row[1] = ed.z;
+        if (typeof ed.species === 'string') {
+          const si = speciesList.indexOf(ed.species);
+          if (si >= 0) row[5] = si;
+        }
+        if (Number.isFinite(ed.height)) row[4] = ed.height;
+        if (Number.isFinite(ed.bearing)) row[7] = ed.bearing;
+      }
+      if (!Number.isFinite(row[0]) || !Number.isFinite(row[1]) || surfaceAt(row[0], row[1]) === undefined || inWater(row[0], row[1])) continue;
+      indexed.push({ idx, row });
+    }
+    // 与游戏主程序一致使用 spaceCampusTrees 抽稀，确保植被分布 1:1 完全对齐
+    const keptRows = spaceCampusTrees(indexed.map(it => it.row), speciesList.indexOf('bush'));
+    const keptSet = new Set(keptRows);
+    activeTrees = indexed.filter(it => keptSet.has(it.row)).map(({ idx, row }) => ({
+      idx,
+      x: row[0],
+      z: row[1],
+      height: row[4] ?? 7,
+      species: speciesList[row[5]] ?? 'broad',
+      bearing: row[7] ?? 0,
+    }));
+    if (!keptRows.length) { treeCount = 0; dirty = true; return 0; }
+    trees = createTrees({ species: speciesList, trees: keptRows }, (x, z) => surfaceAt(x, z));
     trees.attach(mainScene ?? new THREE.Object3D());
     trees.setSeason('summer', 0, false, 0);
     trees.setQuality(1);
     treeLayer.add(trees.group);
     treeLayer.visible = state.layers.trees;
     treeCount = trees.count;
-    setProgress('');
     dirty = true;
     return treeCount;
   }
 
-  // 路灯：游戏里的灯杆（白天也立着，光晕晚上才亮）
-  async function buildLamps() {
-    const data = await (await fetch(nightUrl, { cache: 'no-cache' })).json();
-    if (!data?.lamps?.length) return 0;
-    const night = createNight(data, (x, z) => surfaceAt(x, z) ?? 0);
-    night.setWeight(0);
-    lampLayer.add(night.group);
+  async function buildTrees() {
+    rawTreeData = await (await fetch(treesUrl, { cache: 'no-cache' })).json();
+    setProgress('正在生成校园树木…');
+    const count = rebuildBaseTrees();
+    setProgress('');
+    return count;
+  }
+
+  function rebuildBaseLamps() {
+    if (!rawLampData) return 0;
+    if (nightObj) {
+      lampLayer.remove(nightObj.group);
+      disposeGroup(nightObj.group);
+      nightObj = null;
+    }
+    const edits = sceneEdits?.lamps || {};
+    const rows = [];
+    activeLamps = [];
+    const list = rawLampData.lamps ?? [];
+    for (let idx = 0; idx < list.length; idx++) {
+      const ed = edits[String(idx)];
+      if (ed?.deleted) continue;
+      let row = list[idx];
+      if (ed) {
+        row = [...row];
+        if (Number.isFinite(ed.x)) row[0] = ed.x;
+        if (Number.isFinite(ed.z)) row[1] = ed.z;
+        if (Number.isFinite(ed.bearing)) {
+          const rad = THREE.MathUtils.degToRad(ed.bearing);
+          row[2] = Math.sin(rad);
+          row[3] = -Math.cos(rad);
+        }
+        if (typeof ed.type === 'string' && ed.type) row[4] = ed.type;
+      }
+      const bearing = Math.round(((THREE.MathUtils.radToDeg(Math.atan2(row[2] || 0, -(row[3] ?? -1))) % 360) + 360) % 360);
+      activeLamps.push({ idx, x: row[0], z: row[1], type: String(row[4] ?? 'street'), bearing });
+      rows.push(row);
+    }
+    if (!rows.length) { lampCount = 0; dirty = true; return 0; }
+    nightObj = createNight({ ...rawLampData, lamps: rows }, (x, z) => surfaceAt(x, z) ?? 0);
+    nightObj.setWeight(timeOfDay === 'night' ? 1 : timeOfDay === 'dusk' ? 0.55 : 0);
+    lampLayer.add(nightObj.group);
     lampLayer.visible = state.layers.lamps;
-    lampCount = night.stats?.lamps ?? data.lamps.length;
+    lampCount = nightObj.stats?.lamps ?? rows.length;
     dirty = true;
     return lampCount;
   }
 
+  // 路灯：游戏里的灯杆（白天也立着，夜晚模式可直接点亮预览）
+  async function buildLamps() {
+    rawLampData = await (await fetch(nightUrl, { cache: 'no-cache' })).json();
+    return rebuildBaseLamps();
+  }
+
   function buildGrass() {
     grass = createGrass((x, z) => lawnQuery?.(x, z), (x, z) => surfaceAt(x, z), () => undefined,
-      (x, z) => (inWater(x, z) ? { bank: 1, height: 0 } : undefined), { mobile: false });
+      (x, z) => (inWater(x, z) ? { bank: 1, height: 0 } : undefined), { mobile: false, blockedAt });
     grass.attach?.(mainScene ?? new THREE.Object3D());
     grassLayer.add(grass.group);
     grassLayer.visible = state.layers.grass;
@@ -1229,7 +1956,14 @@ export function createCampusMap3d(host, options = {}) {
   const ready = (async () => {
     const manifest = await (await fetch(manifestUrl, { cache: 'no-cache' })).json();
     const main = manifest.model;
-    const blocks = [main, ...(manifest.terrain ?? [])].filter(item => item && item.file);
+    const terrainBlocks = (manifest.terrain ?? []).filter(item => item && item.file);
+    const deferredBlocks = (manifest.deferred ?? []).filter(item => item && item.file);
+    // 与游戏主程序 model.js 严格 1:1 对齐：载入 model + terrain + deferred（西/东/北区全部教学楼与宿舍）
+    const blocks = [
+      { ...main, _role: 'main' },
+      ...terrainBlocks.map(b => ({ ...b, _role: 'terrain' })),
+      ...deferredBlocks.map(b => ({ ...b, _role: 'deferred' })),
+    ].filter(item => item && item.file);
     const total = blocks.reduce((sum, block) => sum + (block.bytes || 0), 0) || 1;
     let loaded = 0;
     const draco = new DRACOLoader();
@@ -1237,46 +1971,41 @@ export function createCampusMap3d(host, options = {}) {
     const loader = new GLTFLoader();
     loader.setDRACOLoader(draco);
     const basePath = resolve('./models/campus-blocks/');
-    setProgress('正在载入校园模型…');
+    setProgress('正在载入校园完整模型…');
+    const cache = await globalThis.caches?.open('echo-campus-glb-v1').catch(() => null);
+    const terrainScenes = [];
+    const deferredScenes = [];
     for (const block of blocks) {
-      const url = new URL(block.file, basePath).href;
+      const urlObj = new URL(block.file, basePath);
+      if (block.revision) urlObj.searchParams.set('v', block.revision);
+      const url = urlObj.href;
       try {
-        const buffer = await fetchWithProgress(url, (got, sum) => {
-          setProgress(`正在载入 ${block.name ?? '校园'} · ${Math.min(99, Math.round((loaded + got * (block.bytes ? Math.min(1, sum ? got / sum : 1) : 1)) / total * 100))}%`);
-        });
+        let buffer = null;
+        if (cache) {
+          const cached = await cache.match(url).catch(() => null);
+          if (cached) {
+            const ab = await cached.arrayBuffer();
+            if (!block.bytes || ab.byteLength === block.bytes) buffer = ab;
+          }
+        }
+        if (!buffer) {
+          buffer = await fetchWithProgress(url, (got, sum) => {
+            setProgress(`正在载入 ${block.name ?? '校园'} · ${Math.min(99, Math.round((loaded + got * (block.bytes ? Math.min(1, sum ? got / sum : 1) : 1)) / total * 100))}%`);
+          });
+          if (cache && buffer?.byteLength) {
+            void cache.put(url, new Response(buffer.slice(0), { headers: { 'content-type': 'model/gltf-binary' } })).catch(() => {});
+          }
+        }
         const gltf = await loader.parseAsync(buffer, basePath);
         relight(gltf.scene);
-        modelGroup.add(gltf.scene);
-        if (block === main) mainScene = gltf.scene;
-        gltf.scene.traverse(node => {
-          if (!node.isMesh) return;
-          const name = node.userData.name || node.name;
-          if (BAKED_VEG.test(name) || name === 'central_square__草坪深色' || name === 'library_square__图书馆广场低草坪') { node.visible = false; return; }
-          if (block !== main && name === 'landscape__校园草地') {
-            const pos = node.geometry?.getAttribute('position');
-            if (pos) {
-              let changed = false;
-              for (let i = 0; i < pos.count; i++) {
-                const x = pos.getX(i), y = pos.getY(i), z = pos.getZ(i);
-                if (y > 0.02 && x >= -130 && x <= 265 && z >= -600 && z <= -450) {
-                  pos.setY(i, 0);
-                  changed = true;
-                }
-              }
-              if (changed) {
-                pos.needsUpdate = true;
-                node.geometry.computeVertexNormals();
-                node.geometry.computeBoundingBox();
-                node.geometry.computeBoundingSphere();
-              }
-            }
-          }
-          surfaces.push(node);
-          const materials = Array.isArray(node.material) ? node.material : [node.material];
-          const isWater = WATER.test(name) || materials.some(material => WATER.test(material?.name ?? ''));
-          if (isWater) waterMeshes.push(node);
-          else land.push(node);
-        });
+        if (block._role === 'main') {
+          mainScene = gltf.scene;
+          modelGroup.add(mainScene);
+        } else if (block._role === 'terrain') {
+          terrainScenes.push({ block, scene: gltf.scene });
+        } else {
+          deferredScenes.push({ block, scene: gltf.scene });
+        }
       } catch (error) {
         console.warn('[三维投放] 分块未能加载', block.file, error);
       }
@@ -1284,6 +2013,112 @@ export function createCampusMap3d(host, options = {}) {
       setProgress(`正在载入校园模型 · ${Math.min(99, Math.round(loaded / total * 100))}%`);
     }
     draco.dispose();
+    if (!mainScene) throw new Error('校园模型没有载入成功');
+
+    const applyBrickSidewalks = root => {
+      root.traverse(node => {
+        const name = node.userData.name;
+        if (!name) return;
+        if (name.startsWith('道路改版 · ') && node.position.y < -0.18) node.position.y += 0.237;
+        if (name.startsWith('道路 · ')) node.position.y += 0.012;
+        if (name.startsWith('人行道 · ')) node.position.y += 0.025;
+        if (/^(?:道路(?:改版)?|人行道) · /.test(name)) {
+          for (const child of node.children) if (child.isMesh && !child.userData.name) child.userData.name = name;
+        }
+      });
+    };
+
+    // 1) 主场景先应用道路/人行道高度修正
+    applyBrickSidewalks(mainScene);
+
+    // 2) 与 model.js reuseTerrain 完全一致的地形替换逻辑
+    if (terrainScenes.length) {
+      const terrainMap = new Map();
+      for (const { block, scene: src } of terrainScenes) {
+        const wanted = new Set(block.nodes ?? []);
+        src.updateMatrixWorld(true);
+        src.traverse(node => {
+          const name = node.userData.name || node.name;
+          if (wanted.has(name)) terrainMap.set(name, node);
+        });
+      }
+      let hasCustomHill = false;
+      const replaced = [];
+      mainScene.traverse(node => {
+        const name = node.userData.name || node.name;
+        if (name === '情人坡__校园草地') hasCustomHill = true;
+        if (terrainMap.has(name) || /^植被 · (?:树冠 [ABC]|树干)$/.test(name)) replaced.push(node);
+      });
+      for (const node of replaced) node.removeFromParent();
+      for (const [name, node] of terrainMap.entries()) {
+        if (hasCustomHill && name === 'landscape__校园草地') {
+          node.traverse(mesh => {
+            if (!mesh.isMesh) return;
+            const pos = mesh.geometry?.getAttribute('position');
+            if (!pos) return;
+            let changed = false;
+            for (let i = 0; i < pos.count; i++) {
+              const x = pos.getX(i), y = pos.getY(i), z = pos.getZ(i);
+              if (y > 0.02 && x >= -130 && x <= 265 && z >= -600 && z <= -450) { pos.setY(i, 0); changed = true; }
+            }
+            if (changed) { pos.needsUpdate = true; mesh.geometry.computeVertexNormals(); mesh.geometry.computeBoundingBox(); mesh.geometry.computeBoundingSphere(); }
+          });
+        }
+        mainScene.attach(node);
+      }
+    }
+
+    // 3) 挂载全部 deferred 区域（西区/东区/北区全部建筑，与游戏端 1:1 完整一致）
+    for (const { block, scene: zone } of deferredScenes) {
+      zone.name = block.name || block.file;
+      applyBrickSidewalks(zone);
+      mainScene.add(zone);
+    }
+
+    // 4) 与 model.js fixModel 严格同步隐藏节点（去掉旧广场草坪贴纸和仅渲染用地面）
+    const GAME_HIDDEN = new Set([
+      'central_square__草坪深色',
+      'library_flower_meadow__草坪深色',
+      'library_square__图书馆广场石砖细缝',
+      'library_square__图书馆广场低草坪',
+      'garden_shrubs__夏季树冠 · hedge',
+      '南门校正 · 入口绿岛四处灌木',
+      'QGIS 水面 · 精工湖',
+    ]);
+    const LIBRARY_PLAZA_STONE = /^(?:南门校正 · 图书馆南广场|library_square__图书馆广场(?:浅灰石砖|深灰铺装))$/;
+    const CURRENT_LIBRARY_PLAZA = /^南门校正 · 图书馆南广场(?:绿地)?$/;
+    const toRemove = [];
+    mainScene.traverse(node => {
+      const name = node.userData.name || node.name;
+      if (name.includes('仅渲染用地面') || GAME_HIDDEN.has(name)) {
+        toRemove.push(node);
+        return;
+      }
+      if (!node.isMesh) return;
+      if (BAKED_VEG.test(name)) { node.visible = false; return; }
+      if (name === 'library_square__夏季树冠 · hedge') {
+        node.geometry?.computeBoundingBox?.();
+        const minY = node.geometry?.boundingBox ? node.geometry.boundingBox.min.y : 0.6;
+        node.position.y -= Math.max(0.45, minY - 0.08);
+      }
+      const mats = Array.isArray(node.material) ? node.material : [node.material];
+      for (const m of mats) {
+        if (!m) continue;
+        if (CURRENT_LIBRARY_PLAZA.test(name) || LIBRARY_PLAZA_STONE.test(name) || name === 'library_square__图书馆馆脚绿篱底') {
+          Object.assign(m, { polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: LIBRARY_PLAZA_STONE.test(name) ? -12 : -14 });
+        }
+        if (name === 'library_square__图书馆广场深灰铺装') {
+          Object.assign(m, { polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -13 });
+        }
+      }
+      surfaces.push(node);
+      if (/草坪|草地|绿地|草坡|花草地|种植/.test(name)) lawnMeshes.push(node);
+      const isWater = WATER.test(name) || mats.some(material => WATER.test(material?.name ?? ''));
+      if (isWater) waterMeshes.push(node);
+      else land.push(node);
+    });
+    for (const node of toRemove) node.removeFromParent();
+    mainScene.updateMatrixWorld(true);
     if (!surfaces.length) throw new Error('校园模型没有载入成功');
     setProgress('正在整理地面高度…');
     buildGroundIndex();
@@ -1361,6 +2196,10 @@ export function createCampusMap3d(host, options = {}) {
     },
     pickInRect,
     pickInPolygon,
+    pickSceneInRect,
+    pickSceneInPolygon,
+    setSceneHighlights,
+    isPointerLocked: () => document.pointerLockElement === canvas,
     projectOf(id) {
       const group = markers.get(id);
       return group ? projectToScreen(group.position.x, group.position.y, group.position.z) : null;
@@ -1408,15 +2247,75 @@ export function createCampusMap3d(host, options = {}) {
       hedgeLayer.visible = state.layers.hedges;
       lampLayer.visible = state.layers.lamps;
       grassLayer.visible = state.layers.grass;
+      for (const m of lawnMeshes) m.visible = state.layers.grass;
       animalLayer.visible = state.layers.animals;
       markerLayer.visible = state.layers.placements;
       contentLayer.visible = state.layers.placements;
+      textDecalLayer.visible = state.layers.placements;
       placedTreeLayer.visible = state.layers.placements;
       placedLampLayer.visible = state.layers.placements;
       vehicleLayer.visible = state.layers.placements;
       routeLayer.visible = state.layers.placements;
+      if (!state.layers.placements && gizmoTarget?.kind === 'selection') gizmoGroup.visible = false;
+      else if (gizmoTarget) gizmoGroup.visible = true;
       dirty = true;
     },
+    setEditorTool(next) {
+      editorTool = next || 'select';
+      if (editorTool !== 'measure') clearMeasure();
+      dirty = true;
+    },
+    getEditorTool: () => editorTool,
+    closeMeasure,
+    undoMeasurePoint,
+    clearMeasure,
+    setGrid(opts = {}) {
+      if (opts.on !== undefined) gridState.on = Boolean(opts.on);
+      if (Number.isFinite(opts.step) && opts.step > 0) gridState.step = opts.step;
+      if (Number.isFinite(opts.span) && opts.span >= 100) gridState.span = opts.span;
+      if (Number.isFinite(opts.opacity)) gridState.opacity = opts.opacity;
+      if (opts.snap !== undefined) gridState.snap = Boolean(opts.snap);
+      const cx = gizmoTarget?.x ?? (state.mode === 'plan' ? plan.cx : camera.position.x);
+      const cz = gizmoTarget?.z ?? (state.mode === 'plan' ? plan.cz : camera.position.z);
+      rebuildGrid(cx, cz);
+    },
+    getGrid: () => ({ ...gridState }),
+    setGizmoTarget(target) {
+      gizmoTarget = target ? { ...target } : null;
+      updateGizmoTransform();
+      if (gridState.on && gizmoTarget) rebuildGrid(gizmoTarget.x, gizmoTarget.z);
+      dirty = true;
+    },
+    setSceneEdits(nextEdits) {
+      sceneEdits = {
+        trees: { ...(nextEdits?.trees || {}) },
+        lamps: { ...(nextEdits?.lamps || {}) },
+      };
+      if (rawTreeData) rebuildBaseTrees();
+      if (rawLampData) rebuildBaseLamps();
+      dirty = true;
+    },
+    setTimeOfDay(next) {
+      timeOfDay = next || 'day';
+      const w = timeOfDay === 'night' ? 1 : timeOfDay === 'dusk' ? 0.55 : 0;
+      nightObj?.setWeight?.(w);
+      if (timeOfDay === 'night') {
+        scene.background = new THREE.Color(0x0f1a2b);
+        if (scene.fog) scene.fog.color.setHex(0x0f1a2b);
+        sun.intensity = 0.25; hemi.intensity = 0.45;
+      } else if (timeOfDay === 'dusk') {
+        scene.background = new THREE.Color(0xd99b72);
+        if (scene.fog) scene.fog.color.setHex(0xd99b72);
+        sun.intensity = 0.95; hemi.intensity = 1.1;
+      } else {
+        scene.background = new THREE.Color('#ece6da');
+        if (scene.fog) scene.fog.color.set('#ece6da');
+        sun.intensity = 2.3; hemi.intensity = 2.0;
+      }
+      dirty = true;
+    },
+    getBaseTree: idx => activeTrees.find(t => t.idx === Number(idx)) || null,
+    getBaseLamp: idx => activeLamps.find(l => l.idx === Number(idx)) || null,
     /** 屏幕坐标 → 世界坐标（正射图用来做参考，也是调试用）*/
     screenToWorld(clientX, clientY) {
       const rect = canvas.getBoundingClientRect();

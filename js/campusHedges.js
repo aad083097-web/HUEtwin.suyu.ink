@@ -125,7 +125,7 @@ export function addCampusHedges(model, groundAt) {
     name: '修剪绿篱 · 小叶', map: leaves, bumpMap: leaves, bumpScale: .026,
     color: '#eef8dd', roughness: .91,
   });
-  patchMaterial(material);
+  patchMaterial(material, 'lawn');
   const hedge = new THREE.Mesh(geometry, material);
   hedge.name = '校园绿篱';
   hedge.castShadow = hedge.receiveShadow = true;

@@ -6,11 +6,13 @@ import { nameTag } from './scene.js';
 import { setWorldLabelText, setWorldLabelColor, releaseWorldLabel } from './screen-labels.js';
 import { bikeModel } from './bicycle-model.js';
 import { makeElectricScooter } from './electric-scooter.js';
+import { createPeerBoat, BOAT_DECK, BOAT_SEAT } from './lake-boats.js';
+import { AVATAR_MODES, localVehicleMode, resolveAvatarAction, computeAvatarPositionY, buildAnimateOptions } from './avatar-pose.mjs';
 import { createFishingGear } from './fishing-gear.js';
 import { SCOOTER_RIG } from '../ride-tuning.mjs';
 
 // 在线同步的载具码：客户端上行 v，服务端原样广播，别人的车上就能看见
-const VEHICLES = { bike: '自行车', ebike: '电单车', car: '巡检车', boat: '划艇', swim: '游泳', fish: '钓鱼' };
+const VEHICLES = AVATAR_MODES;
 // 钓鱼阶段：上行 f 是阶段码（0 = 没钓），对方照这个码还原抬竿/抛竿/收线的动作
 const FISH_PHASES = ['', 'ready', 'cast', 'wait', 'reel', 'catch', 'retrieve'];
 // 名字颜色：队友青绿、好友暖金，普通路人保持原来的米白
@@ -177,8 +179,8 @@ export function createLive({ scene, walk, world = null, requestRender, playInsta
 
   // 名牌：屏幕空间文字（浏览器直接渲染矢量字），字号按距离自适应，不再有贴图模糊
   function peerLabel(name,title,color='') {
-    const label=nameTag([name||'路过的同学',title].filter(Boolean).join(' · '),{compact:true,textOnly:true,color});
-    label.position.y=2.05;
+    const label=nameTag(name||'路过的同学',{compact:true,textOnly:true,sub:title||'',color,className:'is-head',sizeScale:.72,lines:true});
+    label.position.y=1.82;
     label.visible=false;
     label.userData.color=color;
     return label;
@@ -500,16 +502,8 @@ export function createLive({ scene, walk, world = null, requestRender, playInsta
   }
 
   // ---------- 每帧 ----------
-  // 自己正在干什么：骑车/坐车/划船/游泳/钓鱼，其余算走路
-  function currentVehicle() {
-    // 电单车和自行车是两种车：只发 'bike' 的话对方永远给他挂一辆脚蹬的自行车
-    if (walk.riding) return walk.electricBike ? 'ebike' : 'bike';
-    if (walk.passenger || walk.cartCabin || walk.vehicleSpeed) return 'car';
-    if (walk.boating) return 'boat';
-    if (walk.actorFishing) return 'fish';
-    if (walk.swimming) return 'swim';
-    return '';
-  }
+  // 与本机共用同一套模式提取函数（avatar-pose.mjs）
+  const currentVehicle = () => localVehicleMode(walk);
 
   // 别人的载具：骑车就给他挂一辆自行车。
   // 下车后车不消失 —— 停在原地当公共物体（最多留 8 辆，先停的先清）。
@@ -561,6 +555,16 @@ export function createLive({ scene, walk, world = null, requestRender, playInsta
     } else if (wasRidden) {
       parkBike(record);
     }
+    if (next === 'boat') {
+      if (!record.boatRig) {
+        record.boatRig = createPeerBoat();
+        record.boatRig.boat.position.set(0, -BOAT_DECK, -BOAT_SEAT.z);
+        record.root.add(record.boatRig.boat);
+      }
+      record.boatRig.boat.visible = true;
+    } else if (record.boatRig) {
+      record.boatRig.boat.visible = false;
+    }
   }
 
   // 自己身上的动作参数。对方照着这份参数渲染，就等于「本机怎么渲染自己，对方也怎么渲染」。
@@ -571,6 +575,7 @@ export function createLive({ scene, walk, world = null, requestRender, playInsta
     let yaw = state.lastPose ? sharedYaw : pose.bearing;
     if (walk.riding && Number.isFinite(walk.bikeYaw)) yaw = -T.MathUtils.radToDeg(walk.bikeYaw);       // 车头，不是视角
     else if (walk.boating && Number.isFinite(walk.boatYaw)) yaw = -T.MathUtils.radToDeg(walk.boatYaw);
+    else if (walk.sitting && Number.isFinite(walk.seatYaw)) yaw = -T.MathUtils.radToDeg(walk.seatYaw);
     else if (walk.actorFishing) {
       // 钓鱼时本机的人是朝浮漂的（actors.js：facing = atan2(cam.x-target.x, cam.z-target.z)），
       // 不是跟着视线转 —— 用视线角的话，对方看到的是「人没动却在原地转身」
@@ -698,98 +703,98 @@ export function createLive({ scene, walk, world = null, requestRender, playInsta
       const shift=gap<.36?(.36-gap)*.8:0;
       const offX=shift?Math.cos(record.separation)*shift:0;
       const offZ=shift?Math.sin(record.separation)*shift:0;
-      // ---- 统一动作还原 ----
-      // 不再逐个判断「是不是骑车/是不是在游泳」再打补丁，而是先把对方的动作归到一个动作名，
-      // 再用和本机完全相同的一套骨骼参数渲染。以后本机加动作，只要在 actionOf() 里加一条。
+      // ---- 统一姿态还原（与本机 actors.js 共用 avatar-pose.mjs） ----
       record.air += ((record.airTarget || 0) - record.air) * Math.min(1, dt * 14);
       if (Math.abs(record.air) < .002) record.air = record.airTarget || 0;
       record.swim += ((record.swimTarget || 0) - record.swim) * Math.min(1, dt * 8);
       record.sink += ((record.sinkTarget || 0) - record.sink) * Math.min(1, dt * 8);
       record.crouch += ((record.crouchTarget || 0) - record.crouch) * Math.min(1, dt * 10);
-      // 跳跃：起跳那一下就把整个动作锁住（本机跳跃滞空 ≈ 0.92 秒），
-      // 否则落地那一包一到就切回走路，动作后半截被掐掉，看着像卡住。
       const airTarget = record.airTarget || 0;
       if (airTarget > .13 && (record.prevAir || 0) <= .13) record.jumpUntil = now + JUMP_LATCH;
       record.prevAir = airTarget;
       record.jumping = now < record.jumpUntil || airTarget > .13 || record.air > .12;
-      const act = actionOf(record, speed);
-      // 身体朝向：用对方自己算出来的（车头/船头/浮漂/移动方向），不再拿相机视线凑
+
+      const resolved = resolveAvatarAction({
+        offline: record.offline,
+        mode: record.v,
+        speed,
+        fishing: Boolean(record.fishTarget),
+        swimming: record.swim > .02,
+        jumping: record.jumping,
+      });
+      const { action: act, seated, onBoat, quickTurn } = resolved;
+
       const yawTurn = ((record.yawTarget - record.yaw + 540) % 360) - 180;
-      // 坐姿永远跟车头，一步到位；走路时转得快一点（-18 而不是 -13），
-      // 差到 70° 以上直接对齐，否则转弯时身体会一直「侧着」追不上移动方向
-      const quickTurn = act === 'ride' || act === 'drive' || act === 'boat';
       const turnK = quickTurn || Math.abs(yawTurn) > 70 ? 1 : 1 - Math.exp(-18 * Math.min(dt, .1));
       record.yaw = (record.yaw + yawTurn * turnK + 360) % 360;
-      const seated = act === 'ride' || act === 'drive' || act === 'boat';
-      // 水里的人不能按湖底算高度：游泳/划船时贴水面，再按入水深度往下沉
-      let baseY = localY;
-      if (act === 'swim' || act === 'boat') {
-        const waterY = walk.physics?.water?.(worldX, worldZ, group.position.y + 3 * walk.scale, 6 * walk.scale);
-        if (Number.isFinite(waterY)) baseY = (waterY - group.position.y) / walk.scale;
+
+      // 统一高度计算：岸上 / 船甲板 / 水中 / 跳跃 与本机严格一致
+      let waterLocalY = null;
+      if (act === 'swim' || onBoat) {
+        const wy = walk.physics?.water?.(worldX, worldZ, group.position.y + 8 * walk.scale, 16 * walk.scale);
+        if (Number.isFinite(wy)) waterLocalY = (wy - group.position.y) / walk.scale;
       }
-      record.root.position.set(
-        record.x + offX,
-        baseY + record.air + (act === 'boat' ? .18 : 0) - record.sink,
-        record.z + offZ);
+      const posY = computeAvatarPositionY({
+        onBoat,
+        swimming: act === 'swim',
+        groundY: localY,
+        waterY: waterLocalY,
+        boatDeck: BOAT_DECK,
+        air: record.air,
+        sink: record.sink,
+      });
+      record.root.position.set(record.x + offX, posY, record.z + offZ);
       record.lastY = localY;
-      // 名牌常显：昵称 · 称号一直挂在人物头上，走远也不收起来
       record.label.visible = true;
       if (record.bubble) record.bubble.visible = near;
-      // 后退：走路时把人翻半圈；坐姿（车/船）永远跟车头，不做翻转
+
       record.back += ((speed > .2 ? record.backTarget : record.back) - record.back) * Math.min(1, dt * 9);
       const flip = seated ? 0 : Math.PI * record.back;
       record.root.rotation.set(0, -T.MathUtils.degToRad(record.yaw) + flip, 0, 'YXZ');
+
+      if (onBoat && record.boatRig) {
+        record.boatPhase = (record.boatPhase || 0) + (speed > .15 ? (1.8 + speed * .8) * dt : 0);
+        const sweep = speed > .15 ? Math.sin(record.boatPhase) * .42 : 0;
+        const dip = speed > .15 ? Math.cos(record.boatPhase) * .18 : 0;
+        for (const p of record.boatRig.paddles) {
+          p.pivot.rotation.y = p.side * sweep;
+          p.pivot.rotation.z = p.side * dip;
+        }
+        record.root.updateMatrixWorld(true);
+        for (const { oar, grip } of record.boatRig.paddles) oar.localToWorld(grip.set(0, -.44, 0));
+      }
       record.phase += (seated ? 0 : speed * 1.9 + .6) * dt;
       record.stroke += (1.1 + speed * .7) * dt;
       if (act === 'ride') record.pedal = (record.pedal + speed * dt * 2) % (Math.PI * 2);
       record.fishElapsed = act === 'fish' ? record.fishElapsed + dt : 0;
-      record.animate(record.phase, seated ? 0 : speed, dt, {
-        seated,
-        boatSeat: null,
-        steering: act === 'drive',
-        wheelTurn: 0,
-        bike: act === 'ride' ? record.pedal : undefined,
-        // 电单车用踏板车的坐姿（脚在前、不蹬），和本机骑电单车时同一套参数
-        scooter: act === 'ride' && record.v === 'ebike' ? SCOOTER_RIG : null,
-        reverse: false,
-        bikeSteer: 0,
-        bikeLean: 0,
-        bikePitch: 0,
-        boost: false,
-        bikeSpeed: act === 'ride' ? speed : 0,
-        bikeGrounded: act === 'ride',
-        airborne: act === 'jump',
-        jump: Math.min(1, (record.air || 0) / .58),
-        crouch: seated || act === 'swim' || act === 'fish' ? 0 : record.crouch,
-        swim: act === 'swim'
-          ? { blend: Math.min(1, record.swim), phase: record.stroke, tread: speed < .4 ? 1 : 0 }
-          : null,
+
+      const { moveSpeed, options: animOpts } = buildAnimateOptions({
+        mode: record.v,
+        speed,
+        offline: record.offline,
         fishing: act === 'fish'
           ? { phase: record.fishPhase || 'ready', elapsed: record.fishElapsed, target: fishingTarget(record) }
           : null,
-        reading: false,
-        firstPersonOnFoot: false,
-        idle: act === 'idle',
+        swim: act === 'swim'
+          ? { blend: Math.min(1, record.swim), phase: record.stroke, tread: speed < .4 ? 1 : 0 }
+          : null,
+        jumping: record.jumping,
+        airborne: act === 'jump',
+        jump: Math.min(1, (record.air || 0) / .58),
+        crouch: record.crouch,
+        boatSeat: record.boatRig?.seat || null,
+        bike: act === 'ride' ? record.pedal : undefined,
+        scooterRig: SCOOTER_RIG,
+        bikeSpeed: speed,
+        bikeGrounded: true,
       });
+      record.animate(record.phase, moveSpeed, dt, animOpts);
       updateRod(record, act === 'fish', now);
       applyEmote(record, now);
       if (record.bubble && now > record.bubbleUntil) { removeSprite(record.bubble); record.bubble = null; }
       painted = true;
     }
     if (painted) requestRender();
-  }
-
-  // 把对方的状态归成一个动作名，和本机的行走/骑行/游泳/钓鱼一一对应
-  function actionOf(record, speed) {
-    if (record.offline) return 'idle';
-    if (record.fishTarget) return 'fish';
-    if (record.swim > .02) return 'swim';
-    if (record.v === 'bike' || record.v === 'ebike') return 'ride';
-    if (record.v === 'car') return 'drive';
-    if (record.v === 'boat') return 'boat';
-    if (record.jumping) return 'jump';
-    if (speed > 4.4) return 'run';
-    return speed > .15 ? 'walk' : 'idle';
   }
 
   // 钓鱼时鱼竿要指向水里的浮漂：按对方朝向推 7 米，落到地面/水面高度

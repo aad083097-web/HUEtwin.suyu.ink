@@ -5,7 +5,7 @@ import { createLakeIce, ICE_SURFACE_OFFSET } from './lake-ice.mjs';
 import { PURE_WATER } from './pureNatureSurfaces.js';
 import { BICYCLE_STEP_HEIGHT } from './ride-tuning.mjs';
 
-const SURFACE = /墙|幕墙|玻璃|屋[面顶盖]|地[面砖形毯]|铺装|台阶|踏步|楼梯|基座|侧石|栏杆|护栏|扶手|围网|雨棚|过梁|道路|路网|步道|草[坪地坡面]|栈道|桥|停车|球场|硬化|石材|护岸|岸坡|围栏|石台|立柱|柱身|构件|门扇|车库|^南门片区__南门(?:门柱|门卫室|隔离石墩|中央校名石|交通岛)|landscape|site_base|road|paving|boardwalk/i;
+const SURFACE = /墙|幕墙|玻璃|屋[面顶盖]|地[面砖形毯]|铺装|台阶|踏步|楼梯|基座|侧石|栏杆|护栏|扶手|围网|雨棚|过梁|道路|路网|步道|草[坪地坡面]|土坡|栈道|桥|停车|球场|硬化|石材|护岸|岸坡|围栏|石台|立柱|柱身|构件|门扇|车库|^南门片区__南门(?:门柱|门卫室|隔离石墩|中央校名石|交通岛)|landscape|site_base|road|paving|boardwalk/i;
 const DECAL = /车位标线|车道黄|道路黄色虚线|斑马线|接缝|压缝|窗框|窗扇|窗台板|宿舍浅灰窗台|百叶|盲道凸|过街标线|踏步鼻口|球场线|雪|灯泡|草叶|国旗|校旗|校名字符|标牌文字|^道路改版 · (?:主干道自行车白色分隔线|路口方向标识|黄色中心虚线)/;
 const CENTER = .88, EYE = 1.68, SKIN = .025, WALK_STEP_HEIGHT = .32;
 const IDENTITY = {x: 0, y: 0, z: 0, w: 1};
@@ -74,19 +74,23 @@ export async function createCampusPhysics(campus, treeRows = [], groundAt, onIce
     triangles += indices.length / 3;
     colliders++;
   }
-  model.traverse(mesh => {
-    if (!mesh.isMesh || !mesh.visible) return;
-    const name = mesh.userData.name || mesh.name;
-    const materials = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
-    if (PURE_WATER.test(name) || materials.some(material => PURE_WATER.test(material.name))) {
-      addMesh(mesh, true);
-      return;
-    }
-    if (DECAL.test(name) || /模型底座|仅渲染用/.test(name)) return;
-    const hasRoad = materials.every(material => roadKind(name, material.name)
-      || ROAD_MARKING.test(material.name) || /路缘|侧石|盲道/.test(material.name));
-    if (picked.has(mesh) || SURFACE.test(name) || /^lake_crescent_island__/.test(name) || hasRoad) addMesh(mesh, false, hasRoad);
-  });
+  function registerStaticGroup(root) {
+    root.updateMatrixWorld(true);
+    root.traverse(mesh => {
+      if (!mesh.isMesh || !mesh.visible) return;
+      const name = mesh.userData.name || mesh.name;
+      const materials = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+      if (PURE_WATER.test(name) || materials.some(material => PURE_WATER.test(material.name))) {
+        addMesh(mesh, true);
+        return;
+      }
+      if (DECAL.test(name) || /模型底座|仅渲染用/.test(name)) return;
+      const hasRoad = materials.every(material => roadKind(name, material.name)
+        || ROAD_MARKING.test(material.name) || /路缘|侧石|盲道/.test(material.name));
+      if (picked.has(mesh) || SURFACE.test(name) || /^lake_crescent_island__/.test(name) || hasRoad) addMesh(mesh, false, hasRoad);
+    });
+  }
+  registerStaticGroup(model);
   let trunks = 0;
   for (const [x, z, y, width, height, , reference = 1.8] of treeRows) {
     const ground = groundAt?.(x, z);
@@ -264,6 +268,7 @@ export async function createCampusPhysics(campus, treeRows = [], groundAt, onIce
   // ---- 动态障碍：投放的摆件、NPC、停着的车 ----
   // 坐标一律用「模型本地米」，和 root.position.set(x,y,z) 同一套，不用再换算。
   const obstacleHandles = new Map();
+  const dynamicObstacles = new Set();
   function setObstacle(key, spec) {
     if (!key || !spec) return;
     clearObstacle(key);
@@ -274,7 +279,9 @@ export async function createCampusPhysics(campus, treeRows = [], groundAt, onIce
       : RAPIER.ColliderDesc.cuboid(Math.max(hx ?? .1, .04), Math.max(hy ?? .1, .04), Math.max(hz ?? .1, .04));
     desc.setTranslation(x, y, z);
     if (yaw) desc.setRotation({ x: 0, y: Math.sin(yaw / 2), z: 0, w: Math.cos(yaw / 2) });
-    obstacleHandles.set(key, world.createCollider(desc));
+    const collider = world.createCollider(desc);
+    obstacleHandles.set(key, collider);
+    dynamicObstacles.add(collider.handle);
     // 广相只在 step() 里刷新；不步进的话射线和扫掠都看不到新加的碰撞体
     world.step();
   }
@@ -282,6 +289,7 @@ export async function createCampusPhysics(campus, treeRows = [], groundAt, onIce
     const collider = obstacleHandles.get(key);
     if (!collider) return;
     obstacleHandles.delete(key);
+    dynamicObstacles.delete(collider.handle);
     world.removeCollider(collider, true);
     world.step();
   }
@@ -289,6 +297,11 @@ export async function createCampusPhysics(campus, treeRows = [], groundAt, onIce
   return {
     setObstacle,
     clearObstacle,
+    addStaticGroup(root) {
+      if (!root) return;
+      registerStaticGroup(root);
+      world.step();
+    },
     get obstacleCount() { return obstacleHandles.size; },
     shelteredAt(x,y,z) {
       const ray=new RAPIER.Ray({x:toX(x),y:toY(y),z:toZ(z)},{x:0,y:1,z:0});
@@ -296,7 +309,10 @@ export async function createCampusPhysics(campus, treeRows = [], groundAt, onIce
     },
     stats: { colliders, triangles, trunks },
     terrain(x, z, top) { return rayY(x, z, top, top - origin.y + 60 * scale, c => floors.has(c.handle)); },
-    support(x, z, top, depth = 240 * scale) { return rayY(x, z, top, depth, solidAt(x,z), true); },
+    support(x, z, top, depth = 240 * scale) {
+      const base = solidAt(x, z);
+      return rayY(x, z, top, depth, c => base(c) && !dynamicObstacles.has(c.handle), true);
+    },
     topSolid(x,z,top,depth) { return rayY(x,z,top,depth,solidAt(x,z)); },
     water(x, z, top, depth) { return rayY(x, z, top, depth, waterFilterAt(x,z)); },
     stepSurface(x,z,foot) {
@@ -312,7 +328,8 @@ export async function createCampusPhysics(campus, treeRows = [], groundAt, onIce
     lakeWater(x,z,top,depth) { return rayY(x,z,top,depth,c=>c.handle===campusLake); },
     clearAt(x, floor, z) {
       const center = {x: toX(x), y: toY(floor) + CENTER + SKIN * 2, z: toZ(z)};
-      return !world.intersectionWithShape(center, IDENTITY, player.shape, undefined, undefined, player, undefined, solidAt(x,z));
+      const base = solidAt(x, z);
+      return !world.intersectionWithShape(center, IDENTITY, player.shape, undefined, undefined, player, undefined, c => base(c) && !dynamicObstacles.has(c.handle));
     },
     bikeObstacle(eyePosition, eyeHeight, dx, dz, reach) {
       const distance=Math.hypot(dx,dz)/scale;
