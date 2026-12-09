@@ -1,14 +1,23 @@
 // 档位 + 自适应分辨率的纯逻辑（不依赖 three，方便单测）。
 // 这里只回答两个问题：现在该用哪个渲染等级？内部渲染比例要不要退？
-export const QUALITY_MODES = ['low', 'balanced', 'high', 'cinematic'];
-export const MODE_NAMES = { low: '流畅', balanced: '均衡', high: '高画质', cinematic: '电影画质' };
-export const MODE_SHORT_SIDE = { low: 540, balanced: 720, high: 1080, cinematic: 1440 };
-export const MODE_LEVEL = { low: 0, balanced: 0, high: 2, cinematic: 2 };
+export const QUALITY_MODES = ['low', 'balanced', 'high', 'cinematic', 'uhd'];
+export const MODE_NAMES = {
+  low: '流畅',
+  balanced: '均衡',
+  high: '高画质',
+  cinematic: '电影画质',
+  uhd: '4K画质',
+};
+export const MODE_SHORT_SIDE = { low: 540, balanced: 720, high: 1080, cinematic: 1440, uhd: 2160 };
+export const MODE_LEVEL = { low: 0, balanced: 0, high: 2, cinematic: 2, uhd: 2 };
 export const DEFAULT_MODE = mobile => (mobile ? 'balanced' : 'high');
 export const RESOLUTION_FLOOR = 0.65;
 
 // 兼容旧存档与旧链接里的档位名（smooth/high720/auto），统一收进新的三档。
 const LEGACY_MODES = { smooth: 'balanced', high720: 'high', auto: null };
+
+/** 电影 / 4K 只给电脑端；手机落到高画质。 */
+const DESKTOP_ONLY = new Set(['cinematic', 'uhd']);
 
 export function normalizeMode(value, mobile) {
   if (typeof value === 'string') {
@@ -16,8 +25,7 @@ export function normalizeMode(value, mobile) {
       return LEGACY_MODES[value] ?? DEFAULT_MODE(mobile);
     }
     if (QUALITY_MODES.includes(value)) {
-      // 电影画质只给电脑端：手机上落到高画质。
-      if (mobile && value === 'cinematic') return 'high';
+      if (mobile && DESKTOP_ONLY.has(value)) return 'high';
       return value;
     }
   }
@@ -59,6 +67,8 @@ export function createPerformance({ mobile, mode, apply }) {
   function sample(fps, active) {
     if (!active) { slow = fast = 0; return; }
     if (calm > 0) { calm--; return; }
+    // 4K 画质：分辨率锁定满档，帧率无所谓，绝不自适应下调。
+    if (manual === 'uhd') { slow = fast = 0; return; }
     // 档位由玩家选，分辨率自己找 60 帧：连续两次掉到 57 以下退 6%；
     // 掉到 44 帧以下（已经明显卡）一次就退 12%，两三秒内落到能跑的档位；
     // 稳定 59 帧以上再慢慢抬回来。下限 65% —— 再低就真的糊了。

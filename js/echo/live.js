@@ -713,6 +713,9 @@ export function createLive({ scene, walk, world = null, requestRender, playInsta
       if (airTarget > .13 && (record.prevAir || 0) <= .13) record.jumpUntil = now + JUMP_LATCH;
       record.prevAir = airTarget;
       record.jumping = now < record.jumpUntil || airTarget > .13 || record.air > .12;
+      // 对方蹲着起跳：他本机已经先站起来再跳。这里按离地高度把渐变的蹲下量直接归零，
+      // 不等渐变慢慢退；用离地高度而不是跳跃动作锁，落地后再蹲不受影响。
+      if (airTarget > .05 || record.air > .05) record.crouch = 0;
 
       const resolved = resolveAvatarAction({
         offline: record.offline,

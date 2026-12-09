@@ -420,6 +420,8 @@ export class Walk extends THREE.EventDispatcher {
     if (this.riding || this.swimming || !this.grounded) return;
     const wading = this.waterMotion?.depth > .04;
     if (wading && this.waterMotion.depth >= SWIM_START_DEPTH) return;
+    // 蹲着跳不自然：起跳前先站起来，用站立的跳跃动作
+    if (this.crouching) { this.crouching = false; this.onChange?.(); }
     this.adjustEyeHeight(EYE_HEIGHT);
     this.playMovement('jump',.74);
     this.fallStartFoot=this.camera.position.y-EYE_HEIGHT*this.scale;

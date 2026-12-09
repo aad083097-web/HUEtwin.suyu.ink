@@ -112,10 +112,17 @@ const CINEMATIC_PRESET = {
   threshold: 0.9,
   sharpen: 0.06,
   fxaa: 1,
-  dither: 1.5 / 255,
+  dither: 3 / 255,
   ditherIgn: true,
   samples: 4,
   halfFloat: true,
+};
+
+/** 4K 画质：同半浮点+MSAA，关掉 FXAA（避免远处被糊），略加锐化配合浏览器缩小。 */
+const UHD_PRESET = {
+  ...CINEMATIC_PRESET,
+  sharpen: 0.12,
+  fxaa: 0,
 };
 
 const STANDARD = { dither: 0.004, ditherIgn: false, samples: 0, halfFloat: false };
@@ -127,6 +134,7 @@ export const MODES = {
   // strong 保留给 ?fx=strong / 旧映射；与 cinematic 同一套真抗锯齿设定
   strong: { ...CINEMATIC_PRESET },
   cinematic: { ...CINEMATIC_PRESET },
+  uhd: { ...UHD_PRESET },
 };
 
 /** 纯逻辑：某后处理档位期望的场景 RT 与合成参数（不依赖 WebGL，方便单测）。 */

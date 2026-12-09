@@ -13,13 +13,13 @@ import { Environment } from './environment.js';
 import { setLowCostMaterials } from './materialFx.js';
 import { WeatherSystem } from './weather.js';
 import { SeasonSystem } from './season.js';
-import { composeClimate } from './climate.js';
+import { composeClimate, morningMist } from './climate.js';
 import { setCivicNight } from './facadeFloors.js';
 import { DayTime } from './daytime.js';
 import { Particles } from './particles.js';
 import { createSeasonInsects } from './season-insects.js';
 import { createLibraryPlanting, loadMeadowPlants } from './library-meadow.js';
-import { loadSyntyGrass } from './playground-grass.js?v=20261209-grass-unify';
+import { loadSyntyGrass } from './playground-grass.js?v=20261210-grass-live';
 import { Interaction } from './interaction.js';
 import { Walk } from './walk.js';
 import { attachLakeIce } from './lake-ice-render.js';
@@ -33,6 +33,7 @@ import { installWeChatHint } from './echo/wechat.js';
 import { createForestAudibility, nearbyGrass, wildlifeLevels } from './forest-audio.js';
 import { spaceCampusTrees } from './tree-spacing.mjs';
 import { createGrass } from './grass.js';
+import { isPlaygroundInfieldMesh } from './playground-surfaces.mjs';
 import { createPlantGround } from './plantGround.js';
 import { addCampusHedges, isHedgePlaceholder } from './campusHedges.js';
 import { createNight, createSurfaceHeight } from './night.js';
@@ -42,7 +43,7 @@ import { loadPureNature, loadMobileGrass, loadGroundMaps } from './pureNatureAss
 import { createPureNaturePlants } from './pureNaturePlants.js';
 import { applyPureSurfaces, PURE_WATER, shapeCampusLake } from './pureNatureSurfaces.js';
 import { createPerformance, MODE_NAMES, MODE_SHORT_SIDE, resizeRenderer } from './performance.js';
-import { DESKTOP_RATIO_CAP, CINEMATIC_RATIO_CAP } from './render-scale.mjs';
+import { DESKTOP_RATIO_CAP, CINEMATIC_RATIO_CAP, UHD_RATIO_CAP } from './render-scale.mjs';
 import { PostFX } from './postfx.js';
 import { syncScreenLabels } from './echo/screen-labels.js';
 import { track, trackVisit } from './analytics.js';
@@ -264,24 +265,13 @@ async function start() {
   const meadowAt = createSurfaceHeight(model, mesh => (mesh.userData.name || mesh.name) === LIBRARY_MEADOW);
   const libraryLawnAt = createSurfaceHeight(model, mesh => LIBRARY_PLAZA_LAWN.test(mesh.userData.name || mesh.name));
   const meadowBounds = new THREE.Box3(), lawnBounds = new THREE.Box3(), patchBounds = new THREE.Box3();
-  const fieldLawnBounds = new THREE.Box3();
-  const FIELD_LAWN = /第一操场__(?:草坪深色|球场绿色)/;
-  const fieldLawnAt = createSurfaceHeight(model, mesh => FIELD_LAWN.test(mesh.userData.name || mesh.name));
   const modelInverse = model.matrixWorld.clone().invert();
   model.traverse(mesh => {
     if (!mesh.isMesh) return;
     const name = mesh.userData.name || mesh.name;
-    if (FIELD_LAWN.test(name)) fieldLawnBounds.union(patchBounds.setFromObject(mesh).applyMatrix4(modelInverse));
     const bounds = name === LIBRARY_MEADOW ? meadowBounds : LIBRARY_PLAZA_LAWN.test(name) ? lawnBounds : null;
     if (bounds) bounds.union(patchBounds.setFromObject(mesh).applyMatrix4(modelInverse));
   });
-  // 操场草坪试验田：这块地交给 Synty 草，程序草层让开，避免叠两茬
-  const fieldLawnRect = fieldLawnBounds.isEmpty() ? null : {
-    minX: fieldLawnBounds.min.x + .3, maxX: fieldLawnBounds.max.x - .3,
-    minZ: fieldLawnBounds.min.z + .3, maxZ: fieldLawnBounds.max.z - .3,
-  };
-  const inFieldLawn = (x, z) => !!fieldLawnRect &&
-    x > fieldLawnRect.minX && x < fieldLawnRect.maxX && z > fieldLawnRect.minZ && z < fieldLawnRect.maxZ;
   const meadowPlants = nature ? loadMeadowPlants().catch(error => {
     console.warn('[图书馆花草素材]', error);
     return null;
@@ -323,7 +313,10 @@ async function start() {
   const streetAt = createSurfaceHeight(model, mesh =>
     /^(?:道路 · |道路改版 · (?:连续沥青车行面|路侧同色沥青)|人行道 · )/.test(mesh.userData.name || mesh.name), .35);
   const plazaPavingAt=createSurfaceHeight(model,mesh=>/^(?:南门校正 · 图书馆南广场|library_square__图书馆广场(?:浅灰石砖|深灰铺装))$/.test(mesh.userData.name||mesh.name),.35);
-  const blockedAt = (x, z, ground) => inFieldLawn(x, z) || (plazaPavingAt(x,z)!==undefined&&plazaLawn(x,z)===undefined) || (hardscapeAt(x, z) ?? -Infinity) >= ground + .004
+  // 操场中间的深色草坪条带是种植面（paperLawn → IS_LAWN），硬化遮罩又不认「草坪」，所以会长出 3D 草叶。
+  // 桌面端 Pure Nature 和手机端 fallback 草都走 blockedAt，这里一起排除。
+  const playgroundInfieldAt = createSurfaceHeight(model, isPlaygroundInfieldMesh);
+  const blockedAt = (x, z, ground) => playgroundInfieldAt(x, z) !== undefined || (plazaPavingAt(x,z)!==undefined&&plazaLawn(x,z)===undefined) || (hardscapeAt(x, z) ?? -Infinity) >= ground + .004
     || (streetAt(x, z) ?? -Infinity) >= ground - .018;
   Object.assign(plantQuery, { hardscape: hardscapeAt, blocked: blockedAt, water: waterAt });
   const vergeAt = createSurfaceHeight(model, mesh =>
@@ -648,7 +641,7 @@ async function start() {
     const advanced = time.hours !== hours;
     if (advanced || force) time.set(hours);
     if (force) { weather.blend.jump(); season.blend.jump(); }
-    ui.worldTime(time.label, season.label, morningFog||weather.values.denseFog>.35 ? "雾" : weather.label, Boolean(current.drill), current.day, current.date);
+    ui.worldTime(time.label, season.label, morningMist(time.hours, season.values.declination, morningFog)>.35||weather.values.denseFog>.35 ? "雾" : weather.label, Boolean(current.drill), current.day, current.date);
     if (!calendar.drill && !current.date) {
       if (lastCampusSeason && lastCampusSeason !== current.season && !force) ui.seasonNotice(season.label);
       lastCampusSeason = current.season;
@@ -666,7 +659,10 @@ async function start() {
   }
 
   const qualitySelect = document.getElementById('quality-mode');
-  if (isMobile) qualitySelect?.querySelector('option[value="cinematic"]')?.remove();
+  if (isMobile) {
+    qualitySelect?.querySelector('option[value="cinematic"]')?.remove();
+    qualitySelect?.querySelector('option[value="uhd"]')?.remove();
+  }
   let currentQuality;
   let shadowStride = 66;                          // 阴影刷新间隔（ms），自适应降级时放宽到 100
   // v2：档位改成「流畅/均衡/高画质」三档，旧的 v1 值（自动/1080p/720p 等）不再沿用，
@@ -700,6 +696,7 @@ async function start() {
       // 而不是继续降分辨率把画面弄糊。
       if (!forcedFx) {
         if (isMobile) postfx.setMode('off');
+        else if (mode === 'uhd') postfx.setMode('uhd');
         else if (mode === 'cinematic') postfx.setMode('cinematic');
         else if (resolution <= .8) postfx.setMode('light');
         else postfx.setMode('full');
@@ -1067,13 +1064,15 @@ async function start() {
         const mode = performanceSettings.mode;
         const fullMobileResolution = touchMode;   // 手机端按档位给分辨率目标：流畅 540 / 均衡 720 / 高画质原生
         // 深度待机（>60 秒没动静）只画极低负载的画面，触屏或按键后立刻回到正常分辨率
-        const idleScale = deepIdle ? .55 : 1;
+        // 4K 画质分辨率必须保持：深度待机也不乘 0.55。其它档仍为省电降待机分辨率。
+        const idleScale = deepIdle && mode !== 'uhd' ? .55 : 1;
         // 三档在桌面都按「短边目标」出内部像素（540/720/1080），再交给浏览器放大：
         // 高画质原先跟 dpr 走，1440×900@2x 是 3.5MP、4K 屏能到 8MP，屏幕越大越卡。
         // 待机高清（idle）不再抬高分辨率：站着不动反而变成最卡的时刻。
         resizeRenderer(renderer, performanceSettings.level, performanceSettings.resolution * idleScale, isMobile, fullMobileResolution,
           false, MODE_SHORT_SIDE[mode] ?? 720, isMobile ? mode !== 'high' : true,
-          mode === 'cinematic' ? CINEMATIC_RATIO_CAP : DESKTOP_RATIO_CAP);
+          mode === 'uhd' ? UHD_RATIO_CAP : mode === 'cinematic' ? CINEMATIC_RATIO_CAP : DESKTOP_RATIO_CAP,
+          mode === 'uhd');
         updateResolutionHud();
       }
       if (env.tick(dt)) requestRender(1);

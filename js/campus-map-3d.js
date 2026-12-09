@@ -13,6 +13,7 @@ import { spaceCampusTrees } from './tree-spacing.mjs';
 import { addCampusHedges } from './campusHedges.js';
 import { createNight, createSurfaceHeight } from './night.js';
 import { createGrass } from './grass.js';
+import { isPlaygroundInfieldMesh } from './playground-surfaces.mjs';
 import { makeContentModel } from './echo/campus-content-model.js';
 // 和游戏前端同一套「内部像素预算」：编辑器不再按 devicePixelRatio×2 出图，
 // 否则 Retina 上一帧就是 5MP＋，改一个投放点都要重画整张地图。
@@ -509,7 +510,9 @@ export function createCampusMap3d(host, options = {}) {
       const name = mesh.userData.name || mesh.name;
       return /^(?:南门校正 · 图书馆南广场绿地|library_square__图书馆馆脚绿篱底)$/.test(name) || /(?:square__|plaza|广场).*(?:草坪|草地|种植池|绿篱底)/i.test(name);
     });
+    const playgroundInfieldAt = createSurfaceHeight(modelGroup, isPlaygroundInfieldMesh);
     blockedAt = (x, z, ground) =>
+      playgroundInfieldAt(x, z) !== undefined ||
       (plazaPavingAt(x, z) !== undefined && plazaLawn(x, z) === undefined) ||
       (hardscapeAt(x, z) ?? -Infinity) >= ground + 0.004 ||
       (streetAt(x, z) ?? -Infinity) >= ground - 0.018;

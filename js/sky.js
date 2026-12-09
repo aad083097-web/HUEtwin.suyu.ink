@@ -121,8 +121,37 @@ void main() {
   float cs = dot(dir, uSunDir);
 
   // ---------- 天空底色：天边 → 半空 → 天顶 ----------
-  vec3 col = mix(uHorizon, uMid, smoothstep(0.0, 0.34, up));
-  col = mix(col, uZenith, smoothstep(0.16, 0.95, up));
+  // 参数用屏幕纵向的 dir.y。三点单调三次 Hermite（与 js/sky-gradient.mjs 一致）：
+  // 天边、天顶两端斜率 0（只留两端一小段平顶）；半空结点用 Fritsch–Carlson 斜率，
+  // 两段在结点处斜率连续且不为 0，避免两段 smoothstep 在 18° 相接时导数归零、中空坐在半空色上。
+  // 旧的重叠 smoothstep 会让日落深蓝天顶过早掺进半空，形成上中部暗边。
+  const float SKY_MID_UP = 0.32;
+  vec3 skyD0 = (uMid - uHorizon) / SKY_MID_UP;
+  vec3 skyD1 = (uZenith - uMid) / (1.0 - SKY_MID_UP);
+  float skyW1 = 2.0 * (1.0 - SKY_MID_UP) + SKY_MID_UP;
+  float skyW2 = (1.0 - SKY_MID_UP) + 2.0 * SKY_MID_UP;
+  vec3 skyDenom = skyW1 * skyD1 + skyW2 * skyD0;
+  vec3 skyHarm = (skyW1 + skyW2) * skyD0 * skyD1 / (skyDenom + vec3(1e-5));
+  vec3 skyM = mix(vec3(0.0), skyHarm, vec3(greaterThan(skyD0 * skyD1, vec3(0.0))));
+  vec3 col;
+  if (up <= SKY_MID_UP) {
+    float t = clamp(up / SKY_MID_UP, 0.0, 1.0);
+    float t2 = t * t;
+    float t3 = t2 * t;
+    float h00 =  2.0 * t3 - 3.0 * t2 + 1.0;
+    float h01 = -2.0 * t3 + 3.0 * t2;
+    float h11 =  t3 - t2;
+    col = h00 * uHorizon + h01 * uMid + h11 * SKY_MID_UP * skyM;
+  } else {
+    float span = 1.0 - SKY_MID_UP;
+    float t = clamp((up - SKY_MID_UP) / span, 0.0, 1.0);
+    float t2 = t * t;
+    float t3 = t2 * t;
+    float h00 =  2.0 * t3 - 3.0 * t2 + 1.0;
+    float h10 =  t3 - 2.0 * t2 + t;
+    float h01 = -2.0 * t3 + 3.0 * t2;
+    col = h00 * uMid + h10 * span * skyM + h01 * uZenith;
+  }
 
   // 太阳光晕：宽的一层铺开，窄的一层聚在太阳旁边；低太阳时贴着地平线更浓
   float lowSun = 1.0 - smoothstep(0.0, 0.5, uSunDir.y);

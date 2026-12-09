@@ -544,27 +544,38 @@ export function makePackCharacter(model, {colors,style,backpack,bike=false,pack=
     return hand?.getWorldPosition(out)??root.localToWorld(out.set(.08,1.10,-.34));
   }
 
-  // 蹲下时身体要真的矮下去：groundFeet 每帧会把 visual.position.y 撑回「脚踩地」的高度，
-  // 所以在那边也要把蹲下量减掉，否则只有腿在踢、人不蹲。
+  // 蹲下：脚钉在原地、膝盖朝前弯、胯往下沉，上身略微前倾，脚踝把鞋底摆回水平。
+  // 胯下沉多少由 visual 整体下移；脚被 IK 拉回原来的落点，所以不会跟着沉进地里。
+  // groundFeet 从 visual.position.y = 0 开始量脚底、再把脚放回地面，所以脚被钉住后胯的下沉会被保留，
+  // 不能再额外减一次下沉量。
   let crouchSink = 0;
-  // 蹲下：大腿前抬 + 小腿折回，脊柱前倾，身体整体下沉（脚保持踩地）
+  const crouchAnkles = [new T.Vector3(), new T.Vector3()];
+  const CROUCH_DROP = .40, CROUCH_LEAN = -.26, CROUCH_HEAD = .16;
   function crouchPose(amount) {
     const a = T.MathUtils.clamp(amount, 0, 1);
     if (!idleOverlay) {
       for (const {bone,rotation} of idleBones) rotation.copy(bone.quaternion);
       idleOverlay=true;
     }
+    visual.position.y = restOffset;
+    root.updateWorldMatrix(true,true);
     root.getWorldQuaternion(facing);
-    legs.forEach(([hip,knee]) => {
-      if (!hip) return;
-      rotateFromRider(hip, directionX, .95 * a);
-      rotateFromRider(knee, directionX, -1.78 * a);
+    legs.forEach((leg,i) => { if (leg[2]) leg[2].getWorldPosition(crouchAnkles[i]); });
+    // 走路时两脚前后分开，胯沉得和站着蹲一样深的话，后腿膝盖会戳进地里；移动时少沉一点
+    const strideEase = 1 - .28 * T.MathUtils.smoothstep(pace, .3, 3);
+    const drop = CROUCH_DROP * a * strideEase;
+    visual.position.y -= drop;
+    root.updateWorldMatrix(true,true);
+    legs.forEach((leg,i) => {
+      const shoe = shoeRest?.[i];
+      const side = shoe?.side ?? (i===0?-1:1);
+      if (!leg[2]) return;
+      reach(leg, crouchAnkles[i], direction.set(side*.12, .15, -1));
+      if (shoe) { shoeLevel.copy(facing); orientShoe(shoe); }
     });
-    rotateFromRider(spine, directionX, .42 * a);
-    rotateFromRider(head, directionX, -.34 * a);
-    // 屈膝换来的高度：下沉量写死在这一帧的基础上，不会逐帧累加
-    crouchSink = .38 * a;
-    visual.position.y = restOffset - crouchSink;
+    rotateFromRider(spine, directionX, CROUCH_LEAN * a);
+    rotateFromRider(head, directionX, CROUCH_HEAD * a);
+    crouchSink = drop;
   }
 
   function animate(phase,speed,dt,pose={}) {
@@ -703,8 +714,10 @@ export function makePackCharacter(model, {colors,style,backpack,bike=false,pack=
       const floor=physics.support(contact.x,contact.z,top,.75*size);
       if(floor!==undefined) lift=Math.max(lift,(floor-contact.y)/size);
     }
-    const base=Number.isFinite(lift)?T.MathUtils.clamp(lift+.007,-.25,.34):restOffset;
-    visual.position.y=crouchSink?base-crouchSink:base;
+    // 蹲下时胯已经沉下去、脚被 IK 钉回地面，这里只补地面起伏的小修正，不再额外减一次下沉量
+    const low=crouchSink?-.25-crouchSink:-.25;
+    const base=Number.isFinite(lift)?T.MathUtils.clamp(lift+.007,low,.34):restOffset;
+    visual.position.y=base;
   }
   function disposeFirstPerson() {
     setFirstPerson(false);

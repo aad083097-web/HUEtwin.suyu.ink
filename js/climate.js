@@ -1,7 +1,7 @@
 // 合成：季节基础值 × 天气系数 × 一天中的时刻 → 环境参数 + 粒子强度
 // 阳光颜色不再按季节写死，改用 skyPalette.sunTint(el)：同一个函数给天空的太阳圆盘、雾的朝日染色、这里的直射光用，三处保证一致。
 import * as THREE from 'three';
-import { sunPosition } from './daytime.js';
+import { sunPosition, sunriseHours } from './daytime.js';
 import { sunTint } from './skyPalette.js';
 
 const { smoothstep, lerp, clamp } = THREE.MathUtils;
@@ -13,6 +13,18 @@ const DUSK_FOG = new THREE.Color('#d7a582');
 const MORNING_FOG = new THREE.Color('#c4d0d9');
 const NIGHT_TINT = new THREE.Color('#5a6d9a');  // 夜里自发光砖墙（模型橙砖是自发光材质）的色调
 const DUSK_TINT = new THREE.Color('#ffc59a');
+
+const MORNING_MIST_START = 4.75;   // 晨雾开始聚起
+const MORNING_MIST_FULL = 6;       // 晨雾最浓（不晚于日出）
+
+/** 晨雾浓度 0~1：日出前聚起，日出后一个小时内缓慢散开，日出 + 1 小时为 0 */
+export function morningMist(hours, declination, morningFog = false) {
+  if (!morningFog) return 0;
+  const sunrise = sunriseHours(declination);
+  const fullAt = Math.min(MORNING_MIST_FULL, sunrise);
+  const gather = fullAt > MORNING_MIST_START ? smoothstep(hours, MORNING_MIST_START, fullAt) : (hours >= sunrise ? 1 : 0);
+  return gather * (1 - smoothstep(hours, sunrise, sunrise + 1));
+}
 
 export function composeClimate(s, w, hours, morningFog = false, worldUnitsPerMeter = 1) {
   const sun = sunPosition(hours, s.declination);
@@ -39,7 +51,9 @@ export function composeClimate(s, w, hours, morningFog = false, worldUnitsPerMet
   const dayShadow = w.shadow * lerp(.68, 1, smoothstep(el, 10, 60));
   const shadow = lerp(.45 * (1 - w.overcast), dayShadow, solarDirection);
 
-  const mist = morningFog ? smoothstep(hours, 4.75, 6) * (1 - smoothstep(hours, 7, 9.5)) : 0;
+  // 晨雾：凌晨 4:45 起逐渐聚起，6:00 最浓（夏天日出早，改为日出时最浓）；
+  // 日出后的一个小时里按 smoothstep 缓慢散开，日出 + 1 小时完全散尽。
+  const mist = morningMist(hours, s.declination, morningFog);
   const denseFog = Math.max(mist, w.denseFog);
   // The remaining contrast at 200 campus meters in dense fog is 1%.
   const denseFogDensity = Math.sqrt(-Math.log(0.01)) / (200 * worldUnitsPerMeter);

@@ -145,7 +145,9 @@ export function buildAnimateOptions({
       physics,
       airborne: !seated && !swim && Boolean(airborne || action === 'jump'),
       jump: Number.isFinite(jump) ? jump : 0,
-      crouch: seated || Boolean(swim) || Boolean(fishing) ? 0 : crouch,
+      // 跳起来就该是站着的：离地（含远端渐变中的蹲下量）时不保留蹲姿。
+      // 只看离地高度，不看跳跃动作锁（落地后还会锁 ~0.95 秒），落地后再按 C 能马上蹲下。
+      crouch: seated || Boolean(swim) || Boolean(fishing) || (Number.isFinite(jump) && jump > .02) ? 0 : crouch,
       swim,
       fishing,
       reading: Boolean(reading && !seated),
