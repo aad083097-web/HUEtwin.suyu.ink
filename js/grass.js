@@ -73,19 +73,20 @@ function addPlantSway(material, clock) {
   material.customProgramCacheKey=()=>key+'-lawn-wind';
 }
 
-export function createGrass(heightAt, surfaceAt, meadowAt, waterAt, { mobile = false, blockedAt } = {}) {
+export function createGrass(heightAt, surfaceAt, meadowAt, waterAt, { mobile = false, blockedAt, grass = null } = {}) {
   const group = new THREE.Group();
   group.name = 'lawn-blades';
   const STEP=mobile?.51:.65, NEAR=34, FAR=92*CAMPUS_DETAIL_RANGE, COARSE=5;
   const capacity = 2 * (Math.ceil(2 * NEAR / STEP) + 2) ** 2
     + (Math.ceil(NEAR*CAMPUS_DETAIL_RANGE / STEP) + 2) ** 2
     + (Math.ceil(2 * FAR / (STEP * COARSE)) + 2) ** 2;
-  const mat = new THREE.MeshStandardMaterial({ color: '#6c983b', roughness: .97, side: THREE.DoubleSide });
-  patchMaterial(mat, 'grass');
-  const wind={value:0};
+  // 传了 grass（Synty 的 SM_Env_Grass_01）就用真草网格；没传退回程序生成的草簇
+  const mat = grass?.material ?? new THREE.MeshStandardMaterial({ color: '#6c983b', roughness: .97, side: THREE.DoubleSide });
+  if (!grass) patchMaterial(mat, 'grass');
+  const wind = grass?.wind ?? {value:0};
   const reduceMotion=matchMedia('(prefers-reduced-motion: reduce)');
-  if (mobile) addPlantSway(mat,wind);
-  const mesh = new THREE.InstancedMesh(tuftGeometry(), mat, capacity);
+  if (mobile || grass) addPlantSway(mat,wind);
+  const mesh = new THREE.InstancedMesh(grass?.geometry ?? tuftGeometry(), mat, capacity);
   mesh.frustumCulled = false;
   mesh.receiveShadow = true;
   mesh.count = 0;

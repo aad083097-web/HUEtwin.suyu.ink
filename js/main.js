@@ -19,6 +19,7 @@ import { DayTime } from './daytime.js';
 import { Particles } from './particles.js';
 import { createSeasonInsects } from './season-insects.js';
 import { createLibraryPlanting, loadMeadowPlants } from './library-meadow.js';
+import { loadSyntyGrass } from './playground-grass.js?v=20261209-grass-unify';
 import { Interaction } from './interaction.js';
 import { Walk } from './walk.js';
 import { attachLakeIce } from './lake-ice-render.js';
@@ -263,13 +264,24 @@ async function start() {
   const meadowAt = createSurfaceHeight(model, mesh => (mesh.userData.name || mesh.name) === LIBRARY_MEADOW);
   const libraryLawnAt = createSurfaceHeight(model, mesh => LIBRARY_PLAZA_LAWN.test(mesh.userData.name || mesh.name));
   const meadowBounds = new THREE.Box3(), lawnBounds = new THREE.Box3(), patchBounds = new THREE.Box3();
+  const fieldLawnBounds = new THREE.Box3();
+  const FIELD_LAWN = /第一操场__(?:草坪深色|球场绿色)/;
+  const fieldLawnAt = createSurfaceHeight(model, mesh => FIELD_LAWN.test(mesh.userData.name || mesh.name));
   const modelInverse = model.matrixWorld.clone().invert();
   model.traverse(mesh => {
     if (!mesh.isMesh) return;
     const name = mesh.userData.name || mesh.name;
+    if (FIELD_LAWN.test(name)) fieldLawnBounds.union(patchBounds.setFromObject(mesh).applyMatrix4(modelInverse));
     const bounds = name === LIBRARY_MEADOW ? meadowBounds : LIBRARY_PLAZA_LAWN.test(name) ? lawnBounds : null;
     if (bounds) bounds.union(patchBounds.setFromObject(mesh).applyMatrix4(modelInverse));
   });
+  // 操场草坪试验田：这块地交给 Synty 草，程序草层让开，避免叠两茬
+  const fieldLawnRect = fieldLawnBounds.isEmpty() ? null : {
+    minX: fieldLawnBounds.min.x + .3, maxX: fieldLawnBounds.max.x - .3,
+    minZ: fieldLawnBounds.min.z + .3, maxZ: fieldLawnBounds.max.z - .3,
+  };
+  const inFieldLawn = (x, z) => !!fieldLawnRect &&
+    x > fieldLawnRect.minX && x < fieldLawnRect.maxX && z > fieldLawnRect.minZ && z < fieldLawnRect.maxZ;
   const meadowPlants = nature ? loadMeadowPlants().catch(error => {
     console.warn('[图书馆花草素材]', error);
     return null;
@@ -311,7 +323,7 @@ async function start() {
   const streetAt = createSurfaceHeight(model, mesh =>
     /^(?:道路 · |道路改版 · (?:连续沥青车行面|路侧同色沥青)|人行道 · )/.test(mesh.userData.name || mesh.name), .35);
   const plazaPavingAt=createSurfaceHeight(model,mesh=>/^(?:南门校正 · 图书馆南广场|library_square__图书馆广场(?:浅灰石砖|深灰铺装))$/.test(mesh.userData.name||mesh.name),.35);
-  const blockedAt = (x, z, ground) => (plazaPavingAt(x,z)!==undefined&&plazaLawn(x,z)===undefined) || (hardscapeAt(x, z) ?? -Infinity) >= ground + .004
+  const blockedAt = (x, z, ground) => inFieldLawn(x, z) || (plazaPavingAt(x,z)!==undefined&&plazaLawn(x,z)===undefined) || (hardscapeAt(x, z) ?? -Infinity) >= ground + .004
     || (streetAt(x, z) ?? -Infinity) >= ground - .018;
   Object.assign(plantQuery, { hardscape: hardscapeAt, blocked: blockedAt, water: waterAt });
   const vergeAt = createSurfaceHeight(model, mesh =>
@@ -484,10 +496,14 @@ async function start() {
       requestRender();
     }).catch(error => console.warn('保留简化草坪', error));
   }
-  if (!purePlants) {
-    fallbackGrass=createGrass(plantHeight,surfaceAt,meadowAt,waterAt,{mobile:touchMode,blockedAt});
-    addPlants(fallbackGrass);
-  }
+  // 全校园草地统一换成 Synty 的 SM_Env_Grass_01；操场那块由 blockedAt 挡掉，不种
+  const syntyGrass = await loadSyntyGrass().catch(error => {
+    console.warn('[校园草地] 换成 SM_Env_Grass_01 失败，退回程序草', error);
+    return null;
+  });
+  fallbackGrass=createGrass(plantHeight,surfaceAt,meadowAt,waterAt,{mobile:touchMode,blockedAt,grass:syntyGrass});
+  addPlants(fallbackGrass);
+  if (syntyGrass) console.info('[校园草地]', syntyGrass.label, '缩放', syntyGrass.scale);
 
   // 夜景：路灯、亮窗、路面光池。路灯和草坪共用模型表面高度查询。
   let night = null;

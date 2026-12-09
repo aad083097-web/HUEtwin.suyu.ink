@@ -8,7 +8,7 @@ const FLOWERS = [
   ['Flower01', 'Flowers01'], ['Flower03', 'Flowers01'], ['Flower05', 'Flowers02'],
   ['Flower07', 'Flowers02'], ['Flower09', 'Flowers03'],
 ];
-const GRASSES = ['Grass01','Grass02','Grass03'];
+const GRASSES = ['SyntyGrass01'];   // 花海草也统一成 SM_Env_Grass_01
 const GRASS_COLORS = ['#799a49','#678b47','#89a656','#87a457'];
 
 function hash(x,z,salt) {
@@ -25,7 +25,7 @@ export async function loadMeadowPlants() {
   manager.addHandler(/\.tga$/i, {setPath(){},load(){ return new THREE.Texture(); }});
   const geometryLoader = new FBXLoader(manager);
   const textures = new THREE.TextureLoader();
-  const descriptors = [...FLOWERS, ...GRASSES.map(name => [name,name])];
+  const descriptors = [...FLOWERS, ...GRASSES.map(name => [name,'SyntyGrass'])];
   const maps = new Map([...new Set(descriptors.map(([,map]) => map))].map(name => [name,
     textures.loadAsync(new URL(name+'.webp',ROOT).href).then(map => {
       map.colorSpace = THREE.SRGBColorSpace;
