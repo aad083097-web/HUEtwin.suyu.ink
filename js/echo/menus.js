@@ -569,6 +569,27 @@ export function createMenus(game) {
     colorRow.append(custom);
     paintColors();
     fields.append(field('称号颜色',colorRow));
+    // 活动道具：小吃车、公告板、跳蚤集市这组可搬动的摊位，关掉就从场景里消失（位置照旧存着）
+    const activityPropsOn=()=>{
+      try{return localStorage.getItem('campus-echo-activity-props')!=='0';}catch{return true;}
+    };
+    const propToggle=el('input');
+    propToggle.type='checkbox';
+    propToggle.checked=activityPropsOn();
+    propToggle.setAttribute('aria-label','活动道具');
+    Object.assign(propToggle.style,{width:'18px',height:'18px',minHeight:'18px',flex:'0 0 auto',accentColor:'#c8912f',margin:'0'});
+    propToggle.addEventListener('change',()=>{
+      const on=propToggle.checked;
+      game.activities?.setPropsVisible?.(on);
+      try{localStorage.setItem('campus-echo-activity-props',on?'1':'0');}catch{ /* 无痕模式存不了，本次照样生效 */ }
+    });
+    const propRow=el('div');
+    Object.assign(propRow.style,{display:'flex',alignItems:'center',gap:'8px'});
+    const propLabel=el('span','小吃车 / 公告板 / 集市摊位');
+    propLabel.style.fontSize='12.5px';
+    propLabel.style.color='#425466';
+    propRow.append(propToggle,propLabel);
+    fields.append(field('活动道具',propRow));
     if (twin.touchMode) {
       quality.title='画质设置会自动保存。';
       const look=el('input');

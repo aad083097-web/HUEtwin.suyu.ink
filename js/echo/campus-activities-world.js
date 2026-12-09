@@ -813,25 +813,52 @@ export function createActivitiesWorld({ scene, walk, obstacles, requestRender })
     propRegistry.set(`stamp-${CHECKIN_STAMPS[idx].id}`, { obj: totem, spot: CHECKIN_STAMPS[idx], tagY: 3.55, box: [0.55, 1.6, 0.55] });
   });
 
+  // 「活动道具」开关只管这一组可搬动的摊位，位置数据一直留着，关掉只是不显示
+  const ACTIVITY_PROP_IDS = ['gate-snack', 'pg-snack', 'notice-board', 'flea-market'];
+  let propsVisible = true;
+
+  function pushCollider(id, entry) {
+    if (!obstacles || !entry?.box) return;
+    const { obj, box } = entry;
+    const [bx, by, bz] = box;
+    const c = Math.abs(Math.cos(obj.rotation.y || 0));
+    const s = Math.abs(Math.sin(obj.rotation.y || 0));
+    obstacles.box(`act:${id}`, {
+      x: obj.position.x,
+      y: obj.position.y + by,
+      z: obj.position.z,
+      hx: bx * c + bz * s,
+      hy: by,
+      hz: bx * s + bz * c,
+    });
+  }
+
   function syncPropColliders() {
     if (!obstacles) return;
     for (const [id, entry] of propRegistry) {
-      if (!entry.box) continue;
-      const { obj, box } = entry;
-      const [bx, by, bz] = box;
-      const c = Math.abs(Math.cos(obj.rotation.y || 0));
-      const s = Math.abs(Math.sin(obj.rotation.y || 0));
-      obstacles.box(`act:${id}`, {
-        x: obj.position.x,
-        y: obj.position.y + by,
-        z: obj.position.z,
-        hx: bx * c + bz * s,
-        hy: by,
-        hz: bx * s + bz * c,
-      });
+      if (!propsVisible && ACTIVITY_PROP_IDS.includes(id)) continue;
+      pushCollider(id, entry);
     }
   }
   syncPropColliders();
+
+  function setPropsVisible(visible) {
+    const next = visible !== false;
+    propsVisible = next;
+    for (const id of ACTIVITY_PROP_IDS) {
+      const entry = propRegistry.get(id);
+      if (!entry) continue;
+      entry.obj.visible = next;
+      if (!obstacles) continue;
+      if (next) pushCollider(id, entry);
+      else obstacles.remove(`act:${id}`);
+    }
+    requestRender?.();
+  }
+
+  try {
+    if (typeof localStorage !== 'undefined' && localStorage.getItem('campus-echo-activity-props') === '0') setPropsVisible(false);
+  } catch { /* 无痕模式读不到存储就当默认开着 */ }
 
   function applyPropOverrides(overrides) {
     if (!overrides || typeof overrides !== 'object') return;
@@ -1331,6 +1358,7 @@ export function createActivitiesWorld({ scene, walk, obstacles, requestRender })
     group,
     reground,
     applyPropOverrides,
+    setPropsVisible,
     syncStamps,
     setBeacon,
     startThief,

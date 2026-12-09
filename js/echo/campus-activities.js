@@ -965,6 +965,8 @@ export function createCampusActivities({ twin, say, go, navigateTo, wallet, audi
     renderHub,
     onFishCaught,
     cancelEvent,
+    // 设置里的「活动道具」开关：只切摊位显隐，已保存的位置和售卖/集市逻辑都不动
+    setPropsVisible(visible) { world.setPropsVisible(visible); },
     openTab(tabId) { activeTab = tabId; },
     activateBuff(buff) {
       if (!buff) return;
