@@ -1,5 +1,5 @@
 import { CAMPUS_DETAIL_RANGE } from './render-range.mjs';
-// 网页端草坪：在模型草坪表面按世界网格补草，远处由草坪材质承接。
+// 草坪细节和远景草簇共用原有校园地表查询。
 import * as THREE from 'three';
 import { patchMaterial } from './materialFx.js';
 
@@ -25,9 +25,10 @@ function tuftGeometry() {
   return g;
 }
 
-function flowerGeometry() {
+export function flowerGeometry() {
   const positions=[], colors=[];
-  const leaf=new THREE.Color('#879b51'), petal=new THREE.Color('#fff8df'), center=new THREE.Color('#e7ad46');
+  // 手机端的季节野花：以前花瓣是白色（#fff8df），远看就是一片白点，和"去掉白花"的要求冲突，改成红色。
+  const leaf=new THREE.Color('#879b51'), petal=new THREE.Color('#d9544c'), center=new THREE.Color('#e7ad46');
   function triangle(a,b,c,color) {
     positions.push(...a,...b,...c);
     for(let i=0;i<3;i++) colors.push(color.r,color.g,color.b);
@@ -154,13 +155,13 @@ export function createGrass(heightAt, surfaceAt, meadowAt, waterAt, { mobile = f
 
   function setQuality(level) {
     if (mobile) {
-      nearRadius = [16, 20, 25][level];
-      farRadius = [46, 62, 80][level];
-      nearDetail = [20, 24, 30][level];
+      nearRadius = [16,20,25][level];
+      farRadius = [46,62,80][level];
+      nearDetail = [20,24,30][level];
     } else {
-      nearRadius = [21, 27, NEAR_MAX][level];
-      farRadius = [66, 96, FAR_MAX][level];
-      nearDetail = [29, 36, 43][level];
+      nearRadius = [21,27,NEAR_MAX][level];
+      farRadius = [66,96,FAR_MAX][level];
+      nearDetail = [29,36,43][level];
     }
     lastX = Infinity;
   }

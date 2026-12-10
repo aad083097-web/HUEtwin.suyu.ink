@@ -10,7 +10,7 @@ export const MODE_NAMES = {
 };
 export const MODE_SHORT_SIDE = { low: 540, balanced: 720, high: 1080, cinematic: 1440, uhd: 2160 };
 export const MODE_LEVEL = { low: 0, balanced: 0, high: 2, cinematic: 2, uhd: 2 };
-export const DEFAULT_MODE = mobile => (mobile ? 'balanced' : 'high');
+export const DEFAULT_MODE = mobile => (mobile ? 'low' : 'balanced');
 export const RESOLUTION_FLOOR = 0.65;
 
 // 兼容旧存档与旧链接里的档位名（smooth/high720/auto），统一收进新的三档。

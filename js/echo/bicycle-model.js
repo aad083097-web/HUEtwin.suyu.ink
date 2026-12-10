@@ -199,6 +199,24 @@ function buildParts() {
   };
 }
 
+// A parked silhouette needs the frame, basket and two wheels at street distance.
+export function distantBikeModel() {
+  const p = part();
+  const r = BICYCLE_WHEEL_RADIUS;
+  for (const axle of [FRONT_AXLE_Z, REAR_AXLE_Z]) {
+    p.add(rubber, new T.TorusGeometry(r - .023, .023, 3, 10)
+      .rotateY(Math.PI / 2).translate(0, r, axle));
+  }
+  p.bar(paint, [0, r, FRONT_AXLE_Z], [0, .97, STEER_PIVOT_Z], .036, 4);
+  p.bar(paint, [0, .68, STEER_PIVOT_Z], [0, CRANK_Y, CRANK_Z], .047, 4);
+  p.bar(paint, [0, CRANK_Y, CRANK_Z], [0, r, REAR_AXLE_Z], .036, 4);
+  p.bar(paint, [0, CRANK_Y, CRANK_Z], [0, .79, BIKE_SEAT_Z], .035, 4);
+  p.bar(rubber, [-.23, GRIP_Y, GRIP_Z], [.23, GRIP_Y, GRIP_Z], .018, 4);
+  p.box(rubber, 0, BIKE_SEAT_TOP - .035, BIKE_SEAT_Z, .21, .055, .24);
+  p.box(paint, 0, .92, -.222, .31, .15, .26);
+  return p.meshGroup();
+}
+
 let parts;
 export function bikeModel({ parked = true } = {}) {
   parts ??= buildParts();

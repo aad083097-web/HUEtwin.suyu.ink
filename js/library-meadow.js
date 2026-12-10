@@ -8,8 +8,6 @@ const ROOT = new URL('../assets/meadow/', import.meta.url);
 const FLOWERS = [
   ['Flower01', 'Flowers01'], ['Flower07', 'Flowers02'],
 ];
-const GRASSES = ['SyntyGrass01'];   // 花海草也统一成 SM_Env_Grass_01
-const GRASS_COLORS = ['#799a49','#678b47','#89a656','#87a457'];
 
 function hash(x,z,salt) {
   const n = Math.imul(x+salt,0x9e3779b1)^Math.imul(z-salt,0x85ebca77);
@@ -25,7 +23,7 @@ export async function loadMeadowPlants() {
   manager.addHandler(/\.tga$/i, {setPath(){},load(){ return new THREE.Texture(); }});
   const geometryLoader = new FBXLoader(manager);
   const textures = new THREE.TextureLoader();
-  const descriptors = [...FLOWERS, ...GRASSES.map(name => [name,'SyntyGrass'])];
+  const descriptors = FLOWERS;
   const maps = new Map([...new Set(descriptors.map(([,map]) => map))].map(name => [name,
     textures.loadAsync(new URL(name+'.webp',ROOT).href).then(map => {
       map.colorSpace = THREE.SRGBColorSpace;
@@ -34,11 +32,10 @@ export async function loadMeadowPlants() {
     }),
   ]));
   return Object.fromEntries(await Promise.all(descriptors.map(async ([name,mapName]) => {
-    const flower = name.startsWith('Flower');
     const [scene,map] = await Promise.all([geometryLoader.loadAsync(new URL(name+'.fbx',ROOT).href),maps.get(mapName)]);
     scene.updateMatrixWorld(true);
     let source;
-    scene.traverse(mesh => { if (mesh.isMesh && mesh.name.endsWith(flower ? '_LOD2' : '_LOD1')) source=mesh; });
+    scene.traverse(mesh => { if (mesh.isMesh && mesh.name.endsWith('_LOD2')) source=mesh; });
     if (!source) throw new Error(name + ' 缺少植被网格');
     const meters = (scene.userData.unitScaleFactor ?? 1) * .01;
     const geometry = source.geometry.clone().applyMatrix4(source.matrixWorld).scale(meters,meters,meters);
@@ -46,53 +43,32 @@ export async function loadMeadowPlants() {
     const bounds = geometry.boundingBox;
     const center = bounds.getCenter(new THREE.Vector3());
     geometry.translate(-center.x,-bounds.min.y,-center.z);
-    const material = new THREE.MeshStandardMaterial({map, side:THREE.DoubleSide, alphaTest:flower?.38:.33, roughness:.94});
-    patchMaterial(material,flower ? 'foliage' : 'grass');
-    if (flower) {
-      const compile = material.onBeforeCompile;
-      material.onBeforeCompile = (shader,renderer) => {
-        compile(shader,renderer);
-        shader.uniforms.uBloom = fx.uBloom;
-        shader.vertexShader = shader.vertexShader
-          .replace('#include <common>','#include <common>\nuniform float uBloom;')
-          .replace('#include <begin_vertex>','#include <begin_vertex>\ntransformed *= uBloom;');
-      };
-      material.customProgramCacheKey = () => 'library-meadow-flower';
-    } else {
-      const compile = material.onBeforeCompile;
-      material.onBeforeCompile = (shader,renderer) => {
-        compile(shader,renderer);
-        shader.vertexShader = shader.vertexShader.replace('#include <begin_vertex>',`
-          #include <begin_vertex>
-          vec3 tuftWorld = (modelMatrix * instanceMatrix)[3].xyz;
-          float grassDetail = 1.0 - .70 * smoothstep(29.0,100.0,distance(cameraPosition,tuftWorld));
-          transformed *= grassDetail;
-        `);
-        shader.fragmentShader = shader.fragmentShader.replace('#include <lights_fragment_begin>',`
-          totalEmissiveRadiance += diffuseColor.rgb * mix(.012,.48,uDay);
-          #include <lights_fragment_begin>
-        `);
-      };
-      material.customProgramCacheKey = () => 'library-meadow-grass';
-    }
+    const material = new THREE.MeshStandardMaterial({map, side:THREE.DoubleSide, alphaTest:.38, roughness:.94});
+    patchMaterial(material,'foliage');
+    const compile = material.onBeforeCompile;
+    material.onBeforeCompile = (shader,renderer) => {
+      compile(shader,renderer);
+      shader.uniforms.uBloom = fx.uBloom;
+      shader.vertexShader = shader.vertexShader
+        .replace('#include <common>','#include <common>\nuniform float uBloom;')
+        .replace('#include <begin_vertex>','#include <begin_vertex>\ntransformed *= uBloom;');
+    };
+    material.customProgramCacheKey = () => 'library-meadow-flower';
     return [name,{geometry,material}];
   })));
 }
 
-export function createLibraryPlanting(assets, meadowBounds, lawnBounds, meadowAt, lawnAt, wind) {
-  const group = new THREE.Group(), grassGroup = new THREE.Group(), flowers = new THREE.Group();
-  group.name = '图书馆西南花海';
-  grassGroup.name = '图书馆花海与广场草坪';
-  group.add(grassGroup,flowers);
-  const box=meadowBounds.clone().union(lawnBounds);
+export function createLibraryPlanting(assets, meadowBounds, meadowAt, wind, viewRange) {
+  const group=new THREE.Group();
+  group.name='图书馆西南花海';
   const inverse=new THREE.Matrix4();
   const listener=new THREE.Vector3();
-  const dummy = new THREE.Object3D(), tint = new THREE.Color();
+  const dummy = new THREE.Object3D();
 
-  function plant(bounds, groundAt, step, flower) {
+  function plant(bounds, groundAt, step) {
     if (bounds.isEmpty()) return 0;
-    const names = flower ? FLOWERS.map(([name])=>name) : GRASSES;
-    const slots = Object.fromEntries(names.map(name=>[name,[]]));
+    const names = FLOWERS.map(([name])=>name);
+    const slots = new Map();
     for(let i=Math.floor(bounds.min.x/step); i<=Math.ceil(bounds.max.x/step); i++) {
       for(let j=Math.floor(bounds.min.z/step); j<=Math.ceil(bounds.max.z/step); j++) {
         const a=hash(i,j,17), b=hash(i,j,29), variety=hash(i,j,55);
@@ -101,43 +77,41 @@ export function createLibraryPlanting(assets, meadowBounds, lawnBounds, meadowAt
         if (y===undefined) continue;
         const patch = (Math.sin(x*.14+z*.077)+Math.sin(z*.15-x*.09))*.52;
         const species = Math.floor(Math.min(.999,Math.max(0,variety*.77+.11+patch*.15))*names.length);
-        slots[names[species]].push({x,y,z,a,b,variety});
+        const name=names[species], key=`${name}:${Math.floor(x/21)}:${Math.floor(z/21)}`;
+        if (!slots.has(key)) slots.set(key,{name,points:[]});
+        slots.get(key).points.push({x,y,z,a,b,variety});
       }
     }
 
     let count=0;
-    for (const [name,points] of Object.entries(slots)) {
-      if (!points.length) continue;
+    for (const {name,points} of slots.values()) {
       const {geometry,material}=assets[name];
       const mesh=new THREE.InstancedMesh(geometry,material,points.length);
-      mesh.name=(flower?'花海 · ':'草坪 · ')+name;
+      mesh.name='花海 · '+name;
       mesh.receiveShadow=true;
       for(let i=0; i<points.length; i++) {
         const {x,y,z,a,b,variety}=points[i];
         dummy.position.set(x,y-.006,z);
         dummy.rotation.y=b*Math.PI*2;
-        const spread=(flower ? 1.08 : 1.15)+variety*.69;
-        const height=flower ? .68+a*.55 : .45+a*.35;
+        const spread=1.08+variety*.69;
+        const height=.68+a*.55;
         dummy.scale.set(spread,height,spread);
         dummy.updateMatrix();
         mesh.setMatrixAt(i,dummy.matrix);
-        if (!flower) mesh.setColorAt(i,tint.set(GRASS_COLORS[Math.floor(a*GRASS_COLORS.length)]));
       }
       mesh.instanceMatrix.needsUpdate=true;
-      if (mesh.instanceColor) mesh.instanceColor.needsUpdate=true;
       mesh.computeBoundingSphere();
-      (flower?flowers:grassGroup).add(mesh);
+      group.add(mesh);
       count+=points.length;
     }
     return count;
   }
 
   for (const {material} of Object.values(assets)) {
-    fadeWithDistance(material,new THREE.Vector4(0,0,550,720),wind,null,false);
+    fadeWithDistance(material,new THREE.Vector4(0,0,viewRange*.63,viewRange),wind,null,false);
     material.userData.libraryWind=wind;
   }
-  group.userData.flowerClumps=plant(meadowBounds,meadowAt,.65,true);
-  group.userData.plazaGrass=plant(lawnBounds,lawnAt,.63,false);
+  group.userData.flowerClumps=plant(meadowBounds,meadowAt,.65);
   return {
     group,
     attach(model) {
@@ -145,7 +119,7 @@ export function createLibraryPlanting(assets, meadowBounds, lawnBounds, meadowAt
       group.scale.copy(model.scale);
       inverse.copy(model.matrixWorld).invert();
     },
-    near(camera) { return box.distanceToPoint(listener.copy(camera).applyMatrix4(inverse))<71; },
-    setSeason(next,winter,moving,dt,bloom) { flowers.visible=bloom>.006; },
+    near(camera) { return meadowBounds.distanceToPoint(listener.copy(camera).applyMatrix4(inverse))<71; },
+    setSeason(next,winter,moving,dt,bloom) { group.visible=bloom>.006; },
   };
 }

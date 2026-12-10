@@ -48,20 +48,29 @@ void main(){
 
 // 太阳洒射（god rays）：从亮部提取后的图上，沿“像素→太阳”的方向做径向模糊。
 // 只在电影画质 / 4K 画质开：天空入射光穿过建筑缝隙时能看见光柱，光感立刻立体起来。
+// 太阳洒射：朝太阳方向做径向模糊。
+// 以前只有 10 个采样，而且把沿途的暗部（建筑、树冠、地面）一起累加了 —— 太阳附近就压出一圈黑边、
+// 外圈还有明显的同心断层。现在：24 个采样 + 每个采样只取亮部（减去基础亮度），
+// 再叠一小份蓝噪声抖动打散环状条纹。
 const SHAFT = `
 uniform sampler2D tBase; uniform vec2 uSun; uniform float uDensity; uniform float uDecay;
 varying vec2 vUv;
+float noise(vec2 p){ return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453); }
 void main(){
-  vec2 delta = (vUv - uSun) * (uDensity / 10.0);
-  vec2 uv = vUv;
+  const int STEPS = 24;
+  float jitter = noise(vUv * 1024.0);
+  vec2 delta = (vUv - uSun) * (uDensity / float(STEPS));
+  vec2 uv = vUv - delta * jitter;
   vec3 sum = vec3(0.0);
   float w = 1.0;
-  for (int i = 0; i < 10; i++) {
+  for (int i = 0; i < STEPS; i++) {
     uv -= delta;
-    sum += texture2D(tBase, uv).rgb * w;
+    vec3 s = texture2D(tBase, uv).rgb;
+    // 只累加亮部：暗部直接截断，不会再被抹成黑边
+    sum += max(s - vec3(0.42), vec3(0.0)) * w;
     w *= uDecay;
   }
-  gl_FragColor = vec4(sum * 0.1, 1.0);
+  gl_FragColor = vec4(sum * (2.0 / float(STEPS)), 1.0);
 }
 `;
 
@@ -130,16 +139,16 @@ void main(){
 /** 电影画质：半浮点 + 4x MSAA 场景 RT，锐化几乎关掉，合成用 IGN 压 8bit 量化。 */
 const CINEMATIC_PRESET = {
   enabled: true,
-  bloom: 0.7,
-  threshold: 0.9,
+  bloom: 0.5,
+  threshold: 1.02,
   sharpen: 0.06,
   fxaa: 1,
   dither: 3 / 255,
   ditherIgn: true,
   samples: 4,
   halfFloat: true,
-  shafts: 0.55,        // 太阳洒射强度（只在这两档开）
-  shaftDensity: 0.55,
+  shafts: 0.42,        // 太阳洒射强度（只在这两档开）
+  shaftDensity: 0.32,  // 半径收小：0.55 时径向模糊能铺到半个屏幕，太阳变成一张大白盘
 };
 
 /** 4K 画质：同半浮点+MSAA，关掉 FXAA（避免远处被糊），略加锐化配合浏览器缩小。 */

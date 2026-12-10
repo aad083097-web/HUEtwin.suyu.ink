@@ -15,7 +15,6 @@ const HIDDEN_NODES = new Set([
   'library_square__图书馆广场石砖细缝',
   'garden_shrubs__夏季树冠 · hedge',
   '南门校正 · 入口绿岛四处灌木',
-  'QGIS 水面 · 精工湖',
 ]);
 export const LIBRARY_PLAZA_LAWN = /^(?:南门校正 · 图书馆南广场绿地|library_square__图书馆馆脚绿篱底)$/;
 const LIBRARY_HEDGE_BED = 'library_square__图书馆馆脚绿篱底';
@@ -24,7 +23,9 @@ const NOT_PICKABLE = /^(site_base|landscape|trees_|garden_hedges|garden_shrubs)/
 const NOT_PICKABLE_CATEGORY = new Set(['道路广场', '绿化景观', '正射修订']);
 
 // 水面 mesh（精工湖、湿地湖、荷花池）
-const WATER = /湖水$|湿地水$/;
+// 2026-12 整校模型把湖面改名为「QGIS 水面 · 精工湖 / 水面 01…」，旧的 /湖水$/ 匹配不到，
+// 结果湖面不结冰、不挂水面材质，还会被当成普通铺装。
+const WATER = /湖水$|湿地水$|^QGIS 水面 · /;
 const LAWN_MATERIALS = new Set([
   '精工湖自然岸坡', '湖心岛自然土岸', 'J01景观 · 混合草地', 'J01景观 · 庭院草坪',
   '内环 · 绿化带草面', '内环 · 绿化带草面.001',
@@ -552,6 +553,7 @@ export function createLibraryFlagWind(model) {
   model.traverse(mesh=>{
     const name=mesh.userData.name||mesh.name;
     if (!mesh.isMesh||(name!==fabric&&name!==stars)) return;
+    mesh.userData.dynamicGeometry = true;
     const source=mesh.geometry;
     if (name===fabric) {
       source.computeBoundingBox();

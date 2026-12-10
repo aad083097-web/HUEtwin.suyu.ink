@@ -330,7 +330,14 @@ export function createMenus(game) {
         for(const [id,node] of buttons) node.setAttribute('aria-pressed',String(id===active));
       };
       for(const id of ['',...keys]) {
-        const node=button(id?presets[id].label:'自动',()=>{twin.environmentControls[key]=id;sync();});
+        const node=button(id?presets[id].label:'自动',()=>{
+          twin.environmentControls[key]=id;
+          sync();
+          // 以前点完只改了状态，要等主循环下一帧才应用；菜单打开时帧率被压得很低，
+          // 切天气/季节看起来就像没反应。这里当场重算一遍并立刻出图。
+          twin.updateWorld?.(true);
+          twin.requestRender?.();
+        });
         buttons.set(id,node);
         options.append(node);
       }

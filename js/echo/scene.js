@@ -11,7 +11,7 @@ import { createFishingGear } from './fishing-gear.js';
 import { trackWorldLabel, attachScreenLabels, releaseWorldLabel } from './screen-labels.js';
 import { makeElectricScooter } from './electric-scooter.js';
 import { fx } from '../materialFx.js';
-import { bikeModel } from './bicycle-model.js';
+import { bikeModel, distantBikeModel } from './bicycle-model.js';
 import { findShoreCast, SHORE_FISHING_REACH } from './shore-cast.mjs';
 import { addContactShadow, addContactShadows, SHADOW_LIFT } from './contact-shadow.js';
 
@@ -86,7 +86,7 @@ function keepTiresAboveRoad(walk,bike,group,floor,rise=BICYCLE_STEP_HEIGHT+.10) 
   bike.position.y+=correction;
 }
 
-async function addRoadsideBikes(group,walk,requestRender) {
+async function addRoadsideBikes(group,walk,requestRender,visibility) {
   const {cells,width,height,x,z,step}=decodeGrid(await loadNavigation());
   const candidates=[];
   const sample=(col,row)=>cells[row*width+col];
@@ -109,8 +109,7 @@ async function addRoadsideBikes(group,walk,requestRender) {
   }
   const stations=PLACES.flatMap(place=>[place.spot,place.bike].filter(Boolean));
   const points=[];
-  // 每辆路边自行车约 3,900 三角面，而且 InstancedMesh 没有逐实例剔除——180 辆就是 70 万面，
-  // 占整个校园的 1/3，永远整批提交。手机上按 3:1 抽样，密度还在，几何直接砍掉 2/3。
+  // Keep the established roadside spawn density and IDs on each device.
   const touch=document.documentElement.classList.contains('touch-campus-page');
   const bikeLimit=touch?72:180;
   const bikeStride=touch?3:1;
@@ -134,50 +133,78 @@ async function addRoadsideBikes(group,walk,requestRender) {
     points.push({...home,home,id:`roadside:${index}`,index});
     if (points.length>=bikeLimit) break;
   }
-  const template=bikeModel();
-  template.updateMatrixWorld(true);
-  const batches=new Map();
-  template.traverse(mesh=>{
-    if (!mesh.isMesh) return;
-    const geometry=mesh.geometry.clone().applyMatrix4(mesh.matrixWorld);
-    if (!batches.has(mesh.material)) batches.set(mesh.material,[]);
-    batches.get(mesh.material).push(geometry);
-  });
   const rack=new T.Group();
   rack.name='路边共享自行车';
   rack.userData.count=points.length;
   const transform=new T.Object3D();
-  for (const [material,parts] of batches) {
-    const mesh=new T.InstancedMesh(mergeGeometries(parts),material,points.length);
-    parts.forEach(part=>part.dispose());
-    points.forEach((point,index)=>{
-      transform.position.set(point.x,point.y,point.z);
-      transform.rotation.set(point.pitch,point.yaw,0,'YXZ');
-      transform.updateMatrix();
-      mesh.setMatrixAt(index,transform.matrix);
+  function makeBatches(template) {
+    template.updateMatrixWorld(true);
+    const materials=new Map();
+    template.traverse(mesh=>{
+      if (!mesh.isMesh) return;
+      const geometry=mesh.geometry.clone().applyMatrix4(mesh.matrixWorld);
+      if (!materials.has(mesh.material)) materials.set(mesh.material,[]);
+      materials.get(mesh.material).push(geometry);
     });
-    mesh.instanceMatrix.needsUpdate=true;
-    rack.add(mesh);
+    return Array.from(materials,([material,parts])=>{
+      const mesh=new T.InstancedMesh(mergeGeometries(parts),material,points.length);
+      parts.forEach(part=>part.dispose());
+      mesh.count=0;
+      mesh.frustumCulled=false; // Each instance is already tested against this frame's camera.
+      mesh.instanceMatrix.setUsage(T.DynamicDrawUsage);
+      rack.add(mesh);
+      return mesh;
+    });
   }
+  const near=makeBatches(bikeModel());
+  const far=makeBatches(distantBikeModel());
   const shadows=addContactShadows(rack,points,.85,2.15);
-  function writeBike(point, visible, moved=false) {
-    transform.position.set(point.x,point.y,point.z);
-    transform.rotation.set(point.pitch,point.yaw,point.roll||0,'YXZ');
-    transform.scale.setScalar(Number(visible));
-    transform.updateMatrix();
-    for (const batch of rack.children) {
-      if (batch===shadows) continue;
-      batch.setMatrixAt(point.index,transform.matrix);
-      batch.instanceMatrix.needsUpdate=true;
-      if (moved) batch.computeBoundingSphere();
+  shadows.frustumCulled=false;
+  shadows.instanceMatrix.setUsage(T.DynamicDrawUsage);
+  shadows.count=0;
+  const drawMeshes=[...near,...far,shadows];
+  const center=new T.Vector3();
+  const bounds=new T.Box3();
+  const padding=new T.Vector3(1.12,1.12,1.12).multiplyScalar(walk.scale);
+  let revision=0, previousRevision=-1, previousView=-1;
+  visibility.addInstances(view=>{
+    if (previousView===view.version&&previousRevision===revision) return;
+    previousView=view.version;
+    previousRevision=revision;
+    for (const mesh of drawMeshes) mesh.count=0;
+    for (const point of points) {
+      if (point.hidden) continue;
+      center.set(point.x,point.y+.46,point.z).applyMatrix4(rack.matrixWorld);
+      const distance=center.distanceToSquared(view.eye)/(walk.scale**2);
+      const nearLimit=touch?19:27, farLimit=touch?61:90;
+      if (distance>farLimit**2) continue;
+      bounds.min.copy(center).sub(padding);
+      bounds.max.copy(center).add(padding);
+      if (!view.frustum.intersectsBox(bounds)||view.occluded(bounds)) continue;
+      const detailed=distance<nearLimit**2;
+      transform.position.set(point.x,point.y,point.z);
+      transform.rotation.set(point.pitch,point.yaw,point.roll||0,'YXZ');
+      transform.scale.setScalar(1);
+      transform.updateMatrix();
+      for (const mesh of detailed?near:far) mesh.setMatrixAt(mesh.count++,transform.matrix);
+      if (detailed) {
+        transform.position.y+=(point.roll?-.25:0)+SHADOW_LIFT;
+        transform.rotation.z=0;
+        transform.scale.set(.85,1,2.15);
+        transform.updateMatrix();
+        shadows.setMatrixAt(shadows.count++,transform.matrix);
+      }
     }
-    transform.position.y+=(point.roll?-.25:0)+SHADOW_LIFT;
-    transform.rotation.z=0;
-    transform.scale.set(visible?.85:0,Number(visible),visible?2.15:0);
-    transform.updateMatrix();
-    shadows.setMatrixAt(point.index,transform.matrix);
-    shadows.instanceMatrix.needsUpdate=true;
-    if (moved) shadows.computeBoundingSphere();
+    for (const mesh of drawMeshes) {
+      if (!mesh.count) continue;
+      mesh.instanceMatrix.clearUpdateRanges();
+      mesh.instanceMatrix.addUpdateRange(0,mesh.count*16);
+      mesh.instanceMatrix.needsUpdate=true;
+    }
+  });
+  function writeBike(point,visible) {
+    point.hidden=!visible;
+    revision++;
   }
   group.add(rack);
   requestRender();
@@ -220,7 +247,7 @@ export function nameTag(value,{compact=false,textOnly=false,color='',sub='',clas
   return node;
 }
 
-export function createWorld({scene, camera, walk, requestRender, content, obstacles}) {
+export function createWorld({scene, camera, walk, requestRender, content, obstacles, visibility}) {
   const group=new T.Group();
   group.position.copy(walk.model.position);group.scale.copy(walk.model.scale);
   scene.add(group);
@@ -325,6 +352,26 @@ export function createWorld({scene, camera, walk, requestRender, content, obstac
     addContactShadow(vehicle,.8,2);
   }
   const parked=bikeModel();parked.name='停放的自行车';const parkedShadow=addContactShadow(parked,.85,2.15);parked.visible=false;group.add(parked);
+  const stockVehicles=[...rack.values(),...scooterPoints.filter(point=>!point.type).map(point=>point.mesh),parked];
+  const vehicleSphere=new T.Sphere();
+  const viewBox=new T.Box3(), vehiclePadding=new T.Vector3();
+  const vehicleRange=90*walk.scale;
+  vehicleSphere.radius=1.4*walk.scale;
+  vehiclePadding.setScalar(vehicleSphere.radius);
+  visibility.addInstances(view=>{
+    for (const vehicle of stockVehicles) {
+      if (!vehicle.visible) continue;
+      vehicleSphere.center.set(0,.48,0).applyMatrix4(vehicle.matrixWorld);
+      if (vehicleSphere.center.distanceToSquared(view.eye)>vehicleRange**2 ||
+          !view.frustum.intersectsSphere(vehicleSphere)) {
+        view.hide(vehicle);
+        continue;
+      }
+      viewBox.min.copy(vehicleSphere.center).sub(vehiclePadding);
+      viewBox.max.copy(vehicleSphere.center).add(vehiclePadding);
+      if (view.occluded(viewBox)) view.hide(vehicle);
+    }
+  });
   const movingBicycle=bikeModel({parked:false});
   const movingScooter=makeElectricScooter({parked:false});
   movingBicycle.name='玩家自行车';movingScooter.name='玩家电单车';
@@ -361,7 +408,7 @@ export function createWorld({scene, camera, walk, requestRender, content, obstac
   const submergedBikes=new Map();
   const iceBikes=new Map();
   const droppedBikes=new Map();
-  addRoadsideBikes(group,walk,requestRender)
+  addRoadsideBikes(group,walk,requestRender,visibility)
     .then(result=>{roadside=result;})
     .catch(error=>console.warn('路边自行车未能加载',error));
 
@@ -385,7 +432,7 @@ export function createWorld({scene, camera, walk, requestRender, content, obstac
 
   function writeShared(point,visible,moved=false) {
     if (!point.mesh) {
-      roadside.writeBike(point,visible,moved);
+      roadside.writeBike(point,visible);
       return;
     }
     const {mesh}=point;

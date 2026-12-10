@@ -1,7 +1,8 @@
 import * as THREE from 'three';
 import { patchMaterial } from './materialFx.js';
 
-export const PURE_WATER = /湖水$|湿地水$|景观池塘灰绿水$|池塘\s*·\s*清蓝水面$/;
+// 整校模型的湖面名（QGIS 水面 · 精工湖 / 水面 01…）也要认，否则不算水：不能游泳、不结冰、树和灯会种进水里。
+export const PURE_WATER = /湖水$|湿地水$|景观池塘灰绿水$|池塘\s*·\s*清蓝水面$|^QGIS 水面 · /;
 const CAMPUS_LAKE = 'lake__校园湖水';
 const LAKE_BANK = 'lake_natural_bank__精工湖自然岸坡';
 const LAKE_BED = 'lake__精工湖底地面';

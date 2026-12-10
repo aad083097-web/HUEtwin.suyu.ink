@@ -101,7 +101,7 @@ function geometryOf(t, species, referenceHeight) {
  * 载入树木数据并铺满校园
  * @param {{species:string[], trees:number[][]}} data trees.json
  */
-export function createTrees(data, heightAt) {
+export function createTrees(data, heightAt, {renderView} = {}) {
   const group = new THREE.Group();
   group.name = 'ez-tree · 校园原有树种';
 
@@ -170,35 +170,61 @@ export function createTrees(data, heightAt) {
       const nb = new THREE.InstancedMesh(g.branches, bark, list.length);
       const nl = new THREE.InstancedMesh(g.canopy ?? g.leaves, leaf, list.length);
       for (const m of [nb, nl]) {
-        m.frustumCulled = true; m.receiveShadow = true; m.castShadow = cast; m.count = 0;
+        m.frustumCulled = !renderView; m.receiveShadow = true; m.castShadow = cast; m.count = 0;
         m.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
         group.add(m);
       }
       return { branch: nb, leaves: nl };
     };
     const sprite = treeImpostor(k.low, foliageMaps[Number(Boolean(k.sp.lobed))]);
-    const entry = { list, sp: k.sp, near: mk(k.detail, true), middle: mk(k.low, true), far: mk(sprite, false, sprite) };
+    const entry = { list, sp: k.sp, near: mk(k.detail, true), middle: mk(k.low, !renderView), far: mk(sprite, false, sprite) };
+    if (renderView) {
+      const envelope = new THREE.Box3();
+      for (const shape of [k.detail,k.low,sprite]) {
+        for (const geometry of [shape.branches,shape.canopy ?? shape.leaves]) {
+          if (!geometry.boundingBox) geometry.computeBoundingBox();
+          envelope.union(geometry.boundingBox);
+        }
+      }
+      for (const tree of list) {
+        tree.crown = envelope.clone().applyMatrix4(tree.mat).getBoundingSphere(new THREE.Sphere());
+        tree.crown.radius *= 1.1;
+      }
+    }
     entries.push(entry);
   }
 
   const inverse = new THREE.Matrix4(), p = new THREE.Vector3(), shade = new THREE.Color();
   const last = new THREE.Vector3(Infinity, 0, 0);
+  const crown = new THREE.Sphere();
+  const bounds = new THREE.Box3();
+  const extents = new THREE.Vector3();
+  let previousView = -1;
   let nearRadius = 24 * CAMPUS_DETAIL_RANGE, middleRadius = 72 * CAMPUS_DETAIL_RANGE;
 
   function setQuality(level) {
-    nearRadius = [17, 24, 33][level] * CAMPUS_DETAIL_RANGE;
-    middleRadius = [52, 72, 96][level] * CAMPUS_DETAIL_RANGE;
+    nearRadius = renderView ? [12,19,25][level] : [17, 24, 33][level] * CAMPUS_DETAIL_RANGE;
+    middleRadius = renderView ? [37,59,85][level] : [52, 72, 96][level] * CAMPUS_DETAIL_RANGE;
     last.x = Infinity;
   }
 
-  function update(camPos) {
+  function update(camPos, view) {
     p.copy(camPos).applyMatrix4(inverse);
-    if (p.distanceToSquared(last) < 12 * 12) return;
+    if (view ? previousView === view.version && Number.isFinite(last.x) : p.distanceToSquared(last) < 12 * 12) return;
+    if (view) previousView = view.version;
     last.copy(p);
     for (const { list, near, middle, far } of entries) {
       near.branch.count = middle.branch.count = far.branch.count = 0;
       for (const t of list) {
         const d2 = t.pos.distanceToSquared(p);
+        if (view && d2 > 19**2) {
+          crown.copy(t.crown).applyMatrix4(group.matrixWorld);
+          if (!view.frustum.intersectsSphere(crown)) continue;
+          extents.setScalar(crown.radius);
+          bounds.min.copy(crown.center).sub(extents);
+          bounds.max.copy(crown.center).add(extents);
+          if (view.occluded(bounds)) continue;
+        }
         // Stagger the changes across neighboring trees while retaining every far silhouette.
         const distanceScale = .91 + (t.color - .86) * .82;
         t.level=treeDetailBand(d2,nearRadius*distanceScale,middleRadius*distanceScale,t.level);
@@ -213,12 +239,23 @@ export function createTrees(data, heightAt) {
         if (branch.count) {
           branch.instanceMatrix.needsUpdate = leaves.instanceMatrix.needsUpdate = true;
           leaves.instanceColor.needsUpdate = true;
-          branch.computeBoundingSphere();
-          leaves.computeBoundingSphere();
+          if (view) {
+            branch.instanceMatrix.clearUpdateRanges();
+            leaves.instanceMatrix.clearUpdateRanges();
+            leaves.instanceColor.clearUpdateRanges();
+            branch.instanceMatrix.addUpdateRange(0,branch.count*16);
+            leaves.instanceMatrix.addUpdateRange(0,leaves.count*16);
+            leaves.instanceColor.addUpdateRange(0,leaves.count*3);
+          } else {
+            branch.computeBoundingSphere();
+            leaves.computeBoundingSphere();
+          }
         }
       }
     }
   }
+
+  renderView?.(view=>update(view.eye,view));
 
   function attach(model) {
     group.position.copy(model.position);
@@ -258,7 +295,7 @@ export function createTrees(data, heightAt) {
     return shadowChanged;
   }
 
-  return { group, update, attach, setSeason, setQuality, count: entries.reduce((count, entry) => count + entry.list.length, 0), kinds };
+  return { group, update: renderView ? undefined : update, attach, setSeason, setQuality, count: entries.reduce((count, entry) => count + entry.list.length, 0), kinds };
 }
 
 // 把简化树的枝干投影和叶簇烘成两张透明贴图，远处每棵树只画少量三角形。

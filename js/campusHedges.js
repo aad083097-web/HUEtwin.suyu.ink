@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { HEDGE_ROWS } from './data/hedge-rows.mjs';
 import { patchMaterial } from './materialFx.js';
 
@@ -61,7 +62,7 @@ function fallbackLeafTexture() {
   return tex;
 }
 
-export function addCampusHedges(model, groundAt) {
+export function addCampusHedges(model, groundAt, {distanceLOD=false}={}) {
   const placeholders = [];
   let leaves;
   model.traverse(mesh => {
@@ -72,8 +73,12 @@ export function addCampusHedges(model, groundAt) {
   if (!HEDGE_ROWS.length) return;
   leaves ??= fallbackLeafTexture();
 
-  const positions = [], uvs = [], faces = [];
+  const cells = new Map();
   for (const [x, z, tx, tz, halfWidth, halfLength, base, height] of HEDGE_ROWS) {
+    const key = `${Math.floor(x/70)}:${Math.floor(z/70)}`;
+    if (!cells.has(key)) cells.set(key, {positions:[],uvs:[],faces:[],coarse:[]});
+    const cell=cells.get(key);
+    const {positions,uvs,faces}=cell;
     const ring = outline(halfWidth, halfLength);
     const count = ring.length;
     const along = [0];
@@ -110,26 +115,46 @@ export function addCampusHedges(model, groundAt) {
       positions.push(px, py, pz);
       uvs.push(px / REPEAT_METERS, pz / REPEAT_METERS);
     }
+    const topHeight=lidHeight/(count-1);
     const center = positions.length / 3;
-    positions.push(x, lidHeight / (count - 1) + .015, z);
+    if (distanceLOD) {
+      const proxy=new THREE.BoxGeometry(halfWidth*1.84,height,halfLength*1.93)
+        .rotateY(Math.atan2(-tz,tx)).translate(x,topHeight-height*.5,z);
+      cell.coarse.push(proxy);
+    }
+    positions.push(x, topHeight + .015, z);
     uvs.push(x / REPEAT_METERS, z / REPEAT_METERS);
     for (let i = 0; i < count - 1; i++) faces.push(center, lid + (i + 1) % (count - 1), lid + i);
   }
 
-  const geometry = new THREE.BufferGeometry();
-  geometry.setIndex(faces);
-  geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
-  geometry.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
-  geometry.computeVertexNormals();
   const material = new THREE.MeshStandardMaterial({
     name: '修剪绿篱 · 小叶', map: leaves, bumpMap: leaves, bumpScale: .026,
     color: '#eef8dd', roughness: .91,
   });
   patchMaterial(material, 'lawn');
-  const hedge = new THREE.Mesh(geometry, material);
-  hedge.name = '校园绿篱';
-  hedge.castShadow = hedge.receiveShadow = true;
-  hedge.userData.hedgeCount = HEDGE_ROWS.length;
+  const group = new THREE.Group();
+  group.name = '校园绿篱';
+  group.userData.hedgeCount = HEDGE_ROWS.length;
+  for (const {positions,uvs,faces,coarse} of cells.values()) {
+    const geometry = new THREE.BufferGeometry();
+    geometry.setIndex(faces);
+    geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+    geometry.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+    geometry.computeVertexNormals();
+    const mesh = new THREE.Mesh(geometry, material);
+    mesh.userData.viewRange = 64;
+    mesh.receiveShadow = true;
+    group.add(mesh);
+    if (coarse.length) {
+      const proxy=new THREE.Mesh(mergeGeometries(coarse),material);
+      proxy.name='绿篱简模';
+      geometry.computeBoundingBox();
+      proxy.userData.lodBounds=geometry.boundingBox;
+      proxy.userData.minViewRange=mesh.userData.viewRange;
+      for (const part of coarse) part.dispose();
+      group.add(proxy);
+    }
+  }
   for (const old of placeholders) old.visible = false;
-  model.add(hedge);
+  model.add(group);
 }

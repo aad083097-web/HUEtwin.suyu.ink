@@ -1,20 +1,23 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { isFacadeDetail } from './sceneVisibility.js';
 
 // Keep original geometry available to picking and collision queries.
-export function createCampusBatches(model, {mobile = false} = {}) {
+export function createCampusBatches(model, {mobile = false, skipRoots = [], byteBudget = (mobile ? 8 : 17) * 1024 * 1024} = {}) {
   const group = new THREE.Group();
   group.name = 'campus-batches';
   const stats = {sourceMeshes: 0, batches: 0, bytes: 0};
   const buckets = new Map();
+  model.updateWorldMatrix(true, true);
   const inverse = model.matrixWorld.clone().invert();
-  const relative = new THREE.Matrix4();
+  const relative = new THREE.Matrix4(), bounds = new THREE.Box3();
   const center = new THREE.Vector3(), extent = new THREE.Vector3();
-  const cellSize = mobile ? 120 : 180;
-  const vertexBudget = mobile ? 24000 : 48000;
-  const byteBudget = (mobile ? 6 : 24) * 1024 * 1024;
-  model.traverseVisible(mesh => {
+  const cellSize = mobile ? 105 : 135;
+  const vertexBudget = mobile ? 28000 : 50000;
+  if (byteBudget > 0) model.traverseVisible(mesh => {
     if (!mesh.isMesh || mesh.isSkinnedMesh || mesh.isInstancedMesh || mesh.morphTargetInfluences || mesh.children.length) return;
+    if (mesh.userData.dynamicGeometry || Number.isFinite(mesh.userData.viewRange) || mesh.userData.minViewRange || isFacadeDetail(mesh)) return;
+    for (let parent=mesh; parent!==model; parent=parent.parent) if (skipRoots.includes(parent)) return;
     const {material, geometry} = mesh;
     const vertices = geometry.attributes.position.count;
     if (Array.isArray(material) || material.transparent || !material.depthWrite || !material.depthTest || material.transmission > 0 ||
@@ -23,16 +26,16 @@ export function createCampusBatches(model, {mobile = false} = {}) {
         geometry.drawRange.start || geometry.drawRange.count < geometry.index.count ||
         Object.values(geometry.attributes).some(attribute => attribute.isInterleavedBufferAttribute)) return;
     if (!geometry.boundingBox) geometry.computeBoundingBox();
-    geometry.boundingBox.getSize(extent);
-    if (Math.max(extent.x, extent.y, extent.z) > cellSize) return;
     relative.multiplyMatrices(inverse, mesh.matrixWorld);
+    bounds.copy(geometry.boundingBox).applyMatrix4(relative).getSize(extent);
+    if (Math.max(extent.x, extent.y, extent.z) > cellSize) return;
     if (relative.determinant() <= 0) return;
     geometry.boundingBox.getCenter(center).applyMatrix4(relative);
     const layout = Object.keys(geometry.attributes).sort().map(key => {
       const a = geometry.attributes[key];
       return `${key}:${a.array.constructor.name}:${a.itemSize}:${a.normalized}`;
     }).join(',');
-    const key = `${material.id}|${mesh.castShadow}|${mesh.receiveShadow}|${mesh.renderOrder}|${mesh.layers.mask}|${Math.floor(center.x/cellSize)},${Math.floor(center.z/cellSize)}|${layout}`;
+    const key = `${material.id}|${mesh.castShadow}|${mesh.receiveShadow}|${mesh.renderOrder}|${mesh.layers.mask}|${Math.floor(center.x/cellSize)},${Math.floor(center.z/cellSize)}|${layout}|${Math.max(extent.x,extent.y,extent.z)<6}`;
     if (!buckets.has(key)) buckets.set(key, []);
     buckets.get(key).push(mesh);
   });
@@ -83,4 +86,59 @@ export function createCampusBatches(model, {mobile = false} = {}) {
     return jobs.length > 0;
   }
   return {group, stats, step};
+}
+
+
+// Keep the original continuous fence for collision and picking. Render just
+// the visible stretches with a shared vertex buffer and per-cell index lists.
+export function splitFenceDetails(model) {
+  const fences=[];
+  model.traverseVisible(mesh=>{
+    const name=mesh.userData.name||mesh.name;
+    if (mesh.isMesh && mesh.geometry.index && !mesh.children.length &&
+        /围墙深色铁栅栏|体育中心外围[_ ·]*黑色铁艺栅栏/.test(name)) fences.push(mesh);
+  });
+  const a=new THREE.Vector3(), b=new THREE.Vector3(), c=new THREE.Vector3();
+  const center=new THREE.Vector3(), world=new THREE.Vector3();
+  const groups=[];
+  for (const fence of fences) {
+    if (Array.isArray(fence.material)) continue;
+    const {index,attributes,drawRange}=fence.geometry;
+    if (drawRange.start || drawRange.count<index.count) continue;
+    const cells=new Map(), positions=attributes.position;
+    for (let i=0;i+2<index.count;i+=3) {
+      const ia=index.getX(i), ib=index.getX(i+1), ic=index.getX(i+2);
+      a.fromBufferAttribute(positions,ia); b.fromBufferAttribute(positions,ib);
+      c.fromBufferAttribute(positions,ic);
+      center.copy(a).add(b).add(c).multiplyScalar(1/3);
+      world.copy(center).applyMatrix4(fence.matrixWorld);
+      const key=`${Math.floor(world.x/32)}:${Math.floor(world.z/32)}`;
+      if (!cells.has(key)) cells.set(key,{indices:[],box:new THREE.Box3()});
+      const {indices,box}=cells.get(key);
+      indices.push(ia,ib,ic);
+      box.expandByPoint(a).expandByPoint(b).expandByPoint(c);
+    }
+    if (!cells.size) continue;
+    const group=new THREE.Group();
+    group.name='铁栅栏分块';
+    group.matrix.copy(fence.matrix);
+    group.matrixAutoUpdate=false;
+    for (const {indices,box} of cells.values()) {
+      const geometry=new THREE.BufferGeometry();
+      for (const [key,attribute] of Object.entries(attributes)) geometry.setAttribute(key,attribute);
+      geometry.setIndex(new THREE.BufferAttribute(new index.array.constructor(indices),1));
+      geometry.boundingBox=box;
+      geometry.boundingSphere=box.getBoundingSphere(new THREE.Sphere());
+      const mesh=new THREE.Mesh(geometry,fence.material);
+      mesh.userData.viewRange=92;
+      mesh.layers.mask=fence.layers.mask;
+      mesh.renderOrder=fence.renderOrder;
+      mesh.receiveShadow=fence.receiveShadow;
+      group.add(mesh);
+    }
+    fence.parent.add(group);
+    fence.visible=false;
+    groups.push(group);
+  }
+  return groups;
 }

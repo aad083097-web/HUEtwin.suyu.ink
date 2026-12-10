@@ -10,7 +10,8 @@ export const GRASSES = ['Grass1', 'Grass2', 'Grass3', 'GrassMountain1'];
 export const GRASS_COLORS = {
   Grass1:'#6d8947', Grass2:'#718f48', Grass3:'#77944a', GrassMountain1:'#698645',
 };
-export const DETAILS = ['Fern1', 'Fern2', 'Daisy', 'Lupin1', 'Reeds', 'Boulder1', 'Stone2'];
+// 白雏菊（Daisy）与羽扇豆（Lupin1）不再加载：这两种花（白色大花团 / 一根茎上串好几朵淡紫粉花）用户要去掉。
+export const DETAILS = ['Fern1', 'Fern2', 'Reeds', 'Boulder1', 'Stone2'];
 const AERIAL_TREES = TREES.filter(name => !name.startsWith('Bush'));
 
 const MAPS = [
@@ -123,7 +124,7 @@ function readModel(name, root, maps, mobileGrass = false) {
 }
 
 export async function loadPureNature() {
-  const names = [...TREES, ...GRASSES, ...DETAILS];
+  const names = [...TREES, ...DETAILS];
   const maps = {};
   const textures = new THREE.TextureLoader();
   const loader = new GLTFLoader();

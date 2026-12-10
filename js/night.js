@@ -226,6 +226,66 @@ function lampGeometry() {
   ]);
 }
 
+function simpleLampGeometry(style) {
+  const parts=[];
+  const amber=0xb99a55, steel=0x7d8588, glass=0xd6cfa9;
+  function add(geometry, hex) {
+    const color=new THREE.Color(hex);
+    const count=geometry.attributes.position.count;
+    const colors=new Float32Array(count*3);
+    for (let i=0;i<count;i++) color.toArray(colors,i*3);
+    geometry.setAttribute('color',new THREE.BufferAttribute(colors,3));
+    parts.push(geometry);
+  }
+  const heights={single:6.55,dual:8.2,globe:8.85,avenue:5.4,deco:7.47};
+  const height=heights[style];
+  const finial=style==='globe'||style==='deco';
+  const top=height-(style==='globe'?1.3:.22);
+  add(new THREE.CylinderGeometry(.065,.108,top,5,1,true).translate(0,top*.5,0),steel);
+  add(new THREE.CylinderGeometry(.11,.19,.35,5,1).translate(0,.175,0),steel);
+  const up=new THREE.Vector3(0,1,0);
+  const a=new THREE.Vector3(), b=new THREE.Vector3(), axis=new THREE.Vector3();
+  const q=new THREE.Quaternion();
+  function arm(x,y,z,rootY) {
+    a.set(0,rootY,0);
+    b.set(x,y,z);
+    axis.subVectors(b,a);
+    const length=axis.length();
+    q.setFromUnitVectors(up,axis.normalize());
+    add(new THREE.CylinderGeometry(.041,.071,length,4,1,true)
+      .applyQuaternion(q).translate(...a.lerp(b,.5).toArray()),finial?amber:steel);
+  }
+  function head(x,y,z,rootY) {
+    arm(x,y,z,rootY);
+    if (finial) {
+      // Use the indexed form to match the post and arm geometries.
+      const bulb=new THREE.SphereGeometry(style==='globe'?.17:.20,5,3).translate(x,y+.08,z);
+      add(bulb,glass);
+    } else {
+      add(new THREE.BoxGeometry(.26,.12,.42).translate(x,y,z),glass);
+    }
+  }
+  if (style==='globe') {
+    add(new THREE.CylinderGeometry(.19,.12,.48,5,1).translate(0,top+.18,0),amber);
+    head(0,height-.20,0,top);
+    for (let i=0;i<5;i++) {
+      const angle=i*Math.PI*2/5;
+      head(Math.cos(angle)*.62,height-.60,Math.sin(angle)*.62,top);
+    }
+  } else if (style==='dual') {
+    head(0,8.17,.9,7.68);
+    head(0,6.19,-.9,5.68);
+  } else if (style==='deco') {
+    head(-1.03,7.38,0,6.69);
+    head(1.03,7.38,0,6.69);
+  } else {
+    head(0,style==='avenue'?5.29:6.55,style==='avenue'?.72:1.45,top-.10);
+  }
+  const mesh=mergeGeometries(parts);
+  for (const part of parts) part.dispose();
+  return mesh;
+}
+
 /** 一批四边形 / 网格的顶点缓冲，最后转成 BufferGeometry */
 class Surface {
   constructor() { this.pos = []; this.uv = []; this.tint = []; this.index = []; }
@@ -258,7 +318,7 @@ class Surface {
  * @param {{lamps:number[][]}} data night.json
  * @param {(x:number, z:number)=>number|undefined} surfaceAt 地面高度查询（模型坐标）
  */
-export function createNight(data, surfaceAt, { mobile = false, lampGround = surfaceAt } = {}) {
+export function createNight(data, surfaceAt, { mobile = false, lampGround = surfaceAt, renderView } = {}) {
   const group = new THREE.Group();
   group.name = 'night';
   const fixtures = new THREE.Group();     // 灯杆：白天也在
@@ -290,119 +350,136 @@ export function createNight(data, surfaceAt, { mobile = false, lampGround = surf
       : isDeco
         ? [x + dz * 1.03 * dualScale, y + 7.38 * dualScale, z - dx * 1.03 * dualScale]
         : null;
-    lamps.push({ x, y, z, dx, dz, id, height, style, dualScale, head, lowHead });
+    lamps.push({ x, y, z, dx, dz, id, height, style: isDual||isGlobe||isAvenue||isDeco?style:'single', dualScale, head, lowHead });
   }
 
   // 灯杆（实例化）
   // 灯杆本身要有一点自发光，否则夜里只剩一团黑，看着像灯头浮在树丛上
   const steel = new THREE.MeshStandardMaterial({ color: srgb(0.168, 0.199, 0.201), roughness: 0.52, metalness: 0.24, emissive: new THREE.Color(0.052, 0.058, 0.062) });
   patchMaterial(steel, 'base');
-  const singleLamps = lamps.filter(l => l.style !== 'dual' && l.style !== 'globe' && l.style !== 'avenue' && l.style !== 'deco');
-  const dualLamps = lamps.filter(l => l.style === 'dual');
-  const globeLamps = lamps.filter(l => l.style === 'globe');
-  const avenueLamps = lamps.filter(l => l.style === 'avenue');
-  const decoLamps = lamps.filter(l => l.style === 'deco');
-  const posts = new THREE.InstancedMesh(lampGeometry(), steel, singleLamps.length);
-  const mat = new THREE.Matrix4(), q = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0), one = new THREE.Vector3(1, 1, 1);
-  singleLamps.forEach((l, i) => {
-    q.setFromAxisAngle(up, Math.atan2(l.dx, l.dz));
-    posts.setMatrixAt(i, mat.compose(new THREE.Vector3(l.x, l.y, l.z), q, one.set(1,l.height/6.55,1)));
-  });
-  let dualPosts = null;
-  if (dualLamps.length) {
-    const dualMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.45, metalness: 0.28, emissive: new THREE.Color(0.052, 0.058, 0.062) });
-    patchMaterial(dualMat, 'base');
-    new GLTFLoader().load(DUAL_LAMP_URL, gltf => {
-      let geo = null;
-      gltf.scene.traverse(o => { if (o.isMesh && !geo) geo = o.geometry; });
-      if (!geo) return;
-      dualPosts = new THREE.InstancedMesh(geo, dualMat, dualLamps.length);
-      dualLamps.forEach((l, i) => {
-        q.setFromAxisAngle(up, Math.atan2(l.dx, l.dz));
-        dualPosts.setMatrixAt(i, mat.compose(new THREE.Vector3(l.x, l.y, l.z), q, one.set(l.dualScale, l.dualScale, l.dualScale)));
-      });
-      dualPosts.frustumCulled = false;
-      dualPosts.castShadow = false;
-      fixtures.add(dualPosts);
-    }, undefined, err => console.warn('[night] 双臂路灯模型加载失败', err));
+  const fixturesByStyle = new Map();
+  for (const lamp of lamps) {
+    if (!fixturesByStyle.has(lamp.style)) fixturesByStyle.set(lamp.style, []);
+    fixturesByStyle.get(lamp.style).push(lamp);
   }
-  let globePosts = null;
-  if (globeLamps.length) {
-    const globeMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.38, metalness: 0.32, emissive: new THREE.Color(0.08, 0.07, 0.04) });
-    patchMaterial(globeMat, 'base');
-    new GLTFLoader().load(GLOBE_LAMP_URL, gltf => {
-      let geo = null;
-      gltf.scene.traverse(o => { if (o.isMesh && !geo) geo = o.geometry; });
-      if (!geo) return;
-      globePosts = new THREE.InstancedMesh(geo, globeMat, globeLamps.length);
-      globeLamps.forEach((l, i) => {
-        q.setFromAxisAngle(up, Math.atan2(l.dx, l.dz));
-        globePosts.setMatrixAt(i, mat.compose(new THREE.Vector3(l.x, l.y, l.z), q, one.set(l.dualScale, l.dualScale, l.dualScale)));
-      });
-      globePosts.frustumCulled = false;
-      globePosts.castShadow = false;
-      fixtures.add(globePosts);
-    }, undefined, err => console.warn('[night] 多球景观灯模型加载失败', err));
+  const mat = new THREE.Matrix4(), q = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0);
+  const pos = new THREE.Vector3(), one = new THREE.Vector3(1, 1, 1);
+  const center = new THREE.Vector3(), bounds = new THREE.Box3();
+  const radius = new THREE.Vector3();
+  const models = new Map();
+  const lowModels = new Map();
+  let revision = 0, oldRevision = -1, oldView = -1;
+  let detailDistance = 38;
+  const lowMaterial = renderView ? new THREE.MeshStandardMaterial({
+    vertexColors:true,roughness:.81,emissive:new THREE.Color(.025,.027,.03),
+  }) : null;
+  if (lowMaterial) {
+    patchMaterial(lowMaterial,'base');
+    for (const [style,list] of fixturesByStyle) {
+      const mesh=new THREE.InstancedMesh(simpleLampGeometry(style),lowMaterial,list.length);
+      mesh.name='路灯简模 · '+style;
+      mesh.count=0;
+      mesh.frustumCulled=false;
+      mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+      const transforms=fixtureTransforms(style,list);
+      lowModels.set(style,{mesh,transforms});
+      fixtures.add(mesh);
+    }
   }
-  let avenuePosts = null;
-  if (avenueLamps.length) {
-    const avenueMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.44, metalness: 0.28, side: THREE.DoubleSide, emissive: new THREE.Color(0.052, 0.058, 0.062) });
-    patchMaterial(avenueMat, 'base');
-    new GLTFLoader().load(AVENUE_LAMP_URL, gltf => {
-      let geo = null;
-      gltf.scene.traverse(o => { if (o.isMesh && !geo) geo = o.geometry; });
-      if (!geo) return;
-      avenuePosts = new THREE.InstancedMesh(geo, avenueMat, avenueLamps.length);
-      avenueLamps.forEach((l, i) => {
-        q.setFromAxisAngle(up, Math.atan2(l.dx, l.dz));
-        avenuePosts.setMatrixAt(i, mat.compose(new THREE.Vector3(l.x, l.y, l.z), q, one.set(l.dualScale, l.dualScale, l.dualScale)));
-      });
-      avenuePosts.frustumCulled = false;
-      avenuePosts.castShadow = false;
-      fixtures.add(avenuePosts);
-    }, undefined, err => console.warn('[night] 单臂道路灯模型加载失败', err));
+  function fixtureTransforms(style,list) {
+    return list.map(l=>{
+      pos.set(l.x,l.y,l.z);
+      q.setFromAxisAngle(up,Math.atan2(l.dx,l.dz));
+      if (style==='single') one.set(1,l.height/6.55,1);
+      else one.setScalar(l.dualScale);
+      return new THREE.Matrix4().compose(pos,q,one);
+    });
   }
-  let decoPosts = null;
-  if (decoLamps.length) {
-    const decoMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.42, metalness: 0.30, side: THREE.DoubleSide, emissive: new THREE.Color(0.052, 0.058, 0.062) });
-    patchMaterial(decoMat, 'base');
-    new GLTFLoader().load(DECO_LAMP_URL, gltf => {
-      let geo = null;
-      gltf.scene.traverse(o => { if (o.isMesh && !geo) geo = o.geometry; });
-      if (!geo) return;
-      decoPosts = new THREE.InstancedMesh(geo, decoMat, decoLamps.length);
-      decoLamps.forEach((l, i) => {
-        q.setFromAxisAngle(up, Math.atan2(l.dx, l.dz));
-        decoPosts.setMatrixAt(i, mat.compose(new THREE.Vector3(l.x, l.y, l.z), q, one.set(l.dualScale, l.dualScale, l.dualScale)));
-      });
-      decoPosts.frustumCulled = false;
-      decoPosts.castShadow = false;
-      fixtures.add(decoPosts);
-    }, undefined, err => console.warn('[night] 装饰双臂灯模型加载失败', err));
+
+  function configure(style, geometry, material) {
+    const list = fixturesByStyle.get(style);
+    const mesh = new THREE.InstancedMesh(geometry, material, list.length);
+    mesh.name='路灯细模 · '+style;
+    mesh.frustumCulled = !renderView;
+    const transforms=lowModels.get(style)?.transforms ?? fixtureTransforms(style,list);
+    if (renderView) {
+      mesh.count = 0;
+      mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    } else {
+      for (let i=0;i<list.length;i++) mesh.setMatrixAt(i,list[i].hidden ? mat.makeScale(0,0,0) : transforms[i]);
+      mesh.instanceMatrix.needsUpdate = true;
+    }
+    fixtures.add(mesh);
+    models.set(style,{mesh,transforms});
+    revision++;
   }
+
+  if (fixturesByStyle.has('single')) configure('single',lampGeometry(),steel);
+  for (const [style,url,side,roughness,metalness,description] of [
+    ['dual',DUAL_LAMP_URL,THREE.FrontSide,.45,.28,'双臂路灯'],
+    ['globe',GLOBE_LAMP_URL,THREE.FrontSide,.38,.32,'多球景观灯'],
+    ['avenue',AVENUE_LAMP_URL,THREE.DoubleSide,.44,.28,'单臂道路灯'],
+    ['deco',DECO_LAMP_URL,THREE.DoubleSide,.42,.30,'装饰双臂灯'],
+  ]) {
+    if (!fixturesByStyle.has(style)) continue;
+    const material = new THREE.MeshStandardMaterial({vertexColors:true,roughness,metalness,side,
+      emissive:new THREE.Color(.052,.058,.062)});
+    patchMaterial(material,'base');
+    new GLTFLoader().load(url,gltf=>{
+      let geometry;
+      gltf.scene.traverse(o=>{if (o.isMesh&&!geometry) geometry=o.geometry;});
+      if (geometry) configure(style,geometry,material);
+    },undefined,error=>console.warn(`[night] ${description}模型加载失败`,error));
+  }
+
   function hidePost(id) {
-    const sIdx = singleLamps.findIndex(lamp => lamp.id === id);
-    if (sIdx >= 0) {
-      posts.setMatrixAt(sIdx, mat.makeScale(0, 0, 0));
-      posts.instanceMatrix.needsUpdate = true;
-    }
-    if (dualPosts) {
-      const dIdx = dualLamps.findIndex(lamp => lamp.id === id);
-      if (dIdx >= 0) {
-        dualPosts.setMatrixAt(dIdx, mat.makeScale(0, 0, 0));
-        dualPosts.instanceMatrix.needsUpdate = true;
-      }
+    const lamp = lamps.find(item=>item.id===id);
+    if (!lamp) return;
+    lamp.hidden = true;
+    revision++;
+    const batch = models.get(lamp.style);
+    if (!renderView && batch) {
+      batch.mesh.setMatrixAt(fixturesByStyle.get(lamp.style).indexOf(lamp),mat.makeScale(0,0,0));
+      batch.mesh.instanceMatrix.needsUpdate = true;
     }
   }
-  posts.frustumCulled = false;
-  posts.castShadow = false;
-  fixtures.add(posts);
+
+  renderView?.(view=>{
+    if (oldView===view.version && oldRevision===revision) return;
+    oldView=view.version;
+    oldRevision=revision;
+    const worldScale=group.scale.x;
+    const detailRange2=(detailDistance*worldScale)**2;
+    for (const [style,list] of fixturesByStyle) {
+      const batch=models.get(style), coarse=lowModels.get(style);
+      coarse.mesh.count=0;
+      if (batch) batch.mesh.count=0;
+      for (let i=0;i<list.length;i++) {
+        const l=list[i];
+        if (l.hidden) continue;
+        center.set(l.x,l.y+l.height*.5,l.z).applyMatrix4(group.matrixWorld);
+        const d2=center.distanceToSquared(view.eye);
+        radius.set(2.7,l.height*.61,2.7).multiplyScalar(worldScale);
+        bounds.min.copy(center).sub(radius); bounds.max.copy(center).add(radius);
+        if (!view.frustum.intersectsBox(bounds) || view.occluded(bounds)) continue;
+        const target=batch && d2<detailRange2 ? batch : coarse;
+        target.mesh.setMatrixAt(target.mesh.count++,target.transforms[i]);
+      }
+      if (batch?.mesh.count) uploadFixture(batch.mesh);
+      if (coarse.mesh.count) uploadFixture(coarse.mesh);
+    }
+  });
+  function uploadFixture(mesh) {
+    mesh.instanceMatrix.clearUpdateRanges();
+    mesh.instanceMatrix.addUpdateRange(0,mesh.count*16);
+    mesh.instanceMatrix.needsUpdate=true;
+  }
 
   // 灯泡：灯头下面一块发光的长方形
   const bulbs = new Surface();
   // 路面光池：灯前方 34×28 米，8×8 个顶点贴着路面
   const poolTiles = new Map();
-  const GRID = 8;
+  const GRID = renderView ? 5 : 8;
   const POOL_WIDTH = 34, POOL_LENGTH = 28;
   for (const l of lamps) {
     const side = [-l.dz, 0, l.dx];
@@ -516,6 +593,13 @@ export function createNight(data, surfaceAt, { mobile = false, lampGround = surf
     refreshLights();
   }
 
+  function setScenery(profile) {
+    const distance=profile.lampDetail*(mobile?.82:1);
+    if (distance===detailDistance) return;
+    detailDistance=distance;
+    revision++;
+  }
+
   function setQuality(level) {
     spotCount = [0, 2, SPOT_COUNT][level];
     spots.forEach((spot, i) => { spot.visible = i < spotCount; });
@@ -562,7 +646,7 @@ export function createNight(data, surfaceAt, { mobile = false, lampGround = surf
 
   glow.visible = false;
   return {
-    group, hidePost, setWeight, setQuality, update, attach,
+    group, hidePost, setWeight, setQuality, setScenery, update, attach,
     stats: { lamps: lamps.length, skipped: data.lamps.length - lamps.length },
   };
 }

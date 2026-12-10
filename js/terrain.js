@@ -111,8 +111,10 @@ function vertexColor(out, i, x, z, d, h, ny) {
 
 export function createTerrain(box, { mobile = false } = {}) {
   const distance = campusDistance(box);
-  const k = mobile ? 0.55 : 0.70;
-  const A = mobile ? 420 : 544;                        // 角度分段数
+  // This backdrop never carries collision. Reserve the dense sampling for the
+  // campus GLB and keep the distant fields and mountain silhouette coarse.
+  const k = mobile ? .26 : .34;
+  const A = mobile ? 96 : 144;
 
   const radii = [0];
   let prev = 0;

@@ -94,14 +94,27 @@ const APPLY_GLSL = /* glsl */ `
   #endif
 #endif
 
-#if defined(IS_LAWN) && !defined(PN_GROUND)
-  // 草坪底面本身保留细密的草纹，离开草叶实例绘制半径仍有连续草面。
-  diffuseColor.rgb *= fxTurfPattern(vWorldPosFx.xz);
-  float lawnDistance = distance(vWorldPosFx, cameraPosition);
-  if (uDetail > 0.0 && lawnDistance < 135.0) {
-    float lawnGrain = fxNoise(vWorldPosFx.xz * 6.8);
-    diffuseColor.rgb *= mix(1.0, mix(0.73, 1.30, lawnGrain), 1.0 - smoothstep(25.0, 135.0, lawnDistance));
+#if defined(IS_LAWN) || defined(IS_GRASS)
+  // 草面在任何距离都不能是一块光板。用世界坐标叠多尺度颗粒（0.3m 草簇 / 1.6m 小斑 / 7m 大斑），
+  // 每层的可见度按像素世界足迹（fwidth）衰减，所以拉远不会摩尔纹，近处也不会糊成噪点。
+  {
+    vec2 wp = vWorldPosFx.xz;
+    float foot = max(fwidth(wp.x), fwidth(wp.y));            // 一个像素盖住多少米
+    float fine   = fxNoise(wp * 3.2);
+    float mid    = fxNoise(wp * 0.62 + 7.3);
+    float coarse = fxNoise(wp * 0.14 + 3.1);
+    float kFine   = 1.0 - smoothstep(0.05, 0.30, foot);
+    float kMid    = 1.0 - smoothstep(0.25, 1.10, foot);
+    float kCoarse = 1.0 - smoothstep(0.90, 4.50, foot);
+    float grain = (mix(0.5, fine, kFine) + 0.55 * mix(0.5, mid, kMid) + 0.70 * mix(0.5, coarse, kCoarse)) / 2.25;
+    diffuseColor.rgb *= mix(1.0, 0.74 + 0.52 * grain, 0.9);
+    // 冷暖小幅偏移：远看是深浅不一的草皮，不是一块纯色
+    diffuseColor.rgb *= vec3(1.0, 1.0 + (grain - 0.5) * 0.12, 1.0 - (grain - 0.5) * 0.16);
   }
+#endif
+#if defined(IS_LAWN)
+  // 近处的草坪底纹（草叶实例覆盖不到的地方仍连续）
+  diffuseColor.rgb *= fxTurfPattern(vWorldPosFx.xz);
 #endif
 #if (defined(IS_GRASS) || defined(IS_LAWN)) && !defined(PN_GROUND)
   #ifdef IS_LAWN
@@ -213,7 +226,10 @@ const APPLY_GLSL = /* glsl */ `
 #ifdef IS_FOLIAGE
   // 叶片透射和树冠内部的天空散射，沿用同一季节色。
   float leafSky = 0.5 + 0.5 * dot(normal, upV);
-  totalEmissiveRadiance += diffuseColor.rgb * mix(.028, .27 + .13 * leafSky, uDay) * (1.0 - snow);
+  // 阴影里补的是「天空散射」不是「叶片自己发光」：直接拿 diffuseColor 提亮，阴影区会变成一片荧光绿
+  // （飞高看尤其明显）。这里把补光往冷灰蓝偏，同时略降强度，阴影看起来是暗绿而不是绿光。
+  vec3 shadeLift = mix(diffuseColor.rgb, vec3(.34, .42, .52), .55);
+  totalEmissiveRadiance += shadeLift * mix(.028, .19 + .10 * leafSky, uDay) * (1.0 - snow);
 #elif !defined(IS_VEG) && !defined(IS_WATER) && !defined(IS_BARK)
   if (uDay > .01) {
     vec3 wallNormal = inverseTransformDirection(normal, viewMatrix);

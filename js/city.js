@@ -65,7 +65,7 @@ export function createCity({ mobile = false } = {}) {
   });
   if (cityMesh) {
     cityMesh.name = 'city';
-    cityMesh.frustumCulled = false;
+    cityMesh.computeBoundingSphere();
     group.add(cityMesh);
   }
 
@@ -102,7 +102,7 @@ export function createCity({ mobile = false } = {}) {
   for (const mesh of [wallMesh, roofMesh]) {
     if (!mesh) continue;
     mesh.name = 'village';
-    mesh.frustumCulled = false;
+    mesh.computeBoundingSphere();
     group.add(mesh);
   }
 

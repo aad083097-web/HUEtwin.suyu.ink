@@ -5,7 +5,7 @@ import { createLakeIce, ICE_SURFACE_OFFSET } from './lake-ice.mjs';
 import { PURE_WATER } from './pureNatureSurfaces.js';
 import { BICYCLE_STEP_HEIGHT } from './ride-tuning.mjs';
 
-const SURFACE = /墙|幕墙|玻璃|屋[面顶盖]|地[面砖形毯]|铺装|台阶|踏步|楼梯|基座|侧石|栏杆|护栏|扶手|围网|雨棚|过梁|道路|路网|步道|草[坪地坡面]|土坡|栈道|桥|停车|球场|硬化|石材|护岸|岸坡|围栏|石台|立柱|柱身|构件|门扇|车库|^南门片区__南门(?:门柱|门卫室|隔离石墩|中央校名石|交通岛)|landscape|site_base|road|paving|boardwalk/i;
+const SURFACE = /墙|幕墙|玻璃|屋[面顶盖]|地[面砖形毯]|铺装|铺面|台阶|踏步|楼梯|基座|侧石|栏杆|护栏|扶手|围网|雨棚|过梁|道路|路网|步道|草[坪地坡面]|土坡|栈道|桥|停车|球场|硬化|石材|护岸|岸坡|围栏|石台|立柱|柱身|构件|门扇|车库|^南门片区__南门(?:门柱|门卫室|隔离石墩|中央校名石|交通岛)|landscape|site_base|road|paving|boardwalk/i;
 const DECAL = /车位标线|车道黄|道路黄色虚线|斑马线|接缝|压缝|窗框|窗扇|窗台板|宿舍浅灰窗台|百叶|盲道凸|过街标线|踏步鼻口|球场线|雪|灯泡|草叶|国旗|校旗|校名字符|标牌文字|^道路改版 · (?:主干道自行车白色分隔线|路口方向标识|黄色中心虚线)/;
 const CENTER = .88, EYE = 1.68, SKIN = .025, WALK_STEP_HEIGHT = .32;
 const IDENTITY = {x: 0, y: 0, z: 0, w: 1};
@@ -45,7 +45,7 @@ export async function createCampusPhysics(campus, treeRows = [], groundAt, onIce
         bounds.maxZ = Math.max(bounds.maxZ, vertices[i+2]);
       }
       waterBounds.push(bounds);
-      if ((mesh.userData.name || mesh.name) === 'lake__校园湖水') {
+      if ((mesh.userData.name || mesh.name) === 'lake__校园湖水' || /^QGIS 水面 · 精工湖$/.test(mesh.userData.name || mesh.name)) {
         campusLake = collider.handle;
         lakeMesh = mesh;
         const raised = vertices.slice();
@@ -60,6 +60,19 @@ export async function createCampusPhysics(campus, treeRows = [], groundAt, onIce
       }
     }
     if (isRoad) roads.add(collider.handle);
+    // 场地/铺面兜底：这些面是 Draco 压缩的薄片大三角，trimesh 偶尔撑不住（人直接陷进去）。
+    // 额外补一个水平 cuboid，顶面取这块包围盒的顶 —— 站上去一定是平的、不穿。
+    if (!isWater && /操场|跑道|铺面|球场/.test(mesh.userData.name || mesh.name)) {
+      const fieldBox = new THREE.Box3();
+      for (let vi = 0; vi < vertices.length; vi += 3) fieldBox.expandByPoint(point.set(vertices[vi], vertices[vi + 1], vertices[vi + 2]));
+      if (fieldBox.max.y > fieldBox.min.y - 1) {
+        const hx = Math.max(.1, (fieldBox.max.x - fieldBox.min.x) / 2);
+        const hz = Math.max(.1, (fieldBox.max.z - fieldBox.min.z) / 2);
+        const pad = world.createCollider(RAPIER.ColliderDesc.cuboid(hx, .6, hz)
+          .setTranslation((fieldBox.min.x + fieldBox.max.x) / 2, fieldBox.max.y - .6, (fieldBox.min.z + fieldBox.max.z) / 2));
+        floors.add(pad.handle);
+      }
+    }
     if (!isWater) {
       const name=mesh.userData.name||mesh.name;
       const materials=Array.isArray(mesh.material)?mesh.material:[mesh.material];
@@ -70,7 +83,8 @@ export async function createCampusPhysics(campus, treeRows = [], groundAt, onIce
       stepSurfaces.set(collider.handle,surface);
     }
     if (/^landscape__.*草[地坪]/.test(mesh.userData.name || mesh.name)) lawns.add(collider.handle);
-    if (/^(landscape__|site_base|学院湖畔连体草坡__|lake_natural_bank__|lake_crescent_island__)/.test(mesh.userData.name || mesh.name)) floors.add(collider.handle);
+    if (/^(landscape__|site_base|学院湖畔连体草坡__|lake_natural_bank__|lake_crescent_island__)/.test(mesh.userData.name || mesh.name)
+        || /操场|跑道|铺面|铺装|球场|草坪|沥青|水泥地/.test(mesh.userData.name || mesh.name)) floors.add(collider.handle);
     triangles += indices.length / 3;
     colliders++;
   }

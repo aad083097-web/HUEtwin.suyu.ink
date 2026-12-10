@@ -7,7 +7,7 @@ import { fx, vegFx, patchMaterial } from './materialFx.js';
 import { createSky } from './sky.js';
 import { createTerrain, grassDetail } from './terrain.js';
 import { skyPalette } from './skyPalette.js';
-import { applyPureGround } from './pureNatureSurfaces.js';
+import { applyPureGround } from './pureNatureSurfaces.js?v=20261210-model';
 
 const { smoothstep, clamp } = THREE.MathUtils;
 const DAY_GROUND_BOUNCE = new THREE.Color('#a39b8e');
@@ -138,7 +138,14 @@ export class Environment {
     const R = sh.r;
     const dist = R * 1.2 + 260;                  // 光源离中心的距离，要在最高的楼和山坡之外
     const cam = this.sun.shadow.camera;
-    Object.assign(cam, { left: -R, right: R, top: R, bottom: -R, near: 1, far: dist + R * 1.2 + 80 });
+    // near 以前写死 1，far 到 2.4R+340 —— 深度范围四百多米打一张 2048 深度图，
+    // 精度不够，平地上会自己遮挡自己（shadow acne），整个阴影框变成一块发暗的长方形。
+    // 把 near/far 收到物体实际所在的那一段（±1.7R），深度精度翻一倍以上。
+    Object.assign(cam, {
+      left: -R, right: R, top: R, bottom: -R,
+      near: Math.max(1, dist - R * 1.7),
+      far: dist + R * 1.7 + 40,
+    });
     cam.updateProjectionMatrix();
     this.sun.target.position.set(sh.x, this.ground, sh.z);
     this.sun.position.set(sh.x, this.ground, sh.z).addScaledVector(this.lightDir, dist);
