@@ -380,6 +380,23 @@ async function start() {
     }
     return false;
   };
+  // 铺装和草坪经常是「齐平」拼在一起的（靠 polygonOffset 防闪面），高度差不到 1 厘米，
+  // 只比高度永远比不出来。所以单独建一份「非种植面」的顶面索引：
+  // 只要这块地最上面那层面不是草坪/种植面（水泥、沥青、地砖、台阶、屋盖……），就不种。
+  const PLANTABLE_NAME = /草坪|草地|草坡|绿地|花草地|绿化|树池|花园|灌木丛底|植被/;
+  const isPlantableMesh = mesh => {
+    const name = mesh.userData.name || mesh.name;
+    if (/^(?:landscape__|学院湖畔连体草坡__)/.test(name) || PLANTABLE_NAME.test(name)) return true;
+    const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+    return mats.some(m => m && (m.defines?.IS_LAWN !== undefined || /草|lawn/i.test(m.name || '')));
+  };
+  const pavedTopAt = createSurfaceHeight(model, mesh => {
+    if (!mesh.visible || mesh.isInstancedMesh) return false;
+    const name = mesh.userData.name || mesh.name;
+    if (/^(?:terrain|site_base)/.test(name) || PURE_WATER.test(name)) return false;
+    if (/屋面|屋盖|围墙|外墙/.test(name) || isHedgePlaceholder(mesh)) return false;
+    return !isPlantableMesh(mesh);
+  }, .35);
   // 最可靠的一条：草坪面之上只要有东西（沥青、铺装、台阶、屋盖、路缘……），就不许长草。
   // 之前只按名字匹配铺装网格，名字没匹配上的路（改版路面、拼接块）就漏了，缝里照长。
   let coveredBlocked = 0, nearPavedCalls = 0;
@@ -387,7 +404,7 @@ async function start() {
     if ((surfaceAt(x, z) ?? -Infinity) > ground + .03) { coveredBlocked++; return true; }
     return false;
   };
-  const blockedAt = (x, z, ground) => coveredAt(x, z, ground) || playgroundInfieldAt(x, z) !== undefined || (plazaPavingAt(x,z)!==undefined&&plazaLawn(x,z)===undefined) || (hardscapeAt(x, z) ?? -Infinity) >= ground + .004
+  const blockedAt = (x, z, ground) => (pavedTopAt(x, z) ?? -Infinity) >= ground - .02 || coveredAt(x, z, ground) || playgroundInfieldAt(x, z) !== undefined || (plazaPavingAt(x,z)!==undefined&&plazaLawn(x,z)===undefined) || (hardscapeAt(x, z) ?? -Infinity) >= ground + .004
     || (streetAt(x, z) ?? -Infinity) >= ground - .018
     || nearPavedAt(x, z, ground);
   Object.assign(plantQuery, { hardscape: hardscapeAt, blocked: blockedAt, water: waterAt,
