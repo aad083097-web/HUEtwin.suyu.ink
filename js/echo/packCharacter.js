@@ -236,11 +236,18 @@ export function makePackCharacter(model, {colors,style,backpack,bike=false,pack=
       aimBone(hip,knee,-.20,-1);
       aimBone(knee,ankle,-1,.12);
     }
-    if (steering) {
-      for (let i=0;i<arms.length;i++) {
-        const side=i===0?-1:1;
-        reach(arms[i],steering[i],direction.set(side*.48,-1,0));
+    // steering 有两种形态：电瓶车/驾驶位是 grips 坐标数组；接驳车后排没有方向盘，
+    // avatar-pose 会退化成布尔 true —— 以前直接按数组取 steering[i] 就每帧抛异常，
+    // 异常吞掉整帧渲染，画面卡死。这里只认坐标数组，没有就手搭在腿上。
+    const grips = Array.isArray(steering) ? steering : null;
+    for (let i=0;i<arms.length;i++) {
+      const side=i===0?-1:1;
+      const grip=grips?.[i];
+      if (grip) {
+        reach(arms[i],grip,direction.set(side*.48,-1,0));
         if(wheelTurn!==undefined) gripWrist(i,side,0,wheelTurn);
+      } else {
+        reach(arms[i],root.localToWorld(local.set(side*.20,.60,-.30)),direction.set(side*.34,-1,.22));
       }
     }
   }
@@ -259,7 +266,7 @@ export function makePackCharacter(model, {colors,style,backpack,bike=false,pack=
     bone.updateWorldMatrix(false,true);
   }
   function reach([base,hinge,tip], goal, bend) {
-    if (!base||!hinge||!tip) return;
+    if (!base||!hinge||!tip||!goal) return;
     base.getWorldPosition(start);
     hinge.getWorldPosition(middle);
     tip.getWorldPosition(end);

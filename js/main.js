@@ -5,7 +5,7 @@ import { createTextDecalMesh } from './text-decal.js';
 // 入口：创建渲染器/相机 → 加载模型 → 搭环境 → 接天气/季节/交互/UI → 按需渲染循环
 import * as THREE from 'three';
 import './fog.js';                      // 必须最先执行：替换 three 内置的雾着色器（朝日染色），所有材质编译前生效
-import { loadCampus, createLibraryFlagWind, nodePath, LIBRARY_MEADOW, LIBRARY_PLAZA_LAWN } from './model.js?v=20261210-shadow';
+import { loadCampus, createLibraryFlagWind, nodePath, LIBRARY_MEADOW, LIBRARY_PLAZA_LAWN } from './model.js?v=20261210-bus';
 import { applyRoadSurfaces } from './road-surfaces.js';
 import { createEnvironmentControls, createTimeTransition, shortestHourDelta } from './environment-controls.mjs';
 import { createCampusBatches, splitFenceDetails } from './campusBatches.js';
@@ -44,7 +44,7 @@ import { createCity } from './city.js';
 import { applyLibraryPreview } from './libraryPreview.js';
 import { loadPureNature, loadGroundMaps } from './pureNatureAssets.js';
 import { createPureNaturePlants } from './pureNaturePlants.js?v=20261210-gap14';
-import { applyPureSurfaces, PURE_WATER, shapeCampusLake } from './pureNatureSurfaces.js?v=20261210-shadow';
+import { applyPureSurfaces, PURE_WATER, shapeCampusLake } from './pureNatureSurfaces.js?v=20261210-bus';
 import { createPerformance, MODE_NAMES, MODE_SHORT_SIDE, resizeRenderer } from './performance.js';
 import { DESKTOP_RATIO_CAP, CINEMATIC_RATIO_CAP, UHD_RATIO_CAP } from './render-scale.mjs';
 import { PostFX } from './postfx.js';
@@ -231,9 +231,9 @@ async function start() {
     : null;
   const campusRequest = prepareCampus();
   const gameModule = echoMode ? import('./echo/game.js?v=20261210-fog').catch(error => ({error})) : null;
-  const treesModule = import('./trees.js').catch(error => ({ error }));
+  const treesModule = import('./trees.js?v=20261210-turf').catch(error => ({ error }));
   const physicsModule = echoMode
-    ? import('./campusPhysics.js?v=20261210-shadow').catch(error => ({ error }))
+    ? import('./campusPhysics.js?v=20261210-bus').catch(error => ({ error }))
     : null;
   let campus;
   try {
@@ -266,6 +266,37 @@ async function start() {
   const underwaterFog=new THREE.FogExp2('#406d74',.16/campus.scale);
   const waterTint=new THREE.Color('#406d74');
   const underwaterBackground=new THREE.Color();
+  // 旧模型仍可能带反绕序的草面。先修正，再创建共享表面索引。
+  {
+    let meshes = 0, flipped = 0, tris = 0;
+    const a = new THREE.Vector3(), b = new THREE.Vector3(), c = new THREE.Vector3();
+    model.traverse(mesh => {
+      if (!mesh.isMesh || !mesh.visible) return;
+      const name = mesh.userData.name || mesh.name;
+      if (!/草|绿地|lawn|土色/i.test(name)) return;
+      if (/花海|花草地|草球场/.test(name)) return;
+      const g = mesh.geometry;
+      const pos = g?.attributes?.position, idx = g?.index;
+      if (!pos || !idx || mesh.userData.fittedTurf) return;
+      const arr = idx.array;
+      let local = 0;
+      for (let i = 0; i < arr.length; i += 3) {
+        a.fromBufferAttribute(pos, arr[i]);
+        b.fromBufferAttribute(pos, arr[i + 1]);
+        c.fromBufferAttribute(pos, arr[i + 2]);
+        const ux = b.x - a.x, uz = b.z - a.z;
+        const vx = c.x - a.x, vz = c.z - a.z;
+        // cross(b-a, c-a) 的 y 分量 < 0 说明这个三角朝下（草地面本该朝上）
+        if (uz * vx - ux * vz < 0) { const t = arr[i + 1]; arr[i + 1] = arr[i + 2]; arr[i + 2] = t; local++; }
+      }
+      if (!local) return;
+      idx.needsUpdate = true;
+      g.computeVertexNormals();
+      meshes++; flipped += local; tris += arr.length / 3;
+    });
+    if (meshes) console.info('[草地绕序] 修正', meshes, '个草面 /', flipped, '个反向三角（共', tris, '）');
+  }
+
   const plantHeight = createPlantGround(model);
   const plants = [];
   const meadowAt = createSurfaceHeight(model, mesh => (mesh.userData.name || mesh.name) === LIBRARY_MEADOW);
@@ -548,47 +579,6 @@ async function start() {
     || (streetAt(x, z) ?? -Infinity) >= ground - .018
     || nearPavedAt(x, z, ground);
   const blockedAt = (x,z,ground) => narrowGapAt(x,z) || blockedBySurface(x,z,ground);
-  // 草地深色块 / "像压了一层大阴影"—— 这次是实测出来的，不是猜：
-  //   ① 覆盖全校的地形草「校园草地 · 剩余地表」共 90794 个三角，**其中 63631 个（70%）绕序是反的**；
-  //      反绕序 → 三角面朝下 → 顶点法线 90% 朝下（139445 顶点里 124962 个 y<0，平均 y = -0.78）。
-  //      负法线受光 dot(N, L) < 0，只剩环境光 → 整片地形变成暗色。
-  //   ② 它下面还压着一张纯平的「landscape__校园草地」（1847 顶点，Y 恒 2.01，法线全朝上）。
-  //      地形高于 2.01 的地方露出来是暗的，低于 2.01 的被平面草盖住是亮的，
-  //      分界线正好沿着地形轮廓走 —— 就是你看到那块边缘不规则、像叠了两层阴影的多边形。
-  //   ③ 顺带核实：所有草坪材质的基色本来就是同一个值（线性 0.17/0.32/0.085 → #739952），
-  //      不存在"两层草地颜色不同"，前几轮改材质调色全是白费功夫。
-  // 修法（实测有效：翻转后朝下比例 90% → 0%，平均法线 -0.78 → +0.85）：
-  //   逐三角判断绕序，朝下的翻过来，再按几何重新算顶点法线。不动顶点位置，不改颜色。
-  {
-    let meshes = 0, flipped = 0, tris = 0;
-    const a = new THREE.Vector3(), b = new THREE.Vector3(), c = new THREE.Vector3();
-    model.traverse(mesh => {
-      if (!mesh.isMesh || !mesh.visible) return;
-      const name = mesh.userData.name || mesh.name;
-      if (!/草|绿地|lawn|土色/i.test(name)) return;
-      if (/花海|花草地|草球场/.test(name)) return;
-      const g = mesh.geometry;
-      const pos = g?.attributes?.position, idx = g?.index;
-      if (!pos || !idx) return;
-      const arr = idx.array;
-      let local = 0;
-      for (let i = 0; i < arr.length; i += 3) {
-        a.fromBufferAttribute(pos, arr[i]);
-        b.fromBufferAttribute(pos, arr[i + 1]);
-        c.fromBufferAttribute(pos, arr[i + 2]);
-        const ux = b.x - a.x, uz = b.z - a.z;
-        const vx = c.x - a.x, vz = c.z - a.z;
-        // cross(b-a, c-a) 的 y 分量 < 0 说明这个三角朝下（草地面本该朝上）
-        if (uz * vx - ux * vz < 0) { const t = arr[i + 1]; arr[i + 1] = arr[i + 2]; arr[i + 2] = t; local++; }
-      }
-      if (!local) return;
-      idx.needsUpdate = true;
-      g.computeVertexNormals();
-      meshes++; flipped += local; tris += arr.length / 3;
-    });
-    if (meshes) console.info('[草地绕序] 修正', meshes, '个草面 /', flipped, '个反向三角（共', tris, '）');
-  }
-
   // ---------- 标线/贴花与路面共面 → 深度偏移 ----------
   // 新模型把标线做成了独立网格，而且压在和路面完全相同的高度上（实测「路口斑马线」
   // 整校 67 万㎡ 全在 y=2.18，沥青车行面也是 2.18；「跑道浅色线」只比浅蓝铺面高 2~4cm）。
@@ -625,32 +615,6 @@ async function start() {
       decals++;
     });
     if (decals) console.info('[标线深度偏移]', decals, '个标线网格，', clones.size, '份材质副本');
-  }
-
-  // 旧版平面草「landscape__校园草地」和新版地形草「校园草地 · 剩余地表」是两层叠着的：
-  // 一个纯平（Y 恒 2.01）、一个带起伏，材质还不是同一份，同一片草坪就被切出一条斜的明暗分界。
-  // 而且平面草其实是补地形草的洞（实测 149 个采样点它当顶层，其中 140 个下面只有底座、没有地形草），
-  // 所以不能直接删。做法：让平面草直接复用地形草的材质（颜色、颗粒、光照表现完全一致），
-  // 再整体下沉 10cm —— 有地形草的地方地形草在上，地形有缺口的地方平面草补上，接缝看不出来。
-  {
-    let groundMesh = null;
-    model.traverse(m => {
-      if (groundMesh || !m.isMesh) return;
-      if (/剩余地表/.test(m.userData.name || m.name || '')) groundMesh = m;
-    });
-    if (groundMesh) {
-      const mat = Array.isArray(groundMesh.material) ? groundMesh.material[0] : groundMesh.material;
-      const invScale = 1 / (model.scale.y || 1);
-      let merged = 0;
-      model.traverse(m => {
-        if (!m.isMesh || m === groundMesh) return;
-        if (!/^landscape__/.test(m.userData.name || m.name || '')) return;
-        m.material = mat;
-        m.position.y -= .1 * invScale;
-        merged++;
-      });
-      if (merged) console.info('[草地合并]', merged, '个平面草面复用地形草材质并下沉 10cm');
-    }
   }
 
   Object.assign(plantQuery, { hardscape: hardscapeAt, blocked: blockedAt, water: waterAt,
