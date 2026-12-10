@@ -83,7 +83,7 @@ export async function createCampusPhysics(campus, treeRows = [], groundAt, onIce
     // 但只给「真正的地面薄片」补：围网、铝板线脚、石材这类装饰件的包围盒能高到 4 米，
     // 一补就是一块盖住整个场地、悬在空中 2 米多的隐形地板（人浮在半空、路面看着陷下去）。
     const padName = mesh.userData.name || mesh.name;
-    if (!isWater && /操场|跑道|铺面|球场|场地/.test(padName) &&
+    if (!model.userData.fittedTurf && !isWater && /操场|跑道|铺面|球场|场地/.test(padName) &&
         !/围网|钢丝|立柱|横杆|铝板|线脚|石材|看台|座席|桌|灯|架|杆|棚|墙|门|网/.test(padName)) {
       const fieldBox = new THREE.Box3();
       for (let vi = 0; vi < vertices.length; vi += 3) fieldBox.expandByPoint(point.set(vertices[vi], vertices[vi + 1], vertices[vi + 2]));
@@ -360,6 +360,26 @@ export async function createCampusPhysics(campus, treeRows = [], groundAt, onIce
   return {
     setObstacle,
     clearObstacle,
+    // 路灯灯杆：程序化生成的 InstancedMesh，不在 model 里，registerStaticGroup 收不到，
+    // 所以人能从杆子里穿过去。这里按 night 给出的本地坐标逐根补圆柱碰撞体。
+    // 进 dynamicObstacles：不会被当成可站立面（support 会忽略），但物理上照样挡人。
+    addLampPosts(list = []) {
+      let added = 0;
+      for (const lamp of list) {
+        if (!lamp || lamp.hidden) continue;
+        const { x, y, z } = lamp;
+        if (![x, y, z].every(Number.isFinite)) continue;
+        const height = Math.max(1.6, lamp.height || 6.55);
+        const radius = lamp.radius || (lamp.style === 'avenue' ? .16 : .19);
+        const collider = world.createCollider(RAPIER.ColliderDesc.cylinder(height / 2, radius)
+          .setTranslation(x, y + height / 2, z));
+        dynamicObstacles.add(collider.handle);
+        obstacleHandles.set('lamp:' + (lamp.id ?? added), collider);
+        added++;
+      }
+      if (added) world.step();
+      return added;
+    },
     addStaticGroup(root) {
       if (!root) return;
       registerStaticGroup(root);

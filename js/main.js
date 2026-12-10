@@ -5,10 +5,10 @@ import { createTextDecalMesh } from './text-decal.js';
 // 入口：创建渲染器/相机 → 加载模型 → 搭环境 → 接天气/季节/交互/UI → 按需渲染循环
 import * as THREE from 'three';
 import './fog.js';                      // 必须最先执行：替换 three 内置的雾着色器（朝日染色），所有材质编译前生效
-import { loadCampus, createLibraryFlagWind, nodePath, LIBRARY_MEADOW, LIBRARY_PLAZA_LAWN } from './model.js?v=20261210-bus';
+import { loadCampus, createLibraryFlagWind, nodePath, LIBRARY_MEADOW, LIBRARY_PLAZA_LAWN } from './model.js?v=20261210-turf';
 import { applyRoadSurfaces } from './road-surfaces.js';
 import { createEnvironmentControls, createTimeTransition, shortestHourDelta } from './environment-controls.mjs';
-import { createCampusBatches, splitFenceDetails } from './campusBatches.js';
+import { createCampusBatches } from './campusBatches.js';
 import { createSceneVisibility } from './sceneVisibility.js';
 import { Environment } from './environment.js';
 import { setLowCostMaterials } from './materialFx.js';
@@ -39,12 +39,12 @@ import { SCENERY_PRESETS } from './render-range.mjs';
 import { isPlaygroundFieldName, isPlaygroundInfieldMesh } from './playground-surfaces.mjs';
 import { createPlantGround } from './plantGround.js';
 import { addCampusHedges, isHedgePlaceholder } from './campusHedges.js';
-import { createNight, createSurfaceHeight } from './night.js';
+import { createNight, createSurfaceHeight } from './night.js?v=20261210-wall';
 import { createCity } from './city.js';
 import { applyLibraryPreview } from './libraryPreview.js';
 import { loadPureNature, loadGroundMaps } from './pureNatureAssets.js';
 import { createPureNaturePlants } from './pureNaturePlants.js?v=20261210-gap14';
-import { applyPureSurfaces, PURE_WATER, shapeCampusLake } from './pureNatureSurfaces.js?v=20261210-bus';
+import { applyPureSurfaces, PURE_WATER, shapeCampusLake } from './pureNatureSurfaces.js?v=20261210-wall';
 import { createPerformance, MODE_NAMES, MODE_SHORT_SIDE, resizeRenderer } from './performance.js';
 import { DESKTOP_RATIO_CAP, CINEMATIC_RATIO_CAP, UHD_RATIO_CAP } from './render-scale.mjs';
 import { PostFX } from './postfx.js';
@@ -233,7 +233,7 @@ async function start() {
   const gameModule = echoMode ? import('./echo/game.js?v=20261210-fog').catch(error => ({error})) : null;
   const treesModule = import('./trees.js?v=20261210-turf').catch(error => ({ error }));
   const physicsModule = echoMode
-    ? import('./campusPhysics.js?v=20261210-bus').catch(error => ({ error }))
+    ? import('./campusPhysics.js?v=20261210-wall').catch(error => ({ error }))
     : null;
   let campus;
   try {
@@ -898,6 +898,11 @@ async function start() {
         broken => gameAudio?.iceCrack?.(broken));
       updateLakeIce = attachLakeIce(physics.lakeIce.mesh, campus, physics.lakeIce);
       walk = new Walk(camera, canvas, campus, interaction, physics, requestRender);
+      // 路灯灯杆是程序化生成的，不在模型里，物理收不到 → 人能从杆子中间穿过去。
+      if (night?.lamps?.length) {
+        const posts = physics.addLampPosts(night.lamps);
+        if (posts) console.info('[碰撞] 路灯灯杆', posts, '根');
+      }
       // 摆件是异步加载的，物理世界晚一步建好，这里把排队中的碰撞体补进去
       const flushed = obstacles.attach(physics);
       if (flushed) console.info('[碰撞] 摆件障碍', flushed, '个');
@@ -1249,7 +1254,10 @@ async function start() {
     if (!activeBatch) {
       const root=batchQueue.shift();
       if (!root) { batchAt=Infinity; return; }
-      for (const fences of splitFenceDetails(root)) visibility.attach(fences);
+      // 铁栅栏以前按 32 米拆成小块做视距剔除，但分块网格的 matrixWorld 拿不到
+      // 模型整体的缩放与抬高（实测被画到 y≈2，也就是模型底部），整圈围墙栅栏在
+      // 正常高度上根本不存在 —— 表现就是「校外的围墙、栅栏不见了」。
+      // 整校模型里栅栏约 20 万三角，不是瓶颈，直接恢复原网格，不再拆分。
       activeBatch=createCampusBatches(root,{
         mobile:isMobile,skipRoots:batchQueue,byteBudget:batchByteLimit-batchStats.bytes,
       });
@@ -1421,7 +1429,7 @@ async function start() {
       }
       if (env.tick(dt)) requestRender(1);
       if (walk?.active) {
-        const near = libraryPreview && walk.flying
+        const near = walk.flying || walk.cameraMode
           ? THREE.MathUtils.clamp((camera.position.y - env.ground) * .035, .12, 5)
           : .12;
         if (Math.abs(camera.near - near) > .01) { camera.near = near; camera.updateProjectionMatrix(); }

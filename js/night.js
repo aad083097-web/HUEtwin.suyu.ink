@@ -647,6 +647,9 @@ export function createNight(data, surfaceAt, { mobile = false, lampGround = surf
   glow.visible = false;
   return {
     group, hidePost, setWeight, setQuality, setScenery, update, attach,
+    // 灯杆位置（模型本地米）：校园物理要给每根杆子补一个圆柱碰撞体，
+    // 否则人直接穿过灯杆（截图里杆子从头到脚穿过角色）。
+    lamps,
     stats: { lamps: lamps.length, skipped: data.lamps.length - lamps.length },
   };
 }
