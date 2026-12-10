@@ -168,6 +168,20 @@ export class Environment {
     this.envWait = 0;
   }
 
+  /** 开关/改阴影贴图尺寸：0 表示这一档不出阴影（只有「流畅」会这样）。 */
+  setShadowSize(size) {
+    const on = Boolean(size);
+    if (this.sun.castShadow === on && (!on || this.shadowMapSize === size)) return;
+    this.sun.castShadow = on;
+    if (on) {
+      this.sun.shadow.map?.dispose();
+      this.sun.shadow.map = null;
+      this.sun.shadow.mapSize.set(size, size);
+      this.shadowMapSize = size;
+    }
+    this.shadowFit.dirty = true;
+  }
+
   /** 单独调阴影贴图尺寸：自适应降级时先降阴影精度，而不是一味把画面分辨率压糊。 */
   setShadowDetail(size) {
     if (!size || !this.sun.castShadow || this.shadowMapSize === size) return;
@@ -220,7 +234,7 @@ export class Environment {
     this.sun.intensity = p.lightIntensity;
     // 真实阳光：太阳越低，半影越宽（阴影边越糊），正午最锐利；
     // 高级档再略放松遮挡量，让阴影里仍能看见天空散射光（纯黑阴影是很假的一件事）
-    const high = this.qualityLevel >= 2;
+    const high = Boolean(this.sun.castShadow);
     const penumbra = high ? THREE.MathUtils.lerp(0.95, 0.22, smoothstep(p.sunElevation, 3, 52)) : 0.12;
     const texel = (this.shadowFit.r * 2) / Math.max(1, this.shadowMapSize);
     this.shadowRadiusPx = clamp(penumbra / Math.max(texel, 1e-4), 0.8, 8);

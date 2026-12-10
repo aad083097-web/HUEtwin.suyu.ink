@@ -380,10 +380,18 @@ async function start() {
     }
     return false;
   };
-  const blockedAt = (x, z, ground) => playgroundInfieldAt(x, z) !== undefined || (plazaPavingAt(x,z)!==undefined&&plazaLawn(x,z)===undefined) || (hardscapeAt(x, z) ?? -Infinity) >= ground + .004
+  // 最可靠的一条：草坪面之上只要有东西（沥青、铺装、台阶、屋盖、路缘……），就不许长草。
+  // 之前只按名字匹配铺装网格，名字没匹配上的路（改版路面、拼接块）就漏了，缝里照长。
+  let coveredBlocked = 0, nearPavedCalls = 0;
+  const coveredAt = (x, z, ground) => {
+    if ((surfaceAt(x, z) ?? -Infinity) > ground + .03) { coveredBlocked++; return true; }
+    return false;
+  };
+  const blockedAt = (x, z, ground) => coveredAt(x, z, ground) || playgroundInfieldAt(x, z) !== undefined || (plazaPavingAt(x,z)!==undefined&&plazaLawn(x,z)===undefined) || (hardscapeAt(x, z) ?? -Infinity) >= ground + .004
     || (streetAt(x, z) ?? -Infinity) >= ground - .018
     || nearPavedAt(x, z, ground);
-  Object.assign(plantQuery, { hardscape: hardscapeAt, blocked: blockedAt, water: waterAt, seamBlocked: () => seamBlocked });
+  Object.assign(plantQuery, { hardscape: hardscapeAt, blocked: blockedAt, water: waterAt,
+    seamBlocked: () => seamBlocked, coveredBlocked: () => coveredBlocked, nearPavedCalls: () => nearPavedCalls });
   if (new URLSearchParams(location.search).has('debug')) window.__plantQuery = plantQuery;
   const vergeAt = createSurfaceHeight(model, mesh =>
     (mesh.userData.name || mesh.name) === '道路改版 · 内环1米绿化带', .35);
@@ -751,15 +759,7 @@ async function start() {
         // 原来自动值是 120×CAMPUS_DETAIL_RANGE=240m，一张 1024 贴图铺 480m 又糊又贵。
         // 桌面再收到 52m：2048 贴图铺 104m 是 5cm/texel（比以前更清楚），
         // 阴影 pass 的三角形也少一大截；52m 外的影子本来就被雾压没了。
-        const base = isMobile ? 40 : 44;
-        // 电影 / 4K 档把阴影框放大到 72m：低太阳的长影子不至于在 52m 处被切断，
-        // 2048 贴图铺 144m 仍是 7cm/texel，配上软半影反而更像自然光。
-        const wide = mode === 'cinematic' || mode === 'uhd';
-        const nextRadius = level === 0 ? base : (wide ? 72 : base + 8);
-        if (env.shadowRadius !== nextRadius) {
-          env.shadowRadius = nextRadius;
-          env.shadowFit.dirty = true;
-        }
+
         // 流畅/均衡：不采样环境反射 + 关凹凸贴图，这是手机上每像素最贵的两项
         env.setReflectionsEnabled(level > 0);
         setLowCostMaterials(scene, level === 0);
@@ -776,9 +776,18 @@ async function start() {
         else if (resolution <= .8) postfx.setMode('light');
         else postfx.setMode('full');
       }
-      // 再吃紧就降阴影精度（2048 → 1024）：阴影是「一眼看不出、但很贵」的那部分，
-      // 分辨率才是观感的大头，先动阴影。
-      env.setShadowDetail(resolution <= .7 ? 1024 : 2048);
+      // 阴影是「光影真实」的地基：除了「流畅」，其余档位一律有影子。
+      // 均衡给 1024（够看清楼影/树影），高画质以上 2048；电影/4K 再把阴影框拉到 72m，
+      // 免得下午的长影子在 52m 处被切断。自适应降级时仍然先降阴影精度，再动分辨率。
+      const wide = mode === 'cinematic' || mode === 'uhd';
+      const cap = isMobile ? 1024 : 2048;               // 手机上阴影贴图不超过 1024，别把帧率吃掉
+      const wanted = mode === 'low' ? 0 : Math.min(cap, wide || resolution > .7 ? 2048 : 1024);
+      env.setShadowSize(wanted);
+      const nextRadius = mode === 'low' ? 0 : (isMobile ? 40 : 44) + (wide ? 28 : 6);
+      if (env.shadowRadius !== nextRadius) {
+        env.shadowRadius = nextRadius;
+        env.shadowFit.dirty = true;
+      }
       shadowStride = resolution <= .7 ? 100 : 66;
       qualitySelect.title = `当前画质：${MODE_NAMES[mode] ?? ''}`;
     },
