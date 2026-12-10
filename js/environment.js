@@ -233,7 +233,11 @@ export class Environment {
   /** 把一组已插值好的参数应用到场景（天气/季节/时间变化时调用）*/
   apply(p, playing = false) {
     // 光的方向变化超过约 0.3° 才重算阴影，时间播放时不会每帧都重画一遍阴影
-    if (p.lightDir.angleTo(this.lightDir) > 0.005 || this.lightDir.lengthSq() === 0) {
+    // 阴影贴图不逐帧重算（autoUpdate=false），所以「太阳动了多少才重算」这个阈值直接决定观感：
+    // 一天 12 分钟 → 太阳每秒走 0.5°，阈值 0.005 rad(0.29°) 等于每 0.6 秒才跳一次，
+    // 每跳一次阴影整体平移小半度，看着就是一卡一卡的「闪」。
+    // 收到 0.0008 rad(0.046°)：每秒重算十几次，单次位移不到一个像素，阴影连续地走，不再抖。
+    if (p.lightDir.angleTo(this.lightDir) > 0.0008 || this.lightDir.lengthSq() === 0) {
       this.lightDir.copy(p.lightDir);
       this.shadowFit.dirty = true;
     }

@@ -5,7 +5,7 @@ import { createTextDecalMesh } from './text-decal.js';
 // 入口：创建渲染器/相机 → 加载模型 → 搭环境 → 接天气/季节/交互/UI → 按需渲染循环
 import * as THREE from 'three';
 import './fog.js';                      // 必须最先执行：替换 three 内置的雾着色器（朝日染色），所有材质编译前生效
-import { loadCampus, createLibraryFlagWind, nodePath, LIBRARY_MEADOW, LIBRARY_PLAZA_LAWN } from './model.js?v=20261210-ground';
+import { loadCampus, createLibraryFlagWind, nodePath, LIBRARY_MEADOW, LIBRARY_PLAZA_LAWN } from './model.js?v=20261210-shadow';
 import { applyRoadSurfaces } from './road-surfaces.js';
 import { createEnvironmentControls, createTimeTransition, shortestHourDelta } from './environment-controls.mjs';
 import { createCampusBatches, splitFenceDetails } from './campusBatches.js';
@@ -44,7 +44,7 @@ import { createCity } from './city.js';
 import { applyLibraryPreview } from './libraryPreview.js';
 import { loadPureNature, loadGroundMaps } from './pureNatureAssets.js';
 import { createPureNaturePlants } from './pureNaturePlants.js?v=20261210-gap14';
-import { applyPureSurfaces, PURE_WATER, shapeCampusLake } from './pureNatureSurfaces.js?v=20261210-ground';
+import { applyPureSurfaces, PURE_WATER, shapeCampusLake } from './pureNatureSurfaces.js?v=20261210-shadow';
 import { createPerformance, MODE_NAMES, MODE_SHORT_SIDE, resizeRenderer } from './performance.js';
 import { DESKTOP_RATIO_CAP, CINEMATIC_RATIO_CAP, UHD_RATIO_CAP } from './render-scale.mjs';
 import { PostFX } from './postfx.js';
@@ -233,7 +233,7 @@ async function start() {
   const gameModule = echoMode ? import('./echo/game.js?v=20261210-fog').catch(error => ({error})) : null;
   const treesModule = import('./trees.js').catch(error => ({ error }));
   const physicsModule = echoMode
-    ? import('./campusPhysics.js?v=20261210-ground').catch(error => ({ error }))
+    ? import('./campusPhysics.js?v=20261210-shadow').catch(error => ({ error }))
     : null;
   let campus;
   try {
@@ -587,6 +587,44 @@ async function start() {
       meshes++; flipped += local; tris += arr.length / 3;
     });
     if (meshes) console.info('[草地绕序] 修正', meshes, '个草面 /', flipped, '个反向三角（共', tris, '）');
+  }
+
+  // ---------- 标线/贴花与路面共面 → 深度偏移 ----------
+  // 新模型把标线做成了独立网格，而且压在和路面完全相同的高度上（实测「路口斑马线」
+  // 整校 67 万㎡ 全在 y=2.18，沥青车行面也是 2.18；「跑道浅色线」只比浅蓝铺面高 2~4cm）。
+  // 两层完全共面，远处深度精度不够就轮流赢深度测试 —— 整片白点/白线闪，看着像模型在抖。
+  // polygonOffset 在深度测试阶段把标线往镜头方向偏一点点：几何不动，远近都不再打架。
+  {
+    const LINE = /标线|斑马线|虚线|白边线|边线|浅色线|车道线|车位线|导向箭头|停止线|中心线|分隔线|路口方向标识|过街|标牌文字|标线文字/;
+    const clones = new Map();     // 原材质 → 偏移后的副本，路面本身不受影响
+    let decals = 0;
+    model.traverse(mesh => {
+      if (!mesh.isMesh || !mesh.visible) return;
+      const name = mesh.userData.name || mesh.name || '';
+      if (!LINE.test(name)) return;
+      const g = mesh.geometry;
+      if (!g) return;
+      if (!g.boundingBox) g.computeBoundingBox();
+      if (!g.boundingBox || g.boundingBox.max.y - g.boundingBox.min.y > .35) return;
+      const offset = material => {
+        if (!material) return material;
+        let copy = clones.get(material);
+        if (!copy) {
+          copy = material.clone();
+          copy.userData.lineOffset = true;
+          copy.polygonOffset = true;
+          copy.polygonOffsetFactor = -2;
+          copy.polygonOffsetUnits = -4;
+          clones.set(material, copy);
+        }
+        return copy;
+      };
+      const list = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+      const mapped = list.map(offset);
+      mesh.material = Array.isArray(mesh.material) ? mapped : mapped[0];
+      decals++;
+    });
+    if (decals) console.info('[标线深度偏移]', decals, '个标线网格，', clones.size, '份材质副本');
   }
 
   // 旧版平面草「landscape__校园草地」和新版地形草「校园草地 · 剩余地表」是两层叠着的：
