@@ -5,7 +5,7 @@ import { createTextDecalMesh } from './text-decal.js';
 // 入口：创建渲染器/相机 → 加载模型 → 搭环境 → 接天气/季节/交互/UI → 按需渲染循环
 import * as THREE from 'three';
 import './fog.js';                      // 必须最先执行：替换 three 内置的雾着色器（朝日染色），所有材质编译前生效
-import { loadCampus, createLibraryFlagWind, nodePath, LIBRARY_MEADOW, LIBRARY_PLAZA_LAWN } from './model.js?v=20261210-model';
+import { loadCampus, createLibraryFlagWind, nodePath, LIBRARY_MEADOW, LIBRARY_PLAZA_LAWN } from './model.js?v=20261210-ground';
 import { applyRoadSurfaces } from './road-surfaces.js';
 import { createEnvironmentControls, createTimeTransition, shortestHourDelta } from './environment-controls.mjs';
 import { createCampusBatches, splitFenceDetails } from './campusBatches.js';
@@ -44,7 +44,7 @@ import { createCity } from './city.js';
 import { applyLibraryPreview } from './libraryPreview.js';
 import { loadPureNature, loadGroundMaps } from './pureNatureAssets.js';
 import { createPureNaturePlants } from './pureNaturePlants.js?v=20261210-gap14';
-import { applyPureSurfaces, PURE_WATER, shapeCampusLake } from './pureNatureSurfaces.js?v=20261210-model';
+import { applyPureSurfaces, PURE_WATER, shapeCampusLake } from './pureNatureSurfaces.js?v=20261210-ground';
 import { createPerformance, MODE_NAMES, MODE_SHORT_SIDE, resizeRenderer } from './performance.js';
 import { DESKTOP_RATIO_CAP, CINEMATIC_RATIO_CAP, UHD_RATIO_CAP } from './render-scale.mjs';
 import { PostFX } from './postfx.js';
@@ -233,7 +233,7 @@ async function start() {
   const gameModule = echoMode ? import('./echo/game.js?v=20261210-fog').catch(error => ({error})) : null;
   const treesModule = import('./trees.js').catch(error => ({ error }));
   const physicsModule = echoMode
-    ? import('./campusPhysics.js?v=20261210-model').catch(error => ({ error }))
+    ? import('./campusPhysics.js?v=20261210-ground').catch(error => ({ error }))
     : null;
   let campus;
   try {
@@ -1296,7 +1296,7 @@ async function start() {
     callbacks++;                         // 绘制机会：节流掉的帧也算，用来判断「是全速跑不动还是待机限帧」
     // 待机帧率闸门：放在取 delta 之前，被跳过的帧不会吃掉计时，恢复后 dt 不会突变。
     const frameNow = performance.now();
-    const idleFor = frameNow - lastMotion;
+    const idleFor = game?.filming?.tour?.recording ? 0 : frameNow - lastMotion;
     const nextDeep = idleFor >= IDLE_DEEP_MS;
     if (nextDeep !== deepIdle) setDeepIdle(nextDeep);
     // 正常游玩锁 60 帧（高刷屏上不白烧电），静止降到 30，久闲降到 3
@@ -1465,6 +1465,7 @@ async function start() {
         }
       } else postfx.render(scene, liveCamera);
       // 世界内的名字/牌子：用刚渲染这一帧的相机矩阵投影，避免文字比画面落后一帧（会看着偏）
+      game?.filming?.tour?.afterRender?.();
       syncScreenLabels(liveCamera);
       if (contextRestored) {
         contextRestored = false;

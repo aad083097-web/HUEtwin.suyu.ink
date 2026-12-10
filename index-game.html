@@ -156,7 +156,7 @@
       document.getElementById('opening-rotate').hidden=!landscape;
       if(entryMode==='play') openingAudio();
       announce(landscape?'campus-rotation-guide-visible':'campus-entry-visible');
-      import('./js/main.js?v=20261210-model').catch(error=>{
+      import('./js/main.js?v=20261210-ground').catch(error=>{
         console.error('[校园入口]',error);
         if(!document.querySelector('.fatal')) showOpeningError();
       });

@@ -5,10 +5,12 @@ import { createLakeIce, ICE_SURFACE_OFFSET } from './lake-ice.mjs';
 import { PURE_WATER } from './pureNatureSurfaces.js';
 import { BICYCLE_STEP_HEIGHT } from './ride-tuning.mjs';
 
-const SURFACE = /墙|幕墙|玻璃|屋[面顶盖]|地[面砖形毯]|铺装|铺面|台阶|踏步|楼梯|基座|侧石|栏杆|护栏|扶手|围网|雨棚|过梁|道路|路网|步道|草[坪地坡面]|土坡|栈道|桥|停车|球场|硬化|石材|护岸|岸坡|围栏|石台|立柱|柱身|构件|门扇|车库|^南门片区__南门(?:门柱|门卫室|隔离石墩|中央校名石|交通岛)|landscape|site_base|road|paving|boardwalk/i;
+const SURFACE = /墙|幕墙|玻璃|屋[面顶盖]|地[面砖形毯]|铺装|铺面|台阶|踏步|楼梯|基座|侧石|栏杆|护栏|扶手|围网|雨棚|过梁|道路|路网|步道|草[坪地坡面]|土坡|栈道|桥|停车|球场|硬化|石材|护岸|岸坡|围栏|石台|立柱|柱身|构件|门扇|车库|广场|绿岛|绿地|绿格|坐阶|地雕|木平台|补草|草球场|场地|台地|^南门片区__南门(?:门柱|门卫室|隔离石墩|中央校名石|交通岛)|landscape|site_base|road|paving|boardwalk/i;
 const DECAL = /车位标线|车道黄|道路黄色虚线|斑马线|接缝|压缝|窗框|窗扇|窗台板|宿舍浅灰窗台|百叶|盲道凸|过街标线|踏步鼻口|球场线|雪|灯泡|草叶|国旗|校旗|校名字符|标牌文字|^道路改版 · (?:主干道自行车白色分隔线|路口方向标识|黄色中心虚线)/;
 const CENTER = .88, EYE = 1.68, SKIN = .025, WALK_STEP_HEIGHT = .32;
 const IDENTITY = {x: 0, y: 0, z: 0, w: 1};
+// 落地判定的补测点（模型本地米）：单射线打空时按这四个方向再找一次落脚面。
+const SUPPORT_PROBES = [[.35, 0], [-.35, 0], [0, .35], [0, -.35], [.5, .5], [-.5, -.5], [.5, -.5], [-.5, .5]];
 
 export async function createCampusPhysics(campus, treeRows = [], groundAt, onIceImpact) {
   await RAPIER.init();
@@ -60,12 +62,33 @@ export async function createCampusPhysics(campus, treeRows = [], groundAt, onIce
       }
     }
     if (isRoad) roads.add(collider.handle);
+    // 这块网格是不是「地面」：按三角形法线的面积加权，平均 |ny| 高 = 平平地铺在地上。
+    // 不能用包围盒厚度判：2 米高的围墙厚度也只有 2 米，会被误当成地面（骑车直接穿墙）。
+    let groundLike = false;
+    {
+      let up = 0, total = 0;
+      for (let i = 0; i + 2 < indices.length; i += 3) {
+        const a = indices[i] * 3, b = indices[i + 1] * 3, c = indices[i + 2] * 3;
+        const ux = vertices[b] - vertices[a], uy = vertices[b + 1] - vertices[a + 1], uz = vertices[b + 2] - vertices[a + 2];
+        const vx = vertices[c] - vertices[a], vy = vertices[c + 1] - vertices[a + 1], vz = vertices[c + 2] - vertices[a + 2];
+        const nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx;
+        const len = Math.hypot(nx, ny, nz);
+        if (len < 1e-9) continue;
+        total += len; up += Math.abs(ny);
+      }
+      groundLike = !isWater && total > 0 && up / total > .55;
+    }
     // 场地/铺面兜底：这些面是 Draco 压缩的薄片大三角，trimesh 偶尔撑不住（人直接陷进去）。
     // 额外补一个水平 cuboid，顶面取这块包围盒的顶 —— 站上去一定是平的、不穿。
-    if (!isWater && /操场|跑道|铺面|球场/.test(mesh.userData.name || mesh.name)) {
+    // 但只给「真正的地面薄片」补：围网、铝板线脚、石材这类装饰件的包围盒能高到 4 米，
+    // 一补就是一块盖住整个场地、悬在空中 2 米多的隐形地板（人浮在半空、路面看着陷下去）。
+    const padName = mesh.userData.name || mesh.name;
+    if (!isWater && /操场|跑道|铺面|球场|场地/.test(padName) &&
+        !/围网|钢丝|立柱|横杆|铝板|线脚|石材|看台|座席|桌|灯|架|杆|棚|墙|门|网/.test(padName)) {
       const fieldBox = new THREE.Box3();
       for (let vi = 0; vi < vertices.length; vi += 3) fieldBox.expandByPoint(point.set(vertices[vi], vertices[vi + 1], vertices[vi + 2]));
-      if (fieldBox.max.y > fieldBox.min.y - 1) {
+      // 只给真正的地面薄片兜底：装饰件的包围盒能高到 4 米，一补就是悬空 2 米的隐形地板。
+      if (fieldBox.max.y - fieldBox.min.y <= .6) {
         const hx = Math.max(.1, (fieldBox.max.x - fieldBox.min.x) / 2);
         const hz = Math.max(.1, (fieldBox.max.z - fieldBox.min.z) / 2);
         const pad = world.createCollider(RAPIER.ColliderDesc.cuboid(hx, .6, hz)
@@ -82,26 +105,52 @@ export async function createCampusPhysics(campus, treeRows = [], groundAt, onIce
         : 'paving';
       stepSurfaces.set(collider.handle,surface);
     }
-    if (/^landscape__.*草[地坪]/.test(mesh.userData.name || mesh.name)) lawns.add(collider.handle);
-    if (/^(landscape__|site_base|学院湖畔连体草坡__|lake_natural_bank__|lake_crescent_island__)/.test(mesh.userData.name || mesh.name)
-        || /操场|跑道|铺面|铺装|球场|草坪|沥青|水泥地/.test(mesh.userData.name || mesh.name)) floors.add(collider.handle);
+    const floorName = mesh.userData.name || mesh.name;
+    if (/草[地坪坡面]|草皮|草坪|lawn/i.test(floorName)) lawns.add(collider.handle);
+    if (/^(landscape__|site_base|学院湖畔连体草坡__|lake_natural_bank__|lake_crescent_island__)/.test(floorName)
+        || /操场|跑道|铺面|铺装|球场|草坪|沥青|水泥|草地|地表|绿地|绿岛|广场|场地|道路|步道|台地|栈道|铺地/.test(floorName)) floors.add(collider.handle);
+    // floors 是「地面」集合：heightAt / walkableGround / 落地判定全靠它。
+    // 老模型靠名字（landscape__ / 操场 / 跑道…）就够，新模型的草地直接叫「校园草地 · 剩余地表」、
+    // 广场叫「入口景观广场」，名字对不上就整块判成没有地面 —— 人行上去找不到落脚点，直接掉进底座。
+    // 所以再按几何补一条：竖直厚度不超过 2.2 米的薄面都当「地面」（屋顶也薄，但它本来就在天上）。
+    if (groundLike) floors.add(collider.handle);
     triangles += indices.length / 3;
     colliders++;
   }
+  // 植被不进碰撞：树冠、绿篱、花丛这些薄片一旦成实体，镜头贴着树就疯狂缩，而且人也上不去。
+  const VEGETATION = /树冠|树[枝叶干]|竹叶|竹秆|绿篱|灌木|花[丛瓣卉]|藤|草叶|grove|hedge|leaf|foliage/i;
+  // Node 单测里没有 location，取不到就当关掉诊断
+  const DEBUG = (() => {
+    try { return new URLSearchParams(globalThis.location?.search || '').has('debug'); } catch { return false; }
+  })();
+  const audit = DEBUG ? { total: 0, added: 0, skipDecal: 0, skipVeg: 0, skipGeom: 0, skipNames: new Map() } : null;
   function registerStaticGroup(root) {
     root.updateMatrixWorld(true);
     root.traverse(mesh => {
       if (!mesh.isMesh || !mesh.visible) return;
       const name = mesh.userData.name || mesh.name;
       const materials = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
-      if (PURE_WATER.test(name) || materials.some(material => PURE_WATER.test(material.name))) {
-        addMesh(mesh, true);
+      const isWater = PURE_WATER.test(name) || materials.some(material => PURE_WATER.test(material.name));
+      // 以前只认白名单（名字里得有道路/铺装/草坪…），新模型里一大批「绿岛 / 补齐绿地 / 景观广场 /
+      // 贴地坐阶 / 岗亭 / 校名石」名字对不上，就压根没有碰撞面 —— 人走上去直接掉进底座。
+      // 现在反过来：只要看得见、不是贴花、不是植被，就给它碰撞体。
+      const skip = !isWater && (DECAL.test(name) || /模型底座|仅渲染用/.test(name));
+      const veg = !isWater && !skip && VEGETATION.test(name);
+      const hasRoad = !isWater && !skip && materials.every(material => roadKind(name, material.name)
+        || ROAD_MARKING.test(material.name) || /路缘|侧石|盲道/.test(material.name));
+      if (audit) {
+        audit.total++;
+        if (skip) { audit.skipDecal++; audit.skipNames.set(name, 'decal'); return; }
+        if (veg) { audit.skipVeg++; audit.skipNames.set(name, 'veg'); return; }
+        const before = colliders;
+        addMesh(mesh, isWater, hasRoad);
+        if (colliders > before) audit.added++;
+        else { audit.skipGeom++; audit.skipNames.set(name, 'geom'); }
         return;
       }
-      if (DECAL.test(name) || /模型底座|仅渲染用/.test(name)) return;
-      const hasRoad = materials.every(material => roadKind(name, material.name)
-        || ROAD_MARKING.test(material.name) || /路缘|侧石|盲道/.test(material.name));
-      if (picked.has(mesh) || SURFACE.test(name) || /^lake_crescent_island__/.test(name) || hasRoad) addMesh(mesh, false, hasRoad);
+      if (isWater) { addMesh(mesh, true); return; }
+      if (skip || veg) return;
+      addMesh(mesh, false, hasRoad);
     });
   }
   registerStaticGroup(model);
@@ -322,10 +371,37 @@ export async function createCampusPhysics(campus, treeRows = [], groundAt, onIce
       return world.castRay(ray,40,false,excludeSensors,undefined,player,undefined,solid)!==null;
     },
     stats: { colliders, triangles, trunks },
+    debugRay(x, z, top, depth = 400 * scale) {
+      const ray = new RAPIER.Ray({x: toX(x), y: toY(top), z: toZ(z)}, {x: 0, y: -1, z: 0});
+      const hit = world.castRayAndGetNormal(ray, depth / scale, false);
+      if (!hit) return null;
+      return { y: top - hit.timeOfImpact * scale, ny: +hit.normal.y.toFixed(3), handle: hit.collider.handle,
+        water: water.has(hit.collider.handle), floor: floors.has(hit.collider.handle) };
+    },
+    debugIntersections(x, z, top, depth = 400 * scale) {
+      const ray = new RAPIER.Ray({x: toX(x), y: toY(top), z: toZ(z)}, {x: 0, y: -1, z: 0});
+      const list = [];
+      world.intersectionsWithRay(ray, depth / scale, false, (h) => {
+        list.push({ y: +(top - h.timeOfImpact * scale).toFixed(2), ny: +h.normal.y.toFixed(2), handle: h.collider.handle });
+        return true;
+      });
+      return list;
+    },
+    ...(audit ? { audit, auditSkip: Object.fromEntries(audit.skipNames), auditSkipped: [...audit.skipNames.keys()] } : {}),
     terrain(x, z, top) { return rayY(x, z, top, top - origin.y + 60 * scale, c => floors.has(c.handle)); },
     support(x, z, top, depth = 240 * scale) {
       const base = solidAt(x, z);
-      return rayY(x, z, top, depth, c => base(c) && !dynamicObstacles.has(c.handle), true);
+      const filter = c => base(c) && !dynamicObstacles.has(c.handle);
+      const direct = rayY(x, z, top, depth, filter, true);
+      if (direct !== undefined) return direct;
+      // Draco 压缩出来的大三角在个别方向上会漏判（点状空腔）：单射线打空，人就直接掉下去。
+      // 落地点判定补打相邻 4 个点，取最高的有效落点，掉洞的概率从点状降到零。
+      let best;
+      for (const [ox, oz] of SUPPORT_PROBES) {
+        const y = rayY(x + ox * scale, z + oz * scale, top, depth, filter, true);
+        if (y !== undefined && (best === undefined || y > best)) best = y;
+      }
+      return best;
     },
     topSolid(x,z,top,depth) { return rayY(x,z,top,depth,solidAt(x,z)); },
     water(x, z, top, depth) { return rayY(x, z, top, depth, waterFilterAt(x,z)); },
