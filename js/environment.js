@@ -105,6 +105,9 @@ export class Environment {
     // 阴影框半径（米）：null = 按相机自动。手机档收窄到眼前一圈，
     // 阴影 pass 的 draw call 直接按面积比例下降，阴影也更清晰。
     this.shadowRadius = null;
+    // 画质档：>=2（高画质/电影/4K）用更软的半影，让阴影边缘像真实阳光那样过渡
+    this.qualityLevel = 2;
+    this.shadowRadiusPx = 1.6;
   }
 
   /** 按相机所在位置重新框定阴影范围。漫游/飞行盖住身边一圈，轨道浏览盖住观察点附近 */
@@ -142,7 +145,8 @@ export class Environment {
     this.sun.target.updateMatrixWorld();
     this.sun.shadow.bias = -0.00025;
     this.sun.shadow.normalBias = Math.min(.44,texel * 2.2);
-    this.sun.shadow.radius = 1.6;
+    // 半影宽度由 apply() 按太阳高度算好（这里只负责跟着新的阴影半径重算一次）
+    this.sun.shadow.radius = this.shadowRadiusPx ?? 1.6;
     this.sun.shadow.needsUpdate = true;
   }
 
@@ -175,6 +179,7 @@ export class Environment {
   }
 
   setQuality(level) {
+    this.qualityLevel = level;
     // 高画质阴影贴图 3072² 太贵：覆盖半径只有 67m，一张 2048² 已经够一个texel≈6.5cm，
     // 配合 PCF 和 normalBias 看不出差别，但深度 pass 的填充量直接少一半。
     const size = [0, 1024, 2048][level];
@@ -213,7 +218,14 @@ export class Environment {
     }
     this.sun.color.copy(p.lightColor);
     this.sun.intensity = p.lightIntensity;
-    this.sun.shadow.intensity = p.shadow;
+    // 真实阳光：太阳越低，半影越宽（阴影边越糊），正午最锐利；
+    // 高级档再略放松遮挡量，让阴影里仍能看见天空散射光（纯黑阴影是很假的一件事）
+    const high = this.qualityLevel >= 2;
+    const penumbra = high ? THREE.MathUtils.lerp(0.95, 0.22, smoothstep(p.sunElevation, 3, 52)) : 0.12;
+    const texel = (this.shadowFit.r * 2) / Math.max(1, this.shadowMapSize);
+    this.shadowRadiusPx = clamp(penumbra / Math.max(texel, 1e-4), 0.8, 8);
+    this.sun.shadow.radius = this.shadowRadiusPx;
+    this.sun.shadow.intensity = p.shadow * (high ? 0.88 : 1);
     this.hemi.intensity = p.hemi * (1 + p.day * 1.10);
     this.hemi.color.copy(p.hemiColor);
     this.hemi.groundColor.set('#4a5a32').lerp(DAY_GROUND_BOUNCE, p.day).lerp(p.fogColor, 0.35).multiplyScalar(THREE.MathUtils.lerp(0.25, 1, p.day));

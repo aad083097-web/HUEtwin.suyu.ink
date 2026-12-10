@@ -752,8 +752,14 @@ async function start() {
         // 桌面再收到 52m：2048 贴图铺 104m 是 5cm/texel（比以前更清楚），
         // 阴影 pass 的三角形也少一大截；52m 外的影子本来就被雾压没了。
         const base = isMobile ? 40 : 44;
-        env.shadowRadius = level === 0 ? base : base + 8;
-        env.shadowFit.dirty = true;
+        // 电影 / 4K 档把阴影框放大到 72m：低太阳的长影子不至于在 52m 处被切断，
+        // 2048 贴图铺 144m 仍是 7cm/texel，配上软半影反而更像自然光。
+        const wide = mode === 'cinematic' || mode === 'uhd';
+        const nextRadius = level === 0 ? base : (wide ? 72 : base + 8);
+        if (env.shadowRadius !== nextRadius) {
+          env.shadowRadius = nextRadius;
+          env.shadowFit.dirty = true;
+        }
         // 流畅/均衡：不采样环境反射 + 关凹凸贴图，这是手机上每像素最贵的两项
         env.setReflectionsEnabled(level > 0);
         setLowCostMaterials(scene, level === 0);
@@ -814,6 +820,8 @@ async function start() {
   // 待机节能：静止 1.2 秒起把绘制降到 30 帧；静止超过阈值（默认 60 秒）降到 3 帧并把分辨率压低，
   // 点屏幕/按键/滚轮任何输入立刻恢复。?idle=8 可以把阈值改成 8 秒，方便自测。
   const IDLE_SOFT_MS = 1200;
+  // 调试用：?side=720 把内部短边钉死，方便在软件渲染/低配机上核对画面与后处理（只在 debug 下生效）
+  const debugSide = isDebug ? Number(q.get('side')) || 0 : 0;
   const IDLE_DEEP_MS = Math.max(3, Number(q.get('idle')) || 60) * 1000;
   let deepIdle = false, lastFrameAt = 0;
   // 进入低功耗（3 帧）时给个明确提示，否则玩家会以为画面卡住了
@@ -1139,7 +1147,7 @@ async function start() {
         // 高画质原先跟 dpr 走，1440×900@2x 是 3.5MP、4K 屏能到 8MP，屏幕越大越卡。
         // 待机高清（idle）不再抬高分辨率：站着不动反而变成最卡的时刻。
         resizeRenderer(renderer, performanceSettings.level, performanceSettings.resolution * idleScale, isMobile, fullMobileResolution,
-          false, MODE_SHORT_SIDE[mode] ?? 720, isMobile ? mode !== 'high' : true,
+          false, debugSide || MODE_SHORT_SIDE[mode] || 720, isMobile ? mode !== 'high' : true,
           mode === 'uhd' ? UHD_RATIO_CAP : mode === 'cinematic' ? CINEMATIC_RATIO_CAP : DESKTOP_RATIO_CAP,
           mode === 'uhd');
         updateResolutionHud();
@@ -1167,6 +1175,8 @@ async function start() {
       }
       const liveCamera = game?.viewCamera() ?? camera;
       env.follow(liveCamera, { walking: Boolean(walk?.active && !walk.cameraMode), flying: Boolean(walk?.flying || walk?.cameraMode), target: interaction.controls.target });
+      // 太阳洒射要的是「指向太阳」的方向，光柱只在电影/4K 档真正启用（其余档 shafts=0）
+      postfx.sunDir.copy(env.lightDir);
       for (const layer of plants) layer.update?.(liveCamera.position, performance.now());
       night?.update(liveCamera.position, performance.now());
       // 漫游时轨道观察点停在进入前的位置，粒子体积要改以相机为中心

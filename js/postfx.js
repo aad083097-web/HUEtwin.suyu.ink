@@ -46,8 +46,28 @@ void main(){
 }
 `;
 
+// 太阳洒射（god rays）：从亮部提取后的图上，沿“像素→太阳”的方向做径向模糊。
+// 只在电影画质 / 4K 画质开：天空入射光穿过建筑缝隙时能看见光柱，光感立刻立体起来。
+const SHAFT = `
+uniform sampler2D tBase; uniform vec2 uSun; uniform float uDensity; uniform float uDecay;
+varying vec2 vUv;
+void main(){
+  vec2 delta = (vUv - uSun) * (uDensity / 10.0);
+  vec2 uv = vUv;
+  vec3 sum = vec3(0.0);
+  float w = 1.0;
+  for (int i = 0; i < 10; i++) {
+    uv -= delta;
+    sum += texture2D(tBase, uv).rgb * w;
+    w *= uDecay;
+  }
+  gl_FragColor = vec4(sum * 0.1, 1.0);
+}
+`;
+
 const COMPOSITE = `
-uniform sampler2D tBase; uniform sampler2D tBloom;
+uniform sampler2D tBase; uniform sampler2D tBloom; uniform sampler2D tShaft;
+uniform vec3 uShaftTint; uniform float uShafts;
 uniform vec2 uTexel; uniform float uBloom; uniform float uSharpen; uniform float uFxaa; uniform float uDither; uniform float uDitherIgn;
 varying vec2 vUv;
 
@@ -62,6 +82,8 @@ vec3 tap(vec2 uv){ return texture2D(tBase, uv).rgb; }
 void main(){
   vec3 base = tap(vUv);
   vec3 c = base + texture2D(tBloom, vUv).rgb * uBloom;
+  // 光柱叠在辉光之上：只在亮部（天空/地面反光）里有值，暗部天然为 0，不需要额外遮罩
+  if (uShafts > 0.001) c += texture2D(tShaft, vUv).rgb * uShaftTint * uShafts;
 
   // 锐化：4 邻域反锐化，全部在线性空间做（省 pow），只在中间调加强，避免高光爆掉
   if (uSharpen > 0.001) {
@@ -116,6 +138,8 @@ const CINEMATIC_PRESET = {
   ditherIgn: true,
   samples: 4,
   halfFloat: true,
+  shafts: 0.55,        // 太阳洒射强度（只在这两档开）
+  shaftDensity: 0.55,
 };
 
 /** 4K 画质：同半浮点+MSAA，关掉 FXAA（避免远处被糊），略加锐化配合浏览器缩小。 */
@@ -125,7 +149,7 @@ const UHD_PRESET = {
   fxaa: 0,
 };
 
-const STANDARD = { dither: 0.004, ditherIgn: false, samples: 0, halfFloat: false };
+const STANDARD = { dither: 0.004, ditherIgn: false, samples: 0, halfFloat: false, shafts: 0, shaftDensity: 0.55 };
 
 export const MODES = {
   off: { enabled: false, ...STANDARD, bloom: 0, threshold: 0.95, sharpen: 0, fxaa: 0 },
@@ -150,6 +174,7 @@ export function postfxTargetPlan(mode) {
     ditherIgn: !!preset.ditherIgn,
     samples: preset.samples ?? 0,
     halfFloat: !!preset.halfFloat,
+    shafts: preset.shafts ?? 0,
   };
 }
 
@@ -190,16 +215,26 @@ export class PostFX {
       uThreshold: { value: 0.95 }, uKnee: { value: 0.15 },
     });
     this.blurMat = make(BLUR, { tBase: { value: null }, uDir: { value: new T.Vector2() } });
+    this.shaftMat = make(SHAFT, {
+      tBase: { value: null }, uSun: { value: new T.Vector2(0.5, 1.2) },
+      uDensity: { value: 0.55 }, uDecay: { value: 0.96 },
+    });
     this.compositeMat = make(COMPOSITE, {
       tBase: { value: null }, tBloom: { value: null }, uTexel: { value: new T.Vector2() },
       uBloom: { value: 0.55 }, uSharpen: { value: 0.32 }, uFxaa: { value: 1 },
       uDither: { value: 0.004 }, uDitherIgn: { value: 0 },
+      tShaft: { value: null }, uShafts: { value: 0 }, uShaftTint: { value: new T.Color(1.0, 0.94, 0.82) },
     });
     this.quadMesh = new T.Mesh(quad, this.brightMat);
     this.quadMesh.frustumCulled = false;
     this.scene.add(this.quadMesh);
     this.sceneRT = null;
     this.bloomRT = [null, null];
+    this.shaftRT = null;
+    // 由 main.js 每帧写入：太阳方向 + 光柱强度上限（夜间/背对太阳自动归零）
+    this.sunDir = new T.Vector3(0, 1, 0);
+    this.shaftLevel = 0;
+    this.shaftStrength = 0;
     this.size = { w: 0, h: 0 };
     this.downsample = 4;
     this.targetSamples = 0;
@@ -231,6 +266,8 @@ export class PostFX {
     this.compositeMat.uniforms.uFxaa.value = preset.fxaa ?? 1;
     this.compositeMat.uniforms.uDither.value = preset.dither ?? 0.004;
     this.compositeMat.uniforms.uDitherIgn.value = preset.ditherIgn ? 1 : 0;
+    this.shaftLevel = preset.shafts ?? 0;
+    if (this.shaftMat) this.shaftMat.uniforms.uDensity.value = preset.shaftDensity ?? 0.55;
     // samples / type 变了必须重建 RT；把尺寸清掉让 #ensureTargets 重跑
     this.size = { w: 0, h: 0 };
   }
@@ -319,6 +356,12 @@ export class PostFX {
       rt.texture.colorSpace = T.NoColorSpace;
       return rt;
     });
+    this.shaftRT?.dispose();
+    this.shaftRT = new T.WebGLRenderTarget(bw, bh, {
+      minFilter: T.LinearFilter, magFilter: T.LinearFilter,
+      depthBuffer: false, stencilBuffer: false, generateMipmaps: false,
+    });
+    this.shaftRT.texture.colorSpace = T.NoColorSpace;
     this.compositeMat.uniforms.uTexel.value.set(1 / w, 1 / h);
   }
 
@@ -358,6 +401,25 @@ export class PostFX {
       blur.uDir.value.set(0, 1 / this.bloomRT[0].height);
       this.#pass(this.blurMat, this.bloomRT[0]);
     }
+    // 太阳洒射：先算太阳在屏幕上的位置，再沿该方向做径向模糊（只在这两档、且太阳在前方时）
+    let shafts = 0;
+    if (this.shaftLevel > 0.001 && this.shaftRT) {
+      const d = this.sunDir;
+      const p = this.renderer.domElement && camera
+        ? camera.position.clone().addScaledVector(d, 6000).project(camera)
+        : null;
+      const onScreen = p && p.z < 1 && Math.abs(p.x) < 1.5 && Math.abs(p.y) < 1.5;
+      const above = Math.max(0, Math.min(1, d.y * 6));          // 太阳贴地平线时淡出
+      shafts = onScreen ? this.shaftLevel * above : 0;
+      if (shafts > 0.001) {
+        const u = this.shaftMat.uniforms;
+        u.uSun.value.set(p.x * 0.5 + 0.5, p.y * 0.5 + 0.5);
+        u.tBase.value = blooms ? this.bloomRT[0].texture : this.sceneRT.texture;
+        this.#pass(this.shaftMat, this.shaftRT);
+        this.compositeMat.uniforms.tShaft.value = this.shaftRT.texture;
+      }
+    }
+    this.compositeMat.uniforms.uShafts.value = shafts;
     this.compositeMat.uniforms.tBase.value = this.sceneRT.texture;
     this.compositeMat.uniforms.tBloom.value = blooms ? this.bloomRT[0].texture : this.sceneRT.texture;
     this.#pass(this.compositeMat, null);
@@ -367,7 +429,8 @@ export class PostFX {
   dispose() {
     this.sceneRT?.dispose();
     this.bloomRT.forEach(rt => rt?.dispose());
+    this.shaftRT?.dispose();
     this.quad.dispose();
-    [this.brightMat, this.blurMat, this.compositeMat].forEach(m => m.dispose());
+    [this.brightMat, this.blurMat, this.shaftMat, this.compositeMat].forEach(m => m.dispose());
   }
 }

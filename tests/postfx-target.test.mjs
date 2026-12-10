@@ -27,7 +27,8 @@ test('电影画质后处理：半浮点 + 4x MSAA，锐化很低，IGN 抖动', 
   assert.equal(plan.halfFloat, true);
   assert.equal(plan.ditherIgn, true);
   assert.ok(plan.sharpen < 0.1, `cinematic sharpen should be near 0, got ${plan.sharpen}`);
-  assert.ok(plan.dither >= 1 / 255 && plan.dither <= 2 / 255);
+  // IGN 抖动按 3 个 LSB 抖：半浮点 RT 落到 8bit 帧缓冲时它才压得住天空渐变的条带
+  assert.ok(plan.dither >= 1 / 255 && plan.dither <= 3 / 255, `dither ${plan.dither}`);
   assert.equal(plan.bloom, 0.7);
   assert.equal(plan.fxaa, 1);
   assert.deepEqual(postfxTargetPlan('strong'), plan);
