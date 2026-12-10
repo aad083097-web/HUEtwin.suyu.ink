@@ -19,7 +19,7 @@ import { DayTime } from './daytime.js';
 import { Particles } from './particles.js';
 import { createSeasonInsects } from './season-insects.js';
 import { createLibraryPlanting, loadMeadowPlants } from './library-meadow.js';
-import { loadSyntyGrass } from './playground-grass.js?v=20261210-grass-live';
+import { loadSyntyGrass } from './playground-grass.js?v=20261210-grass-perf';
 import { Interaction } from './interaction.js';
 import { Walk } from './walk.js';
 import { attachLakeIce } from './lake-ice-render.js';
@@ -482,6 +482,9 @@ async function start() {
   let fallbackGrass;
   let mobileGrassRequested = false;
   function loadDetailedMobileGrass() {
+    // 现在全校草都是 Synty 的同一型，再叠一套纯自然风动草就是两茬草长在同一个点：
+    // 手机上那是几万个双面 alpha 卡片，帧率直接从 40 掉到 17，所以有 Synty 草就不再加载。
+    if (syntyGrass) return;
     if (!touchMode || !fallbackGrass || currentQuality === 0 || mobileGrassRequested) return;
     mobileGrassRequested = true;
     loadMobileGrass().then(parts => {
