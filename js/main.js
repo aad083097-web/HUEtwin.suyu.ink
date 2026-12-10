@@ -19,7 +19,7 @@ import { DayTime } from './daytime.js';
 import { Particles } from './particles.js';
 import { createSeasonInsects } from './season-insects.js';
 import { createLibraryPlanting, loadMeadowPlants } from './library-meadow.js';
-import { loadSyntyGrass } from './playground-grass.js?v=20261210-grass-perf';
+import { loadSyntyGrass } from './playground-grass.js?v=20261210-seam-flowers';
 import { Interaction } from './interaction.js';
 import { Walk } from './walk.js';
 import { attachLakeIce } from './lake-ice-render.js';
@@ -316,9 +316,75 @@ async function start() {
   // 操场中间的深色草坪条带是种植面（paperLawn → IS_LAWN），硬化遮罩又不认「草坪」，所以会长出 3D 草叶。
   // 桌面端 Pure Nature 和手机端 fallback 草都走 blockedAt，这里一起排除。
   const playgroundInfieldAt = createSurfaceHeight(model, isPlaygroundInfieldMesh);
+  // 路面是拼块铺的，接缝处露出下面的底草，单点判定扫不到铺装就长出草来了。
+  // 先把铺装三角形的顶点落到 1 米格网上（Uint8 位图，几 MB，查一次 O(1)），
+  // 草点只在附近有铺装格时才去查精确高度，缝里的草就这样掐掉，又不给每个候选点加射线查询。
+  const paveMaskStart = performance.now();
+  const paveMask = (() => {
+    const box = new THREE.Box3().setFromObject(model).applyMatrix4(modelInverse);
+    const minX = Math.floor(box.min.x) - 2, minZ = Math.floor(box.min.z) - 2;
+    const W = Math.ceil(box.max.x - minX) + 4, H = Math.ceil(box.max.z - minZ) + 4;
+    const bits = new Uint8Array(W * H);
+    const isPaved = name => namedRoad.test(name) ||
+      /^(校园道路[ ·]|校园车行路网|校园支路|roads__|.*_(?:earth|concrete)_path__|.*boardwalk__)|步道|土径|人行道|铺装|地砖|硬化|盲道|栈道|停车|球场|塑胶跑道|水泥地/.test(name) ||
+      /^(?:南门校正 · 图书馆南广场|library_square__图书馆广场(?:浅灰石砖|深灰铺装))$/.test(name);
+    const v = new THREE.Vector3();
+    let meshes = 0, tris = 0;
+    const mark = (x, z) => {
+      const cx = Math.floor(x) - minX, cz = Math.floor(z) - minZ;
+      if (cx >= 0 && cx < W && cz >= 0 && cz < H) bits[cz * W + cx] = 1;
+    };
+    model.updateMatrixWorld(true);
+    model.traverse(mesh => {
+      if (!mesh.isMesh || !mesh.visible || mesh.isInstancedMesh) return;
+      const name = mesh.userData.name || mesh.name;
+      if (!isPaved(name)) return;
+      const position = mesh.geometry?.attributes?.position;
+      if (!position) return;
+      const index = mesh.geometry.index;
+      const local = new THREE.Matrix4().multiplyMatrices(modelInverse, mesh.matrixWorld);
+      const count = index ? index.count : position.count;
+      meshes++;
+      for (let i = 0; i + 2 < count; i += 3) {
+        const a = index ? index.getX(i) : i, b = index ? index.getX(i + 1) : i + 1, c = index ? index.getX(i + 2) : i + 2;
+        v.fromBufferAttribute(position, a).applyMatrix4(local);
+        const ax = v.x, az = v.z; mark(ax, az);
+        v.fromBufferAttribute(position, b).applyMatrix4(local);
+        const bx = v.x, bz = v.z; mark(bx, bz);
+        v.fromBufferAttribute(position, c).applyMatrix4(local);
+        mark(v.x, v.z);
+        // 长条三角形只标三个角会中间空一段，质心也落一格
+        mark((ax + bx + v.x) / 3, (az + bz + v.z) / 3);
+        tris++;
+      }
+    });
+    if (new URLSearchParams(location.search).has('debug')) {
+      console.info('[铺装格网]', meshes, '个面', tris, '三角', W + '×' + H, '格', (performance.now() - paveMaskStart).toFixed(1) + 'ms');
+    }
+    return { bits, W, H, minX, minZ, cell(x, z) {
+      const cx = Math.floor(x) - minX, cz = Math.floor(z) - minZ;
+      return cx >= 0 && cx < W && cz >= 0 && cz < H && bits[cz * W + cx] === 1;
+    } };
+  })();
+  const pavedNearby = (x, z) => paveMask.cell(x, z) || paveMask.cell(x + 1, z) || paveMask.cell(x - 1, z)
+    || paveMask.cell(x, z + 1) || paveMask.cell(x, z - 1);
+  // 挨着比草面高的铺装就当“压在路里”：路块之间的缝、雨篦子边、井盖边都不长草
+  const SEAM_PROBES = [[.32, 0], [-.32, 0], [0, .32], [0, -.32]];
+  let seamBlocked = 0;   // 调试计数：被“路面接缝”这条规则挡掉的草点数
+  const nearPavedAt = (x, z, ground) => {
+    if (!pavedNearby(x, z)) return false;
+    for (let i = 0; i < SEAM_PROBES.length; i++) {
+      const px = x + SEAM_PROBES[i][0], pz = z + SEAM_PROBES[i][1];
+      if ((streetAt(px, pz) ?? -Infinity) >= ground + .004 ||
+          (hardscapeAt(px, pz) ?? -Infinity) >= ground + .004) { seamBlocked++; return true; }
+    }
+    return false;
+  };
   const blockedAt = (x, z, ground) => playgroundInfieldAt(x, z) !== undefined || (plazaPavingAt(x,z)!==undefined&&plazaLawn(x,z)===undefined) || (hardscapeAt(x, z) ?? -Infinity) >= ground + .004
-    || (streetAt(x, z) ?? -Infinity) >= ground - .018;
-  Object.assign(plantQuery, { hardscape: hardscapeAt, blocked: blockedAt, water: waterAt });
+    || (streetAt(x, z) ?? -Infinity) >= ground - .018
+    || nearPavedAt(x, z, ground);
+  Object.assign(plantQuery, { hardscape: hardscapeAt, blocked: blockedAt, water: waterAt, seamBlocked: () => seamBlocked });
+  if (new URLSearchParams(location.search).has('debug')) window.__plantQuery = plantQuery;
   const vergeAt = createSurfaceHeight(model, mesh =>
     (mesh.userData.name || mesh.name) === '道路改版 · 内环1米绿化带', .35);
   // 保留广场的树池，沿新道路的树根落在绿化带或人行道外侧。

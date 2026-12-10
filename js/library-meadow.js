@@ -4,9 +4,9 @@ import { fx, patchMaterial } from './materialFx.js';
 import { fadeWithDistance } from './pureNaturePlants.js';
 
 const ROOT = new URL('../assets/meadow/', import.meta.url);
+// 只留红花（Flower01）与黄花（Flower07）：白雏菊/白穗（Flower05、Flower09）和蓝紫的兰花（Flower03）都去掉了
 const FLOWERS = [
-  ['Flower01', 'Flowers01'], ['Flower03', 'Flowers01'], ['Flower05', 'Flowers02'],
-  ['Flower07', 'Flowers02'], ['Flower09', 'Flowers03'],
+  ['Flower01', 'Flowers01'], ['Flower07', 'Flowers02'],
 ];
 const GRASSES = ['SyntyGrass01'];   // 花海草也统一成 SM_Env_Grass_01
 const GRASS_COLORS = ['#799a49','#678b47','#89a656','#87a457'];

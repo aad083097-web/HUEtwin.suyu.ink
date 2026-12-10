@@ -222,7 +222,9 @@ export function createPureNaturePlants(assets, data, groundAt, surfaceAt, waterA
   let lastWind=-Infinity, nearPlants=false;
   const flowerGrowth={value:1}, coverGrowth={value:0};
   const pebbleFade=new THREE.Vector4();
-  let flowersActive=true, coverActive=false;
+  // 白雏菊（Daisy）和粉/白羽扇豆（Lupin1）在这里成片撒，先关掉：只留草、蕨、灌木与芦苇。
+  // 想放回来把这个开关改成 true 即可，其余逻辑不用动。
+  let flowersActive=false, coverActive=false;
   const bloomNames=['DaisyNear','LupinNear','DaisyMiddle','LupinMiddle'];
   const aliases={
     GroundShrub:'Bush2', GrassHorizon:'GrassMountain1', Pebble:'Stone2',
