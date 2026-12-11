@@ -122,11 +122,13 @@
     document.getElementById('screen-lite').addEventListener('click',()=>{clearBoots(true);location.replace(liteUrl());});
     document.getElementById('screen-wait').addEventListener('click',()=>{help.hidden=true;loading.hidden=true;});
 
-    if(boots.length>=3) {
+    // 连续两次中断就不要再自己重试了：iOS / 微信的 WebView 内存告警会把整页杀掉重载，
+    // 一直自动重试就是「封面反复加载、永远进不去」。直接把「流畅模式 / 平面地图」摆出来。
+    if(boots.length>=2) {
       message.textContent='校园入口连续中断';
       showHelp(liteMode?
         '流畅模式也遇到了中断。你可以手动重试，或者先打开平面地图。':
-        '可以用流畅模式重新进入，或者先打开平面地图。');
+        '试试流畅模式（关掉远景建筑、草更稀），或者先打开平面地图。');
       document.getElementById('screen-lite').hidden=liteMode;
     } else {
       let ready=false;

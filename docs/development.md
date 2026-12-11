@@ -5,12 +5,12 @@
 使用 Node.js 24，浏览器运行依赖已随仓库提供。从仓库根目录执行：
 
 ```sh
-node serve.mjs 8768
+node serve.mjs 8765
 ```
 
-- [游戏入口](http://127.0.0.1:8768/model-v2/?echo=1)
-- [校园地图](http://127.0.0.1:8768/model-v2/?view=overview)
-- [服务状态](http://127.0.0.1:8768/model-v2/echo-api/health)
+- [游戏入口](http://127.0.0.1:8765/model-v2/?echo=1)
+- [校园地图](http://127.0.0.1:8765/model-v2/?view=overview)
+- [服务状态](http://127.0.0.1:8765/model-v2/echo-api/health)
 
 `serve.mjs` 读取可选端口参数。日常验证可用 `?echo=1&debug=1` 在浏览器控制台访问 `window.twin`。关闭测试实例时在启动它的终端按 Ctrl+C。若端口被占用，选择另一个空闲端口。
 
@@ -18,7 +18,7 @@ node serve.mjs 8768
 
 ```sh
 test_state="$(mktemp -d)"
-ECHO_DB="$test_state/echo.sqlite" LIVE_STORE="$test_state/live.json" node serve.mjs 8768
+ECHO_DB="$test_state/echo.sqlite" LIVE_STORE="$test_state/live.json" node serve.mjs 8765
 ```
 
 应用可在没有 AI 和微信配置时启动。健康检查应返回 `ok: true`，微信状态页会报告登录是否已配置。默认 SQLite 在 `state/echo.sqlite`，默认在线存储在运行目录下的 `state/live.json`。

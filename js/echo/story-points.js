@@ -3,7 +3,7 @@ import { WINDOW_CLOSE_HINT } from './window-close.js';
 // 玩家在某处放一张照片和一段话，地上就长出一个会呼吸的金色菱形光点；
 // 别人走近能看见提示，点开读到这段故事。图片与文字走后端，AI 初审 + 管理端复核。
 import * as T from 'three';
-import { icon } from './interface.js';
+import { icon } from './interface.js?v=20261212-grass2';
 import { compressPhoto, blobToDataUrl } from './image-compress.js';
 
 const API = new URL('./echo-api/story/', document.baseURI);

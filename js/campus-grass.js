@@ -2,10 +2,21 @@ import * as THREE from 'three';
 import { fx, vegFx, GRASS_TINT_GLSL, patchMaterial } from './materialFx.js';
 import { SCENERY_PRESETS } from './render-range.mjs';
 
+// 布点间距（米）。SM_Env_Grass_01 缩到 0.7 后单丛约 1.3m 宽，
+// 0.9m 的间距刚好微微叠一层、连成草坪；再密（0.62）只会让实例翻倍而看不出区别。
 const STEP = .9;
+// 手机上株距放大到 1.15m：布点要逐点做地面查询（每点数十次射线），
+// 在手机上光这一步就几十秒，而且整套点集还要吃几十 MB 内存 —— 这是「手机端一直在加载」的主因之一。
+const STEP_MOBILE = 1.15;
 const TILE = 72;
 const COMPONENTS = 4;
 const DETAIL_HEIGHT = 23;
+// 草株随距离缩小的起止（米）。原来 75~135m 才缩，中景那一段（20~45m）
+// 每丛都是一颗清晰的圆团，从高处看就是一片「点阵」。改成 30~58m 后，
+// 中远景的草株在几个档位里迅速收细、融进地面的程序化草纹，
+// 远处看到的是连片草坪，而不是一格一格的草球。
+const FAR_DENSITY_START = 30;
+const FAR_DENSITY_END = 58;
 const PAUSE = () => new Promise(resolve => setTimeout(resolve, 0));
 const NAMES = ['草坪 · 远景贴图', '草坪 · 原版 LOD2', '草坪 · 原版 LOD1'];
 
@@ -17,12 +28,12 @@ function instancedGeometry(source) {
 }
 
 function billboard(span) {
-  // The oversized triangle contains a whole UV square. The fragment shader
-  // discards its margins and keeps the grass's original cutout silhouette.
+  // Keep rasterization inside the atlas footprint.
   const h=span*.5;
   const mesh=new THREE.InstancedBufferGeometry();
-  mesh.setAttribute('position',new THREE.Float32BufferAttribute([-h,-h,0,h*3,-h,0,-h,h*3,0],3));
-  mesh.setAttribute('aGrassAtlasUV',new THREE.Float32BufferAttribute([0,0,2,0,0,2],2));
+  mesh.setAttribute('position',new THREE.Float32BufferAttribute([-h,-h,0,h,-h,0,-h,h,0,h,h,0],3));
+  mesh.setAttribute('aGrassAtlasUV',new THREE.Float32BufferAttribute([0,0,1,0,0,1,1,1],2));
+  mesh.setIndex([0,1,2,2,1,3]);
   return mesh;
 }
 
@@ -69,13 +80,22 @@ function grassMaterial(tier, bands, wind, asset, atlas, mobile) {
         float jitter=(seed-.5)*2.5;
         float middle=1.0-smoothstep(uGrassBands.x+jitter,uGrassBands.y+jitter,distanceToGrass);
         float near=1.0-smoothstep(uGrassBands.z+jitter,uGrassBands.w+jitter,distanceToGrass);
-        // Switch the same roots to camera-facing coverage for steep overhead views.
-        float groundDetail=1.-smoothstep(7.,${DETAIL_HEIGHT.toFixed(1)},abs(eye.y));
+        // 3D 草叶在俯视时只是侧影（几乎看不见），这种角度该交给带顶视贴图的远景 billboard。
+        // 以前只按高度淡出（7m 起），8~20m 这段近处草叶已经淡掉、billboard 又还没接上 —— 就是那段「空窗期」。
+        // 现在同时看俯角和高差：平视时哪怕贴脸也保留草叶，只有真的从上方往下看才切换到 billboard。
+        vec3 eyeDir=eye/max(.001,length(eye));
+        float aboveCamera=smoothstep(3.,6.,abs(eye.y));
+        float overhead=smoothstep(.55,.85,abs(eyeDir.y))*aboveCamera;
+        float groundDetail=(1.-smoothstep(6.,${DETAIL_HEIGHT.toFixed(1)},abs(eye.y)))*(1.-overhead);
         near*=groundDetail;
         middle*=groundDetail;
         vGrassTransition=vec2(near,near+(1.0-near)*middle);
         float heightScale=mix(.65,1.0,seed)*${mobile?'1.12':'1.0'};
         ${far?`
+          // 稀疏化按水平距离：以前用 length(eye)，相机一飞高整片草都被判成「太远」而变矮变稀
+          float thinning = smoothstep(${FAR_DENSITY_START.toFixed(1)}, ${FAR_DENSITY_END.toFixed(1)}, distanceToGrass);
+          bool retained = seed < .5;
+          heightScale *= retained ? mix(1., 1.24, thinning) : 1. - thinning;
           vec3 facing=eye/max(.001,length(eye));   // 这里要用三维方向（判断俯视程度），不能拿水平距离当分母
           vec3 right=vec3(facing.z,0.,-facing.x);
           right=length(right)>.001?normalize(right):vec3(1.,0.,0.);
@@ -87,6 +107,14 @@ function grassMaterial(tier, bands, wind, asset, atlas, mobile) {
         `:`
           transformed.xz=grassRotation*transformed.xz;
           transformed.y*=heightScale;
+          // 中远景的草株随距离收细：不缩的话，20~45m 那一段每丛都是一颗
+          // 边界清楚的圆团，从高处俯视就是一片「点阵」。收到 0.4 之后它们
+          // 融进地面的程序化草纹里，看着才是连片草坪。
+          {
+            float fadeOut=smoothstep(uGrassBands.z, uGrassBands.y*1.15, distanceToGrass);
+            transformed.y*=mix(1.0, .40, fadeOut);
+            transformed.xz*=mix(1.0, .78, fadeOut);
+          }
           ${tier>=2?`
           if (near>0.0 && uGrassWind.y>0.0) {
             float wave=.65*sin(uGrassWind.x*2.1-dot(aGrassRoot.xz,vec2(.16,.087)))
@@ -147,8 +175,9 @@ export async function createCampusGrass({model, bounds, heightAt, canPlant, canS
   group.scale.copy(model.scale);
   const scale = model.scale.x;
   const terrain = bounds.clone().applyMatrix4(model.matrixWorld.clone().invert());
-  const minX = Math.floor(terrain.min.x / STEP), maxX = Math.ceil(terrain.max.x / STEP);
-  const minZ = Math.floor(terrain.min.z / STEP), maxZ = Math.ceil(terrain.max.z / STEP);
+  const step = mobile ? STEP_MOBILE : STEP;
+  const minX = Math.floor(terrain.min.x / step), maxX = Math.ceil(terrain.max.x / step);
+  const minZ = Math.floor(terrain.min.z / step), maxZ = Math.ceil(terrain.max.z / step);
   const viewport = new THREE.Vector3(), lastUpdate = new THREE.Vector3(Infinity, 0, 0);
   const bands = {value:new THREE.Vector4(...SCENERY_PRESETS.balanced.grassBands)};
   const wind = {value:new THREE.Vector2()};
@@ -156,6 +185,23 @@ export async function createCampusGrass({model, bounds, heightAt, canPlant, canS
   const tiles = [];
   const baseMesh=billboard(atlas.span), baseMaterial=grassMaterial(0,bands,wind,asset,atlas,mobile);
   const padding=Math.max(2.5,atlas.span*scale*2);
+  // 远景 billboard：以前是每个 tile 一个网格、把 tile 里所有草点都当实例提交
+  // （全校 277 万株 = 550 万三角），但片元着色器按 vGrassTransition 只保留
+  // 中景带（44~60m）以内的草 —— 远处那 97% 的顶点在顶点着色器里算完就被 discard。
+  // 现在和 3D 草用同一套「按距离填缓冲」，实例数只等于中景半径内的株数。
+  const middleOuter = Math.max(...Object.values(SCENERY_PRESETS).map(profile=>profile.grassBands[1]));
+  const middleRangeMax = (middleOuter + padding) / scale;
+  const billboardCapacity = Math.ceil(2 * middleRangeMax / step + 4) ** 2;
+  const billboardGeometry = instancedGeometry(baseMesh);
+  const billboardRoots = new THREE.InstancedBufferAttribute(new Float32Array(billboardCapacity * COMPONENTS), COMPONENTS)
+    .setUsage(THREE.DynamicDrawUsage);
+  billboardGeometry.setAttribute('aGrassRoot', billboardRoots);
+  billboardGeometry.instanceCount = 0;
+  const billboardMesh = new THREE.Mesh(billboardGeometry, baseMaterial);
+  billboardMesh.name = NAMES[0];
+  billboardMesh.frustumCulled = false;
+  billboardMesh.visible = false;
+  group.add(billboardMesh);
   let readyAt = performance.now() + 9, total = 0;
   const point = new THREE.Vector3();
 
@@ -173,8 +219,8 @@ export async function createCampusGrass({model, bounds, heightAt, canPlant, canS
         for (let j = tileZ; j < endZ; j++) {
           const mixed = Math.imul(i,73856093) ^ Math.imul(j,19349663);
           const hash = Math.imul(mixed ^ (mixed >>> 13),1274126177) >>> 0;
-          const x = (i + .1 + (hash & 255) * .8 / 255) * STEP;
-          const z = (j + .1 + ((hash >>> 8) & 255) * .8 / 255) * STEP;
+          const x = (i + .1 + (hash & 255) * .8 / 255) * step;
+          const z = (j + .1 + ((hash >>> 8) & 255) * .8 / 255) * step;
           const key = (i+1024)*4096+j+1024;
           const original = include?.has(key);
           if (!original && (exclude?.has(key) || !canSample(x,z))) continue;
@@ -192,15 +238,15 @@ export async function createCampusGrass({model, bounds, heightAt, canPlant, canS
       const points = new Float32Array(roots);
       box.expandByScalar(atlas.span*2);
       total += points.length/COMPONENTS;
-      tiles.push({box, points, world:box.clone().applyMatrix4(model.matrixWorld), mesh:null, lastVisible:0});
+      tiles.push({box, points, world:box.clone().applyMatrix4(model.matrixWorld)});
     }
   }
 
   const sourceGeometry=[null,asset.middleGeometry??asset.geometry,asset.geometry];
   const detail = [1,2].map(tier=>{
     const outer = Math.max(...Object.values(SCENERY_PRESETS).map(profile=>profile.grassBands[tier===1?1:3]));
-    const side = 2 * ((outer + padding) / scale + STEP * 2);
-    const capacity = Math.ceil(side / STEP) ** 2;
+    const side = 2 * ((outer + padding) / scale + step * 2);
+    const capacity = Math.ceil(side / step) ** 2;
     const geometry=instancedGeometry(sourceGeometry[tier]);
     const roots = new THREE.InstancedBufferAttribute(new Float32Array(capacity * COMPONENTS), COMPONENTS)
       .setUsage(THREE.DynamicDrawUsage);
@@ -213,51 +259,17 @@ export async function createCampusGrass({model, bounds, heightAt, canPlant, canS
     group.add(mesh);
     return {mesh,roots};
   });
-  const renderedTiles = new Set();
   let visibleTiles = [];
   let visibilityVersion = -1, hasNearGrass = false, lastWind = -Infinity;
   group.userData.plantingPoints = total;
-
-  function mount(tile) {
-    const geometry = instancedGeometry(baseMesh);
-    geometry.setAttribute('aGrassRoot', new THREE.InstancedBufferAttribute(tile.points, COMPONENTS));
-    geometry.instanceCount = tile.points.length / COMPONENTS;
-    geometry.boundingBox = tile.box;
-    geometry.boundingSphere = tile.box.getBoundingSphere(new THREE.Sphere());
-    const mesh = new THREE.Mesh(geometry, baseMaterial);
-    mesh.name = NAMES[0];
-    group.add(mesh);
-    tile.mesh = mesh;
-    renderedTiles.add(tile);
-  }
 
   renderView(view=>{
     let changed = false;
     if (visibilityVersion !== view.version) {
       visibilityVersion = view.version;
-      const now = performance.now();
       const next = tiles.filter(tile => view.frustum.intersectsBox(tile.world) && !view.occluded(tile.world));
       changed = next.length !== visibleTiles.length || next.some((tile, i) => tile !== visibleTiles[i]);
       visibleTiles = next;
-      const visible = new Set(next);
-      for (const tile of visibleTiles) {
-        if (!tile.mesh) mount(tile);
-        tile.mesh.visible = true;
-        tile.lastVisible = now;
-      }
-      for (const tile of renderedTiles) {
-        if (visible.has(tile)) continue;
-        tile.mesh.visible = false;
-        if (now - tile.lastVisible < 12000 || tile.world.distanceToPoint(view.eye) < 145) continue;
-        const geometry = tile.mesh.geometry;
-        // The billboard attributes are shared. Only release this tile's roots.
-        for (const name of Object.keys(baseMesh.attributes)) geometry.deleteAttribute(name);
-        geometry.dispose();
-        group.remove(tile.mesh);
-        tile.mesh = null;
-        renderedTiles.delete(tile);
-      }
-      group.userData.residentTiles = renderedTiles.size;
       group.userData.visibleTiles = visibleTiles.length;
     }
     viewport.copy(view.eye).sub(model.position).divide(model.scale);
@@ -265,9 +277,11 @@ export async function createCampusGrass({model, bounds, heightAt, canPlant, canS
     lastUpdate.copy(viewport);
     const middleRange = (bands.value.y + padding) / scale;
     const nearRange = (bands.value.w + padding) / scale;
-    let middleCount = 0, nearCount = 0;
+    const middleRange2 = middleRange * middleRange, nearRange2 = nearRange * nearRange;
+    let middleCount = 0, nearCount = 0, billboardCount = 0;
     const middleRoots = detail[0].roots.array;
     const nearRoots = detail[1].roots.array;
+    const billboardArray = billboardRoots.array;
     for (const tile of visibleTiles) {
       if (view.eye.y > tile.world.max.y + DETAIL_HEIGHT + padding ||
           view.eye.y < tile.world.min.y - DETAIL_HEIGHT - padding) continue;
@@ -276,21 +290,33 @@ export async function createCampusGrass({model, bounds, heightAt, canPlant, canS
       const vx = Math.min(Math.max(viewport.x, tile.box.min.x), tile.box.max.x);
       const vz = Math.min(Math.max(viewport.z, tile.box.min.z), tile.box.max.z);
       const fx = viewport.x - vx, fz = viewport.z - vz;
-      if (fx * fx + fz * fz > middleRange * middleRange) continue;
+      if (fx * fx + fz * fz > middleRange2) continue;
       const points = tile.points;
       for (let i = 0; i < points.length; i += COMPONENTS) {
         const dx = viewport.x - points[i], dz = viewport.z - points[i + 2];
         const d2 = dx * dx + dz * dz;
-        if (d2 > middleRange * middleRange) continue;
+        if (d2 > middleRange2) continue;
+        // 远景 billboard 和中景 3D 草同一个范围（片元着色器同样只保留这个距离内）
+        if (billboardCount < billboardCapacity) {
+          for (let j=0;j<COMPONENTS;j++) billboardArray[billboardCount*COMPONENTS+j]=points[i+j];
+          billboardCount++;
+        }
         for (let j=0;j<COMPONENTS;j++) middleRoots[middleCount*COMPONENTS+j]=points[i+j];
         middleCount++;
-        if (d2 > nearRange**2) continue;
+        if (d2 > nearRange2) continue;
         for (let j=0;j<COMPONENTS;j++) nearRoots[nearCount*COMPONENTS+j]=points[i+j];
         nearCount++;
 
       }
     }
     hasNearGrass = nearCount>0;
+    billboardMesh.visible = billboardCount>0;
+    billboardGeometry.instanceCount = billboardCount;
+    if (billboardCount) {
+      billboardRoots.clearUpdateRanges();
+      billboardRoots.addUpdateRange(0,billboardCount*COMPONENTS);
+      billboardRoots.needsUpdate = true;
+    }
     const counts=[middleCount,nearCount];
     for (const [index,count] of counts.entries()) {
       const {mesh,roots} = detail[index];

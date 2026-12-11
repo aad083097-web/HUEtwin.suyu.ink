@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import RAPIER from '../libs/rapier/rapier.mjs';
 import { roadKind, ROAD_MARKING } from './road-surfaces.js';
 import { createLakeIce, ICE_SURFACE_OFFSET } from './lake-ice.mjs';
-import { PURE_WATER } from './pureNatureSurfaces.js?v=20261211-lakeside';
+import { PURE_WATER } from './pureNatureSurfaces.js?v=20261211-triple';
 import { BICYCLE_STEP_HEIGHT } from './ride-tuning.mjs';
 
 const SURFACE = /墙|幕墙|玻璃|屋[面顶盖]|地[面砖形毯]|铺装|铺面|台阶|踏步|楼梯|基座|侧石|栏杆|护栏|扶手|围网|雨棚|过梁|道路|路网|步道|草[坪地坡面]|土坡|栈道|桥|停车|球场|硬化|石材|护岸|岸坡|围栏|石台|立柱|柱身|构件|门扇|车库|广场|绿岛|绿地|绿格|坐阶|地雕|木平台|补草|草球场|场地|台地|^南门片区__南门(?:门柱|门卫室|隔离石墩|中央校名石|交通岛)|landscape|site_base|road|paving|boardwalk/i;
@@ -17,7 +17,9 @@ export function classifyStaticMesh(name = '', materialNames = []) {
   const isWater = PURE_WATER.test(name) || names.some(material => PURE_WATER.test(material));
   // 内环绿化带只有路缘石那一圈：整块当实体的话，人会被 1 米宽的隐形墙拦住。
   const vergeCurb = name === '道路改版 · 内环1米绿化带' && names.every(material => /路缘|侧石/.test(material));
-  const skip = !isWater && (vergeCurb || DECAL.test(name) || /模型底座|仅渲染用/.test(name));
+  // 宿舍房间的天花板只用来挡视线，不能当可站立面：从上方落下会站在天花板上（实测过）
+  const ceiling = name === '宿舍房间 · ceiling';
+  const skip = !isWater && (ceiling || vergeCurb || DECAL.test(name) || /模型底座|仅渲染用/.test(name));
   const veg = !isWater && !skip && VEGETATION.test(name);
   const road = !isWater && !skip && names.length > 0 && names.every(material => roadKind(name, material)
     || ROAD_MARKING.test(material) || /路缘|侧石|盲道/.test(material));
@@ -132,7 +134,8 @@ export async function createCampusPhysics(campus, treeRows = [], groundAt, onIce
     }
     const floorName = mesh.userData.name || mesh.name;
     if (/草[地坪坡面]|草皮|草坪|lawn/i.test(floorName)) lawns.add(collider.handle);
-    if (/^(landscape__|site_base|学院湖畔连体草坡__|lake_natural_bank__|lake_crescent_island__)/.test(floorName)
+    if (/^宿舍房间 · (?:floor)$/.test(floorName)
+        || /^(landscape__|site_base|学院湖畔连体草坡__|lake_natural_bank__|lake_crescent_island__)/.test(floorName)
         || /操场|跑道|铺面|铺装|球场|草坪|沥青|水泥|草地|地表|绿地|绿岛|广场|场地|道路|步道|台地|栈道|铺地/.test(floorName)) floors.add(collider.handle);
     // floors 是「地面」集合：heightAt / walkableGround / 落地判定全靠它。
     // 老模型靠名字（landscape__ / 操场 / 跑道…）就够，新模型的草地直接叫「校园草地 · 剩余地表」、

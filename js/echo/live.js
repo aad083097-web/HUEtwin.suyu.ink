@@ -25,7 +25,7 @@ const OFFLINE_COLOR = '#cdd3dc';
 // 一次跳跃的滞空时间：初速 4.5 m/s、重力 9.81 → 2×4.5/9.81 ≈ 0.92 秒。
 // 对方一跳就把「跳跃」这个动作锁这么久，落地那一包到达时不会把动作后半截掐掉。
 const JUMP_LATCH = 950;
-import { icon } from './interface.js';
+import { icon } from './interface.js?v=20261212-grass2';
 import { PRESETS, loadProfile, saveProfile, openChooser, isPreset } from './appearance.js';
 
 const FRIEND_KEY = 'campus-live-friends';

@@ -7,5 +7,5 @@
 | 架构与兼容性 | [技术规范](technical-spec.md) | 目录、职责、入口、状态与工程约定 |
 | 前后端接口 | [接口与数据](interfaces.md) | HTTP、WebSocket、身份及存储 |
 | 发布与运维 | [部署与回滚](../deploy/README.md) | 核对目标、发布不同层、验收与恢复 |
-| 编辑校园模型 | [Blender 分块说明](<../../twin.suyu.ink 备份版/20261205-建模源工程/Blender分块工程/使用说明.md>) | 板块边界、坐标与导出 |
+| 编辑校园模型 | [模型接入与替换指南](campus-model-pipeline.md) | 从 glb 到画面：压缩打包、清单字段、建筑区块分包（`.bin` 格式）、命名契约、换模型 SOP 与验收 |
 | 后续工作 | [维护清单](maintenance.md) | 已对齐的基线、待办与验收条件 |

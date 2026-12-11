@@ -86,3 +86,10 @@ test('MODES 导出含 cinematic，且合成着色器带 IGN 分支', () => {
   assert.match(src, /HalfFloatType/);
   assert.match(src, /samples/);
 });
+
+test('4K 后处理档已下线，未知档位安全回落到 full', () => {
+  assert.equal(MODES.uhd, undefined);
+  const plan = postfxTargetPlan('uhd');
+  const full = postfxTargetPlan('full');
+  assert.deepEqual(plan, full);
+});

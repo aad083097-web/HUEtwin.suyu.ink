@@ -5,6 +5,10 @@ import { addWindowCharts, isWindowGlass } from './windowGlass.js';
 const ATTRIBUTES = ['position', 'normal', 'uv', 'uv1', 'color'];
 const PREFETCH_RADIUS = 380;
 const RELEASE_RADIUS = 535;
+// 手机上常驻半径要小得多：整校 26 个区块的几何全进显存差不多 150~200MB，
+// iOS 的 WebView 一次内存告警就把整个页面杀掉重载（表现为「一直在加载封面」）。
+const MOBILE_PREFETCH_RADIUS = 165;
+const MOBILE_RELEASE_RADIUS = 260;
 const RELEASE_DELAY = 8000;
 const MAGIC = 0x31445a43; // CZD1
 const shellMaterial = new MeshStandardMaterial({color:0x6d453c,roughness:.9,side:DoubleSide});
@@ -50,6 +54,8 @@ export function registerBuildingTargets(model) {
 }
 
 export function createBuildingStream(zones, { cache, manifestUrl, model, targets, mobile, changed }) {
+  const prefetchRadius = mobile ? MOBILE_PREFETCH_RADIUS : PREFETCH_RADIUS;
+  const releaseRadius = mobile ? MOBILE_RELEASE_RADIUS : RELEASE_RADIUS;
   const decoder = new DRACOLoader().setDecoderPath('./libs/draco/').setWorkerLimit(mobile ? 1 : 2);
   const local = new Vector3(), previous = new Vector3(), projected = new Vector3();
   const direction = new Vector3(), velocity = new Vector3();
@@ -170,10 +176,10 @@ export function createBuildingStream(zones, { cache, manifestUrl, model, targets
       zone.distance = distance;
       const score = Math.min(distance, ahead + 75);
       if (zone.state === 'resident') {
-        if (distance < RELEASE_RADIUS) zone.enteredAt = now;
+        if (distance < releaseRadius) zone.enteredAt = now;
         else if (now - zone.enteredAt > RELEASE_DELAY && (!evict || distance > evict.distance)) evict = zone;
       } else if ((zone.state === 'cold' || zone.state === 'cached') && now >= zone.retryAt) {
-        if (score < PREFETCH_RADIUS && score < nearestScore) {
+        if (score < prefetchRadius && score < nearestScore) {
           nearest = zone;
           nearestScore = score;
         }
@@ -186,7 +192,7 @@ export function createBuildingStream(zones, { cache, manifestUrl, model, targets
     if (ready) {
       const zone = ready;
       ready = null;
-      if (zone.distance < RELEASE_RADIUS) {
+      if (zone.distance < releaseRadius) {
         zone.enteredAt = now;
         zone.state = 'resident';
         switchGeometry(zone,true);

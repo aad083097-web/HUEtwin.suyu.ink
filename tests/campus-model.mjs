@@ -31,8 +31,8 @@ export async function loadDraco() {
   return factory({ wasmBinary: read('libs/draco/draco_decoder.wasm') });
 }
 
-export function readGlb() {
-  const manifest = JSON.parse(read(MANIFEST).toString('utf8'));
+export function readGlb(manifestPath = MANIFEST) {
+  const manifest = JSON.parse(read(manifestPath).toString('utf8'));
   const file = read('models/campus-blocks/' + manifest.model.file);
   const jsonSize = file.readUInt32LE(12);
   const gltf = JSON.parse(file.subarray(20, 20 + jsonSize).toString('utf8'));
@@ -70,11 +70,11 @@ export function decodeNode(draco, file, jsonSize, gltf, name) {
   return positions.length ? positions : null;
 }
 
-export async function loadCampusModel() {
+export async function loadCampusModel(manifestPath = MANIFEST) {
   const hooks = hookThree();
   const THREE = await import(THREE_URL);
   const draco = await loadDraco();
-  const { file, jsonSize, gltf } = readGlb();
+  const { file, jsonSize, gltf } = readGlb(manifestPath);
   const model = new THREE.Group();
   const pick = [];
   let built = 0;

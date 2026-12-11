@@ -47,7 +47,7 @@ void main(){
 `;
 
 // 太阳洒射（god rays）：从亮部提取后的图上，沿“像素→太阳”的方向做径向模糊。
-// 只在电影画质 / 4K 画质开：天空入射光穿过建筑缝隙时能看见光柱，光感立刻立体起来。
+// 只在电影画质开：天空入射光穿过建筑缝隙时能看见光柱，光感立刻立体起来。
 // 太阳洒射：朝太阳方向做径向模糊。
 // 以前只有 10 个采样，而且把沿途的暗部（建筑、树冠、地面）一起累加了 —— 太阳附近就压出一圈黑边、
 // 外圈还有明显的同心断层。现在：24 个采样 + 每个采样只取亮部（减去基础亮度），
@@ -151,13 +151,6 @@ const CINEMATIC_PRESET = {
   shaftDensity: 0.32,  // 半径收小：0.55 时径向模糊能铺到半个屏幕，太阳变成一张大白盘
 };
 
-/** 4K 画质：同半浮点+MSAA，关掉 FXAA（避免远处被糊），略加锐化配合浏览器缩小。 */
-const UHD_PRESET = {
-  ...CINEMATIC_PRESET,
-  sharpen: 0.12,
-  fxaa: 0,
-};
-
 const STANDARD = { dither: 0.004, ditherIgn: false, samples: 0, halfFloat: false, shafts: 0, shaftDensity: 0.55 };
 
 export const MODES = {
@@ -167,7 +160,6 @@ export const MODES = {
   // strong 保留给 ?fx=strong / 旧映射；与 cinematic 同一套真抗锯齿设定
   strong: { ...CINEMATIC_PRESET },
   cinematic: { ...CINEMATIC_PRESET },
-  uhd: { ...UHD_PRESET },
 };
 
 /** 纯逻辑：某后处理档位期望的场景 RT 与合成参数（不依赖 WebGL，方便单测）。 */
@@ -258,15 +250,18 @@ export class PostFX {
   setMode(mode) {
     const preset = MODES[mode] || MODES.full;
     const samples = preset.samples ?? 0;
+    const packedHDR = !!preset.packedHDR;
     const halfFloat = !!preset.halfFloat;
     if (
       this.mode === mode
       && this.enabled === !!preset.enabled
+      && this.packedHDR === packedHDR
       && this.targetSamples === samples
       && this.targetHalfFloat === halfFloat
     ) return;
     this.mode = mode;
     this.enabled = !!preset.enabled;
+    this.packedHDR = packedHDR;
     this.targetSamples = samples;
     this.targetHalfFloat = halfFloat;
     if (this.brightMat) this.brightMat.uniforms.uThreshold.value = preset.threshold ?? 0.95;
@@ -286,12 +281,13 @@ export class PostFX {
     this.sceneRT = null;
   }
 
-  #tryAllocateSceneRT(w, h, { samples, halfFloat }) {
-    const type = halfFloat ? T.HalfFloatType : T.UnsignedByteType;
+  #tryAllocateSceneRT(w, h, { samples, halfFloat, packed = false }) {
+    const type = packed ? T.UnsignedInt101111Type : halfFloat ? T.HalfFloatType : T.UnsignedByteType;
     const rt = new T.WebGLRenderTarget(w, h, {
       minFilter: T.LinearFilter, magFilter: T.LinearFilter,
       depthBuffer: true, stencilBuffer: false, generateMipmaps: false,
       type, samples,
+      format: packed ? T.RGBFormat : T.RGBAFormat,
     });
     rt.texture.colorSpace = T.NoColorSpace;
     const previous = this.renderer.getRenderTarget();
@@ -320,12 +316,14 @@ export class PostFX {
     if (
       this.size.w === w && this.size.h === h && this.sceneRT
       && this.plannedSamples === this.targetSamples
+      && this.plannedPackedHDR === this.packedHDR
       && this.plannedHalfFloat === this.targetHalfFloat
     ) return;
 
     this.size = { w, h };
     this.plannedSamples = this.targetSamples;
     this.plannedHalfFloat = this.targetHalfFloat;
+    this.plannedPackedHDR = this.packedHDR;
     this.#disposeSceneRT();
     this.bloomRT.forEach(rt => rt?.dispose());
 
@@ -335,7 +333,12 @@ export class PostFX {
     });
     let allocated = null;
     let chosen = chain[chain.length - 1];
-    for (const attempt of chain) {
+    if (this.packedHDR && this.gl.getExtension('EXT_color_buffer_float')) {
+      const attempt = { samples:0, halfFloat:true, packed:true };
+      allocated = this.#tryAllocateSceneRT(w, h, attempt);
+      if (allocated) chosen = attempt;
+    }
+    for (const attempt of allocated ? [] : chain) {
       allocated = this.#tryAllocateSceneRT(w, h, attempt);
       if (allocated) {
         chosen = attempt;
@@ -355,7 +358,7 @@ export class PostFX {
     this.activeSamples = chosen.samples;
     this.activeHalfFloat = chosen.halfFloat;
 
-    const div = this.downsample || 4;
+    const div = Math.max(this.downsample || 4, this.packedHDR ? 8 : 1);
     const bw = Math.max(1, Math.floor(w / div)), bh = Math.max(1, Math.floor(h / div));
     this.bloomRT = [0, 1].map(() => {
       const rt = new T.WebGLRenderTarget(bw, bh, {

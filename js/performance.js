@@ -1,7 +1,8 @@
-// 三档画质：流畅 / 均衡 / 高画质。档位名里不带分辨率与帧率，玩家看到的只有这三个词。
-// 分辨率目标（短边）：流畅 540p、均衡 720p、高画质 1080p（内部像素预算，与屏幕多大无关）。
+// 四档画质：流畅 / 均衡 / 高画质 / 电影画质。档位名里不带分辨率与帧率。
+// 分辨率目标（短边）：流畅 540p、均衡 720p、高画质 1080p、电影画质 1080p
+// （内部像素预算，与屏幕多大无关；电影画质多出来的是光影与后期，不是像素）。
 // 以前高画质是按「设备像素比」放大的：Retina 笔记本 1.65×、4K 屏直接 8.3MP，
-// 屏幕越大越卡，跟画质档位完全脱钩。现在按「内部渲染 1080p，再交给浏览器放大」，
+// 屏幕越大越卡，跟画质档位完全脱钩。现在按「内部渲染不超过 1080p，再交给浏览器放大」，
 // 4K / 5K 屏幕上省 4~5 倍像素，240Hz 的 1080p 屏幕也不会白画三倍。
 // 档位与自适应分辨率在 quality-adaptive.mjs（纯逻辑，可单测）；这里只负责真正改画布尺寸。
 import { Vector2 } from 'three';
@@ -10,12 +11,10 @@ import {
   maxScaleForBuffer,
   MODE_SHORT_SIDE,
   DESKTOP_RATIO_CAP,
-  CINEMATIC_RATIO_CAP,
-  UHD_RATIO_CAP,
-} from './render-scale.mjs';
-import { createPerformance, MODE_NAMES, QUALITY_MODES, DEFAULT_MODE } from './quality-adaptive.mjs';
+} from './render-scale.mjs?v=20261211-1080p';
+import { createPerformance, MODE_NAMES, QUALITY_MODES, DEFAULT_MODE } from './quality-adaptive.mjs?v=20261211-1080p';
 
-export { createPerformance, MODE_NAMES, MODE_SHORT_SIDE, QUALITY_MODES, DEFAULT_MODE, CINEMATIC_RATIO_CAP, UHD_RATIO_CAP };
+export { createPerformance, MODE_NAMES, MODE_SHORT_SIDE, QUALITY_MODES, DEFAULT_MODE };
 
 /** 最近一次因 GPU 上限被夹住的比例，供调试/回报；未被夹则为 null。 */
 export let lastScaleClamp = null;

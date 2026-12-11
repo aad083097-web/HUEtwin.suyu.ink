@@ -8,7 +8,7 @@ import { activities, fishingRound } from './life.js';
 import { fishTiers, fishTypes, fishingTotals } from './fish-catalog.mjs';
 import { SPEAKERS, ARCHIVE_ECHOES } from './story-data.js';
 import { BIKE_POWER, CHALLENGES, FORKS } from './challenge.mjs';
-import { icon, pages as menuPages } from './interface.js';
+import { icon, pages as menuPages } from './interface.js?v=20261212-grass2';
 import { HUBS, STOPS } from './service-routes.mjs';
 import { uiIcon } from './ui-icons.mjs';
 import { PLAYGROUND_SPOTS, CONCERT_STAGES } from './campus-activities-data.mjs';
@@ -520,7 +520,6 @@ export function createMenus(game) {
     const qualityModes=[['low','流畅'],['balanced','均衡'],['high','高画质']];
     if(!twin.touchMode){
       qualityModes.push(['cinematic','电影画质']);
-      qualityModes.push(['uhd','4K画质']);
     }
     for(const [value,label] of qualityModes) {
       quality.add(new Option(label,value,value===twin.performance.mode,value===twin.performance.mode));
@@ -532,6 +531,18 @@ export function createMenus(game) {
     });
     const fields=el('div',undefined,'echo-pause-fields');
     fields.append(field('画质',quality));
+    // 校园模型：同一份几何、四套材质（改造版 / 原版实拍 / CG / MG）。
+    // 切换会写存档并刷新页面重载模型，所以单独给一行，旁边注明当前是哪套。
+    if(twin.campusVariants?.length){
+      const models=el('select');
+      models.setAttribute('aria-label','校园模型');
+      for(const variant of twin.campusVariants) {
+        const on=variant.id===twin.campusVariant;
+        models.add(new Option(variant.label,variant.id,on,on));
+      }
+      models.addEventListener('change',()=>twin.changeCampusVariant?.(models.value));
+      fields.append(field('模型',models));
+    }
     // 称号颜色：色板点一下就换，头顶的称号小字立即跟着变（存进图鉴存档）。
     // 样式全部内联：对话框里 button/input 的全局规则特异性很高（还会随主题变），
     // 走 CSS 类会被覆盖成白底方块，内联最稳。

@@ -1,7 +1,7 @@
 import { WINDOW_CLOSE_HINT } from './window-close.js';
 // 校园回声 · 社交层（学生证 / 公屏 / 好友 / 私聊 / 留言板 / 公告）
 // 参考像素校园的交互骨架，界面按本项目纸张风重画；不复制其代码。
-import { icon } from './interface.js';
+import { icon } from './interface.js?v=20261212-grass2';
 import { EMOTES, WORDS } from './live.js';
 import { createPreview } from './appearance.js';
 import { loadProfile, saveProfile } from './appearance.js';

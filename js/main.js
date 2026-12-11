@@ -6,11 +6,11 @@ import { createTextDecalMesh } from './text-decal.js';
 // 入口：创建渲染器/相机 → 加载模型 → 搭环境 → 接天气/季节/交互/UI → 按需渲染循环
 import * as THREE from 'three';
 import './fog.js';                      // 必须最先执行：替换 three 内置的雾着色器（朝日染色），所有材质编译前生效
-import { loadCampus, createLibraryFlagWind, nodePath, LIBRARY_MEADOW, LIBRARY_PLAZA_LAWN } from './model.js?v=20261211-zones2';
+import { loadCampus, createLibraryFlagWind, nodePath, LIBRARY_MEADOW, LIBRARY_PLAZA_LAWN, CAMPUS_VARIANTS, CAMPUS_VARIANT, CAMPUS_VARIANT_KEY } from './model.js?v=20261211-triple';
 import { applyRoadSurfaces } from './road-surfaces.js';
 import { createEnvironmentControls, createTimeTransition, shortestHourDelta } from './environment-controls.mjs';
 import { createCampusBatches, splitFenceDetails } from './campusBatches.js?v=20261211-spatial';
-import { createSceneVisibility } from './sceneVisibility.js?v=20261211-zones';
+import { createSceneVisibility } from './sceneVisibility.js?v=20261211-shadow-frustum';
 import { Environment } from './environment.js?v=20261211-p0';
 import { setLowCostMaterials } from './materialFx.js';
 import { WeatherSystem } from './weather.js?v=20261210-fog';
@@ -32,22 +32,22 @@ import { installTapFallback } from './echo/tap.js';
 import { installWeChatHint } from './echo/wechat.js';
 import { createForestAudibility, nearbyGrass, wildlifeLevels } from './forest-audio.js';
 import { spaceCampusTrees } from './tree-spacing.mjs';
-import { createCampusGrass } from './campus-grass.js?v=20261211-landscape';
+import { createCampusGrass } from './campus-grass.js?v=20261212-grass2';
 import { createGrass } from './grass.js';
-import { loadSyntyGrass, bakeGrassAtlas } from './playground-grass.js';
+import { loadSyntyGrass, bakeGrassAtlas } from './playground-grass.js?v=20261212-grass2';
 import { SCENERY_PRESETS } from './render-range.mjs';
 import { isPlaygroundFieldName, isPlaygroundInfieldMesh } from './playground-surfaces.mjs';
-import { createPlantGround } from './plantGround.js';
+import { createPlantGround } from './plantGround.js?v=20261211-triple';
 import { addCampusHedges, isHedgePlaceholder } from './campusHedges.js?v=20261211-verges';
 import { createNight, createSurfaceHeight } from './night.js?v=20261211-lakeside';
 import { createCity } from './city.js';
 import { applyLibraryPreview } from './libraryPreview.js';
 import { loadPureNature, loadGroundMaps } from './pureNatureAssets.js?v=20261211-lakeside';
 import { createPureNaturePlants } from './pureNaturePlants.js?v=20261211-lakeside';
-import { applyPureSurfaces, PURE_WATER, shapeCampusLake } from './pureNatureSurfaces.js?v=20261211-lakeside';
-import { createPerformance, MODE_NAMES, MODE_SHORT_SIDE, resizeRenderer } from './performance.js';
-import { DESKTOP_RATIO_CAP, CINEMATIC_RATIO_CAP, UHD_RATIO_CAP } from './render-scale.mjs';
-import { PostFX } from './postfx.js';
+import { applyPureSurfaces, PURE_WATER, shapeCampusLake } from './pureNatureSurfaces.js?v=20261211-triple';
+import { createPerformance, MODE_NAMES, MODE_SHORT_SIDE, resizeRenderer } from './performance.js?v=20261211-1080p';
+import { DESKTOP_RATIO_CAP } from './render-scale.mjs?v=20261211-1080p';
+import { PostFX } from './postfx.js?v=20261211-1080p';
 import { syncScreenLabels } from './echo/screen-labels.js';
 import { track, trackVisit } from './analytics.js';
 
@@ -231,7 +231,7 @@ function prepareCampus() {
   if (campusLoading) return campusLoading;
   ui.stage(1,2);
   environmentLoading ??= { trees: loadEnvironmentData('trees'), night: loadEnvironmentData('night'), content:getCampusContent() };
-  rotateStatus.textContent = '正在加载校园模型…';
+  rotateStatus.textContent = `正在加载校园模型…（${CAMPUS_VARIANT.label}）`;
   rotateProgress.removeAttribute('value');
   campusLoading = loadCampus((fraction, meta) => {
     modelProgress=meta;
@@ -266,8 +266,8 @@ async function start() {
     ? loadGroundMaps().catch(error => { console.warn('[地表草皮] 贴图加载失败', error); return null; })
     : null;
   const campusRequest = prepareCampus();
-  const gameModule = echoMode ? import('./echo/game.js?v=20261211-landscape').catch(error => ({error})) : null;
-  const treesModule = import('./trees.js?v=20261211-landscape').catch(error => ({ error }));
+  const gameModule = echoMode ? import('./echo/game.js?v=20261212-grass2').catch(error => ({error})) : null;
+  const treesModule = import('./trees.js?v=20261212-grass2').catch(error => ({ error }));
   const physicsModule = echoMode
     ? import('./campusPhysics.js?v=20261211-p0').catch(error => ({ error }))
     : null;
@@ -608,7 +608,7 @@ async function start() {
   // 两层完全共面，远处深度精度不够就轮流赢深度测试 —— 整片白点/白线闪，看着像模型在抖。
   // polygonOffset 在深度测试阶段把标线往镜头方向偏一点点：几何不动，远近都不再打架。
   {
-    const LINE = /标线|斑马线|虚线|白边线|边线|浅色线|车道线|车位线|导向箭头|停止线|中心线|分隔线|路口方向标识|过街|标牌文字|标线文字/;
+    const LINE = /标线|斑马线|虚线|白边线|边线|浅色线|车道线|车位线|导向箭头|停止线|中心线|分隔线|路口方向标识|过街|标牌文字|标线文字|盲道/;
     const clones = new Map();     // 原材质 → 偏移后的副本，路面本身不受影响
     let decals = 0;
     model.traverse(mesh => {
@@ -641,6 +641,8 @@ async function start() {
   }
 
   Object.assign(plantQuery, { hardscape: hardscapeAt, blocked: blockedAt, water: waterAt,
+    lawn: (x,z)=>plantHeight.lawn(x,z), pavedTop: pavedTopAt, street: streetAt, nearPaved: nearPavedAt,
+    playground: playgroundInfieldAt, plazaPaving: plazaPavingAt, plazaLawn: plazaLawn,
     seamBlocked: () => seamBlocked, coveredBlocked: () => coveredBlocked, nearPavedCalls: () => nearPavedCalls,
     gapBlocked: () => gapBlocked, gapMin: () => GAP_HIT_MIN });
   if (new URLSearchParams(location.search).has('debug')) window.__plantQuery = plantQuery;
@@ -649,12 +651,37 @@ async function start() {
   try {
     if (grassAsset.error) throw grassAsset.error;
     const grassAtlas=bakeGrassAtlas(renderer,grassAsset);
+    // 草坪面高度：嵌在铺装里的草岛，草要长在草岛上，不能浮到铺装面上
+    const lawnAt = (x,z) => plantHeight.lawn(x,z);
+    const grassHooks = {
+      heightAt:(x,z)=>plazaLawn(x,z) ?? lawnAt(x,z) ?? plantHeight(x,z),
+      // 草坪是成片的种植面，不是路面拼缝：以前这条会把广场草岛的边缘一圈挖掉，
+      // 看起来就是「草比地砖小一圈、没对齐」。
+      canSample:(x,z)=>lawnAt(x,z) !== undefined || !narrowGapAt(x,z),
+      // 判定「这里该不该长草」：
+      //   · 水面上不种；
+      //   · 车行路上一律不种（草坪层可能从路面下面穿过，不能靠高度差判断）；
+      //   · 草坪就是可见顶面（或只是嵌在铺装里几厘米，比如广场草岛）→ 种满；
+      //   · 其余仍走原来的遮挡规则（建筑、硬地、场地都不长）。
+      canPlant:(x,z,y,original)=>{
+        if (waterAt(x,z) !== undefined) return false;
+        if (streetAt(x,z) !== undefined) return false;
+        // 操场 / 球场的场地面（草坪深色、球场绿色、跑道、铺面）：地面是草坪或塑胶贴图，
+        // 但按设计不长 3D 草叶 —— 这条要挡在「草坪面直接种」之前，否则场地里会冒出草叶。
+        if (playgroundInfieldAt(x,z) !== undefined) return false;
+        const lawnY = lawnAt(x,z);
+        if (lawnY !== undefined) {
+          const hard = hardscapeAt(x,z);
+          if (hard === undefined || hard - lawnY <= .08) return true;
+        }
+        return original || !blockedBySurface(x,z,y);
+      },
+    };
+    if (q.has('debug')) window.__grassHooks = { ...grassHooks, lawnAt };
     campusGrassLoading=createCampusGrass({
       model,bounds:box,renderView,mobile:touchMode,asset:grassAsset,atlas:grassAtlas,
       plantingOverrides:q.has('gap') ? null : campus.grassLayout,
-      heightAt:(x,z)=>plazaLawn(x,z) ?? plantHeight(x,z),
-      canSample:(x,z)=>!narrowGapAt(x,z),
-      canPlant:(x,z,y,original)=>(original || !blockedBySurface(x,z,y)) && waterAt(x,z)===undefined,
+      ...grassHooks,
     });
   } catch (error) {
     // Preserve entry on older hosts that don't have the licensed meadow pack.
@@ -849,14 +876,17 @@ async function start() {
     const insideBuilding = (x,z) => [[0,0],[.28,0],[-.28,0],[0,.28],[0,-.28]]
       .some(([dx,dz])=>roofAt(x+dx,z+dz)!==undefined);
     // 灯脚取绿化带或地表，光照仍按周围实际铺装投射。
+    // 灯脚不允许比可见顶面低太多：种植面在花坛/湖岸/地形空洞的边缘会返回一个
+    // 比铺装低好几米的假值，照单全收就会把整根灯杆埋进地里（只剩灯头浮在灌木顶上）。
     const lampGround = (x, z) => {
       if (insideBuilding(x,z)) return undefined;
-      const verge = vergeAt(x, z);
-      if (verge !== undefined) return verge;
-      if (streetAt(x, z) !== undefined) return undefined;
-      const ground = plantHeight(x, z);
       const surface = surfaceAt(x, z);
-      return ground !== undefined && (surface === undefined || surface - ground > .6) ? ground : surface;
+      const verge = vergeAt(x, z);
+      if (verge === undefined && streetAt(x, z) !== undefined) return undefined;
+      const ground = verge ?? plantHeight(x, z);
+      if (ground === undefined) return surface;
+      if (surface === undefined) return ground;
+      return ground < surface - .45 ? surface : ground;
     };
     const lampEdits = content?.sceneEdits?.lamps || {};
     const baseLamps = (data.lamps ?? []).reduce((out, row, idx) => {
@@ -1041,9 +1071,8 @@ async function start() {
   const qualitySelect = document.getElementById('quality-mode');
   if (isMobile) {
     qualitySelect?.querySelector('option[value="cinematic"]')?.remove();
-    qualitySelect?.querySelector('option[value="uhd"]')?.remove();
   }
-  let currentQuality;
+  let currentQuality, currentCheap;
   let shadowStride = 66;                          // 阴影刷新间隔（ms），自适应降级时放宽到 100
   // v2：档位改成「流畅/均衡/高画质」三档，旧的 v1 值（自动/1080p/720p 等）不再沿用，
   // 否则老玩家会被旧存档锁在旧档位上，看不到新的默认档。
@@ -1057,10 +1086,13 @@ async function start() {
       const scenery=SCENERY_PRESETS[mode];
       night?.setScenery(scenery);
       campusGrass?.setScenery(scenery);
-      visibility.setDetail(!libraryPreview && mode !== 'cinematic' && mode !== 'uhd');
+      visibility.setDetail(!libraryPreview && mode !== 'cinematic');
+      // 只有最低渲染等级（流畅/均衡）走「每像素便宜」的路子：不采样环境反射 + 关凹凸贴图。
+      const cheapSurface = level === 0;
       // 流畅与均衡同为最低渲染等级，切换时只换分辨率，材质不用动
-      if (currentQuality !== level) {
+      if (currentQuality !== level || currentCheap !== cheapSurface) {
         currentQuality = level;
+        currentCheap = cheapSurface;
         env.setQuality(level);
         // 阴影只盖眼前一圈：手机 40/52m、桌面 44/52m。
         // 原来自动值是 120×CAMPUS_DETAIL_RANGE=240m，一张 1024 贴图铺 480m 又糊又贵。
@@ -1068,8 +1100,8 @@ async function start() {
         // 阴影 pass 的三角形也少一大截；52m 外的影子本来就被雾压没了。
 
         // 流畅/均衡：不采样环境反射 + 关凹凸贴图，这是手机上每像素最贵的两项
-        env.setReflectionsEnabled(level > 0);
-        setLowCostMaterials(scene, level === 0);
+        env.setReflectionsEnabled(level > 0 && !cheapSurface);
+        setLowCostMaterials(scene, cheapSurface);
         for (const layer of plants) layer.setQuality?.(level);
         night?.setQuality(level);
       }
@@ -1078,23 +1110,23 @@ async function start() {
       // 而不是继续降分辨率把画面弄糊。
       if (!forcedFx) {
         if (isMobile || mode === 'low' || mode === 'balanced') postfx.setMode('off');
-        else if (mode === 'uhd') postfx.setMode('uhd');
         else if (mode === 'cinematic') postfx.setMode('cinematic');
         else if (resolution <= .8) postfx.setMode('light');
         else postfx.setMode('full');
       }
       // 阴影是「光影真实」的地基：除了「流畅」，其余档位一律有影子。
-      // 均衡给 1024（够看清楼影/树影），高画质以上 2048；电影/4K 再把阴影框拉到 72m，
-      // 免得下午的长影子在 52m 处被切断。自适应降级时仍然先降阴影精度，再动分辨率。
-      const wide = mode === 'cinematic' || mode === 'uhd';
-      const cap = isMobile || mode === 'balanced' ? 1024 : 2048;               // 手机上阴影贴图不超过 1024，别把帧率吃掉
-      const wanted = mode === 'low' ? 0 : Math.min(cap, wide || resolution > .7 ? 2048 : 1024);
+      // 均衡给 1024（够看清楼影/树影），高画质与电影 2048；
+      // 只有电影档把阴影框拉到 72m —— 阴影框越大，阴影 pass 的三角形越多。
+      const cap = isMobile || mode === 'balanced' ? 1024 : 2048;   // 手机与均衡：阴影贴图不超过 1024
+      const wanted = mode === 'low' ? 0 : Math.min(cap, (mode === 'cinematic' || resolution > .7) ? 2048 : 1024);
       env.setShadowSize(wanted);
-      const nextRadius = mode === 'low' ? 0 : (isMobile ? 40 : 44) + (wide ? 28 : 6);
+      const nextRadius = mode === 'low' ? 0 : (isMobile ? 40 : 44) + (mode === 'cinematic' ? 28 : 6);
       if (env.shadowRadius !== nextRadius) {
         env.shadowRadius = nextRadius;
         env.shadowFit.dirty = true;
       }
+      // 内部渲染吃紧（分辨率退到 0.7 以下）时阴影刷新放宽到 100ms：
+      // 阴影 pass 要把整校几何再画一遍，摊薄一点是一点。
       shadowStride = resolution <= .7 ? 100 : 66;
       qualitySelect.title = `当前画质：${MODE_NAMES[mode] ?? ''}`;
     },
@@ -1219,12 +1251,25 @@ async function start() {
       requestRender(2);
     });
   }
-  const buildingStream = campus.streamBuildings?.(() => {
+  // 手机上「流畅模式」不再流式加载远景建筑：26 个区块解码后是 160 万面、上百 MB 显存，
+  // iOS / 微信 WebView 一告警就整页重载。主包里本来就留了 12% 替身，远景看着仍然有楼。
+  const streamBuildingsEnabled = !(touchMode && performanceSettings.mode === 'low');
+  const buildingStream = streamBuildingsEnabled ? campus.streamBuildings?.(() => {
     visibility.invalidate();
     requestRender(2);
-  });
+  }) : null;
   const twin = { scene, camera, renderer, weather, season, time,
     clock:echoMode ? clock : null, audio:gameAudio, interaction, env, particles, plants, insects,prepareArrival,
+    // 校园模型变体（同一份几何、四套材质）：暂停菜单里选，写存档后刷新页面重载
+    campusVariants: CAMPUS_VARIANTS,
+    campusVariant: CAMPUS_VARIANT.id,
+    changeCampusVariant(id) {
+      if (!CAMPUS_VARIANTS.some(variant => variant.id === id) || id === CAMPUS_VARIANT.id) return;
+      try { localStorage.setItem(CAMPUS_VARIANT_KEY, id); } catch {}
+      const url = new URL(location.href);
+      url.searchParams.set('campus', id);
+      location.href = url.href;
+    },
     night, walk, content, obstacles, seats, snowPrints, plant: plantQuery, nature: purePlants ? { plants: purePlants, surfaces: natureSurfaces } : null,
     get environmentControls() {return environmentControls;},
     get idleState() {return {deep:deepIdle,idleMs:Math.round(performance.now()-lastMotion),softMs:IDLE_SOFT_MS,deepMs:IDLE_DEEP_MS};},
@@ -1264,6 +1309,10 @@ async function start() {
       if (new URLSearchParams(location.search).has('debug')) globalThis.__twin = twin;
       // ?selftest=1：在真浏览器里跑一遍自测（地面站不站得住、灯杆有没有碰撞、标线还共不共面、
       // 帧率），结果挂到 globalThis.__selftest 上，tools/selftest.mjs 读它。
+      // 宿舍系统：左下角「宿舍」按钮 → 选楼选层 → 传送进房间（窗外是校内实时场景）
+      void import('./dorm-ui.js?v=20261211-dorm14')
+        .then(({ mountDormUI }) => mountDormUI(twin))
+        .catch(error => console.warn('[宿舍]', error));
       if (q.has('selftest')) {
         void import('./selftest.js?v=20261211-selftest').then(({ runSelfTest }) => runSelfTest(twin))
           .catch(error => console.error('[自测]', error));
@@ -1493,16 +1542,14 @@ async function start() {
         resizePending = false;
         const mode = performanceSettings.mode;
         const fullMobileResolution = touchMode;   // 手机端按档位给分辨率目标：流畅 540 / 均衡 720 / 高画质原生
-        // 深度待机（>60 秒没动静）只画极低负载的画面，触屏或按键后立刻回到正常分辨率
-        // 4K 画质分辨率必须保持：深度待机也不乘 0.55。其它档仍为省电降待机分辨率。
-        const idleScale = deepIdle && mode !== 'uhd' ? .55 : 1;
-        // 三档在桌面都按「短边目标」出内部像素（540/720/1080），再交给浏览器放大：
+        // 深度待机（>60 秒没动静）只画极低负载的画面，触屏或按键后立刻回到正常分辨率。
+        const idleScale = deepIdle ? .55 : 1;
+        // 四档在桌面都按「短边目标」出内部像素（540/720/1080/1080），再交给浏览器放大：
         // 高画质原先跟 dpr 走，1440×900@2x 是 3.5MP、4K 屏能到 8MP，屏幕越大越卡。
         // 待机高清（idle）不再抬高分辨率：站着不动反而变成最卡的时刻。
         resizeRenderer(renderer, performanceSettings.level, performanceSettings.resolution * idleScale, isMobile, fullMobileResolution,
           false, debugSide || MODE_SHORT_SIDE[mode] || 720, isMobile ? mode !== 'high' : true,
-          mode === 'uhd' ? UHD_RATIO_CAP : mode === 'cinematic' ? CINEMATIC_RATIO_CAP : DESKTOP_RATIO_CAP,
-          mode === 'uhd');
+          DESKTOP_RATIO_CAP, false);
         updateResolutionHud();
       }
       if (env.tick(dt)) requestRender(1);
@@ -1528,7 +1575,7 @@ async function start() {
       }
       const liveCamera = game?.viewCamera() ?? camera;
       env.follow(liveCamera, { walking: Boolean(walk?.active && !walk.cameraMode), flying: Boolean(walk?.flying || walk?.cameraMode), target: interaction.controls.target });
-      // 太阳洒射要的是「指向太阳」的方向，光柱只在电影/4K 档真正启用（其余档 shafts=0）
+      // 太阳洒射要的是「指向太阳」的方向，光柱只在电影档真正启用（其余档 shafts=0）
       postfx.sunDir.copy(env.lightDir);
       for (const layer of plants) layer.update?.(liveCamera.position, performance.now());
       night?.update(liveCamera.position, performance.now());

@@ -7,8 +7,8 @@ import { PLACES, PLACE, KINDS, CHALLENGE, STORY_SITES } from './world.mjs';
 import { createWorld } from './scene.js';
 import { createLakeBoats } from './lake-boats.js';
 import { createActors } from './actors.js';
-import { createMinimap } from './minimap.js?v=20261211-fields';
-import { createMenus } from './menus.js?v=20261210-fog';
+import { createMinimap } from './minimap.js?v=20261211-pavilions';
+import { createMenus } from './menus.js?v=20261212-grass2';
 import { createLife, lakeBank } from './life.js';
 import { createCampusWallet } from './campus-vitals.js';
 import { createCampusAnimals } from './campus-animals.js';
@@ -17,7 +17,7 @@ import { createDeveloping } from './developing.mjs';
 import { DEVELOPING_CAST } from './developing-data.mjs';
 import { createDevelopingSet } from './developing-set.js';
 import { SPEAKERS } from './story-data.js';
-import { mountInterface, menuShortcuts, pages } from './interface.js';
+import { mountInterface, menuShortcuts, pages } from './interface.js?v=20261212-grass2';
 import { renderPhoto, renderStoryPhoto, writePhoto, readPhoto, removePhoto, downloadPhoto } from './photo.js';
 import { compressPhoto, compressToDataUrl } from './image-compress.js';
 import { createCodex } from './codex-store.js';
@@ -2124,7 +2124,8 @@ export async function startEcho(twin, { beginStory: startOnEntry = true } = {}) 
         sprinting:!walk.storySprintDisabled&&axes.sprint&&Boolean(axes.f||axes.r),riding:Boolean(state.bike),visited:state.visited.size,paused:isPaused});
     }
     storyTime=0;
-    byId('echo-place').textContent=nearest.name;
+    // 在宿舍里时地名写成「A 栋 · 6 楼 3 号房」，不然最近的 PLACES 点位会报成隔壁教学楼
+    byId('echo-place').textContent=twin.dorm?.inside&&twin.dorm.room?twin.dorm.room.label:nearest.name;
     byId('echo-bearing').textContent=directions[Math.round(current.bearing/45)%8]+
       ' · '+String(Math.round(current.bearing)%360).padStart(3,'0')+'°';
     world.detail(current);
@@ -2247,6 +2248,8 @@ export async function startEcho(twin, { beginStory: startOnEntry = true } = {}) 
     paintActions(current);
   }
   twin._openActivitiesHub=()=>menus.open('activities');
+  // 调试/自动化用：直接打开设置面板（画质、模型、音量都在这里）
+  twin._openPauseMenu=()=>menus.open('pause');
   missionDisplay();
   return {tick,paused,state,viewCamera:()=>worldFlight?.camera||filming.camera||actors.viewCamera(),filming,actors,minimap,story,services,audio,storyPoints,animals,boats};
 }

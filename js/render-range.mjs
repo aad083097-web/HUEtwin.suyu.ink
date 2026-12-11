@@ -12,10 +12,13 @@ export function treeDetailBand(distanceSquared, nearRadius, middleRadius, curren
 
 // Rendering grades keep the same scenery. Higher grades retain detail farther
 // from the camera. All grades share the same planting points.
+// grassBands = [中景起, 中景止, 近景起, 近景止]（水平距离，米）：
+//   近景带里是带叶片细节的 3D 草，中景带是简化草，之外才换成远景贴图。
+// 原来均衡档只到 30m，站在校园草坪中间往外看，三十米外立刻变成平涂 —
+// 这就是「近处有草、抬头一看一大片没铺」的来源。现在最远拉到 44~60m。
 export const SCENERY_PRESETS = {
-  low:       { lampDetail: 26, grassBands: [12, 25, 5, 13] },
-  balanced:  { lampDetail: 38, grassBands: [16, 30, 7, 17] },
-  high:      { lampDetail: 52, grassBands: [20, 37, 9, 21] },
-  cinematic: { lampDetail: 70, grassBands: [24, 45, 11, 25] },
-  uhd:       { lampDetail: 86, grassBands: [28, 53, 13, 29] },
+  low:       { lampDetail: 26, grassBands: [16, 32, 6, 15] },
+  balanced:  { lampDetail: 38, grassBands: [22, 44, 10, 22] },
+  high:      { lampDetail: 52, grassBands: [26, 52, 12, 26] },
+  cinematic: { lampDetail: 70, grassBands: [30, 60, 14, 30] },
 };

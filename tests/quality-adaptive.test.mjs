@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { createPerformance, RESOLUTION_FLOOR, normalizeMode, MODE_LEVEL } from '../js/quality-adaptive.mjs';
+import { createPerformance, RESOLUTION_FLOOR, normalizeMode, MODE_LEVEL, QUALITY_MODES, MODE_SHORT_SIDE } from '../js/quality-adaptive.mjs';
 
 const make = (mode = 'high', mobile = false) => {
   const applied = [];
@@ -64,4 +64,34 @@ test('电影画质只在电脑端保留，手机上落到高画质', () => {
   assert.equal(normalizeMode('cinematic', false), 'cinematic');
   assert.equal(normalizeMode('cinematic', true), 'high');
   assert.equal(MODE_LEVEL.cinematic, 2);
+});
+
+test('4K 画质已下线：档位表里没有 uhd，老存档与旧链接落到电影画质', () => {
+  assert.equal(QUALITY_MODES.includes('uhd'), false);
+  assert.equal(MODE_SHORT_SIDE.uhd, undefined);
+  assert.equal(normalizeMode('uhd', false), 'cinematic');
+  assert.equal(normalizeMode('4K', false), 'cinematic');
+  assert.equal(normalizeMode('uhd', true), 'high');      // 手机端电影档也降到高画质
+});
+
+test('电影画质的内部上限与高画质同为 1080p，不再超采样', () => {
+  assert.equal(MODE_SHORT_SIDE.cinematic, 1080);
+  assert.equal(MODE_SHORT_SIDE.high, 1080);
+  const { perf } = make('cinematic');
+  assert.equal(perf.resolution, 1);                      // 上限就是 1080p，进档即满额
+});
+
+test('电影档也会自适应：慢机退到 0.8 下限（≈864p），不会更糊', () => {
+  const { perf } = make('cinematic');
+  for (let i = 0; i < 3; i++) perf.sample(15, true);    // 冷静期
+  for (let i = 0; i < 30; i++) perf.sample(15, true);
+  assert.ok(perf.resolution <= .8 + 1e-9, `电影档应退到 0.8 下限，实际 ${perf.resolution}`);
+  assert.ok(perf.resolution >= .79, '电影档不该比 0.8 更糊');
+});
+
+test('电影档跑满 60 帧时能自己抬回满额 1080p', () => {
+  const { perf } = make('cinematic');
+  for (let i = 0; i < 4; i++) perf.sample(60, true);    // 冷静期
+  for (let i = 0; i < 200; i++) perf.sample(60, true);
+  assert.ok(perf.resolution > .9, `应抬回接近满额，实际 ${perf.resolution}`);
 });

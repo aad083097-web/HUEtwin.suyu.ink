@@ -6,7 +6,8 @@ import { patchMaterial } from './materialFx.js';
 
 const ROOT = new URL('../assets/meadow/', import.meta.url);
 
-// 草株整体缩放：默认 0.7；现场换比例用 ?grassScale=0.5 / 0.9
+// 草株整体缩放：默认 0.7（SM_Env_Grass_01 原尺寸约 1.9m 宽，缩到 1.3m 左右的丛生草）；
+// 现场换比例用 ?grassScale=0.5 / 0.9
 export const GRASS_SCALE = (() => {
   const v = Number(new URLSearchParams(location.search).get('grassScale'));
   return Number.isFinite(v) && v > .1 && v < 3 ? v : .7;
@@ -69,7 +70,9 @@ export async function loadSyntyGrass() {
   const material = new THREE.MeshStandardMaterial({
     map, side: THREE.DoubleSide, alphaTest: .34, roughness: .93,
   });
-  material.color.setRGB(1.06, 1.10, 1.02);   // 贴图本身偏暗，抬一点底色
+  // Synty 这张贴图本身带色，只需要把整体亮度抬一点（原管线就是这么做的）；
+  // brighten() 还会补一层最亮 0.42 的自发光，所以底色不能给太高。
+  material.color.setRGB(1.06, 1.10, 1.02);
   patchMaterial(material, 'grass');
   brighten(material);
 
@@ -85,6 +88,9 @@ export function bakeGrassAtlas(renderer, asset) {
   const pixels=new Uint8Array(dim*dim*4);
   const atlasPixels=new Uint8Array(dim*dim*8);
   const material=new THREE.MeshBasicMaterial({
+    // 烘焙时也要乘材质底色：Grass01 的贴图是灰模，靠 material.color 染绿，
+    // 只烘贴图的话远景 billboard 会是一片白草（近处绿、远处白）。
+    color:asset.material.color,
     map:asset.material.map,alphaTest:asset.material.alphaTest,side:THREE.DoubleSide,toneMapped:false,
   });
   const scene=new THREE.Scene();

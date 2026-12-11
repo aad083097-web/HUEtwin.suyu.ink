@@ -22,6 +22,7 @@ export function createSceneVisibility(scene, {mobile, shadow}) {
   const a = new T.Vector3(), b = new T.Vector3(), c = new T.Vector3();
   const normal = new T.Vector3(), edge = new T.Vector3(), size = new T.Vector3();
   const walls = [], entries = [], instanceUpdates = [], hidden = [];
+  const worldBounds = new WeakMap();
   let allowSmall = true, invalidated = true, spatialDirty = false;
   let spatialRoot;
   function partition(items) {
@@ -54,6 +55,7 @@ export function createSceneVisibility(scene, {mobile, shadow}) {
       // Wide roads, terrain sheets and building shells keep their original footprint.
       if ((width < 150 || Number.isFinite(range)) && size.y < 80 && !mesh.userData.dynamicGeometry) {
         entries.push({mesh, box, range, detail, minRange:mesh.userData.minViewRange ?? 0});
+        worldBounds.set(mesh, box);
       }
       if (!extractWalls || mesh.userData.streamBuildingPart || mesh.isInstancedMesh || width < 5 || size.y < 2 || Array.isArray(m) ||
           !WALL.test(names) || NON_SOLID.test(names) || detail ||
@@ -247,8 +249,15 @@ export function createSceneVisibility(scene, {mobile, shadow}) {
     prepare(camera, target?.width ?? renderer.domElement.width, target?.height ?? renderer.domElement.height);
     const shadowPass = renderer.shadowMap.enabled && shadow.castShadow &&
       (shadow.shadow.autoUpdate || shadow.shadow.needsUpdate);
+    let shadowFrustum;
+    if (shadowPass && shadow.isDirectionalLight) {
+      shadow.target.updateWorldMatrix(true, false);
+      shadow.shadow.updateMatrices(shadow);
+      shadowFrustum = shadow.shadow.getFrustum();
+    }
     for (const mesh of rejected) {
-      if (shadowPass && mesh.castShadow) continue;
+      if (shadowPass && mesh.castShadow &&
+          (!shadowFrustum || shadowFrustum.intersectsBox(worldBounds.get(mesh)))) continue;
       hide(mesh);
     }
     for (const update of instanceUpdates) update(view);

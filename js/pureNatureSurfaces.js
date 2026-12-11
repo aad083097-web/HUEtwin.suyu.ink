@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { patchMaterial } from './materialFx.js';
+import { looksLawn } from './lawn-surface.mjs?v=20261211-triple';
 
 // 整校模型的湖面名（QGIS 水面 · 精工湖 / 水面 01…）也要认，否则不算水：不能游泳、不结冰、树和灯会种进水里。
 export const PURE_WATER = /湖水$|湿地水$|景观池塘灰绿水$|池塘\s*·\s*清蓝水面$|^QGIS 水面 · /;
@@ -356,7 +357,10 @@ export function applyPureSurfaces(model, maps, { groundOnly = false } = {}) {
         mesh.material = Array.isArray(mesh.material) ? mesh.material.map(m => m === material ? finish : m) : finish;
         continue;
       }
-      const lawn = material.defines?.IS_LAWN !== undefined;
+      // 老模型给草坪材质挂了 IS_LAWN；CG / MG 两套复修模型只有 33 个通用材质名
+      // （CG · grass / MG · turf…），没有标记 —— 于是整片草地拿不到程序化草纹，
+      // 只剩模型自带的浅绿贴图，看着像一块块平涂。这里复用同一套名字规则。
+      const lawn = material.defines?.IS_LAWN !== undefined || looksLawn(name, material.name);
       const aerialGrass = material.defines?.IS_VEG !== undefined;
       if (lawn || aerialGrass) {
         applyPureGround(material, maps, !lawn);

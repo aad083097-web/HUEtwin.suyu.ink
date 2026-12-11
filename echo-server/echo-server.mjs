@@ -425,7 +425,8 @@ function staticFile(req,res,pathname) {
   const extension=extname(file);
   const animalMotion = /^\/assets\/campus-animals\/[a-z-]+\.json\.gz$/.test(relative);
   const buildingChunk = /^\/models\/campus-blocks\/building-[a-f0-9]{16}\.bin$/.test(relative);
-  const contentType = animalMotion ? 'application/gzip' : buildingChunk ? 'application/octet-stream' : types[extension];
+  const campusArchive = /^\/models\/campus-blocks\/campus-[a-f0-9]{16}\.glb\.gz$/.test(relative);
+  const contentType = animalMotion ? 'application/gzip' : (buildingChunk || campusArchive) ? 'application/octet-stream' : types[extension];
   if(!contentType) throw fail(404,'页面不存在');
   let stats;
   try {stats=statSync(file);} catch {throw fail(404,'页面不存在');}

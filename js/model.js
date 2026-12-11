@@ -1,4 +1,4 @@
-import { createBuildingStream, registerBuildingTargets } from './campus-building-stream.js?v=20261211-zones';
+import { createBuildingStream, registerBuildingTargets } from './campus-building-stream.js?v=20261212-grass2';
 // 模型加载：GLTFLoader + Draco 解码 → 修复常见问题 → 居中/缩放/接地 → 建立拾取映射表
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
@@ -7,7 +7,31 @@ import { patchMaterial } from './materialFx.js';
 import { isWindowGlass, addWindowCharts } from './windowGlass.js';
 import { BUILDINGS } from './data/buildings.js';
 
-export const MODEL_URL = './models/campus-blocks/manifest-campus-stream.json';
+// 校园模型变体：同一份几何、四套材质。切换走 URL 参数 + localStorage，改完刷新页面重载。
+// 只有「改造版」带建筑区块流式明细，其余三套是整模直出（细节复修导出本身就是全量几何）。
+// 只保留三套同几何、不同材质的模型（原版 / CG / MG）。原来那套「改造版 · 当前」已经下线：
+// 它带建筑区块流式分包，但和新三套是两套几何，维护两份没意义。
+// 默认用「原版 · 实拍材质」——最接近真实校园观感；老存档里的 `default` 认不出，自动回落到第一项。
+export const CAMPUS_VARIANTS = [
+  { id: 'original', label: '原版 · 实拍材质', manifest: 'manifest-campus-stream-original.json' },
+  { id: 'cg', label: 'CG · 卡通渲染', manifest: 'manifest-campus-stream-cg.json' },
+  { id: 'mg', label: 'MG · 手绘渲染', manifest: 'manifest-campus-stream-mg.json' },
+];
+export const CAMPUS_VARIANT_KEY = 'campus-model-variant';
+const findVariant = id => CAMPUS_VARIANTS.find(variant => variant.id === id);
+
+/** 当前该用哪套模型：?campus= 优先于本地存档，认不出的值回落到改造版。 */
+export function resolveCampusVariant() {
+  let requested = null;
+  try { requested = new URLSearchParams(location.search).get('campus'); } catch {}
+  if (!requested) {
+    try { requested = localStorage.getItem(CAMPUS_VARIANT_KEY); } catch {}
+  }
+  return findVariant(requested) ?? CAMPUS_VARIANTS[0];
+}
+
+export const CAMPUS_VARIANT = resolveCampusVariant();
+export const MODEL_URL = `./models/campus-blocks/${CAMPUS_VARIANT.manifest}`;
 const TARGET_SIZE = 1000;                     // 归一化后模型最大边长
 // 模型自带的 10km 浅色展示地面，会撑大包围盒，也和深色场景冲突，加载后移除，由 environment.js 提供地面
 const HIDDEN_NODES = new Set([
@@ -239,7 +263,15 @@ async function openModelCache() {
   catch { return undefined; }
 }
 
-async function loadCampusBlock(loader, cache, url, size, onProgress) {
+async function loadCampusBlock(loader, cache, url, size, onProgress, gzipSize) {
+  const parse = async data => {
+    if (gzipSize) {
+      const stream = new Blob([data]).stream().pipeThrough(new DecompressionStream('gzip'));
+      data = await new Response(stream).arrayBuffer();
+      if (data.byteLength !== gzipSize) throw new Error('解压后模型大小不符');
+    }
+    return loader.parseAsync(data, resourcePath);
+  };
   const key = url.href;
   const resourcePath = new URL('.', url).href;
   try {
@@ -247,7 +279,7 @@ async function loadCampusBlock(loader, cache, url, size, onProgress) {
     if (cached) {
       const data = await cached.arrayBuffer();
       if (data.byteLength !== size) throw new Error('缓存模型大小不符');
-      const gltf = await loader.parseAsync(data, resourcePath);
+      const gltf = await parse(data);
       onProgress(size, true);
       return gltf;
     }
@@ -273,7 +305,7 @@ async function loadCampusBlock(loader, cache, url, size, onProgress) {
   }
   if (data.byteLength !== size) throw new Error('模型大小不符');
   onProgress(size, false);
-  const gltf = await loader.parseAsync(data, resourcePath);
+  const gltf = await parse(data);
   await cache?.put(key, new Response(data)).catch(() => {});
   return gltf;
 }
@@ -299,7 +331,10 @@ export async function loadCampus(onProgress, { mobile = false } = {}) {
       Array.isArray(terrain) && terrain.every(block => validAsset(block) && Number.isInteger(block.id) &&
         block.id >= 1 && block.id <= 34 && block.file === blockFilename(block.id) &&
         Array.isArray(block.nodes) && block.nodes.length > 0 && block.nodes.every(name => typeof name === 'string'))) {
-    blocks = [{ ...single, id: 1 }, ...terrain];
+    const gzip = single.gzip;
+    const canUnpack = typeof DecompressionStream === 'function' && validAsset(gzip) &&
+      gzip.file === `campus-${gzip.revision}.glb.gz`;
+    blocks = [{ ...single, ...(canUnpack ? {...gzip, unpackedBytes:single.bytes} : {}), id: 1 }, ...terrain];
     if (facades) blocks.push({ ...facades, id: '窗户' });
   } else if (version === 1 && Array.isArray(primary) && primary.length === 34 && primary.every((block, index) => {
     const filename = blockFilename(index + 1);
@@ -351,7 +386,7 @@ export async function loadCampus(onProgress, { mobile = false } = {}) {
           loaded[index] = bytes;
           if (fromCache) cached[index] = bytes;
           report();
-        });
+        }, block.unpackedBytes);
       } catch (error) {
         throw new Error(`模型资源「${block.name ?? block.file}」加载失败`, { cause: error });
       }

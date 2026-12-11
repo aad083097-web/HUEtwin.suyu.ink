@@ -137,8 +137,8 @@ export function mountInterface(touchMode) {
       <button type="button" id="echo-bell" aria-label="响车铃" hidden><kbd>B</kbd> 车铃</button>
     </div>
     ${touchMode?'':`<nav class="echo-dock" aria-label="游戏快捷入口">
-      <button type="button" id="echo-photo-shortcut">${icon('camera')}<span>拍照</span><kbd>P</kbd></button>
-      <button type="button" id="echo-film-shortcut">${icon('eye')}<span>自由运镜</span><kbd>I</kbd></button>
+      <button type="button" id="echo-photo-shortcut">${icon('camera')}<span>拍照</span></button>
+      <button type="button" id="echo-film-shortcut">${icon('eye')}<span>自由运镜</span></button>
     </nav>`}
       <div class="echo-performance" aria-label="渲染状态">
         <span id="echo-resolution" title="当前内部渲染分辨率">分辨率 —</span>
