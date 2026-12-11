@@ -7,7 +7,7 @@ import { PLACES, PLACE, KINDS, CHALLENGE, STORY_SITES } from './world.mjs';
 import { createWorld } from './scene.js';
 import { createLakeBoats } from './lake-boats.js';
 import { createActors } from './actors.js';
-import { createMinimap } from './minimap.js';
+import { createMinimap } from './minimap.js?v=20261211-fields';
 import { createMenus } from './menus.js?v=20261210-fog';
 import { createLife, lakeBank } from './life.js';
 import { createCampusWallet } from './campus-vitals.js';

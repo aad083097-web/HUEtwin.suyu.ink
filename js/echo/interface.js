@@ -167,8 +167,34 @@ export function mountInterface(touchMode) {
         <button type="button" data-film="manual">手动飞行 <kbd>G</kbd></button>
         <button type="button" data-film="photo">拍照 <kbd>P</kbd></button>
         <button type="button" data-film="hide">隐藏界面 <kbd>H</kbd></button>
+        <button type="button" data-film="reel" aria-expanded="false">运镜出片</button>
         <button type="button" data-film="close">退出自由视角</button>
       </div>
+      <section data-reel hidden aria-label="运镜出片">
+        <p>点画面或从列表添加目标，按列表顺序录制。</p>
+        <select aria-label="选择录制目标"></select>
+        <div class="echo-row">
+          <button type="button" data-film="addReel">添加目标</button>
+          <button type="button" data-film="libraryReel">图书馆长镜头</button>
+        </div>
+        <div class="echo-row">
+          <select data-reel-mode aria-label="剪辑方式">
+            <option value="continuous">一镜到底</option>
+            <option value="cuts">分镜转切</option>
+          </select>
+          <select data-reel-style aria-label="运镜手法">
+            <option value="dolly">推拉变焦</option>
+            <option value="push">推进</option>
+            <option value="orbit">环绕</option>
+            <option value="slide">平移</option>
+          </select>
+        </div>
+        <ol aria-label="经过顺序"></ol>
+        <div class="echo-row">
+          <button type="button" data-film="exportReel">一键出片</button>
+          <button type="button" data-film="clearReel">清空</button>
+        </div>
+      </section>
     </aside>
     <section class="echo-phone" id="echo-phone" aria-label="校园相机" hidden>
       <div class="echo-phone-layout">

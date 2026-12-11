@@ -24,6 +24,13 @@ export function createFreeCamera(twin,hud,capturePhoto,actors) {
   const prompt=hud.querySelector('[role="status"]');
   const choices=hud.querySelector('[data-shots]');
   const toolbar=document.getElementById('echo-film-tools');
+  const reelPanel=toolbar.querySelector('[data-reel]');
+  const reelSelect=reelPanel.querySelector('select');
+  const reelMode=reelPanel.querySelector('[data-reel-mode]');
+  const reelStyle=reelPanel.querySelector('[data-reel-style]');
+  const reelList=reelPanel.querySelector('ol');
+  const reel=[];
+  const presetIds=['01_library','06_service','05_conference','lovers_hill','j01','j02'];
   const reticle=document.getElementById('echo-film-reticle');
   const phone=document.getElementById('echo-phone');
   const viewfinder=phone.querySelector('.echo-phone-view');
@@ -91,6 +98,7 @@ export function createFreeCamera(twin,hud,capturePhoto,actors) {
   function close() {
     if (!camera) return;
     tour.stop({silent:true});
+    setReelOpen(false);
     walk.releaseLock();
     camera=null;
     selected=shot=press=null;
@@ -140,6 +148,7 @@ export function createFreeCamera(twin,hud,capturePhoto,actors) {
       if (!e) hint(twin.touchMode?'把准心对准建筑，再点按选目标。':'把准心对准建筑，再按 T。',{duration:2600});
       return;
     }
+    if (!reelPanel.hidden) { addReel(item, true); return; }
     stopShot();
     if (locked()) walk.releaseLock();
     selected=item;
@@ -449,9 +458,149 @@ export function createFreeCamera(twin,hud,capturePhoto,actors) {
     else if (action==='format'||action==='portrait'||action==='landscape') toggleFormat();
     if (action&&action!=='close'&&e.detail>0) viewfinder.focus();
   });
+  function reelTargets() {
+    const targets=new Map(interaction.pick.byId);
+    const hill=twin.scene.getObjectByProperty('name','lovers_hill__情人坡')||
+      twin.scene.getObjectByName('lovers_hill | 情人坡');
+    if (hill) targets.set('lovers_hill',{id:'lovers_hill',name:'情人坡',root:hill});
+    else twin.scene.traverse(node=>{
+      if ((node.userData.name||node.name)==='lovers_hill | 情人坡') {
+        targets.set('lovers_hill',{id:'lovers_hill',name:'情人坡',root:node});
+      }
+    });
+    return targets;
+  }
+  function setReelOpen(open) {
+    reelPanel.hidden=!open;
+    toolbar.querySelector('[data-film="reel"]').setAttribute('aria-expanded',String(open));
+    if (!open) return;
+    stopShot();
+    clearPrompt();
+    walk.releaseLock();
+    reelSelect.replaceChildren(new Option('选择目标…',''));
+    const targets=[...reelTargets().values()].sort((a,b)=>a.name.localeCompare(b.name,'zh-CN'));
+    for (const item of targets) reelSelect.add(new Option(item.name,item.id));
+    renderReel();
+  }
+  function renderReel() {
+    reelList.replaceChildren();
+    reel.forEach(({item},index)=>{
+      const li=document.createElement('li');
+      li.textContent=item.name;
+      const remove=document.createElement('button');
+      remove.type='button';
+      remove.textContent='移除';
+      remove.setAttribute('aria-label','移除 '+item.name);
+      remove.onclick=()=>{reel.splice(index,1);renderReel();};
+      li.append(remove);
+      reelList.append(li);
+    });
+    reelPanel.querySelector('[data-film="exportReel"]').disabled=!reel.length;
+    reelPanel.querySelector('[data-film="clearReel"]').disabled=!reel.length;
+  }
+  function addReel(item, fromCanvas=false) {
+    if (!item) {hint('先选择一个目标。',{duration:2500});return;}
+    if (reel.length>=12) {hint('每条短片最多录制 12 个镜头。',{duration:2500});return;}
+    let bearing=item.id==='06_service'?-.58:item.id==='05_conference'?.58:0;
+    if (fromCanvas) {
+      const center=new T.Box3().setFromObject(item.root).getCenter(new T.Vector3());
+      bearing=Math.atan2(camera.position.x-center.x,camera.position.z-center.z);
+    }
+    reel.push({item,bearing});
+    renderReel();
+  }
+  function loadLibraryReel() {
+    const targets=reelTargets();
+    if (presetIds.some(id=>!targets.has(id))) {
+      hint('图书馆路线的目标还没加载齐，请稍后再试。',{duration:3000});
+      return;
+    }
+    reel.length=0;
+    for (const id of presetIds) addReel(targets.get(id));
+    reelMode.value='continuous';
+    reelStyle.value='dolly';
+  }
+  function exportReel() {
+    if (!camera||!reel.length||tour.recording) return;
+    const style=reelStyle.value;
+    const shots=reel.flatMap(({item,bearing},index)=>{
+      const bounds=new T.Box3().setFromObject(item.root);
+      if (bounds.isEmpty()) return [];
+      const size=bounds.getSize(new T.Vector3());
+      const center=bounds.getCenter(new T.Vector3());
+      const span=Math.max(size.x,size.z,size.y*1.7,12*walk.scale);
+      const front=item.id==='01_library'&&Math.abs(bearing)<.1;
+      const baseY=bounds.max.y;
+      const reach=style==='orbit'?1.42:style==='slide'?1.48:null;
+      const positions=[0,.5,1].map(t=>{
+        const angle=bearing+T.MathUtils.lerp(front?-.06:-.22,front?.06:.23,t)*(style==='orbit'?1.8:1);
+        const distance=span*(reach??T.MathUtils.lerp(2.0,1.04,t));
+        const lateral=style==='slide'?span*(t-.5)*.65:0;
+        const altitude=style==='dolly'?(front?.03:.19):T.MathUtils.lerp(front?.025:.22,front?.10:.44,t);
+        return [center.x+Math.sin(angle)*distance+Math.cos(angle)*lateral,
+          baseY+span*altitude,
+          center.z+Math.cos(angle)*distance-Math.sin(angle)*lateral];
+      });
+      const targets=[-.036,0,.036].map(offset=>[
+        center.x+Math.cos(bearing)*span*offset,center.y+size.y*.05,center.z-Math.sin(bearing)*span*offset,
+      ]);
+      const near=new T.Vector3(...positions[2]).distanceTo(new T.Vector3(...targets[2]));
+      const far=new T.Vector3(...positions[0]).distanceTo(new T.Vector3(...targets[0]));
+      const dollyEnd=T.MathUtils.radToDeg(2*Math.atan(Math.tan(T.MathUtils.degToRad(19)/2)*far/near));
+      const fov=style==='dolly'?[19,dollyEnd]:[34,34];
+      return [{id:'reel-'+index,cn:item.name,en:'',dur:4,pos:positions,tgt:targets,fov,dolly:style==='dolly'}];
+    });
+    if (!shots.length) {hint('暂时无法为这些目标生成镜头。');return;}
+    stopShot();
+    clearPrompt();
+    input.clear();
+    walk.releaseLock();
+    setReelOpen(false);
+    canvas.focus();
+    const route=reelMode.value==='continuous'?continuousReel(shots):shots;
+    tour.start(camera,{withMood:false,record:true,shots:route});
+  }
+  function continuousReel(shots) {
+    const pos=[],tgt=[],lenses=[],times=[],stops=[];
+    let time=0;
+    function append(position,target,lens,seconds) {
+      time+=seconds;
+      times.push(time);
+      pos.push(position);
+      tgt.push(target);
+      lenses.push(lens);
+    }
+    for (const [index,shot] of shots.entries()) {
+      const previous=shots[index-1];
+      if (previous) {
+        const from=previous.pos.at(-1),to=shot.pos[0];
+        const a=new T.Vector3(...from),b=new T.Vector3(...to);
+        const heading=new T.Vector3(...previous.tgt.at(-1)).lerp(new T.Vector3(...shot.tgt[0]),.5);
+        const travel=Math.max(5,a.distanceTo(b)/(55*walk.scale));
+        const clearance=Math.max(a.y,b.y,walk.baseY+85*walk.scale);
+        for (const fraction of [.28,.72]) {
+          const point=a.clone().lerp(b,fraction);
+          point.y=clearance;
+          const aim=heading.clone().lerp(new T.Vector3(...shot.tgt[0]),fraction);
+          append(point.toArray(),aim.toArray(),44,travel*(fraction===.28?.28:.44));
+        }
+        append(shot.pos[0],shot.tgt[0],shot.fov[0],travel*.28);
+      } else append(shot.pos[0],shot.tgt[0],shot.fov[0],0);
+      const start=time;
+      append(shot.pos[1],shot.tgt[1],T.MathUtils.lerp(...shot.fov,.5),2);
+      append(shot.pos[2],shot.tgt[2],shot.fov[1],2);
+      stops.push({name:shot.cn,start,end:time,dolly:shot.dolly});
+    }
+    return [{id:'continuous-reel',cn:'',en:'',dur:time,pos,tgt,times,lenses,stops,fov:[34,34]}];
+  }
   const tools={
     tour:()=>{shot=null;clearPrompt();tour.toggle(camera);canvas.focus();},
     record:()=>{shot=null;clearPrompt();tour.toggleRecord(camera);canvas.focus();},
+    reel:()=>setReelOpen(reelPanel.hidden),
+    addReel:()=>addReel(reelTargets().get(reelSelect.value)),
+    libraryReel:loadLibraryReel,
+    clearReel:()=>{reel.length=0;renderReel();},
+    exportReel,
     target:()=>selectBuilding(),
     manual:()=>{stopShot();clearPrompt();canvas.focus();},
     photo:togglePhone,
@@ -460,7 +609,7 @@ export function createFreeCamera(twin,hud,capturePhoto,actors) {
   };
   toolbar.addEventListener('click',e=>{
     const control=e.target.closest('[data-film]');
-    if (control) tools[control.dataset.film]();
+    if (control) tools[control.dataset.film]?.();
   });
   document.addEventListener('keydown',e=>{
     if (e.ctrlKey||e.altKey||e.metaKey) return;
@@ -477,7 +626,7 @@ export function createFreeCamera(twin,hud,capturePhoto,actors) {
       }
       return;
     }
-    if (!camera) return;
+    if (!camera||e.target.closest?.('select, input, textarea, [contenteditable]')) return;
     if (e.code==='KeyI'&&!e.repeat) {e.preventDefault();close();return;}
     if (e.code==='Escape'&&!e.repeat) {
       if (!locked()) {e.preventDefault();close();}

@@ -179,7 +179,7 @@ export function createMinimap(onOpen, host) {
   },{passive:true});
   attach(button);
   Promise.all([
-    fetch(new URL('../../assets/echo-campus-vector.svg?v=qgis-20261209b',import.meta.url)).then(r=>{if(!r.ok)throw Error();return r.text();}),
+    fetch(new URL('../../assets/echo-campus-vector.svg?v=qgis-20261211-fields',import.meta.url)).then(r=>{if(!r.ok)throw Error();return r.text();}),
     loadNavigation(),
   ]).then(([markup,data])=>{
     const doc=new DOMParser().parseFromString(markup,'image/svg+xml');

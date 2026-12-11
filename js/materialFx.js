@@ -36,6 +36,14 @@ export const vegFx = {
   uGrassMix: { value: 0 },      // 草地 / 航拍地表：单独控制，避免整片地面颜色过重
 };
 
+export const GRASS_TINT_GLSL = /* glsl */ `
+vec3 fxGrassTint(vec3 live) {
+  float luminance = dot(live, vec3(.21,.72,.07));
+  vec3 straw = vec3(.31,.263,.126) * clamp(.80 + luminance * .65,.80,1.14);
+  return mix(live, straw, uGrassCure);
+}
+`;
+
 const COMMON_GLSL = /* glsl */ `
 uniform float uSnow, uWinterCover, uGrassCure, uBloom;
 uniform float uWet;
@@ -64,11 +72,7 @@ vec2 plazaJointCoverage(vec2 coord, float width) {
   return clamp(coverage/span, 0.0, 1.0);
 }
 #endif
-vec3 fxGrassTint(vec3 live) {
-  float luminance = dot(live, vec3(.21,.72,.07));
-  vec3 straw = vec3(.41,.337,.128) * clamp(.56 + luminance * 2.0,.57,1.25);
-  return mix(live, straw, uGrassCure);
-}
+${GRASS_TINT_GLSL}
 float fxTurfPattern(vec2 ground) {
   float clumps = fxNoise(ground * .34);
   float mottling = fxNoise(ground * .092);
@@ -117,12 +121,7 @@ const APPLY_GLSL = /* glsl */ `
   diffuseColor.rgb *= fxTurfPattern(vWorldPosFx.xz);
 #endif
 #if (defined(IS_GRASS) || defined(IS_LAWN)) && !defined(PN_GROUND)
-  #ifdef IS_LAWN
-    float dryArea = 1.0;
-  #else
-    float dryArea = smoothstep(.007,.050,diffuseColor.g - max(diffuseColor.r,diffuseColor.b));
-  #endif
-  diffuseColor.rgb = mix(diffuseColor.rgb, fxGrassTint(diffuseColor.rgb), dryArea);
+  diffuseColor.rgb = fxGrassTint(diffuseColor.rgb);
 #endif
 
 #ifdef IS_PLAZA
@@ -191,7 +190,9 @@ const APPLY_GLSL = /* glsl */ `
   float wet = uWet * smoothstep(0.3, 0.9, upness);
   diffuseColor.rgb *= 1.0 - 0.34 * wet;
   // 湿面要反光，但不能镜面到把路灯、月光反成一块比光源还亮的白斑；夜里再哑一点
-  roughnessFactor = mix(roughnessFactor, mix(0.32, 0.21, uDay), wet);
+  #ifndef IS_DRY_FINISH
+    roughnessFactor = mix(roughnessFactor, mix(0.32, 0.21, uDay), wet);
+  #endif
 
   #ifdef IS_BARK
     if (uDetail > 0.0 && distance(vWorldPosFx, cameraPosition) < 60.0) {
@@ -226,10 +227,8 @@ const APPLY_GLSL = /* glsl */ `
 #ifdef IS_FOLIAGE
   // 叶片透射和树冠内部的天空散射，沿用同一季节色。
   float leafSky = 0.5 + 0.5 * dot(normal, upV);
-  // 阴影里补的是「天空散射」不是「叶片自己发光」：直接拿 diffuseColor 提亮，阴影区会变成一片荧光绿
-  // （飞高看尤其明显）。这里把补光往冷灰蓝偏，同时略降强度，阴影看起来是暗绿而不是绿光。
-  vec3 shadeLift = mix(diffuseColor.rgb, vec3(.34, .42, .52), .55);
-  totalEmissiveRadiance += shadeLift * mix(.028, .19 + .10 * leafSky, uDay) * (1.0 - snow);
+  vec3 shadeLift = diffuseColor.rgb * vec3(.92, 1.0, .84);
+  totalEmissiveRadiance += shadeLift * mix(.032, .32 + .15 * leafSky, uDay) * (1.0 - snow);
 #elif !defined(IS_VEG) && !defined(IS_WATER) && !defined(IS_BARK)
   if (uDay > .01) {
     vec3 wallNormal = inverseTransformDirection(normal, viewMatrix);
@@ -268,13 +267,14 @@ const NIGHT_SURFACE_GLSL = /* glsl */ `
 `;
 
 const DEFINES = {
+  matteCurb: ['IS_DRY_FINISH'], hedge: ['IS_VEG', 'IS_DRY_FINISH'], verge: ['IS_VEG', 'IS_GRASS', 'IS_LAWN', 'IS_DRY_FINISH'],
   plaza: ['IS_PLAZA'], asphalt: ['IS_ASPHALT'], paving: ['IS_PAVING'], treeImpostor: ['IS_VEG', 'IS_FOLIAGE', 'IS_TREE_IMPOSTOR'], meadow: ['IS_VEG', 'IS_GRASS', 'IS_LAWN'], lawn: ['IS_VEG', 'IS_GRASS', 'IS_LAWN'], glass: ['IS_WINDOW_GLASS'], civicGlass: ['IS_CIVIC_GLASS', 'IS_WINDOW_GLASS'], libraryGlass: ['IS_FLOOR_GLASS', 'IS_WINDOW_GLASS'], administrationGlass: ['IS_FLOOR_GLASS', 'IS_WINDOW_GLASS'], conferenceGlass: ['IS_FLOOR_GLASS', 'IS_WINDOW_GLASS'], foliage: ['IS_VEG', 'IS_FOLIAGE'], bark: ['IS_BARK'], veg: ['IS_VEG'], grass: ['IS_VEG', 'IS_GRASS'], water: ['IS_WATER'] };
 
 /** 给一个材质挂上效果补丁。kind：base 普通 / bark 树皮 / veg 树冠 / grass 草地 / water 水面 / glass 建筑玻璃 */
 export function patchMaterial(material, kind = 'base') {
   if (material.userData.fxPatched) return;
   material.userData.fxPatched = true;
-  const isVeg = kind === 'veg' || kind === 'grass' || kind === 'foliage' || kind === 'lawn' || kind === 'meadow' || kind === 'treeImpostor';
+  const isVeg = kind === 'veg' || kind === 'grass' || kind === 'foliage' || kind === 'lawn' || kind === 'meadow' || kind === 'treeImpostor' || kind === 'hedge' || kind === 'verge';
   material.defines = { ...(material.defines || {}) };
   for (const d of DEFINES[kind] || []) material.defines[d] = '';
 
@@ -315,18 +315,20 @@ export function patchMaterial(material, kind = 'base') {
       .replace('#include <alphatest_fragment>', `#include <alphatest_fragment>
         #ifdef IS_TREE_IMPOSTOR
           vec3 facing = abs(normalize(vTreeView));
-          float top = smoothstep(0.55, 0.83, facing.y);
-          float noise = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(.06711056, .00583715))));
+          bool top = facing.y >= .70;
           if (vTreeFace > 1.5) {
-            if (noise >= top) discard;
+            if (!top) discard;
           } else {
-            if (noise < top || ((vTreeFace < .5) != (facing.z >= facing.x))) discard;
+            if (top || ((vTreeFace < .5) != (facing.z >= facing.x))) discard;
           }
         #endif`)
       .replace('#include <normal_fragment_begin>', `#include <normal_fragment_begin>
         #if defined(IS_FOLIAGE) && defined(DOUBLE_SIDED)
           // 叶片两侧共享树冠法线，避免转动相机时叶冠突然变暗。
           normal *= faceDirection;
+          #ifdef IS_TREE_IMPOSTOR
+            normal = normalize(mix(normal, mat3(viewMatrix) * vec3(0.,1.,0.), .29));
+          #endif
         #endif`)
       .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\n' + APPLY_GLSL)
       .replace('#include <opaque_fragment>', NIGHT_SURFACE_GLSL + APPLY_WINDOW_GLASS_GLSL + floorShader + '\n#include <opaque_fragment>');

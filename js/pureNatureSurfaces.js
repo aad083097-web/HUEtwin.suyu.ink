@@ -8,14 +8,67 @@ const LAKE_BANK = 'lake_natural_bank__精工湖自然岸坡';
 const LAKE_BED = 'lake__精工湖底地面';
 
 export function shapeCampusLake(model) {
-  let lake, bank;
+  let lake, bank, qgisLake, islandTop, fittedTurf;
+  const islandParts = [];
+  const islandFoliage = /湖心岛植被|夏季树冠/;
   model.updateMatrixWorld(true);
   model.traverse(mesh=>{
-    if(!mesh.isMesh) return;
     const name=mesh.userData.name||mesh.name;
+    if (/^lake_(?:crescent_island|island_trees)__/.test(name) &&
+        !/^lake_(?:crescent_island|island_trees)__/.test(mesh.parent?.userData.name||mesh.parent?.name||'')) {
+      islandParts.push(mesh);
+      if (name.endsWith('湖心岛植被')) islandTop=mesh;
+    }
+    if(!mesh.isMesh) return;
+    if(mesh.userData.fittedTurf) fittedTurf=mesh;
     if(name===CAMPUS_LAKE) lake=mesh;
     if(name===LAKE_BANK) bank=mesh;
+    if(name==='QGIS 水面 · 精工湖') qgisLake=mesh;
   });
+  if (qgisLake && islandTop && !model.userData.islandAtWaterline) {
+    const waterY = new THREE.Box3().setFromObject(qgisLake,true).max.y;
+    const islandBounds = new THREE.Box3().setFromObject(islandTop,true);
+    const islandY = islandBounds.max.y;
+    const offset = waterY + .065 * model.scale.y - islandY;
+    const position = new THREE.Vector3();
+    for (const part of islandParts) {
+      part.getWorldPosition(position);
+      position.y += offset;
+      part.position.copy(part.parent.worldToLocal(position));
+      const name=part.userData.name||part.name;
+      if (!islandFoliage.test(name)) continue;
+      part.traverse(mesh=>{
+        if (!mesh.isMesh) return;
+        const tint = material => {
+          const copy = material.clone();
+          delete copy.userData.fxPatched;
+          patchMaterial(copy,name.endsWith('湖心岛植被')?'lawn':'veg');
+          return copy;
+        };
+        mesh.material = Array.isArray(mesh.material) ? mesh.material.map(tint) : tint(mesh.material);
+      });
+    }
+    // The grass infill treats the water mesh's island cutout as dry land.
+    // Remove that flat infill above this island so its own shore supplies the floor.
+    if (fittedTurf?.geometry.index) {
+      const source = fittedTurf.geometry;
+      const indices = [];
+      const v = new THREE.Vector3();
+      const margin = .45 * model.scale.x;
+      for (let i=0; i<source.index.count; i+=3) {
+        const triangle = [source.index.getX(i),source.index.getX(i+1),source.index.getX(i+2)];
+        const islandInfill = triangle.every(index=>{
+          v.fromBufferAttribute(source.attributes.position,index).applyMatrix4(fittedTurf.matrixWorld);
+          return v.y > islandY && v.x > islandBounds.min.x-margin && v.x < islandBounds.max.x+margin &&
+            v.z > islandBounds.min.z-margin && v.z < islandBounds.max.z+margin;
+        });
+        if (!islandInfill) indices.push(...triangle);
+      }
+      source.setIndex(indices);
+    }
+    model.userData.islandAtWaterline = true;
+    model.updateMatrixWorld(true);
+  }
   if(!lake||!bank) return;
   const scale=model.scale.y;
   const vertex=new THREE.Vector3();

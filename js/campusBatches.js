@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { isFacadeDetail } from './sceneVisibility.js';
+import { isFacadeDetail } from './sceneVisibility.js?v=20261211-spatial';
 
 // Keep original geometry available to picking and collision queries.
 export function createCampusBatches(model, {mobile = false, skipRoots = [], byteBudget = (mobile ? 8 : 17) * 1024 * 1024} = {}) {
@@ -16,7 +16,7 @@ export function createCampusBatches(model, {mobile = false, skipRoots = [], byte
   const vertexBudget = mobile ? 28000 : 50000;
   if (byteBudget > 0) model.traverseVisible(mesh => {
     if (!mesh.isMesh || mesh.isSkinnedMesh || mesh.isInstancedMesh || mesh.morphTargetInfluences || mesh.children.length) return;
-    if (mesh.userData.dynamicGeometry || Number.isFinite(mesh.userData.viewRange) || mesh.userData.minViewRange || isFacadeDetail(mesh)) return;
+    if (mesh.userData.skipBatch || mesh.userData.dynamicGeometry || Number.isFinite(mesh.userData.viewRange) || mesh.userData.minViewRange || isFacadeDetail(mesh)) return;
     for (let parent=mesh; parent!==model; parent=parent.parent) if (skipRoots.includes(parent)) return;
     const {material, geometry} = mesh;
     const vertices = geometry.attributes.position.count;
@@ -92,6 +92,7 @@ export function createCampusBatches(model, {mobile = false, skipRoots = [], byte
 // Keep the original continuous fence for collision and picking. Render just
 // the visible stretches with a shared vertex buffer and per-cell index lists.
 export function splitFenceDetails(model) {
+  model.updateWorldMatrix(true, true);
   const fences=[];
   model.traverseVisible(mesh=>{
     const name=mesh.userData.name||mesh.name;
@@ -112,7 +113,7 @@ export function splitFenceDetails(model) {
       c.fromBufferAttribute(positions,ic);
       center.copy(a).add(b).add(c).multiplyScalar(1/3);
       world.copy(center).applyMatrix4(fence.matrixWorld);
-      const key=`${Math.floor(world.x/32)}:${Math.floor(world.z/32)}`;
+      const key=`${Math.floor(world.x/64)}:${Math.floor(world.z/64)}`;
       if (!cells.has(key)) cells.set(key,{indices:[],box:new THREE.Box3()});
       const {indices,box}=cells.get(key);
       indices.push(ia,ib,ic);
@@ -130,7 +131,8 @@ export function splitFenceDetails(model) {
       geometry.boundingBox=box;
       geometry.boundingSphere=box.getBoundingSphere(new THREE.Sphere());
       const mesh=new THREE.Mesh(geometry,fence.material);
-      mesh.userData.viewRange=92;
+      mesh.userData.skipBatch=true;
+      mesh.castShadow=fence.castShadow;
       mesh.layers.mask=fence.layers.mask;
       mesh.renderOrder=fence.renderOrder;
       mesh.receiveShadow=fence.receiveShadow;

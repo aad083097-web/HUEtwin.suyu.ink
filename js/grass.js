@@ -74,7 +74,7 @@ function addPlantSway(material, clock) {
   material.customProgramCacheKey=()=>key+'-lawn-wind';
 }
 
-export function createGrass(heightAt, surfaceAt, meadowAt, waterAt, { mobile = false, blockedAt, grass = null } = {}) {
+export function createGrass(heightAt, surfaceAt, meadowAt, waterAt, { mobile = false, flowersEnabled = true, blockedAt, grass = null } = {}) {
   const group = new THREE.Group();
   group.name = 'lawn-blades';
   // 手机上草就是最大的开销：网格放宽到 0.62m、外圈收近，远景交给草坪贴图
@@ -102,7 +102,7 @@ export function createGrass(heightAt, surfaceAt, meadowAt, waterAt, { mobile = f
   let flowers, detail=[];
   const flowering={value:0};
   const flowerColors=['#fff8e9','#f1b6ce','#d4cbff','#ffe7a6'].map(color=>new THREE.Color(color));
-  if (mobile) {
+  if (mobile && flowersEnabled) {
     const petals=new THREE.MeshStandardMaterial({vertexColors:true,roughness:.94,side:THREE.DoubleSide});
     patchMaterial(petals);
     addPlantSway(petals,wind);

@@ -115,7 +115,7 @@ export function createSurfaceHeight(model, accept, minUp = 0.7) {
   let acceptedCount = 0;
   for (let id = 0; id < meshes.length; id++) if (accept(meshes[id])) { accepted[id] = 1; acceptedCount++; }
   if (!acceptedCount) return () => undefined;
-  return (x, z) => {
+  return (x, z, maxHeight = Infinity) => {
     const cell = cells.get(surfaceKey(Math.floor(x / SURFACE_CELL), Math.floor(z / SURFACE_CELL)));
     if (!cell) return undefined;
     let best;
@@ -132,7 +132,7 @@ export function createSurfaceHeight(model, accept, minUp = 0.7) {
       const w = 1 - u - v;
       if (u < -1e-6 || v < -1e-6 || w < -1e-6) continue;
       const y = u * T[o + 1] + v * T[o + 4] + w * T[o + 7];
-      if (best === undefined || y > best) best = y;
+      if (y <= maxHeight && (best === undefined || y > best)) best = y;
     }
     return best;
   };
@@ -169,10 +169,13 @@ void main() {
 }`;
 
 const POOL_VERT = /* glsl */ `
+attribute vec4 aTint;          // a 通道当遮罩：0 = 这块不是铺装面（草地/水面/屋顶），淡出
 varying vec2 vUv;
+varying float vMask;
 #include <fog_pars_vertex>
 void main() {
   vUv = uv;
+  vMask = aTint.a;
   vec4 mvPosition = modelViewMatrix * vec4(position, 1.0);
   gl_Position = projectionMatrix * mvPosition;
   #include <fog_vertex>
@@ -182,10 +185,14 @@ const POOL_FRAG = /* glsl */ `
 uniform vec3 uColor;
 uniform float uNight, uGain;
 varying vec2 vUv;
+varying float vMask;
 #include <fog_pars_fragment>
 void main() {
   float d = length(vUv * 2.0 - 1.0);
-  float amount = (1.0 - smoothstep(0.12, 1.0, d)) * (1.0 - d * 0.4);
+  // 柔边、中心不糊成一片：指数衰减比线性 + smoothstep 更接近真实灯具配光
+  float amount = pow(1.0 - smoothstep(0.04, 1.0, d), 1.35) * (1.0 - d * 0.25);
+  amount *= vMask;
+  if (amount <= 0.001) discard;
   gl_FragColor = vec4(uColor * (amount * uNight * uGain), 1.0);
   #include <tonemapping_fragment>
   #include <colorspace_fragment>
@@ -318,7 +325,7 @@ class Surface {
  * @param {{lamps:number[][]}} data night.json
  * @param {(x:number, z:number)=>number|undefined} surfaceAt 地面高度查询（模型坐标）
  */
-export function createNight(data, surfaceAt, { mobile = false, lampGround = surfaceAt, renderView } = {}) {
+export function createNight(data, surfaceAt, { mobile = false, lampGround = surfaceAt, renderView, pavedAt, grassAt, headAllowed } = {}) {
   const group = new THREE.Group();
   group.name = 'night';
   const fixtures = new THREE.Group();     // 灯杆：白天也在
@@ -328,8 +335,8 @@ export function createNight(data, surfaceAt, { mobile = false, lampGround = surf
 
   // ---------- 路灯落地：每盏灯找到脚下的路面高度，找不到就跳过 ----------
   const lamps = [];
-  for (const [x, z, dx, dz, id, height=6.55, style='single'] of data.lamps) {
-    const y = lampGround(x, z);
+  for (const [x, z, dx, dz, id, height=6.55, style='single', custom] of data.lamps) {
+    const y = custom?.y ?? lampGround(x, z);
     if (y === undefined) continue;
     const isDual = style === 'dual';
     const isGlobe = style === 'globe';
@@ -350,7 +357,8 @@ export function createNight(data, surfaceAt, { mobile = false, lampGround = surf
       : isDeco
         ? [x + dz * 1.03 * dualScale, y + 7.38 * dualScale, z - dx * 1.03 * dualScale]
         : null;
-    lamps.push({ x, y, z, dx, dz, id, height, style: isDual||isGlobe||isAvenue||isDeco?style:'single', dualScale, head, lowHead });
+    if (!custom?.lenses && headAllowed && (!headAllowed(head[0],head[2]) || (lowHead && !headAllowed(lowHead[0],lowHead[2])))) continue;
+    lamps.push({ x, y, z, dx, dz, id, height, style: isDual||isGlobe||isAvenue||isDeco?style:'single', dualScale, head: custom?.lenses?.[0]?.position ?? head, lowHead, lenses: custom?.lenses, flood: custom?.flood, hidden: Boolean(custom && !custom.fallback) });
   }
 
   // 灯杆（实例化）
@@ -359,6 +367,7 @@ export function createNight(data, surfaceAt, { mobile = false, lampGround = surf
   patchMaterial(steel, 'base');
   const fixturesByStyle = new Map();
   for (const lamp of lamps) {
+    if (lamp.hidden) continue;
     if (!fixturesByStyle.has(lamp.style)) fixturesByStyle.set(lamp.style, []);
     fixturesByStyle.get(lamp.style).push(lamp);
   }
@@ -477,42 +486,61 @@ export function createNight(data, surfaceAt, { mobile = false, lampGround = surf
 
   // 灯泡：灯头下面一块发光的长方形
   const bulbs = new Surface();
-  // 路面光池：灯前方 34×28 米，8×8 个顶点贴着路面
+  // 路面光池：灯前方 24×20 米，8×8 个顶点贴着铺装面
+  // 原来是 34×28 米，比灯间距还大，十几盏灯的光斑叠成一片、草地和树冠全被照亮，
+  // 路缘处又因为顶点被跳过而切出直边 —— 看着就是"地面上一块块硬边亮斑"。
   const poolTiles = new Map();
   const GRID = renderView ? 5 : 8;
-  const POOL_WIDTH = 34, POOL_LENGTH = 28;
+  const POOL_WIDTH = 28, POOL_LENGTH = 24;
+  // 只铺铺装面：路灯照的是路，不是草地/水面/屋顶。
+  // 优先用「非种植面」查询；没有的话，用「地表高度 ≈ 草地高度」把草面剔掉。
+  const poolAt = pavedAt ?? ((x, z) => {
+    const y = surfaceAt(x, z);
+    if (y === undefined) return undefined;
+    const g = grassAt?.(x, z);
+    if (g !== undefined && Math.abs(y - g) < .06) return undefined;   // 这就是草面
+    return y;
+  });
   for (const l of lamps) {
+    const [beamX, beamZ] = l.flood ?? [l.dx,l.dz];
     const side = [-l.dz, 0, l.dx];
-    if (l.lowHead) {
+    if (l.lenses && !l.lenses.length) continue;
+    if (!l.lenses && l.lowHead) {
       const ds = l.dualScale || 1;
       bulbs.quad([l.head[0], l.head[1] - 0.04 * ds, l.head[2]], [l.dx * 0.22 * ds, 0, l.dz * 0.22 * ds], [side[0] * 0.09 * ds, 0, side[2] * 0.09 * ds]);
       bulbs.quad([l.lowHead[0], l.lowHead[1] - 0.04 * ds, l.lowHead[2]], [l.dx * 0.18 * ds, 0, l.dz * 0.18 * ds], [side[0] * 0.07 * ds, 0, side[2] * 0.07 * ds]);
-    } else if (l.style === 'globe') {
+    } else if (!l.lenses && l.style === 'globe') {
       const ds = l.dualScale || 1;
       bulbs.quad([l.head[0], l.head[1] - 0.12 * ds, l.head[2]], [0.55 * ds, 0, 0], [0, 0, 0.55 * ds]);
-    } else if (l.style === 'avenue') {
+    } else if (!l.lenses && l.style === 'avenue') {
       const ds = l.dualScale || 1;
       bulbs.quad([l.head[0], l.head[1] - 0.03 * ds, l.head[2]], [l.dx * 0.20 * ds, 0, l.dz * 0.20 * ds], [side[0] * 0.09 * ds, 0, side[2] * 0.09 * ds]);
-    } else {
-      bulbs.quad([l.head[0], l.head[1] - 0.089, l.head[2]], [l.dx * 0.405, 0, l.dz * 0.405], [side[0] * 0.174, 0, side[2] * 0.174]);
+    } else if (!l.lenses) {
+      const offset = .089 * l.height / 6.55;
+      bulbs.quad([l.head[0], l.head[1] - offset, l.head[2]], [l.dx * 0.405, 0, l.dz * 0.405], [side[0] * 0.174, 0, side[2] * 0.174]);
     }
 
-    const poolOff = (l.style === 'deco' || l.style === 'globe') ? 0 : 4.7;
-    const cx = l.x + l.dx * poolOff, cz = l.z + l.dz * poolOff;
+    const poolOff = l.flood ? 26 : (l.lenses || l.style === 'deco' || l.style === 'globe') ? 0 : 4.7;
+    const cx = l.x + beamX * poolOff, cz = l.z + beamZ * poolOff;
+    const width = l.flood ? 54 : POOL_WIDTH, length = l.flood ? 64 : POOL_LENGTH;
+    const grid = l.flood ? 13 : GRID;
     const tile = `${Math.floor(cx / 145)}:${Math.floor(cz / 145)}`;
     if (!poolTiles.has(tile)) poolTiles.set(tile, new Surface());
     const pools = poolTiles.get(tile);
-    const idx = new Array(GRID * GRID).fill(-1);
-    for (let gz = 0; gz < GRID; gz++) for (let gx = 0; gx < GRID; gx++) {
-      const u = gx / (GRID - 1), v = gz / (GRID - 1);
-      const px = cx + side[0] * (u - 0.5) * POOL_WIDTH + l.dx * (v - 0.5) * POOL_LENGTH;
-      const pz = cz + side[2] * (u - 0.5) * POOL_WIDTH + l.dz * (v - 0.5) * POOL_LENGTH;
-      const y = surfaceAt(px, pz);
-      if (y === undefined || Math.abs(y - l.y) > 2.1) continue;     // 台阶、水面、屋顶上不铺光
-      idx[gz * GRID + gx] = pools.vertex(px, y + 0.033, pz, u, v);
+    const idx = new Array(grid * grid).fill(-1);
+    for (let gz = 0; gz < grid; gz++) for (let gx = 0; gx < grid; gx++) {
+      const u = gx / (grid - 1), v = gz / (grid - 1);
+      const px = cx + -beamZ * (u - 0.5) * width + beamX * (v - 0.5) * length;
+      const pz = cz + beamX * (u - 0.5) * width + beamZ * (v - 0.5) * length;
+      const y = poolAt(px, pz);
+      // 不能 continue：一跳过顶点，整片三角就没了，光斑边缘被切成直线（路缘/花坛处最明显）。
+      // 顶点一律保留，不是铺装面的地方用 aTint.a=0 淡出，几何完整、边缘自然消失。
+      const lit = y !== undefined && Math.abs(y - l.y) <= .9;   // 台阶、水面、屋顶、花坛顶不铺光
+      const gy = lit ? y : l.y;
+      idx[gz * grid + gx] = pools.vertex(px, gy + 0.033, pz, u, v, lit ? [1, 1, 1, 1] : [1, 1, 1, 0]);
     }
-    for (let gz = 0; gz < GRID - 1; gz++) for (let gx = 0; gx < GRID - 1; gx++) {
-      const a = idx[gz * GRID + gx], b = idx[gz * GRID + gx + 1], c = idx[(gz + 1) * GRID + gx + 1], d = idx[(gz + 1) * GRID + gx];
+    for (let gz = 0; gz < grid - 1; gz++) for (let gx = 0; gx < grid - 1; gx++) {
+      const a = idx[gz * grid + gx], b = idx[gz * grid + gx + 1], c = idx[(gz + 1) * grid + gx + 1], d = idx[(gz + 1) * grid + gx];
       pools.tri(a, b, c); pools.tri(a, c, d);
     }
   }
@@ -524,7 +552,7 @@ export function createNight(data, surfaceAt, { mobile = false, lampGround = surf
     transparent: true, depthWrite: false, side: THREE.DoubleSide, fog: true,
   });
   const poolMat = new THREE.ShaderMaterial({
-    uniforms: Object.assign(fogUniforms(), { uColor: { value: srgb(0.75, 0.56, 0.32) }, uNight: nightU, uGain: { value: 0.62 } }),
+    uniforms: Object.assign(fogUniforms(), { uColor: { value: srgb(0.74, 0.55, 0.31) }, uNight: nightU, uGain: { value: 0.80 } }),
     vertexShader: POOL_VERT, fragmentShader: POOL_FRAG,
     transparent: true, depthWrite: false, side: THREE.DoubleSide, fog: true,
     blending: THREE.AdditiveBlending, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1,
@@ -545,6 +573,7 @@ export function createNight(data, surfaceAt, { mobile = false, lampGround = surf
   // 灯泡光晕：每盏灯一个叠加的柔光点（高低双臂两颗灯头、多球景观灯冠部环绕发光）
   const haloGeo = new THREE.BufferGeometry();
   haloGeo.setAttribute('position', new THREE.Float32BufferAttribute(lamps.flatMap((l) => {
+    if (l.lenses) return l.lenses.flatMap(lens => lens.position);
     if (l.lowHead) return [l.head[0], l.head[1] - 0.08, l.head[2], l.lowHead[0], l.lowHead[1] - 0.08, l.lowHead[2]];
     if (l.style === 'globe') {
       const ds = l.dualScale || 1, r = 0.65 * ds, hy = l.y + 8.2 * ds;
@@ -584,11 +613,15 @@ export function createNight(data, surfaceAt, { mobile = false, lampGround = surf
   }
 
   /** 夜晚强度 0~1（白天 0，整个发光层不画） */
+  const warmLens = srgb(1.25, 1.03, .72);
   function setWeight(w) {
     if (w > 0.009 && weight <= 0.009) nextUpdate = 0;
     weight = w;
     nightU.value = w;
     haloMat.opacity = 0.85 * w;
+    for (const lamp of lamps) for (const lens of lamp.lenses ?? []) {
+      lens.material.emissive.copy(lens.base).lerp(warmLens, w);
+    }
     glow.visible = w > 0.009;
     refreshLights();
   }
@@ -616,6 +649,7 @@ export function createNight(data, surfaceAt, { mobile = false, lampGround = surf
     const limit = SPOT_NEAR * SPOT_NEAR;
     for (let i = 0; i < lamps.length; i++) {
       const l = lamps[i];
+      if (l.lenses && !l.lenses.length) continue;
       const d2 = (l.head[0] - local.x) ** 2 + (l.head[1] - local.y) ** 2 + (l.head[2] - local.z) ** 2;
       if (d2 > limit) continue;
       let k = nearest.length;
@@ -629,8 +663,11 @@ export function createNight(data, surfaceAt, { mobile = false, lampGround = surf
       const l = lamps[i], s = spots[k];
       s.position.set(l.head[0], l.head[1] - 0.1, l.head[2]);
       // 朝灯臂外侧偏下照，和 Unity 版一致
-      s.target.position.set(l.head[0] + l.dx * 0.68 * 10, l.head[1] - 0.1 - 10, l.head[2] + l.dz * 0.68 * 10);
-      s.distance = SPOT_RANGE * scale;
+      const [dx,dz] = l.flood ?? [l.dx,l.dz];
+      const reach = l.flood ? 30 : 6.8;
+      s.target.position.set(l.head[0] + dx * reach, l.y, l.head[2] + dz * reach);
+      s.angle = THREE.MathUtils.degToRad(l.flood ? 48 : 68);
+      s.distance = (l.flood ? 78 : SPOT_RANGE) * scale;
     });
     refreshLights();
   }

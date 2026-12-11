@@ -3780,3 +3780,17 @@
   background: #fff1f2 !important;
   color: #e11d48 !important;
 }
+
+
+.echo-film-tools [data-reel] {margin-top:8px;padding-top:7px;border-top:1px solid var(--rule)}
+.echo-film-tools [data-reel] select {width:100%;margin-top:5px;color:inherit;background:var(--raised);border:1px solid var(--rule);border-radius:6px;padding:5px;font:inherit;font-size:.75rem}
+.echo-film-tools [data-reel] ol {max-height:110px;overflow:auto;padding-left:23px;margin:6px 0;font-size:.75rem}
+.echo-film-tools [data-reel] li {padding:2px 0}
+.echo-film-tools [data-reel] li button {display:inline-flex;min-height:24px;margin-left:5px}
+.echo-film-tools [data-reel] button:disabled {opacity:.5}
+.echo-filming:not(.touch-campus) .echo-film-tools {max-height:calc(100dvh - 85px);overflow:auto}
+.echo-reel-save {
+  position:fixed;z-index:7;top:var(--safe-top, 16px);right:var(--safe-right, 16px);
+  min-height:38px;padding:6px 12px;border-radius:8px;border:1px solid var(--rule);
+  background:var(--hud);color:var(--paper);
+}

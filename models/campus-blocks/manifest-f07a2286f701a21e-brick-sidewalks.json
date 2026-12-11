@@ -2,11 +2,17 @@
  "version": 2,
  "style": "brick-sidewalks",
  "model": {
-  "file": "campus-0b5bb17b8b3de248.glb",
+  "file": "campus-270296ab4652af4b.glb",
   "name": "河北工程大学_南门与体育中心改造",
-  "bytes": 9044492,
-  "revision": "0b5bb17b8b3de248"
+  "bytes": 9513096,
+  "revision": "270296ab4652af4b"
  },
  "terrain": [],
- "deferred": []
+ "deferred": [],
+ "turf": {
+  "file": "turf-165a0e3b51dffa3b.glb",
+  "bytes": 464912,
+  "revision": "165a0e3b51dffa3b",
+  "modelRevision": "270296ab4652af4b"
+ }
 }

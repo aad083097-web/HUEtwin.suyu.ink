@@ -1,13 +1,13 @@
 import * as THREE from 'three';
-import { fx, patchMaterial } from './materialFx.js';
-import { flowerGeometry } from './grass.js';
+import { fx, vegFx, GRASS_TINT_GLSL, patchMaterial } from './materialFx.js';
 import { SCENERY_PRESETS } from './render-range.mjs';
 
 const STEP = .9;
 const TILE = 72;
 const COMPONENTS = 4;
+const DETAIL_HEIGHT = 23;
 const PAUSE = () => new Promise(resolve => setTimeout(resolve, 0));
-const NAMES = ['草坪 · 远景贴图', '草坪 · 原版 LOD2', '草坪 · 原版 LOD1', '草坪 · 季节野花'];
+const NAMES = ['草坪 · 远景贴图', '草坪 · 原版 LOD2', '草坪 · 原版 LOD1'];
 
 function instancedGeometry(source) {
   const geometry=new THREE.InstancedBufferGeometry();
@@ -27,15 +27,13 @@ function billboard(span) {
 }
 
 function grassMaterial(tier, bands, wind, asset, atlas, mobile) {
-  const far=tier===0, bloom=tier===3;
+  const far=tier===0;
   let material;
   if (far) {
     material=new THREE.MeshBasicMaterial({color:asset.material.color,side:THREE.DoubleSide});
-  } else if (bloom) {
-    material=new THREE.MeshStandardMaterial({vertexColors:true,roughness:1,side:THREE.DoubleSide});
-    patchMaterial(material,'foliage');
   } else {
     material=asset.material.clone();
+    material.defines={...asset.material.defines};
     material.onBeforeCompile=asset.material.onBeforeCompile;
     if (mobile) material.alphaTest=Math.max(material.alphaTest,.45);
   }
@@ -44,9 +42,8 @@ function grassMaterial(tier, bands, wind, asset, atlas, mobile) {
     compile(shader,renderer);
     shader.uniforms.uGrassBands=bands;
     shader.uniforms.uGrassWind=wind;
-    if (bloom) shader.uniforms.uBloom=fx.uBloom;
     if (far) {
-      Object.assign(shader.uniforms,fx);
+      Object.assign(shader.uniforms,fx,vegFx);
       shader.uniforms.uGrassAtlas={value:atlas.map};
       shader.uniforms.uAtlasCenter={value:atlas.center.y};
       shader.uniforms.uAtlasTexel={value:atlas.texel};
@@ -56,7 +53,6 @@ function grassMaterial(tier, bands, wind, asset, atlas, mobile) {
         attribute vec4 aGrassRoot;
         uniform vec4 uGrassBands;
         uniform vec2 uGrassWind;
-        ${bloom?'uniform float uBloom;':''}
         ${far?'attribute vec2 aGrassAtlasUV; uniform float uAtlasCenter; varying vec2 vGrassUV; varying float vGrassOverhead;':''}
         varying vec2 vGrassTransition;`)
       .replace('#include <beginnormal_vertex>', `#include <beginnormal_vertex>
@@ -73,8 +69,12 @@ function grassMaterial(tier, bands, wind, asset, atlas, mobile) {
         float jitter=(seed-.5)*2.5;
         float middle=1.0-smoothstep(uGrassBands.x+jitter,uGrassBands.y+jitter,distanceToGrass);
         float near=1.0-smoothstep(uGrassBands.z+jitter,uGrassBands.w+jitter,distanceToGrass);
+        // Switch the same roots to camera-facing coverage for steep overhead views.
+        float groundDetail=1.-smoothstep(7.,${DETAIL_HEIGHT.toFixed(1)},abs(eye.y));
+        near*=groundDetail;
+        middle*=groundDetail;
         vGrassTransition=vec2(near,near+(1.0-near)*middle);
-        float heightScale=mix(.65,1.0,seed)*${mobile?'1.62':'1.0'};
+        float heightScale=mix(.65,1.0,seed)*${mobile?'1.12':'1.0'};
         ${far?`
           vec3 facing=eye/max(.001,length(eye));   // 这里要用三维方向（判断俯视程度），不能拿水平距离当分母
           vec3 right=vec3(facing.z,0.,-facing.x);
@@ -87,7 +87,6 @@ function grassMaterial(tier, bands, wind, asset, atlas, mobile) {
         `:`
           transformed.xz=grassRotation*transformed.xz;
           transformed.y*=heightScale;
-          ${bloom?'transformed*=near*smoothstep(seed*.65,seed*.65+.30,uBloom);':''}
           ${tier>=2?`
           if (near>0.0 && uGrassWind.y>0.0) {
             float wave=.65*sin(uGrassWind.x*2.1-dot(aGrassRoot.xz,vec2(.16,.087)))
@@ -102,14 +101,15 @@ function grassMaterial(tier, bands, wind, asset, atlas, mobile) {
         varying vec2 vGrassTransition;
         ${far?`varying vec2 vGrassUV; varying float vGrassOverhead;
           uniform sampler2D uGrassAtlas; uniform float uAtlasTexel;
-          uniform float uGrassCure,uWinterCover,uSnow,uWet,uDay; uniform vec3 uLightTint;`:''}`)
+          uniform float uGrassCure,uWinterCover,uSnow,uWet,uDay,uGrassMix;
+          uniform vec3 uLightTint,uGrassColor;
+          ${GRASS_TINT_GLSL}`:''}`)
       .replace('#include <alphatest_fragment>', `#include <alphatest_fragment>
-        ${bloom?'':`
         float dither=fract(52.9829189*fract(dot(gl_FragCoord.xy,vec2(.06711056,.00583715))));
-        ${far?'if (dither < vGrassTransition.y) discard;':tier===1
-          ?'if (dither < vGrassTransition.x || dither >= vGrassTransition.y) discard;'
+        ${far?'if (dither < smoothstep(.28, 1., vGrassTransition.y)) discard;':tier===1
+          ?'if (dither < smoothstep(.28, 1., vGrassTransition.x) || dither >= vGrassTransition.y) discard;'
           :'if (dither >= vGrassTransition.x) discard;'}
-        `}`);
+        `);
     if (far) {
       shader.fragmentShader=shader.fragmentShader
         .replace('#include <map_fragment>', `
@@ -118,11 +118,14 @@ function grassMaterial(tier, bands, wind, asset, atlas, mobile) {
           vec4 grassTexel=mix(texture2D(uGrassAtlas,uv),texture2D(uGrassAtlas,uv+vec2(.5,0.)),vGrassOverhead);
           if (grassTexel.a<.27) discard;
           diffuseColor.rgb*=grassTexel.rgb/max(grassTexel.a,.25);
+          float grassLuma = dot(diffuseColor.rgb, vec3(.299,.587,.114));
+          float green = smoothstep(.01,.08,diffuseColor.g-max(diffuseColor.r,diffuseColor.b));
+          diffuseColor.rgb = mix(diffuseColor.rgb,uGrassColor*(grassLuma*2.2+.06),uGrassMix*green);
+          diffuseColor.rgb = fxGrassTint(diffuseColor.rgb);
         `)
         .replace('#include <opaque_fragment>', `
-          outgoingLight=mix(outgoingLight,vec3(.36,.29,.11),uGrassCure);
           outgoingLight=mix(outgoingLight,vec3(.82,.88,.94),max(uWinterCover,uSnow*.68));
-          outgoingLight*=(1.0-uWet*.18)*mix(.22,.91,uDay)*uLightTint;
+          outgoingLight*=(1.0-uWet*.22)*mix(.20,.74,uDay)*uLightTint;
           #include <opaque_fragment>`);
     }
   };
@@ -130,7 +133,14 @@ function grassMaterial(tier, bands, wind, asset, atlas, mobile) {
   return material;
 }
 
-export async function createCampusGrass({model, bounds, heightAt, canPlant, canSample, renderView, mobileFlowers=false, asset, atlas}) {
+function readRootKeys(encoded) {
+  const bytes = Uint8Array.from(atob(encoded), char => char.charCodeAt(0));
+  const view = new DataView(bytes.buffer), keys = new Set();
+  for (let offset = 0; offset < bytes.length; offset += 4) keys.add(view.getUint32(offset,true));
+  return keys;
+}
+
+export async function createCampusGrass({model, bounds, heightAt, canPlant, canSample, renderView, mobile=false, asset, atlas, plantingOverrides}) {
   const group = new THREE.Group();
   group.name = '校园草坪 LOD';
   group.position.copy(model.position);
@@ -144,10 +154,14 @@ export async function createCampusGrass({model, bounds, heightAt, canPlant, canS
   const wind = {value:new THREE.Vector2()};
   const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
   const tiles = [];
-  const baseMesh=billboard(atlas.span), baseMaterial=grassMaterial(0,bands,wind,asset,atlas,mobileFlowers);
+  const baseMesh=billboard(atlas.span), baseMaterial=grassMaterial(0,bands,wind,asset,atlas,mobile);
   const padding=Math.max(2.5,atlas.span*scale*2);
   let readyAt = performance.now() + 9, total = 0;
   const point = new THREE.Vector3();
+
+  // A small delta preserves the exact planting mask from the full-detail model.
+  const include = plantingOverrides ? readRootKeys(plantingOverrides.add) : null;
+  const exclude = plantingOverrides ? readRootKeys(plantingOverrides.remove) : null;
 
   // All static planting points are settled before the first playable frame.
   for (let tileX = minX; tileX <= maxX; tileX += TILE) {
@@ -161,9 +175,11 @@ export async function createCampusGrass({model, bounds, heightAt, canPlant, canS
           const hash = Math.imul(mixed ^ (mixed >>> 13),1274126177) >>> 0;
           const x = (i + .1 + (hash & 255) * .8 / 255) * STEP;
           const z = (j + .1 + ((hash >>> 8) & 255) * .8 / 255) * STEP;
-          if (!canSample(x,z)) continue;
+          const key = (i+1024)*4096+j+1024;
+          const original = include?.has(key);
+          if (!original && (exclude?.has(key) || !canSample(x,z))) continue;
           const y = heightAt(x,z);
-          if (y === undefined || !canPlant(x,z,y)) continue;
+          if (y === undefined || !canPlant(x,z,y,original)) continue;
           roots.push(x,y-.004,z,(hash>>>16)/65535);
           box.expandByPoint(point.set(x,y,z));
         }
@@ -174,22 +190,14 @@ export async function createCampusGrass({model, bounds, heightAt, canPlant, canS
       }
       if (!roots.length) continue;
       const points = new Float32Array(roots);
-      const geometry=instancedGeometry(baseMesh);
-      geometry.setAttribute('aGrassRoot',new THREE.InstancedBufferAttribute(points,COMPONENTS));
-      geometry.instanceCount = points.length/COMPONENTS;
       box.expandByScalar(atlas.span*2);
-      geometry.boundingBox = box;
-      geometry.boundingSphere = box.getBoundingSphere(new THREE.Sphere());
-      const mesh = new THREE.Mesh(geometry,baseMaterial);
-      mesh.name = NAMES[0];
-      group.add(mesh);
-      total += geometry.instanceCount;
-      tiles.push({box,points,mesh,world:box.clone().applyMatrix4(model.matrixWorld)});
+      total += points.length/COMPONENTS;
+      tiles.push({box, points, world:box.clone().applyMatrix4(model.matrixWorld), mesh:null, lastVisible:0});
     }
   }
 
-  const sourceGeometry=[null,asset.middleGeometry??asset.geometry,asset.geometry,mobileFlowers?flowerGeometry():null];
-  const detail = (mobileFlowers?[1,2,3]:[1,2]).map(tier=>{
+  const sourceGeometry=[null,asset.middleGeometry??asset.geometry,asset.geometry];
+  const detail = [1,2].map(tier=>{
     const outer = Math.max(...Object.values(SCENERY_PRESETS).map(profile=>profile.grassBands[tier===1?1:3]));
     const side = 2 * ((outer + padding) / scale + STEP * 2);
     const capacity = Math.ceil(side / STEP) ** 2;
@@ -198,38 +206,71 @@ export async function createCampusGrass({model, bounds, heightAt, canPlant, canS
       .setUsage(THREE.DynamicDrawUsage);
     geometry.setAttribute('aGrassRoot',roots);
     geometry.instanceCount = 0;
-    const mesh = new THREE.Mesh(geometry,grassMaterial(tier,bands,wind,asset,atlas,mobileFlowers));
+    const mesh = new THREE.Mesh(geometry,grassMaterial(tier,bands,wind,asset,atlas,mobile));
     mesh.name = NAMES[tier];
     mesh.frustumCulled = false;
     mesh.visible = false;
     group.add(mesh);
     return {mesh,roots};
   });
-  const outsideView = [];
-  let visibilityVersion = -1, hasNearGrass = false, lastWind = -Infinity, blooms = false;
+  const renderedTiles = new Set();
+  let visibleTiles = [];
+  let visibilityVersion = -1, hasNearGrass = false, lastWind = -Infinity;
   group.userData.plantingPoints = total;
 
+  function mount(tile) {
+    const geometry = instancedGeometry(baseMesh);
+    geometry.setAttribute('aGrassRoot', new THREE.InstancedBufferAttribute(tile.points, COMPONENTS));
+    geometry.instanceCount = tile.points.length / COMPONENTS;
+    geometry.boundingBox = tile.box;
+    geometry.boundingSphere = tile.box.getBoundingSphere(new THREE.Sphere());
+    const mesh = new THREE.Mesh(geometry, baseMaterial);
+    mesh.name = NAMES[0];
+    group.add(mesh);
+    tile.mesh = mesh;
+    renderedTiles.add(tile);
+  }
+
   renderView(view=>{
-    if (visibilityVersion!==view.version) {
-      visibilityVersion=view.version;
-      outsideView.length=0;
-      for (const {mesh,world} of tiles) {
-        if (!view.frustum.intersectsBox(world)||view.occluded(world)) outsideView.push(mesh);
+    let changed = false;
+    if (visibilityVersion !== view.version) {
+      visibilityVersion = view.version;
+      const now = performance.now();
+      const next = tiles.filter(tile => view.frustum.intersectsBox(tile.world) && !view.occluded(tile.world));
+      changed = next.length !== visibleTiles.length || next.some((tile, i) => tile !== visibleTiles[i]);
+      visibleTiles = next;
+      const visible = new Set(next);
+      for (const tile of visibleTiles) {
+        if (!tile.mesh) mount(tile);
+        tile.mesh.visible = true;
+        tile.lastVisible = now;
       }
+      for (const tile of renderedTiles) {
+        if (visible.has(tile)) continue;
+        tile.mesh.visible = false;
+        if (now - tile.lastVisible < 12000 || tile.world.distanceToPoint(view.eye) < 145) continue;
+        const geometry = tile.mesh.geometry;
+        // The billboard attributes are shared. Only release this tile's roots.
+        for (const name of Object.keys(baseMesh.attributes)) geometry.deleteAttribute(name);
+        geometry.dispose();
+        group.remove(tile.mesh);
+        tile.mesh = null;
+        renderedTiles.delete(tile);
+      }
+      group.userData.residentTiles = renderedTiles.size;
+      group.userData.visibleTiles = visibleTiles.length;
     }
-    for (const mesh of outsideView) view.hide(mesh);
     viewport.copy(view.eye).sub(model.position).divide(model.scale);
-    const flower = mobileFlowers && fx.uBloom.value>.006;
-    if (viewport.distanceToSquared(lastUpdate) < (1/scale)**2 && flower===blooms) return;
+    if (!changed && viewport.distanceToSquared(lastUpdate) < (1/scale)**2) return;
     lastUpdate.copy(viewport);
-    blooms=flower;
     const middleRange = (bands.value.y + padding) / scale;
     const nearRange = (bands.value.w + padding) / scale;
-    let middleCount = 0, nearCount = 0, flowerCount=0;
+    let middleCount = 0, nearCount = 0;
     const middleRoots = detail[0].roots.array;
     const nearRoots = detail[1].roots.array;
-    const flowerRoots = detail[2]?.roots.array;
-    for (const tile of tiles) {
+    for (const tile of visibleTiles) {
+      if (view.eye.y > tile.world.max.y + DETAIL_HEIGHT + padding ||
+          view.eye.y < tile.world.min.y - DETAIL_HEIGHT - padding) continue;
       // 只用「水平距离」判断远近：草是铺在地上的，相机飞高以后垂直距离几十米，
       // 用三维距离会把附近的 tile 全部判成"太远"→ 一根 3D 草都不生成（自由视角一飞高就只剩远景贴图）。
       const vx = Math.min(Math.max(viewport.x, tile.box.min.x), tile.box.max.x);
@@ -246,14 +287,11 @@ export async function createCampusGrass({model, bounds, heightAt, canPlant, canS
         if (d2 > nearRange**2) continue;
         for (let j=0;j<COMPONENTS;j++) nearRoots[nearCount*COMPONENTS+j]=points[i+j];
         nearCount++;
-        if (flower && points[i+3]<.125) {
-          for (let j=0;j<COMPONENTS;j++) flowerRoots[flowerCount*COMPONENTS+j]=points[i+j];
-          flowerCount++;
-        }
+
       }
     }
     hasNearGrass = nearCount>0;
-    const counts=mobileFlowers?[middleCount,nearCount,flowerCount]:[middleCount,nearCount];
+    const counts=[middleCount,nearCount];
     for (const [index,count] of counts.entries()) {
       const {mesh,roots} = detail[index];
       mesh.visible = count>0;

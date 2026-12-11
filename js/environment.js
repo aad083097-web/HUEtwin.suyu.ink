@@ -7,7 +7,7 @@ import { fx, vegFx, patchMaterial } from './materialFx.js';
 import { createSky } from './sky.js';
 import { createTerrain, grassDetail } from './terrain.js';
 import { skyPalette } from './skyPalette.js';
-import { applyPureGround } from './pureNatureSurfaces.js?v=20261210-model';
+import { applyPureGround } from './pureNatureSurfaces.js?v=20261211-lakeside';
 
 const { smoothstep, clamp } = THREE.MathUtils;
 const DAY_GROUND_BOUNCE = new THREE.Color('#a39b8e');

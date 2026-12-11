@@ -1,7 +1,7 @@
-import { CAMPUS_DETAIL_RANGE, treeDetailBand } from './render-range.mjs';
+import { treeDetailBand } from './render-range.mjs';
 import * as THREE from 'three';
 import { spaceCampusTrees } from './tree-spacing.mjs';
-import { TREES, DETAILS } from './pureNatureAssets.js?v=20261210-flowers';
+import { TREES } from './pureNatureAssets.js?v=20261211-lakeside';
 import { patchMaterial } from './materialFx.js';
 
 const TAU = Math.PI * 2;
@@ -14,19 +14,13 @@ const SURFACE_LIMIT = .004;
 // 一是这块矩形和模型里真正的花海网格（x -128..-60, z 130..246）完全对不上，
 // 二是草地就在矩形边上被切成"一边有花一边没有"的两块。现在取消这个特殊区域：
 // 全校园的草地按同一套规则长野花，没有"只在某一块开花"。
-const isMeadow = () => false;
 // 情人坡与思政亭所在的北侧起伏区。高度限制把山脚道路和平地留给校园原有树种。
 const onConiferHill = (x, z, ground) => x >= -122 && x <= 145 && z >= -648 && z <= -436 && ground > 4;
 const GREENS = {
   Pine3: '#536b34',
   Fir1: '#467543', Fir3: '#41653c', Spruce1: '#466b40', Spruce3: '#3d6649',
 };
-const DECOR_COLORS = {
-  GroundShrub: '#688545', Fern1: '#71974e', Fern2: '#648944', Reeds: '#c0cb9c',
-  // 石头以前不在表里 → 走 `|| '#ffffff'` 兜底，整块被刷成纯白，
-  // 远看就是草地上一坨白色小球（被当成"白花"）。给它们正常的石灰/土色。
-  Boulder1: '#6f6b60', Stone2: '#7d786c', Pebble: '#8a8578',
-};
+const DECOR_COLORS = { Boulder1: '#6f6b60', Stone2: '#7d786c', Pebble: '#8a8578' };
 
 function hash(i, j, seed = 0) {
   let h = Math.imul(i + seed, 0x9e3779b1) ^ Math.imul(j - seed, 0x85ebca77);
@@ -106,13 +100,14 @@ function upload(batches) {
   }
 }
 
-export function createPureNaturePlants(assets, data, groundAt, surfaceAt, waterAt, blockedAt, plazaLawn, meadowAt, meadowAssets) {
+export function createPureNaturePlants(assets, data, groundAt, surfaceAt, waterAt, blockedAt, plazaLawn) {
   const group = new THREE.Group();
   group.name = 'Pure Nature · 全校植被与自然景观';
   const treePoints = Object.fromEntries(TREES.map(name => [name, []]));
   const axis = new THREE.Vector3(0, 1, 0), rotation = new THREE.Quaternion();
   const scale = new THREE.Vector3(), position = new THREE.Vector3(), color = new THREE.Color();
   const winterTint = new THREE.Color('#62765a');
+  const autumnTint = new THREE.Color('#a18b53');
   const campusToLocal = new THREE.Matrix4(), matrix = new THREE.Matrix4();
   const campusTrees = { species: data.species, trees: [] };
   const hillTreeRows = [];
@@ -221,46 +216,19 @@ export function createPureNaturePlants(assets, data, groundAt, surfaceAt, waterA
     }];
   });
 
-  const flowerBands = [new THREE.Vector4(), new THREE.Vector4()];
-  const decorationFade = new THREE.Vector4();
-  const wind={value:new THREE.Vector3()};
-  const reducedMotion=matchMedia('(prefers-reduced-motion: reduce)');
-  let lastWind=-Infinity, nearPlants=false;
-  const flowerGrowth={value:1};
-  const pebbleFade=new THREE.Vector4();
-  // Seasonal flowers follow the campus bloom cycle.
-  let flowersActive=false;
-  // 白雏菊（Daisy：白色大花团）和羽扇豆（Lupin1：一根茎上串五六朵淡紫粉小花）整体下线。
-  // 以前只改颜色 / 只在某些季节关，这两种花还会从别的分支冒出来；这次直接从批次和生成逻辑里删干净，
-  // 草地上只剩红花（Flower01）和黄花（Flower07）。
-  const bloomNames=[];
-  const aliases={
-    GroundShrub:'Bush2', Pebble:'Stone2',
-  };
-  const meadowFlowers=Object.keys(meadowAssets??{}).filter(name=>name.startsWith('Flower'));
-  const small=[...DETAILS,...Object.keys(aliases),...meadowFlowers];
-  const decorations=Object.fromEntries(small.map(name=>{
-    const alias=aliases[name]??name;
-    const additional=meadowAssets?.[name];
-    const asset=additional ? {middle:[additional]} : assets.meshes[alias];
-    const rock=/^(?:Pebble|Stone2|Boulder1)$/.test(name);
-    const flower=/^(?:Daisy|Lupin|Flower)/.test(name);
-    const parts=alias===name&&!additional ? asset.middle : asset.middle.map(part=>{
+  const decorationFade = new THREE.Vector4(), pebbleFade = new THREE.Vector4();
+  const decorations = Object.fromEntries(Object.entries(DECOR_COLORS).map(([name, color])=>{
+    const asset = assets.meshes[name === 'Pebble' ? 'Stone2' : name];
+    const parts = asset.middle.map(part=>{
       const material=part.material.clone();
       delete material.userData.fxPatched;
-      patchMaterial(material,rock?'base':'foliage');
+      patchMaterial(material);
+      material.color.set(color);
+      fadeWithDistance(material,name==='Pebble'?pebbleFade:decorationFade);
       return {...part,material,tinted:false};
     });
-    const band=name.endsWith('Middle')?1 : additional||name.endsWith('Near')?0:-1;
-    const capacity=band>0?6800:band===0?4200:name==='Pebble'?1600:3000;
-    const batches=makeBatches(group,parts,capacity);
-    for (const {mesh} of batches) {
-      mesh.name='Pure Nature · '+name;
-      mesh.material.color.set(DECOR_COLORS[alias]||'#ffffff');
-      fadeWithDistance(mesh.material,name==='Pebble'?pebbleFade:flowerBands[band]??decorationFade,
-        flower||name==='Reeds'?wind:null,flower?flowerGrowth:null,
-        !rock&&!flower);
-    }
+    const batches=makeBatches(group,parts,name==='Pebble'?1600:3000);
+    for (const {mesh} of batches) mesh.name='Pure Nature · '+name;
     return [name,batches];
   }));
   const groups = Object.values(decorations).flat();
@@ -296,6 +264,7 @@ export function createPureNaturePlants(assets, data, groundAt, surfaceAt, waterA
         point.level=treeDetailBand(range,nearRadius,midRadius,point.level);
         const target=point.level===0?near:point.level===1?middle:far;
         color.set(GREENS[name]);
+        if (season === 'autumn') color.lerp(autumnTint, .62);
         if (season === 'winter') color.lerp(winterTint, .42);
         color.multiplyScalar(value);
         addInstance(target, transform, color);
@@ -309,83 +278,24 @@ export function createPureNaturePlants(assets, data, groundAt, surfaceAt, waterA
     if (batches[0].mesh.count >= batches[0].mesh.instanceMatrix.count) return false;
     position.set(x, y - .014, z);
     const s = factor * (.72 + .56 * r);
-    const spread = name === 'GrassHorizon' ? 1.5 : name.startsWith('GrassMountain1') ? 1.3 : 1;
-    const heightScale = spread > 1 ? .84 : 1;
-    scale.set(s * spread, s * heightScale, s * spread);
+    scale.setScalar(s);
     rotation.setFromAxisAngle(axis, r * TAU);
     matrix.compose(position, rotation, scale);
     addInstance(batches, matrix, color);
     return true;
   }
 
-  const flowerCache = new Map();
   const decorationCache = new Map();
-  const shoreOffsets = [[4.4, 0], [-4.4, 0], [0, 4.4], [0, -4.4], [3.1, 3.1], [-3.1, -3.1],
-    [7.6, 0], [-7.6, 0], [0, 7.6], [0, -7.6]];
   let modelScale = 1;
-
-  function canGrow(x, z, y) {
-    return y !== undefined && plazaLawn(x,z)===undefined && (surfaceAt(x, z) ?? y) - y <= SURFACE_LIMIT &&
-      !blockedAt(x, z, y) && waterAt(x, z) === undefined;
-  }
-
-  function wildflowerAt(i, j, step, tier) {
-    const key = step + ':' + tier + ':' + i + ':' + j;
-    if (flowerCache.has(key)) return flowerCache.get(key);
-    const a=hash(i,j,41+tier), b=hash(i,j,19+tier);
-    const x=(i+.1+a*.8)*step, z=(j+.1+b*.8)*step;
-    const y=groundAt(x,z);
-    let point=null;
-    if (canGrow(x,z,y) && meadowAt(x,z)===undefined && hash(i,j,165+tier)<.66) {
-      // 野花只从红花/黄花里挑（meadowFlowers 就是 library-meadow 的 Flower01 / Flower07）。
-      const mixed=meadowFlowers.length>0;
-      const kind=mixed ? meadowFlowers[Math.floor(b*meadowFlowers.length)] : null;
-      if (kind) {
-        const factor=(mixed?.73:tier===0?1.10:1.28)*(tier===0?1.27:1.42);
-        point={x,y,z,kind,factor,shade:b,stat:'flowers',planting:true};
-      }
-    }
-    flowerCache.set(key, point);
-    return point;
-  }
 
   function detailAt(i, j, step) {
     const key = step+':'+cellKey(i, j);
     if (decorationCache.has(key)) return decorationCache.get(key);
-    const a = hash(i, j, 73), b = hash(i, j, 9), r = hash(i, j, 110);
+    const a = hash(i, j, 73), b = hash(i, j, 9);
     const x = (i + a) * step, z = (j + b) * step;
-    const meadow = isMeadow(x, z);
-    const sea = meadowAt(x,z)!==undefined;
-    const water = waterAt(x, z);
-    let point = null;
-    if (water) {
-      if (water.bank < 2.45 && r > .42) point = { x, y: water.height - .13, z, kind: 'Reeds', factor: 1.62, stat: 'reeds', shade: b };
-    } else {
-      const shore = shoreOffsets.some(([dx, dz]) => waterAt(x + dx, z + dz) !== undefined);
-      const rock = r > .94, shrub = !meadow && r > .89 && !rock;
-      if (r >= (meadow ? .24 : .58) || (shore && r > .30)) {
-        const y = safeSurface(x, z, rock ? 1.0 : shrub ? .78 : .46);
-        if (y !== undefined) {
-          let kind, factor, stat;
-          if (rock) {
-            kind = a > .58 ? 'Boulder1' : 'Stone2';
-            factor = a > .58 ? .24 : .18;
-            stat = 'rocks';
-          } else if (shore) {
-            kind = 'Reeds'; factor = 1.25; stat = 'reeds';
-          } else if (shrub) {
-            kind = 'GroundShrub'; factor = .43; stat = 'shrubs';
-          } else if (meadow || r < .85) {
-            // 原来是 Daisy（白）/ Lupin1（粉条），现在只留红花黄花；没有花资源时这块就不长东西。
-            kind = meadowFlowers.length ? meadowFlowers[Math.floor(a*meadowFlowers.length)] : null;
-            factor = meadow ? 1.7 : 1.35; stat = 'flowers';
-          } else {
-            kind = a > .5 ? 'Fern1' : 'Fern2'; factor = 1.65; stat = 'ferns';
-          }
-          if (kind && (!sea || stat==='rocks')) point = { x, y, z, kind, factor, stat, shade: b };
-        }
-      }
-    }
+    const y = hash(i,j,110) > .94 ? safeSurface(x,z,1) : undefined;
+    const point = y === undefined ? null :
+      { x, y, z, kind: a > .58 ? 'Boulder1' : 'Stone2', factor: a > .58 ? .24 : .18, shade:b, stat:'rocks' };
     decorationCache.set(key, point);
     return point;
   }
@@ -412,11 +322,10 @@ export function createPureNaturePlants(assets, data, groundAt, surfaceAt, waterA
         if (cellDistance > cellReach2) continue;
         const point = getPoint(i, j, step);
         if (!point) continue;
-        const { x, y, z, kind, factor, shade, stat, planting } = point;
+        const { x, y, z, kind, factor, shade, stat } = point;
         const distance = (p.x - x) ** 2 + (p.y - y) ** 2 + (p.z - z) ** 2;
         if (distance < inner2 || distance > radius2) continue;
-        if (planting) { stats.plantingSlots++; stats.bloomSlots++; }
-        if ((stat!=='flowers'||flowersActive)&&put(kind,x,y,z,factor,shade)) stats[stat]++;
+        if (put(kind,x,y,z,factor,shade)) stats[stat]++;
       }
     }
   }
@@ -424,27 +333,14 @@ export function createPureNaturePlants(assets, data, groundAt, surfaceAt, waterA
   function setDecorations() {
     for (const { mesh } of groups) mesh.count = 0;
     Object.assign(stats, { flowers: 0, ferns: 0, shrubs: 0, reeds: 0, rocks: 0, pebbles: 0, bloomSlots: 0, plantingSlots: 0 });
-    const bands=[[0,0,13,21],[12,20,33,47]];
     const range = [1.05, 1.2, 1.4][quality];
-    for (const band of bands) for (let i=0; i<band.length; i++) band[i]*=range;
-    const steps=[[1.13,1.97],[.83,1.58],[.70,1.43]][quality]
-      .map((stride,index)=>stride*[1.17,1.65][index]);
     const altitude = p.y - (groundAt(p.x, p.z) ?? 2);
-    for (const [tier, band] of bands.entries()) {
-      flowerBands[tier].fromArray(band).multiplyScalar(modelScale);
-      if (flowersActive && altitude < band[3] + 8) fill(band[3], band[0], steps[tier], (i,j,step) => wildflowerAt(i,j,step,tier));
-    }
     const decorationRadius = 92 * range;
     decorationFade.set(0,0,.72*decorationRadius*modelScale,decorationRadius*modelScale);
     if (altitude<decorationRadius+8) fill(decorationRadius,0,9.2,detailAt);
     const pebbleRadius=[34,45,58][quality];
     pebbleFade.set(0,0,pebbleRadius*.70,pebbleRadius).multiplyScalar(modelScale);
     if (altitude<pebbleRadius) fill(pebbleRadius,0,4.4,pebbleAt);
-    nearPlants=altitude<34*CAMPUS_DETAIL_RANGE&&(stats.flowers+stats.reeds)>0;
-    if (flowerCache.size > 240000) {
-      const oldest=flowerCache.keys();
-      for (let i=0;i<18000;i++) flowerCache.delete(oldest.next().value);
-    }
     upload(groups);
   }
 
@@ -458,20 +354,7 @@ export function createPureNaturePlants(assets, data, groundAt, surfaceAt, waterA
 
   return {
     group, stats, campusTrees, update,
-    wind,
     woodlandTrees: [...retained],
-    tickWind(now, rain, extraPlants) {
-      const strength=reducedMotion.matches?0:.48+.24*(rain||0);
-      if(!strength) {
-        if(!wind.value.y) return false;
-        wind.value.y=0;
-        return true;
-      }
-      if((!nearPlants&&!extraPlants)||now-lastWind<1/24) return false;
-      lastWind=now;
-      wind.value.set(now,strength,1/modelScale);
-      return true;
-    },
     attach(model) {
       group.position.copy(model.position);
       group.scale.copy(model.scale);
@@ -481,11 +364,9 @@ export function createPureNaturePlants(assets, data, groundAt, surfaceAt, waterA
       previous.x = Infinity;
     },
     setQuality(level) { quality = level; previous.x = Infinity; },
-    setSeason(next, winter, moving, dt, bloom) {
-      flowerGrowth.value=bloom;
-      const flowers=bloom>.002;
-      const changed=next!==season || flowers!==flowersActive;
-      season=next;flowersActive=flowers;
+    setSeason(next) {
+      const changed=next!==season;
+      season=next;
       if (changed) previous.x=Infinity;
       return changed;
     },

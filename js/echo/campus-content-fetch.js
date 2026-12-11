@@ -1,7 +1,11 @@
 export async function getCampusContent() {
-  try {
-    const response = await fetch(new URL('echo-api/content', location.href), {signal:AbortSignal.timeout(2500)});
-    if (response.ok) return await response.json();
-  } catch { /* the bundled campus stays available offline */ }
+  const url = new URL('echo-api/content', location.href);
+  for (const timeout of [5000, 6000]) {
+    try {
+      const response = await fetch(url, { cache: 'no-cache', signal: AbortSignal.timeout(timeout) });
+      if (response.ok) return await response.json();
+      if (response.status < 500) break;
+    } catch { /* A transient network failure gets one retry. */ }
+  }
   return {placements:[], animals:[], story:[], types:[]};
 }

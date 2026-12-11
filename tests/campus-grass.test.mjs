@@ -26,7 +26,11 @@ test('all grass grades keep the same roots and add detail only to nearby copies'
     canPlant:(x)=>x>0,
     renderView:callback=>{update=callback;},
   });
-  const [base, middle, near] = grass.group.children;
+  const [middle, near] = grass.group.children;
+  assert.equal(grass.group.children.length, 2);
+  const view = {eye:new T.Vector3(2,2,0),version:0,frustum:{intersectsBox:()=>true},occluded:()=>false};
+  update(view);
+  const base = grass.group.children.find(mesh => mesh.name === '草坪 · 远景贴图');
   const anchors = base.geometry.attributes.aGrassRoot.array;
   const original = anchors.slice();
   assert.ok(base.geometry.instanceCount>0);
@@ -37,7 +41,19 @@ test('all grass grades keep the same roots and add detail only to nearby copies'
   assert.equal(base.geometry.attributes.position.count,3);
   assert.ok(anchors.filter((_,index)=>index%4===0).every(x=>x>0));
 
-  let now=0;
+  update({...view,version:1,occluded:()=>true});
+  assert.equal(base.visible,false);
+  assert.equal(middle.geometry.instanceCount,0);
+  assert.equal(near.geometry.instanceCount,0);
+  update({...view,version:2});
+  assert.equal(base.visible,true);
+  assert.equal(near.geometry.instanceCount,base.geometry.instanceCount);
+  update({...view,eye:new T.Vector3(2,100,0),version:3});
+  assert.equal(base.visible,true);
+  assert.equal(near.geometry.instanceCount,0);
+  assert.equal(middle.geometry.instanceCount,0);
+
+  let now=4;
   const at=(x,y,z)=>update({eye:new T.Vector3(x,y,z),version:now,
     frustum:{intersectsBox:()=>true},occluded:()=>false,hide:()=>{}});
   for (const profile of Object.values(SCENERY_PRESETS)) {

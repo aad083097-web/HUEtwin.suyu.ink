@@ -2,11 +2,27 @@ import * as THREE from 'three';
 import RAPIER from '../libs/rapier/rapier.mjs';
 import { roadKind, ROAD_MARKING } from './road-surfaces.js';
 import { createLakeIce, ICE_SURFACE_OFFSET } from './lake-ice.mjs';
-import { PURE_WATER } from './pureNatureSurfaces.js';
+import { PURE_WATER } from './pureNatureSurfaces.js?v=20261211-lakeside';
 import { BICYCLE_STEP_HEIGHT } from './ride-tuning.mjs';
 
 const SURFACE = /墙|幕墙|玻璃|屋[面顶盖]|地[面砖形毯]|铺装|铺面|台阶|踏步|楼梯|基座|侧石|栏杆|护栏|扶手|围网|雨棚|过梁|道路|路网|步道|草[坪地坡面]|土坡|栈道|桥|停车|球场|硬化|石材|护岸|岸坡|围栏|石台|立柱|柱身|构件|门扇|车库|广场|绿岛|绿地|绿格|坐阶|地雕|木平台|补草|草球场|场地|台地|^南门片区__南门(?:门柱|门卫室|隔离石墩|中央校名石|交通岛)|landscape|site_base|road|paving|boardwalk/i;
 const DECAL = /车位标线|车道黄|道路黄色虚线|斑马线|接缝|压缝|窗框|窗扇|窗台板|宿舍浅灰窗台|百叶|盲道凸|过街标线|踏步鼻口|球场线|雪|灯泡|草叶|国旗|校旗|校名字符|标牌文字|^道路改版 · (?:主干道自行车白色分隔线|路口方向标识|黄色中心虚线)/;
+// 植被不进碰撞：树冠、绿篱、花丛这些薄片一旦成实体，镜头贴着树就疯狂缩，而且人也上不去。
+const VEGETATION = /树冠|树[枝叶干]|竹叶|竹秆|绿篱|灌木|花[丛瓣卉]|藤|草叶|grove|hedge|leaf|foliage/i;
+// 纯规则：一个静态网格要不要进碰撞、算不算水/植被/道路。
+// 单独抽出来是给自测用的（tests/physics-classify.test.mjs）—— 测试里再抄一遍正则，
+// 规则一改测试就假绿，比没有测试更坏。
+export function classifyStaticMesh(name = '', materialNames = []) {
+  const names = materialNames.filter(Boolean);
+  const isWater = PURE_WATER.test(name) || names.some(material => PURE_WATER.test(material));
+  // 内环绿化带只有路缘石那一圈：整块当实体的话，人会被 1 米宽的隐形墙拦住。
+  const vergeCurb = name === '道路改版 · 内环1米绿化带' && names.every(material => /路缘|侧石/.test(material));
+  const skip = !isWater && (vergeCurb || DECAL.test(name) || /模型底座|仅渲染用/.test(name));
+  const veg = !isWater && !skip && VEGETATION.test(name);
+  const road = !isWater && !skip && names.length > 0 && names.every(material => roadKind(name, material)
+    || ROAD_MARKING.test(material) || /路缘|侧石|盲道/.test(material));
+  return {isWater, skip, veg, road};
+}
 const CENTER = .88, EYE = 1.68, SKIN = .025, WALK_STEP_HEIGHT = .32;
 const IDENTITY = {x: 0, y: 0, z: 0, w: 1};
 // 落地判定的补测点（模型本地米）：单射线打空时按这四个方向再找一次落脚面。
@@ -24,14 +40,23 @@ export async function createCampusPhysics(campus, treeRows = [], groundAt, onIce
   const floors = new Set(), lawns = new Set(), water = new Set(), roads = new Set();
   const waterBounds = [];
   const stepSurfaces = new Map();
-  let colliders = 0, triangles = 0, campusLake, iceHandle, lakeMesh;
+  let colliders = 0, triangles = 0, campusLake, iceHandle, lakeMesh, lampPosts = 0;
   let iceBottom = Infinity, iceTop = -Infinity;
+  const drySupport = model.children.find(mesh => mesh.userData.dryTurfSupport);
   function addMesh(mesh, isWater, isRoad = false) {
     const a = mesh.geometry.attributes.position, idx = mesh.geometry.index;
     if (a.count < 3) return;
     matrix.multiplyMatrices(inv, mesh.matrixWorld);
     const vertices = new Float32Array(a.count * 3);
-    for (let i = 0; i < a.count; i++) point.fromBufferAttribute(a, i).applyMatrix4(matrix).toArray(vertices, i * 3);
+    // Fitted turf supplies the dry ground. The continuous export base is the
+    // fallback lake bed and must sit far enough below the water for swimming.
+    const bedDrop = drySupport &&
+      (mesh.userData.name || mesh.name) === '校园地表 · 连续底面' ? 2 : 0;
+    for (let i = 0; i < a.count; i++) {
+      point.fromBufferAttribute(a, i).applyMatrix4(matrix);
+      point.y -= bedDrop;
+      point.toArray(vertices, i * 3);
+    }
     const indices = Uint32Array.from({ length: idx?.count ?? a.count }, (_, i) => idx ? idx.getX(i) : i);
     if (indices.length < 3 || indices.length % 3) return;
     const desc = RAPIER.ColliderDesc.trimesh(vertices, indices, RAPIER.TriMeshFlags.FIX_INTERNAL_EDGES_TWO_SIDED);
@@ -118,7 +143,6 @@ export async function createCampusPhysics(campus, treeRows = [], groundAt, onIce
     colliders++;
   }
   // 植被不进碰撞：树冠、绿篱、花丛这些薄片一旦成实体，镜头贴着树就疯狂缩，而且人也上不去。
-  const VEGETATION = /树冠|树[枝叶干]|竹叶|竹秆|绿篱|灌木|花[丛瓣卉]|藤|草叶|grove|hedge|leaf|foliage/i;
   // Node 单测里没有 location，取不到就当关掉诊断
   const DEBUG = (() => {
     try { return new URLSearchParams(globalThis.location?.search || '').has('debug'); } catch { return false; }
@@ -130,14 +154,10 @@ export async function createCampusPhysics(campus, treeRows = [], groundAt, onIce
       if (!mesh.isMesh || !mesh.visible) return;
       const name = mesh.userData.name || mesh.name;
       const materials = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
-      const isWater = PURE_WATER.test(name) || materials.some(material => PURE_WATER.test(material.name));
       // 以前只认白名单（名字里得有道路/铺装/草坪…），新模型里一大批「绿岛 / 补齐绿地 / 景观广场 /
       // 贴地坐阶 / 岗亭 / 校名石」名字对不上，就压根没有碰撞面 —— 人走上去直接掉进底座。
-      // 现在反过来：只要看得见、不是贴花、不是植被，就给它碰撞体。
-      const skip = !isWater && (DECAL.test(name) || /模型底座|仅渲染用/.test(name));
-      const veg = !isWater && !skip && VEGETATION.test(name);
-      const hasRoad = !isWater && !skip && materials.every(material => roadKind(name, material.name)
-        || ROAD_MARKING.test(material.name) || /路缘|侧石|盲道/.test(material.name));
+      // 现在反过来：只要看得见、不是贴花、不是植被，就给它碰撞体（见 classifyStaticMesh）。
+      const {isWater, skip, veg, road: hasRoad} = classifyStaticMesh(name, materials.map(material => material?.name));
       if (audit) {
         audit.total++;
         if (skip) { audit.skipDecal++; audit.skipNames.set(name, 'decal'); return; }
@@ -154,6 +174,7 @@ export async function createCampusPhysics(campus, treeRows = [], groundAt, onIce
     });
   }
   registerStaticGroup(model);
+  if (drySupport) addMesh(drySupport, false);
   let trunks = 0;
   for (const [x, z, y, width, height, , reference = 1.8] of treeRows) {
     const ground = groundAt?.(x, z);
@@ -378,6 +399,7 @@ export async function createCampusPhysics(campus, treeRows = [], groundAt, onIce
         added++;
       }
       if (added) world.step();
+      lampPosts += added;
       return added;
     },
     addStaticGroup(root) {
@@ -386,6 +408,7 @@ export async function createCampusPhysics(campus, treeRows = [], groundAt, onIce
       world.step();
     },
     get obstacleCount() { return obstacleHandles.size; },
+    get lampPosts() { return lampPosts; },
     shelteredAt(x,y,z) {
       const ray=new RAPIER.Ray({x:toX(x),y:toY(y),z:toZ(z)},{x:0,y:1,z:0});
       return world.castRay(ray,40,false,excludeSensors,undefined,player,undefined,solid)!==null;

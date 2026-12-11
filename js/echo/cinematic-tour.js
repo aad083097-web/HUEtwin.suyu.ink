@@ -98,8 +98,11 @@ function buildSplines(shots) {
 
 export function createCinematicTour(twin, { onHint, onStop } = {}) {
   const { walk, requestRender } = twin;
-  const compiled = buildSplines(CAMPUS_TOUR_SHOTS);
-  const totalDuration = compiled.at(-1)?.end ?? 0;
+  const defaultShots = buildSplines(CAMPUS_TOUR_SHOTS);
+  let compiled = defaultShots;
+  const duration = () => compiled.at(-1)?.end ?? 0;
+  let frameCaption;
+  let customStartedAt=null;
 
   const caption = document.createElement('div');
   caption.id = 'echo-tour-caption';
@@ -107,7 +110,13 @@ export function createCinematicTour(twin, { onHint, onStop } = {}) {
   caption.hidden = true;
   caption.setAttribute('aria-hidden', 'true');
   caption.innerHTML = '<b></b><i></i>';
-  document.body.append(caption);
+  const saveButton = document.createElement('button');
+  saveButton.type = 'button';
+  saveButton.className = 'echo-reel-save';
+  saveButton.textContent = '结束并保存';
+  saveButton.hidden = true;
+  saveButton.onclick = () => stop();
+  document.body.append(caption, saveButton);
 
   const desiredPos = new T.Vector3();
   const desiredTgt = new T.Vector3();
@@ -165,14 +174,38 @@ export function createCinematicTour(twin, { onHint, onStop } = {}) {
   }
 
   function sampleAt(timeSec) {
-    const clamped = T.MathUtils.clamp(timeSec, 0, Math.max(0, totalDuration - 1e-4));
+    const clamped = T.MathUtils.clamp(timeSec, 0, Math.max(0, duration() - 1e-4));
     const seg = compiled.find(s => clamped >= s.start && clamped < s.end) ?? compiled.at(-1);
     const localT = seg.dur > 0 ? (clamped - seg.start) / seg.dur : 0;
     const easedPos = smooth(T.MathUtils.clamp(localT, 0, 1));
-    // 视线目标比机位略微延迟/柔化，形成真实摄影师跟焦呼吸感
-    const easedTgt = quint(T.MathUtils.clamp(localT * .96 + .02, 0, 1));
-    seg.posCurve.getPointAt(easedPos, desiredPos);
-    seg.tgtCurve.getPointAt(easedTgt, desiredTgt);
+    const localSec = clamped - seg.start;
+    let fov = T.MathUtils.lerp(seg.fov[0], seg.fov[1], easedPos);
+    let captionSeg = seg;
+    let captionTime = localSec;
+    if (seg.times) {
+      // Both curves share waypoints and time, so there is no pose reset at a landmark.
+      const next = seg.times.findIndex(time => time > localSec);
+      const index = next < 1 ? seg.times.length-2 : next-1;
+      const blend = T.MathUtils.clamp((localSec-seg.times[index])/(seg.times[index+1]-seg.times[index]),0,1);
+      const progress = (index+blend)/(seg.times.length-1);
+      seg.posCurve.getPoint(progress,desiredPos);
+      seg.tgtCurve.getPoint(progress,desiredTgt);
+      fov = T.MathUtils.lerp(seg.lenses[index],seg.lenses[index+1],smooth(blend));
+      const stop = seg.stops.find(entry=>localSec>=entry.start && localSec<entry.end);
+      if (stop?.dolly) {
+        const start = seg.times.indexOf(stop.start)/(seg.times.length-1);
+        const reference = seg.posCurve.getPoint(start).distanceTo(seg.tgtCurve.getPoint(start));
+        const distance = desiredPos.distanceTo(desiredTgt);
+        fov = T.MathUtils.radToDeg(2*Math.atan(Math.tan(T.MathUtils.degToRad(19)/2)*reference/Math.max(distance,1e-3)));
+      }
+      captionSeg = {...seg,cn:stop?.name || '',dur:stop ? stop.end-stop.start : seg.dur};
+      captionTime = stop ? localSec-stop.start : localSec;
+    } else {
+      // 视线目标比机位略微延迟。
+      const easedTgt = quint(T.MathUtils.clamp(localT * .96 + .02, 0, 1));
+      seg.posCurve.getPointAt(easedPos, desiredPos);
+      seg.tgtCurve.getPointAt(easedTgt, desiredTgt);
+    }
 
     // 低频云台呼吸微漂移（收尾大航拍减弱）
     const driftScale = seg.id === 'finale' ? .04 : .11;
@@ -184,13 +217,11 @@ export function createCinematicTour(twin, { onHint, onStop } = {}) {
       desiredPos.y = Math.max(desiredPos.y, floor + 1.2 * walk.scale);
     }
 
-    const fov = T.MathUtils.lerp(seg.fov[0], seg.fov[1], easedPos);
-    const localSec = clamped - seg.start;
-    const captionOpacity = localSec < .45
-      ? Math.max(0, (localSec - .12) / .33)
-      : Math.min(1, Math.max(0, (seg.dur - localSec - .2) / .65));
+    const captionOpacity = captionTime < .45
+      ? Math.max(0, (captionTime - .12) / .33)
+      : Math.min(1, Math.max(0, (captionSeg.dur - captionTime - .2) / .65));
 
-    return { seg, fov, localSec, captionOpacity };
+    return { seg:captionSeg, fov, localSec, captionOpacity };
   }
 
   function updateCaption(seg, opacity) {
@@ -206,12 +237,13 @@ export function createCinematicTour(twin, { onHint, onStop } = {}) {
     if (!recorder || recorder.state !== 'recording' || !muxCanvas || !muxCtx) return;
     const src = walk.canvas;
     if (!src.width || !src.height) return;
-    if (muxCanvas.width !== src.width || muxCanvas.height !== src.height) {
-      muxCanvas.width = src.width;
-      muxCanvas.height = src.height;
-    }
+    // The game changes render resolution dynamically. Keep the encoder's frame size fixed.
     const w = muxCanvas.width, h = muxCanvas.height;
-    muxCtx.drawImage(src, 0, 0, w, h);
+    const scale = Math.min(w / src.width, h / src.height);
+    const dw = Math.round(src.width * scale), dh = Math.round(src.height * scale);
+    muxCtx.fillStyle = '#000';
+    muxCtx.fillRect(0, 0, w, h);
+    muxCtx.drawImage(src, Math.floor((w-dw)/2), Math.floor((h-dh)/2), dw, dh);
     if (captionOpacity > .02) {
       muxCtx.save();
       muxCtx.globalAlpha = captionOpacity;
@@ -238,18 +270,23 @@ export function createCinematicTour(twin, { onHint, onStop } = {}) {
     if (!recorder) return;
     const rec = recorder;
     recorder = null;
+    saveButton.hidden = true;
     rec._cancelled = cancelled;
     if (rec.state !== 'inactive') rec.stop();
   }
 
-  function start(camera, { withMood = true, record = false } = {}) {
+  function start(camera, { withMood = true, record = false, shots } = {}) {
     if (!camera) return;
+    compiled = shots ? buildSplines(shots) : defaultShots;
+    frameCaption = null;
+    customStartedAt = null;
     active = true;
     elapsed = 0;
     currentShotId = '';
     if (withMood) applyRainNightMood();
     const { seg, fov, captionOpacity } = sampleAt(0);
     currentShotId = seg.id;
+    frameCaption = {seg, captionOpacity};
     livePos.copy(desiredPos);
     liveTgt.copy(desiredTgt);
     camera.position.copy(livePos);
@@ -260,52 +297,77 @@ export function createCinematicTour(twin, { onHint, onStop } = {}) {
     updateCaption(seg, captionOpacity);
     document.body.classList.add('echo-camera-shot', 'echo-tour-playing');
 
-    if (record) beginMediaRecorder();
+    if (record) {
+      try { beginMediaRecorder(Boolean(shots)); }
+      catch (error) {
+        stop({ silent: true });
+        onHint?.(error.message || '视频录制无法启动，请重试。');
+        return false;
+      }
+    }
     else onHint?.('电影巡游已开启 · [ / ] 切机位 · R 录制短片 · 移动或 G 接管', { duration: 3200 });
     requestRender(3);
   }
 
-  function beginMediaRecorder() {
-    if (typeof MediaRecorder === 'undefined') {
-      onHint?.('当前浏览器不支持直接录制视频。', { duration: 3200 });
-      return;
+  function beginMediaRecorder(custom) {
+    if (typeof MediaRecorder === 'undefined' || !HTMLCanvasElement.prototype.captureStream) {
+      throw new Error('当前浏览器不支持录制，请用 Chrome、Edge 或 Safari 打开。');
     }
     stopRecording(true);
     muxCanvas = document.createElement('canvas');
-    muxCanvas.width = walk.canvas.width || 1920;
-    muxCanvas.height = walk.canvas.height || 1080;
+    muxCanvas.width = Math.max(2, Math.floor((walk.canvas.width || 1920)/2)*2);
+    muxCanvas.height = Math.max(2, Math.floor((walk.canvas.height || 1080)/2)*2);
     muxCtx = muxCanvas.getContext('2d');
     const candidates = [
-      { mime: 'video/mp4;codecs=avc1.42E01E', ext: 'mp4' },
+      { mime: 'video/mp4;codecs=avc1.420028', ext: 'mp4' },
       { mime: 'video/mp4', ext: 'mp4' },
       { mime: 'video/webm;codecs=vp9', ext: 'webm' },
       { mime: 'video/webm', ext: 'webm' },
     ];
-    const picked = candidates.find(c => MediaRecorder.isTypeSupported(c.mime)) ?? { mime: '', ext: 'webm' };
+    const mime = candidates.find(c => MediaRecorder.isTypeSupported(c.mime))?.mime || '';
     const stream = muxCanvas.captureStream(30);
     const chunks = [];
-    const rec = new MediaRecorder(stream, {
-      ...(picked.mime ? { mimeType: picked.mime } : {}),
-      videoBitsPerSecond: 16_000_000,
-    });
+    let rec;
+    try {
+      rec = new MediaRecorder(stream, {
+        ...(mime ? { mimeType: mime } : {}),
+        videoBitsPerSecond: 16_000_000,
+      });
+      rec.start(250);
+    } catch (error) {
+      stream.getTracks().forEach(track => track.stop());
+      throw error;
+    }
     rec.ondataavailable = e => { if (e.data?.size > 0) chunks.push(e.data); };
     rec.onstop = () => {
-      if (rec._cancelled || !chunks.length) return;
-      const blob = new Blob(chunks, { type: picked.mime || 'video/webm' });
+      stream.getTracks().forEach(track => track.stop());
+      if (rec._cancelled) return;
+      if (!chunks.length) { onHint?.('没有录到画面，请保持页面在前台后重试。'); return; }
+      const type = rec.mimeType || chunks[0].type || mime || 'video/webm';
+      const ext = type.startsWith('video/mp4') ? 'mp4' : 'webm';
+      const blob = new Blob(chunks, { type });
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
-      a.download = `校园回声-雨夜电影巡游.${picked.ext}`;
+      a.download = `校园回声-${custom ? '自选运镜' : '雨夜电影巡游'}.${ext}`;
       document.body.append(a);
       a.click();
       a.remove();
       setTimeout(() => URL.revokeObjectURL(url), 15_000);
-      onHint?.(`电影短片已导出（${picked.ext.toUpperCase()}）`, { duration: 4200 });
+      onHint?.(`电影短片已导出（${ext.toUpperCase()}）`, { duration: 4200 });
     };
-    rec.start(250);
+    rec.onerror = () => {
+      if (recorder !== rec) return;
+      stopRecording(true);
+      stream.getTracks().forEach(track => track.stop());
+      stop({ silent: true });
+      onHint?.('录制中断，请重试。');
+    };
     recorder = rec;
+    if (custom) saveButton.textContent = compiled[0].times?'一镜到底 · 结束并保存':`镜头 1/${compiled.length} · 结束并保存`;
+    saveButton.hidden = !custom;
     recordTimer = 0;
-    onHint?.('正在录制雨夜电影巡游… 再次按 R 可提前结束并保存', { duration: 3600 });
+    onHint?.(custom ? '正在录制自选镜头，完成后自动下载。按 R 可提前保存。' : '正在录制雨夜电影巡游… 再次按 R 可提前结束并保存', { duration: 3600 });
   }
 
   function stop({ restore = true, silent = false } = {}) {
@@ -327,10 +389,11 @@ export function createCinematicTour(twin, { onHint, onStop } = {}) {
   }
 
   function jumpShot(delta, camera) {
-    if (!active || !camera) return;
+    if (!active || !camera || compiled.length<2) return;
     const idx = compiled.findIndex(s => s.id === currentShotId);
     const next = compiled[(Math.max(0, idx) + delta + compiled.length) % compiled.length];
     elapsed = next.start;
+    if (customStartedAt!==null) customStartedAt=performance.now();
     currentShotId = '';
     tick(0, camera, true);
     onHint?.(`机位 ${next.index + 1}/${compiled.length} · ${next.cn}`, { duration: 1800 });
@@ -352,7 +415,7 @@ export function createCinematicTour(twin, { onHint, onStop } = {}) {
     camera.updateMatrixWorld();
     updateCaption(seg, captionOpacity);
     requestRender(3);
-    return { seg, fov, captionOpacity, totalDuration };
+    return { seg, fov, captionOpacity, totalDuration: duration() };
   }
 
   function tick(dt, camera, snap = false) {
@@ -361,15 +424,23 @@ export function createCinematicTour(twin, { onHint, onStop } = {}) {
       twin.weather.surface.wet = .94;
       twin.weather.surface.wetHold = 3600;
     }
-    elapsed += dt;
-    if (elapsed >= totalDuration) {
+    if (customStartedAt===null) elapsed+=dt;
+    else {
+      const now=performance.now();
+      // Keep every shot on slower GPUs, even if a frame takes longer than a cut.
+      elapsed+=Math.min(.25,(now-customStartedAt)/1000);
+      customStartedAt=now;
+    }
+    if (elapsed >= duration()) {
       stop({ restore: true, silent: Boolean(recorder) });
       return true;
     }
     const { seg, fov, captionOpacity } = sampleAt(elapsed);
     const cut = snap || seg.id !== currentShotId;
+    if (recorder && compiled!==defaultShots && cut) saveButton.textContent=
+      `镜头 ${seg.index+1}/${compiled.length} · 结束并保存`;
     currentShotId = seg.id;
-    if (cut) {
+    if (cut || seg.times) {
       livePos.copy(desiredPos);
       liveTgt.copy(desiredTgt);
     } else {
@@ -379,7 +450,7 @@ export function createCinematicTour(twin, { onHint, onStop } = {}) {
     camera.position.copy(livePos);
     camera.up.set(0, 1, 0);
     camera.lookAt(liveTgt);
-    camera.fov = cut ? fov : T.MathUtils.damp(camera.fov, fov, 6, dt);
+    camera.fov = cut || seg.times ? fov : T.MathUtils.damp(camera.fov, fov, 6, dt);
     camera.updateProjectionMatrix();
     updateCaption(seg, captionOpacity);
 
@@ -387,7 +458,7 @@ export function createCinematicTour(twin, { onHint, onStop } = {}) {
       recordTimer += dt;
       if (recordTimer >= 1 / 30) {
         recordTimer %= 1 / 30;
-        drawMuxFrame(seg, captionOpacity);
+        frameCaption = {seg, captionOpacity};
       }
     }
     requestRender(2);
@@ -396,6 +467,12 @@ export function createCinematicTour(twin, { onHint, onStop } = {}) {
 
   return {
     start,
+    afterRender() {
+      if (!frameCaption) return;
+      if (recorder && compiled!==defaultShots && customStartedAt===null) customStartedAt=performance.now();
+      drawMuxFrame(frameCaption.seg, frameCaption.captionOpacity);
+      frameCaption = null;
+    },
     stop,
     tick,
     seek,
@@ -410,7 +487,7 @@ export function createCinematicTour(twin, { onHint, onStop } = {}) {
     },
     get active() { return active; },
     get recording() { return Boolean(recorder); },
-    get totalDuration() { return totalDuration; },
+    get totalDuration() { return duration(); },
     shots: compiled,
   };
 }

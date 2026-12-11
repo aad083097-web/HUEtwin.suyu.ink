@@ -11,7 +11,7 @@ export const GRASS_COLORS = {
   Grass1:'#6d8947', Grass2:'#718f48', Grass3:'#77944a', GrassMountain1:'#698645',
 };
 // 白雏菊（Daisy）与羽扇豆（Lupin1）不再加载：这两种花（白色大花团 / 一根茎上串好几朵淡紫粉花）用户要去掉。
-export const DETAILS = ['Fern1', 'Fern2', 'Reeds', 'Boulder1', 'Stone2'];
+export const DETAILS = ['Boulder1', 'Stone2'];
 const AERIAL_TREES = TREES.filter(name => !name.startsWith('Bush'));
 
 const MAPS = [

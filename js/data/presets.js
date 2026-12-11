@@ -25,7 +25,7 @@ export const SEASONS = {
     groundSnow: 0, leaves: 0, snowFall: 0, ice: 0,
   },
   autumn: {
-    dormancy: 0, grassCure: .68, bloom: 0, fireflies: 0, crickets: 0,
+    dormancy: 0, grassCure: .84, bloom: 0, fireflies: 0, crickets: 0,
     label: '秋', hint: '金黄橙红 · 暖金斜射光 · 落叶飘落',
     declination: -4,                            // 秋分后（10 月中）
     sunIntensity: 2.9,

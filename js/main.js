@@ -1,16 +1,17 @@
-import { getCampusContent } from './echo/campus-content-fetch.js';
+import { getCampusContent } from './echo/campus-content-fetch.js?v=20261211-light';
+import { placementLampLenses } from './echo/campus-lamp-lenses.js';
 import { makeContentModel } from './echo/campus-content-model.js';
 import { createObstacleField } from './echo/campus-obstacles.js';
 import { createTextDecalMesh } from './text-decal.js';
 // 入口：创建渲染器/相机 → 加载模型 → 搭环境 → 接天气/季节/交互/UI → 按需渲染循环
 import * as THREE from 'three';
 import './fog.js';                      // 必须最先执行：替换 three 内置的雾着色器（朝日染色），所有材质编译前生效
-import { loadCampus, createLibraryFlagWind, nodePath, LIBRARY_MEADOW, LIBRARY_PLAZA_LAWN } from './model.js?v=20261210-turf';
+import { loadCampus, createLibraryFlagWind, nodePath, LIBRARY_MEADOW, LIBRARY_PLAZA_LAWN } from './model.js?v=20261211-zones2';
 import { applyRoadSurfaces } from './road-surfaces.js';
 import { createEnvironmentControls, createTimeTransition, shortestHourDelta } from './environment-controls.mjs';
-import { createCampusBatches } from './campusBatches.js';
-import { createSceneVisibility } from './sceneVisibility.js';
-import { Environment } from './environment.js';
+import { createCampusBatches, splitFenceDetails } from './campusBatches.js?v=20261211-spatial';
+import { createSceneVisibility } from './sceneVisibility.js?v=20261211-zones';
+import { Environment } from './environment.js?v=20261211-p0';
 import { setLowCostMaterials } from './materialFx.js';
 import { WeatherSystem } from './weather.js?v=20261210-fog';
 import { SeasonSystem } from './season.js';
@@ -19,7 +20,6 @@ import { setCivicNight } from './facadeFloors.js';
 import { DayTime } from './daytime.js';
 import { Particles } from './particles.js';
 import { createSeasonInsects } from './season-insects.js';
-import { createLibraryPlanting, loadMeadowPlants } from './library-meadow.js';
 import { Interaction } from './interaction.js';
 import { Walk } from './walk.js';
 import { attachLakeIce } from './lake-ice-render.js';
@@ -32,19 +32,19 @@ import { installTapFallback } from './echo/tap.js';
 import { installWeChatHint } from './echo/wechat.js';
 import { createForestAudibility, nearbyGrass, wildlifeLevels } from './forest-audio.js';
 import { spaceCampusTrees } from './tree-spacing.mjs';
-import { createCampusGrass } from './campus-grass.js?v=20261210-fog';
+import { createCampusGrass } from './campus-grass.js?v=20261211-landscape';
 import { createGrass } from './grass.js';
 import { loadSyntyGrass, bakeGrassAtlas } from './playground-grass.js';
 import { SCENERY_PRESETS } from './render-range.mjs';
 import { isPlaygroundFieldName, isPlaygroundInfieldMesh } from './playground-surfaces.mjs';
 import { createPlantGround } from './plantGround.js';
-import { addCampusHedges, isHedgePlaceholder } from './campusHedges.js';
-import { createNight, createSurfaceHeight } from './night.js?v=20261210-wall';
+import { addCampusHedges, isHedgePlaceholder } from './campusHedges.js?v=20261211-verges';
+import { createNight, createSurfaceHeight } from './night.js?v=20261211-lakeside';
 import { createCity } from './city.js';
 import { applyLibraryPreview } from './libraryPreview.js';
-import { loadPureNature, loadGroundMaps } from './pureNatureAssets.js';
-import { createPureNaturePlants } from './pureNaturePlants.js?v=20261210-gap14';
-import { applyPureSurfaces, PURE_WATER, shapeCampusLake } from './pureNatureSurfaces.js?v=20261210-wall';
+import { loadPureNature, loadGroundMaps } from './pureNatureAssets.js?v=20261211-lakeside';
+import { createPureNaturePlants } from './pureNaturePlants.js?v=20261211-lakeside';
+import { applyPureSurfaces, PURE_WATER, shapeCampusLake } from './pureNatureSurfaces.js?v=20261211-lakeside';
 import { createPerformance, MODE_NAMES, MODE_SHORT_SIDE, resizeRenderer } from './performance.js';
 import { DESKTOP_RATIO_CAP, CINEMATIC_RATIO_CAP, UHD_RATIO_CAP } from './render-scale.mjs';
 import { PostFX } from './postfx.js';
@@ -87,6 +87,42 @@ function showFatal(title, detail, temporary = false) {
 }
 
 // 移动端把过大的贴图降采样：只在内存紧张的手机上做，桌面保持原尺寸。
+function fitHillPath(model) {
+  const name = mesh => mesh.userData.name || mesh.name;
+  let hill, path;
+  model.traverse(mesh => {
+    if (!mesh.isMesh) return;
+    if (name(mesh) === '情人坡__校园草地') hill = mesh;
+    if (name(mesh) === '校园地表 · 土路贴地材质') path = mesh;
+  });
+  if (!hill || !path) return;
+  model.updateMatrixWorld(true);
+  const inverse = model.matrixWorld.clone().invert();
+  const ground = new THREE.Group();
+  const surface = new THREE.Mesh(hill.geometry);
+  surface.matrix.copy(inverse).multiply(hill.matrixWorld);
+  surface.matrixAutoUpdate = false;
+  ground.add(surface);
+  const height = createSurfaceHeight(ground, () => true, .02);
+  const transform = inverse.multiply(path.matrixWorld);
+  const back = transform.clone().invert();
+  const geometry = path.geometry.clone();
+  const position = geometry.attributes.position;
+  const point = new THREE.Vector3();
+  for (let i = 0; i < position.count; i++) {
+    point.fromBufferAttribute(position, i).applyMatrix4(transform);
+    const y = height(point.x, point.z);
+    if (y === undefined) continue;
+    point.y = Math.max(point.y, y + .075);
+    point.applyMatrix4(back);
+    position.setXYZ(i, point.x, point.y, point.z);
+  }
+  geometry.computeVertexNormals();
+  geometry.computeBoundingBox();
+  geometry.computeBoundingSphere();
+  path.geometry = geometry;
+}
+
 function slimTextures(root, maxSize) {
   const seen = new Set();
   root.traverse(node => {
@@ -230,10 +266,10 @@ async function start() {
     ? loadGroundMaps().catch(error => { console.warn('[地表草皮] 贴图加载失败', error); return null; })
     : null;
   const campusRequest = prepareCampus();
-  const gameModule = echoMode ? import('./echo/game.js?v=20261210-fog').catch(error => ({error})) : null;
-  const treesModule = import('./trees.js?v=20261210-turf').catch(error => ({ error }));
+  const gameModule = echoMode ? import('./echo/game.js?v=20261211-landscape').catch(error => ({error})) : null;
+  const treesModule = import('./trees.js?v=20261211-landscape').catch(error => ({ error }));
   const physicsModule = echoMode
-    ? import('./campusPhysics.js?v=20261210-wall').catch(error => ({ error }))
+    ? import('./campusPhysics.js?v=20261211-p0').catch(error => ({ error }))
     : null;
   let campus;
   try {
@@ -247,9 +283,11 @@ async function start() {
   ui.stage(2);
   const { model, animations, box, pick, stats } = campus;
   console.info('[model] 修复统计', stats);
+
   if (libraryPreview) applyLibraryPreview(model);
   if (!model.userData.paperAppearance) applyRoadSurfaces(model);
   shapeCampusLake(model);
+  fitHillPath(model);
   // 手机上把校园贴图压到 1024 以内：校园那几张 2048 的图在 iPhone 上就吃掉几十 MB 显存，
   // 加上车、猫狗、人物的贴图，微信的 WebView 很容易被系统判定超限而整页重载。
   if (isMobile) slimTextures(model, 1024);
@@ -300,17 +338,7 @@ async function start() {
   const plantHeight = createPlantGround(model);
   const plants = [];
   const meadowAt = createSurfaceHeight(model, mesh => (mesh.userData.name || mesh.name) === LIBRARY_MEADOW);
-  const meadowBounds = new THREE.Box3(), patchBounds = new THREE.Box3();
   const modelInverse = model.matrixWorld.clone().invert();
-  model.traverse(mesh => {
-    if (!mesh.isMesh) return;
-    const name = mesh.userData.name || mesh.name;
-    if (name === LIBRARY_MEADOW) meadowBounds.union(patchBounds.setFromObject(mesh).applyMatrix4(modelInverse));
-  });
-  const meadowPlants = nature ? loadMeadowPlants().catch(error => {
-    console.warn('[图书馆花草素材]', error);
-    return null;
-  }) : null;
   const plazaLawn = createSurfaceHeight(model, mesh => {
     const name = mesh.userData.name || mesh.name;
     return LIBRARY_PLAZA_LAWN.test(name) || /(?:square__|plaza|广场).*(?:草坪|草地|种植池|绿篱底)/i.test(name);
@@ -318,12 +346,6 @@ async function start() {
   const surfaceAt = createSurfaceHeight(model, (m) =>
     m.visible && !m.isInstancedMesh && !isHedgePlaceholder(m) && !/^(terrain|site_base)/.test(m.name) &&
     !/屋面|屋盖|围墙|外墙/.test(m.userData.name || m.name) && !PURE_WATER.test(m.userData.name || m.name));
-  addCampusHedges(model, (x, z, base) => {
-    const soil = plantHeight(x, z);
-    const surface = surfaceAt(x, z);
-    if (surface !== undefined && surface <= (soil ?? base) + .45) return Math.max(soil ?? -Infinity, surface);
-    return soil;
-  }, {distanceLOD:true});
   // 调试用：直接查某点的草坪高度 / 最高非地形面 / 铺装高度，排查“这块地为什么不长草”
   const plantQuery = { height: plantHeight, surface: surfaceAt, plazaLawn, meadow: meadowAt };
   const addPlants = layer => {
@@ -426,6 +448,7 @@ async function start() {
   // 注意必须含「绿化带 / 草带 / 绿带」：`道路改版 · 内环1米绿化带 · 铺装修订` 名字里有「道路」，
   // 不加这几个词它就被当成沥青路 → 整块进硬化位图 → 内圈一大片地全是「窄缝」不长草。
   const LAWNLIKE = /草坪|草地|草坡|草床|花草地|植草|嵌草|绿篱底|树冠|灌木丛底|树池|绿化带|草带|绿带|绿地(?!硬化)/;
+  const isTerrainUnderlay = name => /^(?:terrain|site_base)/i.test(name) || name === '校园地表 · 连续底面';
   const isRoadLike = name => ROADLIKE.test(name) && !LAWNLIKE.test(name);
   const isPlantableMesh = mesh => {
     const name = mesh.userData.name || mesh.name;
@@ -439,7 +462,7 @@ async function start() {
   const pavedTopAt = createSurfaceHeight(model, mesh => {
     if (!mesh.visible || mesh.isInstancedMesh) return false;
     const name = mesh.userData.name || mesh.name;
-    if (/^(?:terrain|site_base)/.test(name) || PURE_WATER.test(name)) return false;
+    if (isTerrainUnderlay(name) || PURE_WATER.test(name)) return false;
     if (/屋面|屋盖|围墙|外墙/.test(name) || isHedgePlaceholder(mesh)) return false;
     return !isPlantableMesh(mesh);
   }, .35);
@@ -478,7 +501,7 @@ async function start() {
     const SOFT = /草|lawn|植被|绿篱|灌木|树冠|树池|竹|藤|花卉|花坛|水面|湖|湿地|河|岸/i;
     const isHard = mesh => {
       const name = mesh.userData.name || mesh.name;
-      if (/^(?:terrain|site_base)/i.test(name)) return false;            // 底层地形
+      if (isTerrainUnderlay(name)) return false;
       if (isPlaygroundFieldName(name)) return true;                       // 操场/球场/跑道：硬地
       if (isRoadLike(name)) return true;                                  // 名字带「绿地」的路也是路
       if (isPlantableMesh(mesh)) return false;                            // 草坪、种植面
@@ -538,7 +561,7 @@ async function start() {
       if (!mesh.isMesh) return;
       const name = mesh.userData.name || mesh.name;
       if (!FIELD_BOX.test(name)) return;
-      if (/草球场|绿地|草坪球/.test(name)) return;      // 草球场 / 绿地是真草坪，不能填进硬地
+      if (/草球场|绿地|草坪球|栅栏|围栏|围墙/.test(name)) return;      // 草球场 / 绿地是真草坪，不能填进硬地
       const fieldBox = new THREE.Box3().setFromObject(mesh).applyMatrix4(modelInverse);
       if (fieldBox.max.y - fieldBox.min.y > 4) return;      // 围网、看台、建筑这类纵向构件不参与
       const fi0 = Math.max(0, cI(fieldBox.min.x)), fi1 = Math.min(W - 1, cI(fieldBox.max.x));
@@ -627,18 +650,19 @@ async function start() {
     if (grassAsset.error) throw grassAsset.error;
     const grassAtlas=bakeGrassAtlas(renderer,grassAsset);
     campusGrassLoading=createCampusGrass({
-      model,bounds:box,renderView,mobileFlowers:touchMode,asset:grassAsset,atlas:grassAtlas,
+      model,bounds:box,renderView,mobile:touchMode,asset:grassAsset,atlas:grassAtlas,
+      plantingOverrides:q.has('gap') ? null : campus.grassLayout,
       heightAt:(x,z)=>plazaLawn(x,z) ?? plantHeight(x,z),
       canSample:(x,z)=>!narrowGapAt(x,z),
-      canPlant:(x,z,y)=>!blockedBySurface(x,z,y) && waterAt(x,z)===undefined,
+      canPlant:(x,z,y,original)=>(original || !blockedBySurface(x,z,y)) && waterAt(x,z)===undefined,
     });
   } catch (error) {
     // Preserve entry on older hosts that don't have the licensed meadow pack.
     console.warn('[原版草坪] 资源未能加载，使用内置草坪',error);
-    addPlants(createGrass(plantHeight,surfaceAt,meadowAt,waterAt,{mobile:touchMode,blockedAt}));
+    addPlants(createGrass(plantHeight,surfaceAt,meadowAt,waterAt,{mobile:touchMode,blockedAt, flowersEnabled:false}));
   }
   const vergeAt = createSurfaceHeight(model, mesh =>
-    (mesh.userData.name || mesh.name) === '道路改版 · 内环1米绿化带', .35);
+    (mesh.userData.name || mesh.name) === '道路改版 · 内环1米绿化带' && mesh.material.userData.paperLawn, .35);
   // 保留广场的树池，沿新道路的树根落在绿化带或人行道外侧。
   const PAVEMENT = /^(?:校园道路[ ·]|校园车行路网|校园支路|roads__|.*_(?:earth|concrete)_path__|.*boardwalk__)|步道|土径|人行道|铺装|地砖|硬化|盲道|栈道|停车|球场|塑胶跑道|水泥地/;
   const pavementAt = createSurfaceHeight(model, mesh => {
@@ -648,6 +672,17 @@ async function start() {
     const isVegetation = materials.some(mat => mat.defines?.IS_LAWN !== undefined || mat.defines?.PN_MIXED_GROUND !== undefined);
     return !isVegetation && (namedRoad.test(name) || PAVEMENT.test(name)) && !/屋盖|屋面/.test(name);
   }, .35);
+  const asphaltAt = createSurfaceHeight(model, mesh => {
+    const name = mesh.userData.name || mesh.name;
+    return /连续沥青|分区沥青|沥青接驳|车行路网|水泥小路|双侧1米自行车道/.test(name);
+  }, .35);
+  addCampusHedges(model, plantHeight, {distanceLOD:true, plantingAt(x,z,roadside) {
+    if (roadside) return;
+    const y = plantHeight(x,z);
+    if (y === undefined || waterAt(x,z) !== undefined) return;
+    if ((asphaltAt(x,z) ?? -Infinity) >= y-.035 || (pavementAt(x,z) ?? -Infinity) >= y-.015) return;
+    return y;
+  }});
   const treeGroundAt = (x, z) => {
     const verge = vergeAt(x, z);
     if (verge !== undefined) return verge;
@@ -676,7 +711,23 @@ async function start() {
   }
   const content=await environmentLoading.content;
   const customTypes=new Map((content.types??[]).map(type=>[type.id,type]));
-  const markedTrees=content.placements.filter(point=>point.kind==='tree'&&treeOnLand([point.x,point.z]));
+  const placementGround = (x, z) => {
+    const grass = plantHeight(x, z);
+    const surface = surfaceAt(x, z, grass === undefined ? Infinity : grass + 1.2);
+    return surface ?? grass;
+  };
+  const groundForPlacement = (x, z) => {
+    const direct = placementGround(x, z);
+    if (direct !== undefined) return direct;
+    if (waterAt(x, z) !== undefined) return;
+    for (const radius of [.25, .6, 1.2, 2.4]) {
+      for (const [dx, dz] of [[-1, 0], [1, 0], [0, -1], [0, 1], [-.7, -.7], [-.7, .7], [.7, -.7], [.7, .7]]) {
+        const nearby = placementGround(x + dx * radius, z + dz * radius);
+        if (nearby !== undefined) return nearby;
+      }
+    }
+  };
+  const markedTrees=content.placements.filter(point=>point.kind==='tree'&&waterAt(point.x,point.z)===undefined);
   const staticContent=new THREE.Group();
   staticContent.name='管理端投放';
   staticContent.position.copy(model.position);
@@ -686,11 +737,12 @@ async function start() {
   const obstacles = createObstacleField();
   const seats = [];
   const seatBox = new THREE.Box3(), seatSize = new THREE.Vector3(), seatCenter = new THREE.Vector3();
-  function attachPlacement(point,y,onReady) {
+  function attachPlacement(point,y) {
     const type=customTypes.get(point.type);
     if (!type||y===undefined) return;
-    void makeContentModel(type).then(({root})=>{
+    return makeContentModel(type).then(({root})=>{
       root.name=point.name;
+      root.userData.placementId=point.id;
       const yOff = Number.isFinite(point.yOffset) ? point.yOffset : 0;
       const sc = Math.max(0.1, Math.min(10, Number(point.scale) || 1));
       const ax = Math.max(0.2, Math.min(5, Number(point.aspectX) || 1));
@@ -729,11 +781,11 @@ async function start() {
           });
         }
       }
-      onReady?.();
       requestRender();
+      return root;
     }).catch(error=>console.warn('投放模型未能加载',point.name,error));
   }
-  let purePlants = null, treeRows = [], forestAudibility, meadowLayer;
+  let purePlants = null, treeRows = [], forestAudibility;
   try {
     const { data, error } = await environmentLoading.trees;
     if (error) throw error;
@@ -762,13 +814,7 @@ async function start() {
     }, []);
     treeRows = data.trees;
     if (nature) {
-      const localPlants = await meadowPlants;
-      // meadowAt 不再传进去：花海那块地也按普通草地长野花，不然会出现"矩形里一棵不长"的空洞。
-      purePlants = createPureNaturePlants(nature, data, plantHeight, surfaceAt, waterAt, blockedAt, plazaLawn, () => undefined, localPlants);
-      // 原来这里还会在「图书馆西南花草地」的包围盒（x -128..-60, z 130..246）里再铺一层高密度花海，
-      // 结果草地被这一块矩形生生切开：矩形里花挤成一片、外面一朵没有，边界就是那条明暗分界线。
-      // 现在整块取消，花统一由 purePlants 的野花层按同一套规则铺。
-      // (localPlants 仍然传进 purePlants 当 Flower01 / Flower07 的几何资源用)
+      purePlants = createPureNaturePlants(nature, data, plantHeight, surfaceAt, waterAt, blockedAt, plazaLawn);
       addPlants(purePlants);
       treeRows = purePlants.campusTrees.trees;
       addPlants(createTrees(purePlants.campusTrees, treeGroundAt, {renderView}));
@@ -779,12 +825,12 @@ async function start() {
     }
     if (markedTrees.length) {
       const rows=markedTrees.map(point=>{
-        const ground=treeGroundAt(point.x,point.z)??0;
+        const ground=groundForPlacement(point.x,point.z)??0;
         return [point.x,point.z,ground,5,customTypes.get(point.type)?.size??8,data.species.indexOf(point.species),ground,point.bearing];
       });
       const builtIn=rows.filter((_,i)=>!markedTrees[i].type);
-      if(builtIn.length) addPlants(createTrees({species:data.species,trees:builtIn},treeGroundAt,{renderView}));
-      for(const point of markedTrees) attachPlacement(point,treeGroundAt(point.x,point.z));
+      if(builtIn.length) addPlants(createTrees({species:data.species,trees:builtIn},groundForPlacement,{renderView}));
+      for(const point of markedTrees) attachPlacement(point,groundForPlacement(point.x,point.z));
       treeRows=[...treeRows,...rows];
     }
     if (echoMode) forestAudibility = createForestAudibility(purePlants?.woodlandTrees ?? treeRows, data.species.indexOf('bush'));
@@ -796,8 +842,15 @@ async function start() {
   try {
     const { data, error } = await environmentLoading.night;
     if (error) throw error;
+    const roofAt = createSurfaceHeight(model, mesh => {
+      const name = mesh.userData.name || mesh.name;
+      return /屋面|屋盖|屋顶|结构底板|环廊楼板|雨棚|连廊|楼顶/.test(name);
+    }, .22);
+    const insideBuilding = (x,z) => [[0,0],[.28,0],[-.28,0],[0,.28],[0,-.28]]
+      .some(([dx,dz])=>roofAt(x+dx,z+dz)!==undefined);
     // 灯脚取绿化带或地表，光照仍按周围实际铺装投射。
     const lampGround = (x, z) => {
+      if (insideBuilding(x,z)) return undefined;
       const verge = vergeAt(x, z);
       if (verge !== undefined) return verge;
       if (streetAt(x, z) !== undefined) return undefined;
@@ -822,14 +875,32 @@ async function start() {
       out.push(next);
       return out;
     }, []);
-    const lampPoints=content.placements.filter(point=>point.kind==='lamp');
-    const lampRows=lampPoints.map(point=>{
-      const yaw=THREE.MathUtils.degToRad(point.bearing), height=customTypes.get(point.type)?.size??(point.variant==='path'?3.4:6.55);
-      return [point.x,point.z,Math.sin(yaw),-Math.cos(yaw),point.id,height];
+    const lampPoints=content.placements.filter(point=>point.kind==='lamp'&&!insideBuilding(point.x,point.z));
+    if (isDebug) plantQuery.roof = roofAt;
+    const lampRows=await Promise.all(lampPoints.map(async point=>{
+      const yaw=THREE.MathUtils.degToRad(point.bearing);
+      const type=customTypes.get(point.type);
+      const y=groundForPlacement(point.x,point.z);
+      const root=await attachPlacement(point,y);
+      const height=(type?.size??(point.variant==='path'?3.4:6.55))*(point.scale??1)*(point.aspectY??1);
+      const custom=root ? { y: root.position.y, lenses: placementLampLenses(root,type,staticContent) } : undefined;
+      if (custom?.lenses.length >= 4) {
+        const forward = root.getWorldDirection(new THREE.Vector3());
+        custom.flood = [forward.x, forward.z];
+      }
+      return [point.x,point.z,Math.sin(yaw),-Math.cos(yaw),point.id,height,'single',custom ?? { y, fallback: true }];
+    }));
+    const litPavementAt = (x,z) => {
+      if (insideBuilding(x,z)) return;
+      const surface = surfaceAt(x,z);
+      const grass = plantHeight(x,z);
+      if (surface !== undefined && (grass === undefined || Math.abs(surface-grass) >= .06)) return surface;
+    };
+    night = createNight({...data,lamps:[...baseLamps,...lampRows]}, surfaceAt, {
+      mobile: isMobile, lampGround, renderView, pavedAt: litPavementAt,
+      headAllowed: (x,z)=>roofAt(x,z)===undefined,
     });
-    night = createNight({...data,lamps:[...baseLamps,...lampRows]}, surfaceAt, { mobile: isMobile, lampGround, renderView });
     night.attach(model);
-    for(const point of lampPoints) attachPlacement(point,lampGround(point.x,point.z),()=>night.hidePost(point.id));
     scene.add(night.group);
     console.info('[night]', night.stats);
   } catch (error) {
@@ -839,7 +910,8 @@ async function start() {
   // 摆件（管理端「其他投放」）：自定义 GLB 立在最近的地面上；贴字吸附在对应墙面/地面
   for (const point of content.placements) {
     if (point.kind === 'prop') {
-      const y = surfaceAt(point.x, point.z) ?? plantHeight(point.x, point.z);
+      // Match the editor's datum when an authored prop sits over a gap or water.
+      const y = groundForPlacement(point.x, point.z) ?? 0;
       attachPlacement(point, y);
     } else if (point.kind === 'text') {
       staticContent.add(createTextDecalMesh(point));
@@ -852,8 +924,6 @@ async function start() {
   const visibility = createSceneVisibility(scene, {mobile: isMobile, shadow: env.sun});
   for (const update of renderViewUpdates) visibility.addInstances(update);
   visibility.attach(model, {extractWalls: true});
-  if (night) visibility.attach(night.group, {maxDistance: 105, includeHidden: true});
-  if (meadowLayer) visibility.attach(meadowLayer.group, {maxDistance:isMobile?48:70,includeHidden:true,includeInstances:true});
   const outskirts = createCity({ mobile: isMobile });       // 校外远景：北边留了一个小村，市区和南边村子已撤
   scene.add(outskirts);
   scene.add(createSea({ mobile: isMobile }));                // 东边的海与海湾
@@ -1149,6 +1219,10 @@ async function start() {
       requestRender(2);
     });
   }
+  const buildingStream = campus.streamBuildings?.(() => {
+    visibility.invalidate();
+    requestRender(2);
+  });
   const twin = { scene, camera, renderer, weather, season, time,
     clock:echoMode ? clock : null, audio:gameAudio, interaction, env, particles, plants, insects,prepareArrival,
     night, walk, content, obstacles, seats, snowPrints, plant: plantQuery, nature: purePlants ? { plants: purePlants, surfaces: natureSurfaces } : null,
@@ -1172,6 +1246,7 @@ async function start() {
     requestRender, performance: performanceSettings, changeQuality, touchMode, orientationBlocked, visibility };
   if (isDebug) {
     twin.campusGrass=campusGrass;
+    twin.buildingStream = buildingStream;
     twin.grassAsset=grassAsset;
     window.twin=twin;
   }
@@ -1187,6 +1262,12 @@ async function start() {
       twin.echo = game;
       // 调试用：?debug=1 时把场景挂到 window，方便在控制台/自动化里查位置、碰撞体和座位
       if (new URLSearchParams(location.search).has('debug')) globalThis.__twin = twin;
+      // ?selftest=1：在真浏览器里跑一遍自测（地面站不站得住、灯杆有没有碰撞、标线还共不共面、
+      // 帧率），结果挂到 globalThis.__selftest 上，tools/selftest.mjs 读它。
+      if (q.has('selftest')) {
+        void import('./selftest.js?v=20261211-selftest').then(({ runSelfTest }) => runSelfTest(twin))
+          .catch(error => console.error('[自测]', error));
+      }
       updateWorld();
       document.addEventListener('visibilitychange', () => {
         if (!document.hidden) synchronizeClock(clock);
@@ -1254,10 +1335,7 @@ async function start() {
     if (!activeBatch) {
       const root=batchQueue.shift();
       if (!root) { batchAt=Infinity; return; }
-      // 铁栅栏以前按 32 米拆成小块做视距剔除，但分块网格的 matrixWorld 拿不到
-      // 模型整体的缩放与抬高（实测被画到 y≈2，也就是模型底部），整圈围墙栅栏在
-      // 正常高度上根本不存在 —— 表现就是「校外的围墙、栅栏不见了」。
-      // 整校模型里栅栏约 20 万三角，不是瓶颈，直接恢复原网格，不再拆分。
+      for (const section of splitFenceDetails(root)) visibility.attach(section);
       activeBatch=createCampusBatches(root,{
         mobile:isMobile,skipRoots:batchQueue,byteBudget:batchByteLimit-batchStats.bytes,
       });
@@ -1333,6 +1411,7 @@ async function start() {
     const cameraMoving = walking || lookSettling;
     const now = performance.now();
     const view=game?.viewCamera()??camera;
+    if (!firstFrame) buildingStream?.update(view, now);
     if(cameraMoving||view.position.distanceToSquared(lastViewPosition)>1e-6||view.quaternion.angleTo(lastViewRotation)>.001) {
       lastMotion=now;
       lastViewPosition.copy(view.position);
@@ -1403,7 +1482,6 @@ async function start() {
 
     if (!document.hidden) {
       const activeView=game?.viewCamera()??camera;
-      if (purePlants?.tickWind(now/1000,weather.values.rain,meadowLayer?.near(activeView.position))) requestRender(1);
       if (!game?.paused() && campusGrass?.tickWind(now/1000,weather.values.rain)) requestRender(1);
       if (flagWind?.(activeView,now,weather.values.rain)) requestRender(1);
     }
@@ -1595,14 +1673,5 @@ if (touchMode) {
   syncOrientation();
 }
 if (!hasEntryParams) trackVisit();
-
-// 构建标记：改完草/场地判定后，右下角留个版本号，刷新一眼就知道跑的是哪一版。
-try {
-  const badge = document.createElement('div');
-  badge.id = 'build-badge';
-  badge.textContent = 'gap15 · 新模型(整校)';
-  badge.style.cssText = 'position:fixed;right:8px;bottom:6px;z-index:2147483000;font:11px/1.5 ui-monospace,SFMono-Regular,Menlo,monospace;color:#fff;background:rgba(0,0,0,.42);padding:2px 7px;border-radius:7px;pointer-events:none;letter-spacing:.02em';
-  document.body.append(badge);
-} catch {}
 
 begin(entryMode);

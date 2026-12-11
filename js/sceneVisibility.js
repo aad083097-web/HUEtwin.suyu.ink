@@ -22,7 +22,17 @@ export function createSceneVisibility(scene, {mobile, shadow}) {
   const a = new T.Vector3(), b = new T.Vector3(), c = new T.Vector3();
   const normal = new T.Vector3(), edge = new T.Vector3(), size = new T.Vector3();
   const walls = [], entries = [], instanceUpdates = [], hidden = [];
-  let allowSmall = true, invalidated = true;
+  let allowSmall = true, invalidated = true, spatialDirty = false;
+  let spatialRoot;
+  function partition(items) {
+    const box = new T.Box3();
+    for (const entry of items) box.union(entry.box);
+    if (items.length <= 16) return {box, items};
+    const axis = box.max.x - box.min.x >= box.max.z - box.min.z ? 'x' : 'z';
+    items.sort((a, b) => (a.box.min[axis] + a.box.max[axis]) - (b.box.min[axis] + b.box.max[axis]));
+    const middle = items.length >> 1;
+    return {box, left:partition(items.slice(0, middle)), right:partition(items.slice(middle))};
+  }
   const stats = {walls: 0, occluded: 0, tooSmall: 0, outOfView: 0};
   const view = {frustum, eye, occluded, hide, version: 0};
 
@@ -45,7 +55,7 @@ export function createSceneVisibility(scene, {mobile, shadow}) {
       if ((width < 150 || Number.isFinite(range)) && size.y < 80 && !mesh.userData.dynamicGeometry) {
         entries.push({mesh, box, range, detail, minRange:mesh.userData.minViewRange ?? 0});
       }
-      if (!extractWalls || mesh.isInstancedMesh || width < 5 || size.y < 2 || Array.isArray(m) ||
+      if (!extractWalls || mesh.userData.streamBuildingPart || mesh.isInstancedMesh || width < 5 || size.y < 2 || Array.isArray(m) ||
           !WALL.test(names) || NON_SOLID.test(names) || detail ||
           !m.depthWrite || !m.depthTest || m.transparent || m.opacity !== 1 ||
           m.alphaTest || m.alphaHash || m.clippingPlanes?.length) return;
@@ -62,7 +72,7 @@ export function createSceneVisibility(scene, {mobile, shadow}) {
         walls.push({side: m.side, area, bounds, vertices: [a.clone(), b.clone(), c.clone()]});
       }
     });
-    invalidated = true;
+    invalidated = spatialDirty = true;
   }
 
   function project(v, target) {
@@ -166,16 +176,50 @@ export function createSceneVisibility(scene, {mobile, shadow}) {
         if (rasterize(nearby[i].wall)) stats.walls++;
       }
     }
+    if (spatialDirty) {
+      spatialRoot = entries.length ? partition(entries.slice()) : undefined;
+      spatialDirty = false;
+    }
+    if (spatialRoot) checkBranch(spatialRoot, camera.isPerspectiveCamera, width, height);
+  }
+
+  function rejectBranch(branch, metric) {
+    if (branch.items) {
+      for (const {mesh} of branch.items) {
+        if (!mesh.visible) continue;
+        rejected.push(mesh);
+        stats[metric]++;
+      }
+      return;
+    }
+    rejectBranch(branch.left, metric);
+    rejectBranch(branch.right, metric);
+  }
+
+  function checkBranch(branch, perspective, width, height) {
+    if (!frustum.intersectsBox(branch.box)) {
+      rejectBranch(branch, 'outOfView');
+      return;
+    }
+    if (perspective && occluded(branch.box)) {
+      rejectBranch(branch, 'occluded');
+      return;
+    }
+    if (!branch.items) {
+      checkBranch(branch.left, perspective, width, height);
+      checkBranch(branch.right, perspective, width, height);
+      return;
+    }
     const minPixels = mobile ? 9 : 7;
-    for (const {mesh, box, range, detail, minRange} of entries) {
+    for (const {mesh, box, range, detail, minRange} of branch.items) {
       if (!mesh.visible) continue;
       if (!frustum.intersectsBox(box)) {
         rejected.push(mesh);
         stats.outOfView++;
         continue;
       }
-      if (!camera.isPerspectiveCamera) continue;
-      const distance=box.distanceToPoint(eye);
+      if (!perspective) continue;
+      const distance = box.distanceToPoint(eye);
       if ((distance > range && (allowSmall || !detail)) || distance < minRange) {
         rejected.push(mesh);
         stats.outOfView++;
@@ -217,6 +261,7 @@ export function createSceneVisibility(scene, {mobile, shadow}) {
   return {
     stats,
     attach,
+    invalidate() { invalidated = true; },
     setDetail(enabled) {
       if (allowSmall === enabled) return;
       allowSmall = enabled;

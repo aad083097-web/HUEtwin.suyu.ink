@@ -62,7 +62,46 @@ function fallbackLeafTexture() {
   return tex;
 }
 
-export function addCampusHedges(model, groundAt, {distanceLOD=false}={}) {
+// Fit the old planting intent against the current model's planting surface and road cutouts.
+function fitRows(plantingAt) {
+  if (!plantingAt) return HEDGE_ROWS;
+  const fitted = [];
+  for (const [x,z,tx,tz,w,l,base,height] of HEDGE_ROWS) {
+    const roadside = height === .8;
+    const [ax,az,length,width] = w < l ? [-tz,tx,l,w] : [tx,tz,w,l];
+    const steps = Math.ceil(2 * length / .32);
+    const step = 2 * length / steps;
+    const offsets = roadside ? [0,.2,-.2,.4,-.4,.6,-.6,.8,-.8,1,-1,1.25,-1.25,1.5,-1.5,1.75,-1.75,2,-2] : [0];
+    const widths = roadside ? [.35,.24,.15] : [Math.min(width,.58)];
+    let run;
+    function finish(end) {
+      if (!run || (end-run.start)*step < .64) return;
+      const along = -length + (end+run.start)*step/2;
+      fitted.push([x+ax*along-az*run.offset,z+az*along+ax*run.offset,
+        ax,az,(end-run.start)*step/2-.025,run.width,base,height,roadside]);
+    }
+    function fits(i, offset, halfWidth) {
+      for (const u of [0,.5,1]) for (const edge of [-1,0,1]) {
+        const t = -length + (i+u)*step, v = offset + edge*(halfWidth+.045);
+        if (plantingAt(x+ax*t-az*v,z+az*t+ax*v,roadside) === undefined) return false;
+      }
+      return true;
+    }
+    for (let i=0;i<steps;i++) {
+      if (run && fits(i,run.offset,run.width)) continue;
+      finish(i);
+      run = undefined;
+      for (const size of widths) {
+        const offset = offsets.find(v=>fits(i,v,size));
+        if (offset !== undefined) { run = {start:i,offset,width:size}; break; }
+      }
+    }
+    finish(steps);
+  }
+  return fitted;
+}
+
+export function addCampusHedges(model, groundAt, {distanceLOD=false, plantingAt}={}) {
   const placeholders = [];
   let leaves;
   model.traverse(mesh => {
@@ -73,8 +112,9 @@ export function addCampusHedges(model, groundAt, {distanceLOD=false}={}) {
   if (!HEDGE_ROWS.length) return;
   leaves ??= fallbackLeafTexture();
 
+  const rows = fitRows(plantingAt);
   const cells = new Map();
-  for (const [x, z, tx, tz, halfWidth, halfLength, base, height] of HEDGE_ROWS) {
+  for (const [x, z, tx, tz, halfWidth, halfLength, base, height, roadside] of rows) {
     const key = `${Math.floor(x/70)}:${Math.floor(z/70)}`;
     if (!cells.has(key)) cells.set(key, {positions:[],uvs:[],faces:[],coarse:[]});
     const cell=cells.get(key);
@@ -93,7 +133,7 @@ export function addCampusHedges(model, groundAt, {distanceLOD=false}={}) {
         const ru = u * (1 - inset / halfWidth) + wobble;
         const rv = v * (1 - inset / halfLength);
         const px = x + ru * tx - rv * tz, pz = z + ru * tz + rv * tx;
-        const ground = groundAt(px, pz, base) ?? base;
+        const ground = (plantingAt ? plantingAt(px, pz, roadside) : groundAt(px, pz, base)) ?? base;
         const py = ground + level + (level > .12 ? wobble : 0);
         positions.push(px, py, pz);
         uvs.push((along[i] + x) / REPEAT_METERS, py / REPEAT_METERS);
@@ -118,7 +158,7 @@ export function addCampusHedges(model, groundAt, {distanceLOD=false}={}) {
     const topHeight=lidHeight/(count-1);
     const center = positions.length / 3;
     if (distanceLOD) {
-      const proxy=new THREE.BoxGeometry(halfWidth*1.84,height,halfLength*1.93)
+      const proxy=new THREE.BoxGeometry(halfWidth*1.84,height,halfLength*1.84)
         .rotateY(Math.atan2(-tz,tx)).translate(x,topHeight-height*.5,z);
       cell.coarse.push(proxy);
     }
@@ -129,12 +169,13 @@ export function addCampusHedges(model, groundAt, {distanceLOD=false}={}) {
 
   const material = new THREE.MeshStandardMaterial({
     name: '修剪绿篱 · 小叶', map: leaves, bumpMap: leaves, bumpScale: .026,
-    color: '#eef8dd', roughness: .91,
+    color: '#eef8dd', roughness: .96, envMapIntensity: 0,
   });
-  patchMaterial(material, 'lawn');
+  patchMaterial(material, 'hedge');
   const group = new THREE.Group();
   group.name = '校园绿篱';
-  group.userData.hedgeCount = HEDGE_ROWS.length;
+  group.userData.hedgeCount = rows.length;
+  group.userData.roadsideHedgeCount = rows.filter(row => row[8]).length;
   for (const {positions,uvs,faces,coarse} of cells.values()) {
     const geometry = new THREE.BufferGeometry();
     geometry.setIndex(faces);
@@ -142,6 +183,7 @@ export function addCampusHedges(model, groundAt, {distanceLOD=false}={}) {
     geometry.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
     geometry.computeVertexNormals();
     const mesh = new THREE.Mesh(geometry, material);
+    mesh.name = '绿篱细模';
     mesh.userData.viewRange = 64;
     mesh.receiveShadow = true;
     group.add(mesh);
