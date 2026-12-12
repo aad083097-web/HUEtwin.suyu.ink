@@ -349,6 +349,16 @@ export function createActors({scene,camera,walk,requestRender,audio,content,obst
     dialogueCamera.updateMatrixWorld();
     return dialogueCamera;
   }
+  // 室内（宿舍）用的相机外框：clipCamera 是 Rapier 球体扫掠，拐角和窗洞边沿偶尔会漏，
+  // 漏一次相机就跑到墙外、看到楼体内部（穿模）。这里再按房间 AABB 硬夹一层。
+  function clampCamera(p) {
+    const b=walk.cameraBounds;
+    if (!b) return p;
+    p.x=T.MathUtils.clamp(p.x,b.min.x,b.max.x);
+    p.y=T.MathUtils.clamp(p.y,b.min.y,b.max.y);
+    p.z=T.MathUtils.clamp(p.z,b.min.z,b.max.z);
+    return p;
+  }
   function roamingCamera() {
     if(!activeChase()) {player.root.visible=false;player.setFirstPerson(false);return camera;}
     const p=lastPose||walk.pose();
@@ -404,7 +414,7 @@ export function createActors({scene,camera,walk,requestRender,audio,content,obst
     // Orbit the head and aim just above it to leave more room ahead of the player.
     const pivotY=(chaseHeight??origin.y)+.43*s;
     chasePivot.set(origin.x,pivotY,origin.z);
-    const farLength=(walk.passenger||walk.vehicleSpeed?7.2:walk.riding?6.3:walk.actorFishing?8:5.7)*s;
+    const farLength=(walk.passenger||walk.vehicleSpeed?7.2:walk.riding?6.3:walk.actorFishing?8:5.7)*s*(walk.cameraArm??1);
     const armLength=farLength*(near?.66:1);
     // Shorter arm with a wider lens keeps the player at the same screen scale.
     const chaseFov=near?T.MathUtils.radToDeg(2*Math.atan(Math.tan(T.MathUtils.degToRad(57/2))*farLength/armLength)):57;
@@ -414,10 +424,12 @@ export function createActors({scene,camera,walk,requestRender,audio,content,obst
     chase.position.set(origin.x+sx,pivotY-armLength*Math.sin(pitch),origin.z+sz);
     const fullArm=chase.position.distanceTo(chasePivot);
     walk.clipCamera(chasePivot,chase.position);
+    clampCamera(chase.position);
     const room=chase.position.distanceToSquared(chasePivot);
     if (room<(.95*s)**2) {
       raisedShot.set(origin.x+sx*.42,pivotY+1.25*s,origin.z+sz*.42);
       walk.clipCamera(chasePivot,raisedShot);
+      clampCamera(raisedShot);
       if (raisedShot.distanceToSquared(chasePivot)>room) chase.position.copy(raisedShot);
     }
     const available=chase.position.distanceTo(chasePivot);

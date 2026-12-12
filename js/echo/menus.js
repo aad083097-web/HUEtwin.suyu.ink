@@ -8,7 +8,7 @@ import { activities, fishingRound } from './life.js';
 import { fishTiers, fishTypes, fishingTotals } from './fish-catalog.mjs';
 import { SPEAKERS, ARCHIVE_ECHOES } from './story-data.js';
 import { BIKE_POWER, CHALLENGES, FORKS } from './challenge.mjs';
-import { icon, pages as menuPages } from './interface.js?v=20261212-grass2';
+import { icon, pages as menuPages } from './interface.js?v=20261212-dorm17';
 import { HUBS, STOPS } from './service-routes.mjs';
 import { uiIcon } from './ui-icons.mjs';
 import { PLAYGROUND_SPOTS, CONCERT_STAGES } from './campus-activities-data.mjs';

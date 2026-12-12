@@ -24,27 +24,27 @@ const WIN_W = 2.6;          // 我们这间的窗宽（比开间窄一点，两�
 
 const MATERIALS = {
   // 配色照实拍（河北工程大学四人间）：浅灰金属床架 + 草绿柜门 + 灰白桌面 + 亮面米色地砖
-  floor: new THREE.MeshStandardMaterial({ color: 0xe7e4dd, roughness: .3, metalness: .04, emissive: 0x39352e, emissiveIntensity: .5 }),
+  floor: new THREE.MeshStandardMaterial({ color: 0xe7e4dd, roughness: .3, metalness: .04, emissive: 0x3a3730, emissiveIntensity: .26 }),
   grout: new THREE.MeshStandardMaterial({ color: 0xc9c6bd, roughness: .9 }),
-  wall: new THREE.MeshStandardMaterial({ color: 0xf1ece5, roughness: .95, emissive: 0x4b463e, emissiveIntensity: .7 }),
-  ceiling: new THREE.MeshStandardMaterial({ color: 0xf8f6f1, roughness: .96, emissive: 0x4f4a42, emissiveIntensity: .66 }),
+  wall: new THREE.MeshStandardMaterial({ color: 0xece7de, roughness: .96, emissive: 0x4b463e, emissiveIntensity: .26 }),
+  ceiling: new THREE.MeshStandardMaterial({ color: 0xe4e1d8, roughness: .97, emissive: 0x4f4a42, emissiveIntensity: .12 }),
   trim: new THREE.MeshStandardMaterial({ color: 0xdcd8cf, roughness: .85 }),
   frame: new THREE.MeshStandardMaterial({ color: 0xc7ccc7, roughness: .5, metalness: .35 }),
   glass: new THREE.MeshPhysicalMaterial({
     color: 0xdce9f2, transparent: true, opacity: .1, roughness: .08, metalness: 0,
     side: THREE.DoubleSide, depthWrite: false,
   }),
-  bedFrame: new THREE.MeshStandardMaterial({ color: 0xcdd2cc, roughness: .42, metalness: .45 }),
+  bedFrame: new THREE.MeshStandardMaterial({ color: 0xb9bfb9, roughness: .62, metalness: .22 }),
   green: new THREE.MeshStandardMaterial({ color: 0x74a162, roughness: .55, metalness: .18 }),
   greenDark: new THREE.MeshStandardMaterial({ color: 0x5a8a4c, roughness: .55, metalness: .18 }),
-  mattress: new THREE.MeshStandardMaterial({ color: 0xf7f5ee, roughness: .92 }),
-  quilt: new THREE.MeshStandardMaterial({ color: 0x9fb2c6, roughness: .94 }),
-  pillow: new THREE.MeshStandardMaterial({ color: 0xfcfaf4, roughness: .95 }),
+  mattress: new THREE.MeshStandardMaterial({ color: 0xe4e1d6, roughness: .96 }),
+  quilt: new THREE.MeshStandardMaterial({ color: 0x93a6ba, roughness: .96 }),
+  pillow: new THREE.MeshStandardMaterial({ color: 0xe9e6dc, roughness: .97 }),
   wood: new THREE.MeshStandardMaterial({ color: 0xdadcd6, roughness: .6, metalness: .2 }),      // 桌面（灰白）
   woodDark: new THREE.MeshStandardMaterial({ color: 0xb9bdb6, roughness: .55, metalness: .3 }),  // 书架隔板
   fabric: new THREE.MeshStandardMaterial({ color: 0xe9e4d9, roughness: .96 }),                   // 窗帘
   metal: new THREE.MeshStandardMaterial({ color: 0x9aa09a, roughness: .38, metalness: .6 }),
-  lamp: new THREE.MeshStandardMaterial({ color: 0xfff5e0, emissive: 0xffdba6, emissiveIntensity: 1.5, roughness: .6 }),
+  lamp: new THREE.MeshStandardMaterial({ color: 0xfff5e0, emissive: 0xffe6c4, emissiveIntensity: 1.05, roughness: .6 }),
   leaf: new THREE.MeshStandardMaterial({ color: 0x4f7c4b, roughness: .92 }),
   rug: new THREE.MeshStandardMaterial({ color: 0xc8c9c0, roughness: .98 }),
   backing: new THREE.MeshBasicMaterial({ color: 0x2a2a28, side: THREE.DoubleSide }),
@@ -304,15 +304,19 @@ export function buildDormRoom(model, { building = '第一社区 A 栋', floor = 
   }
 
   // —— 家具：四人间「上床下桌」，照实拍（浅灰金属床架 + 草绿柜门 + 灰色书架） ——
-  // 左右各两套：床面 1.74 米，下面是书桌 + 书架 + 绿色衣柜 + 椅子，中间 1.6 米过道。
-  const deckY = floorY + 1.74;
+  // 左右各两套：下面是书桌 + 书架 + 绿色衣柜 + 椅子，中间 1.6 米过道。
+  // 床面高度 **1.48 米**（原来 1.74）：这栋楼的层高只有 2.4 米，床面 1.74 时上铺净空
+  // 只有 0.66 米、被子快顶到灯管，坐着直不起腰。1.48 之后上铺 0.92、桌下 0.70，
+  // 上铺能坐直、桌子还能坐人，床也不再像「贴着天花板」。
+  const BED_TOP = 1.48;
+  const deckY = floorY + BED_TOP;
   const unit = (ux0, zw, d) => {
     const L = 2.04, ux1 = ux0 + L;
     const zf = depth => zw + d * depth;
     // 床架：四角立柱 + 上下横梁 + 床板托
     boxAt('bedFrame', (ux0 + ux1) / 2, deckY - .035, zf(.47), L - .02, .06, .94);
     for (const bx of [ux0 + .035, ux1 - .035]) {
-      for (const bz of [zf(.055), zf(.9)]) boxAt('bedFrame', bx, floorY + .87, bz, .05, 1.74, .05);
+      for (const bz of [zf(.055), zf(.9)]) boxAt('bedFrame', bx, floorY + BED_TOP / 2, bz, .05, BED_TOP, .05);
     }
     boxAt('bedFrame', (ux0 + ux1) / 2, deckY, zf(.055), L - .02, .05, .05);
     boxAt('bedFrame', (ux0 + ux1) / 2, deckY + .52, zf(.055), L - .02, .04, .04);
@@ -330,22 +334,22 @@ export function buildDormRoom(model, { building = '第一社区 A 栋', floor = 
     // 爬梯：贴过道一侧立一根，横档朝外。**必须放在床头（贴背墙那一端）**：
     // 靠窗那两套的床尾离外墙只有 0.3 米，爬梯立在那儿正好两根柱子把窗夹住，
     // 站在屋里看出去就是「窗户两边各竖一根杆」，等于看不见外面。
-    boxAt('bedFrame', ux0 + .12, floorY + .87, zf(.9), .035, 1.74, .04);
-    for (let step = 1; step <= 4; step++) boxAt('bedFrame', ux0 + .12, floorY + .34 * step, zf(.78), .035, .028, .26);
+    boxAt('bedFrame', ux0 + .12, floorY + BED_TOP / 2, zf(.9), .035, BED_TOP, .04);
+    for (let step = 1; step <= 4; step++) boxAt('bedFrame', ux0 + .12, floorY + BED_TOP / 5 * step, zf(.78), .035, .028, .26);
     // 书桌 + 桌下绿柜
     const deskX = ux0 + .55;
     boxAt('wood', deskX, floorY + .74, zf(.3), 1.08, .04, .6);
     boxAt('green', deskX - .3, floorY + .3, zf(.3), .42, .58, .56);
     boxAt('metal', deskX - .3, floorY + .3, zf(.585), .14, .02, .02);
     // 书架：两层隔板 + 两侧立板 + 顶板（灰色金属，跟照片一致）
-    for (const height of [.98, 1.2]) boxAt('woodDark', deskX, floorY + height, zf(.17), 1.08, .022, .3);
-    for (const px of [deskX - .53, deskX + .53]) boxAt('woodDark', px, floorY + 1.1, zf(.17), .022, .74, .3);
-    boxAt('woodDark', deskX, floorY + 1.42, zf(.17), 1.08, .022, .32);
-    boxAt('lamp', deskX + .3, floorY + .86, zf(.16), .1, .16, .1);
+    for (const height of [.95, 1.14]) boxAt('woodDark', deskX, floorY + height, zf(.17), 1.08, .022, .3);
+    for (const px of [deskX - .53, deskX + .53]) boxAt('woodDark', px, floorY + 1.06, zf(.17), .022, .64, .3);
+    boxAt('woodDark', deskX, floorY + 1.32, zf(.17), 1.08, .022, .32);
+    boxAt('lamp', deskX + .3, floorY + .84, zf(.16), .1, .16, .1);
     // 书架上摆几摞书、桌上一台显示器，别让格子空着
-    boxAt('greenDark', deskX - .34, floorY + 1.06, zf(.17), .18, .14, .22);
-    boxAt('quilt', deskX - .14, floorY + 1.05, zf(.17), .06, .12, .2);
-    boxAt('greenDark', deskX + .02, floorY + 1.05, zf(.17), .05, .1, .21);
+    boxAt('greenDark', deskX - .34, floorY + 1.03, zf(.17), .18, .14, .22);
+    boxAt('quilt', deskX - .14, floorY + 1.02, zf(.17), .06, .12, .2);
+    boxAt('greenDark', deskX + .02, floorY + 1.02, zf(.17), .05, .1, .21);
     boxAt('metal', deskX - .12, floorY + .92, zf(.14), .34, .3, .04);
     boxAt('metal', deskX - .12, floorY + .79, zf(.16), .1, .09, .06);
     // 椅子（绿色）
@@ -357,14 +361,15 @@ export function buildDormRoom(model, { building = '第一社区 A 栋', floor = 
     // 绿色金属衣柜（塞在床板下，一直顶到床架）：两扇门 + 通气孔 + 踢脚
     const wardrobeW = L - 1.14;
     const wardrobeX = ux0 + 1.1 + wardrobeW / 2;
-    boxAt('green', wardrobeX, floorY + .86, zf(.29), wardrobeW, 1.68, .58);
+    const wardrobeH = BED_TOP - .08;
+    boxAt('green', wardrobeX, floorY + .08 + wardrobeH / 2, zf(.29), wardrobeW, wardrobeH, .58);
     const doorW = (wardrobeW - .07) / 2;
     for (const side of [-1, 1]) {
-      boxAt('greenDark', wardrobeX + side * (doorW / 2 + .018), floorY + .9, zf(.588), doorW, 1.54, .02);
-      boxAt('metal', wardrobeX + side * .07, floorY + .96, zf(.6), .022, .13, .022);
+      boxAt('greenDark', wardrobeX + side * (doorW / 2 + .018), floorY + .14 + (wardrobeH - .14) / 2, zf(.588), doorW, wardrobeH - .14, .02);
+      boxAt('metal', wardrobeX + side * .07, floorY + .92, zf(.6), .022, .13, .022);
     }
     for (let vent = 0; vent < 3; vent++) {
-      boxAt('metal', wardrobeX, floorY + 1.6 - vent * .05, zf(.595), wardrobeW - .26, .014, .012);
+      boxAt('metal', wardrobeX, floorY + wardrobeH - .06 - vent * .05, zf(.595), wardrobeW - .26, .014, .012);
     }
     boxAt('greenDark', wardrobeX, floorY + .04, zf(.3), wardrobeW - .04, .08, .56);
   };
@@ -386,9 +391,26 @@ export function buildDormRoom(model, { building = '第一社区 A 栋', floor = 
   // 顶灯：一根日光灯管（照片里就是吊着的白管）
   boxAt('trim', (innerX + faceX) / 2, ceilingY - .07, zCenter, 1.2, .05, .16);
   boxAt('lamp', (innerX + faceX) / 2, ceilingY - .1, zCenter, 1.14, .03, .1);
-  const light = new THREE.PointLight(0xffdcb0, 20, 12, 2);
-  light.position.set((innerX + faceX) / 2, ceilingY - .22, zCenter);
-  group.add(light);
+  // 顶灯：原来是点光 20 + 全屋自发光，整个房间像一只发光盒子，没有暗部，
+  // 站在里面发闷。换成聚光并**真的投影**：床板压着衣柜、桌下、墙角都有影子，
+  // 房间才有层次。强度也降到 1/3 左右。
+  const light = new THREE.SpotLight(0xffe8cc, 16, 9, Math.PI * .58, .9, 1.5);
+  light.position.set((innerX + faceX) / 2, ceilingY - .14, zCenter);
+  light.target.position.set((innerX + faceX) / 2, floorY, zCenter);
+  light.castShadow = true;
+  light.shadow.mapSize.set(512, 512);
+  light.shadow.camera.near = .25;
+  light.shadow.camera.far = 6.5;
+  light.shadow.bias = -.0016;
+  light.shadow.radius = 2;
+  group.add(light, light.target);
+
+  // 窗外天光：从窗口斜着照进来的一层冷光。不开阴影 —— 开了会被外墙整片挡住，
+  // 房间反而更黑；这里要的是「白天窗边的漫射」，让靠窗一侧比背墙亮，屋里不再一片平。
+  const sky = new THREE.DirectionalLight(0xd6e4f2, .32);
+  sky.position.set(faceX + 4.5, ceilingY + 2.2, zCenter + 1.6);
+  sky.target.position.set(innerX + .5, floorY + .3, zCenter);
+  group.add(sky, sky.target);
 
   // —— 合并（每个材质一个网格） ——
   let triangles = 0;

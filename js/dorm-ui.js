@@ -1,4 +1,4 @@
-import { createDormSystem, BUILDINGS } from './dorm-system.js?v=20261212-dorm16';
+import { createDormSystem, BUILDINGS } from './dorm-system.js?v=20261212-dorm17';
 
 // 宿舍界面：快捷栏里的「回宿舍」按钮 + 一张选楼选层的面板。
 // 按钮插在「拍照 / 自由运镜」后面（.echo-dock 里），触屏没有快捷栏时退回左下角浮窗。

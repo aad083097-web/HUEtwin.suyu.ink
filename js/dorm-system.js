@@ -1,4 +1,4 @@
-import { buildDormRoom, bestBay } from './dorm-room.js?v=20261212-dorm16';
+import { buildDormRoom, bestBay } from './dorm-room.js?v=20261212-dorm17';
 
 // 宿舍系统：负责「进哪间、怎么进去、怎么出来、物理怎么接」。
 // 房间本身（几何、家具、窗外遮罩）在 dorm-room.js，这里只管状态与传送。
@@ -59,6 +59,18 @@ export function createDormSystem(twin) {
     physics.terrain = (x, z, top) => (inside(x, z) ? room.floorY : state.restore.terrain.call(physics, x, z, top));
     physics.support = (x, z, top, depth) => (inside(x, z) ? room.floorY : state.restore.support.call(physics, x, z, top, depth));
 
+    // 进屋后相机收紧：第三人称默认臂长 5.7×scale（约 2 米），在 4.5×3.6 米的宿舍里
+    // 一转身就顶到墙，再往外就是楼体内部。臂长砍到 0.52，并给相机一个房间外框，
+    // 万一 clipCamera 从墙角漏出去，这一层也能把相机夹回屋里。
+    state.cameraArm = walk.cameraArm;
+    state.cameraBounds = walk.cameraBounds;
+    walk.cameraArm = .52;
+    const pad = .18, halfZ = 1.74 - pad;
+    walk.cameraBounds = {
+      min: { x: room.innerX + pad, y: room.floorY + .38, z: room.zCenter - halfZ },
+      max: { x: room.faceX - pad, y: room.ceilingY - pad, z: room.zCenter + halfZ },
+    };
+
     walk.standAt(room.eye.x, room.eye.z, room.floorY);
     // 房间是按世界米造的（层高 2.4 米），而人物眼高按模型本地单位算只有 1.0 米 ——
     // 站在屋里像小孩。进宿舍期间把眼高抬到 1.62 米，出去时还原。
@@ -89,6 +101,11 @@ export function createDormSystem(twin) {
     if (state.eyeHeight !== undefined) {
       twin.walk.eyeHeight = state.eyeHeight;
       state.eyeHeight = undefined;
+    }
+    if (state.cameraArm !== undefined) {
+      twin.walk.cameraArm = state.cameraArm;
+      twin.walk.cameraBounds = state.cameraBounds;
+      state.cameraArm = state.cameraBounds = undefined;
     }
     if (restore && saved) {
       twin.walk.setPose(saved);
