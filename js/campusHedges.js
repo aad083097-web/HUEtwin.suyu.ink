@@ -199,4 +199,5 @@ export function addCampusHedges(model, groundAt, {distanceLOD=false, plantingAt}
   }
   for (const old of placeholders) old.visible = false;
   model.add(group);
+  return rows.filter(row => row[8]);
 }

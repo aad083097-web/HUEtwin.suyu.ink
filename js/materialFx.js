@@ -77,7 +77,16 @@ float fxTurfPattern(vec2 ground) {
   float clumps = fxNoise(ground * .34);
   float mottling = fxNoise(ground * .092);
   float fade = 1.0 - smoothstep(.22, .88, length(fwidth(ground * .34)));
-  return mix(.89, 1.11, mottling) * (1.0 + (clumps - .5) * .39 * fade);
+  // 远景草点固定在草坪坐标上，像素覆盖不足时淡出，避免飞行时闪烁。
+  vec2 cell = ground * 1.18;
+  float seed = fxHash(floor(cell));
+  vec2 offset = fract(cell) - .5 - .58 * (fract(seed * vec2(13.1, 31.7)) - .5);
+  float footprint = length(fwidth(cell));
+  float aa = max(.015, footprint * .36);
+  float dots = 1.0 - smoothstep(.21-aa, .21+aa, length(offset));
+  float farGrass = smoothstep(22., 50., distance(ground, cameraPosition.xz) + abs(cameraPosition.y-vWorldPosFx.y)*.65)
+    * (1.0 - smoothstep(.52, 1.18, footprint));
+  return (1.0 + farGrass * dots * mix(-.64, .22, seed)) * mix(.89, 1.11, mottling) * (1.0 + (clumps - .5) * .39 * fade);
 }
 `;
 

@@ -140,13 +140,10 @@ export function createSurfaceHeight(model, accept, minUp = 0.7) {
 
 // ---------- 发光材质：灯泡（半透明发光）和路面光池（叠加）----------
 const GLOW_VERT = /* glsl */ `
-attribute vec4 aTint;
 varying vec2 vUv;
-varying vec4 vTint;
 #include <fog_pars_vertex>
 void main() {
   vUv = uv;
-  vTint = aTint;
   vec4 mvPosition = modelViewMatrix * vec4(position, 1.0);
   gl_Position = projectionMatrix * mvPosition;
   #include <fog_vertex>
@@ -156,26 +153,22 @@ const GLOW_FRAG = /* glsl */ `
 uniform vec3 uColor;
 uniform float uNight;
 varying vec2 vUv;
-varying vec4 vTint;
 #include <fog_pars_fragment>
 void main() {
   vec2 border = min(vUv, 1.0 - vUv);
   float edge = smoothstep(0.0, 0.062, min(border.x, border.y));
   float falloff = mix(0.686, 1.07, vUv.y);
-  gl_FragColor = vec4(uColor * vTint.rgb * falloff, edge * vTint.a * uNight);
+  gl_FragColor = vec4(uColor * falloff, edge * uNight);
   #include <tonemapping_fragment>
   #include <colorspace_fragment>
   #include <fog_fragment>
 }`;
 
 const POOL_VERT = /* glsl */ `
-attribute vec4 aTint;          // a 通道当遮罩：0 = 这块不是铺装面（草地/水面/屋顶），淡出
 varying vec2 vUv;
-varying float vMask;
 #include <fog_pars_vertex>
 void main() {
   vUv = uv;
-  vMask = aTint.a;
   vec4 mvPosition = modelViewMatrix * vec4(position, 1.0);
   gl_Position = projectionMatrix * mvPosition;
   #include <fog_vertex>
@@ -185,13 +178,11 @@ const POOL_FRAG = /* glsl */ `
 uniform vec3 uColor;
 uniform float uNight, uGain;
 varying vec2 vUv;
-varying float vMask;
 #include <fog_pars_fragment>
 void main() {
   float d = length(vUv * 2.0 - 1.0);
   // 柔边、中心不糊成一片：指数衰减比线性 + smoothstep 更接近真实灯具配光
   float amount = pow(1.0 - smoothstep(0.04, 1.0, d), 1.35) * (1.0 - d * 0.25);
-  amount *= vMask;
   if (amount <= 0.001) discard;
   gl_FragColor = vec4(uColor * (amount * uNight * uGain), 1.0);
   #include <tonemapping_fragment>
@@ -295,26 +286,25 @@ function simpleLampGeometry(style) {
 
 /** 一批四边形 / 网格的顶点缓冲，最后转成 BufferGeometry */
 class Surface {
-  constructor() { this.pos = []; this.uv = []; this.tint = []; this.index = []; }
-  vertex(x, y, z, u, v, tint = [1, 1, 1, 1]) {
-    this.pos.push(x, y, z); this.uv.push(u, v); this.tint.push(...tint);
+  constructor() { this.pos = []; this.uv = []; this.index = []; }
+  vertex(x, y, z, u, v) {
+    this.pos.push(x, y, z); this.uv.push(u, v);
     return this.pos.length / 3 - 1;
   }
   tri(a, b, c) { if (a >= 0 && b >= 0 && c >= 0) this.index.push(a, b, c); }
   /** 以 center 为中心，u、v 为两条半边向量 */
-  quad(center, u, v, tint) {
+  quad(center, u, v) {
     const [cx, cy, cz] = center;
-    const a = this.vertex(cx - u[0] - v[0], cy - u[1] - v[1], cz - u[2] - v[2], 0, 0, tint);
-    this.vertex(cx + u[0] - v[0], cy + u[1] - v[1], cz + u[2] - v[2], 1, 0, tint);
-    this.vertex(cx + u[0] + v[0], cy + u[1] + v[1], cz + u[2] + v[2], 1, 1, tint);
-    this.vertex(cx - u[0] + v[0], cy - u[1] + v[1], cz - u[2] + v[2], 0, 1, tint);
+    const a = this.vertex(cx - u[0] - v[0], cy - u[1] - v[1], cz - u[2] - v[2], 0, 0);
+    this.vertex(cx + u[0] - v[0], cy + u[1] - v[1], cz + u[2] - v[2], 1, 0);
+    this.vertex(cx + u[0] + v[0], cy + u[1] + v[1], cz + u[2] + v[2], 1, 1);
+    this.vertex(cx - u[0] + v[0], cy - u[1] + v[1], cz - u[2] + v[2], 0, 1);
     this.tri(a, a + 1, a + 2); this.tri(a, a + 2, a + 3);
   }
   geometry() {
     const g = new THREE.BufferGeometry();
     g.setAttribute('position', new THREE.Float32BufferAttribute(this.pos, 3));
     g.setAttribute('uv', new THREE.Float32BufferAttribute(this.uv, 2));
-    g.setAttribute('aTint', new THREE.Float32BufferAttribute(this.tint, 4));
     g.setIndex(this.index);
     g.computeBoundingSphere();
     return g;
@@ -325,7 +315,7 @@ class Surface {
  * @param {{lamps:number[][]}} data night.json
  * @param {(x:number, z:number)=>number|undefined} surfaceAt 地面高度查询（模型坐标）
  */
-export function createNight(data, surfaceAt, { mobile = false, lampGround = surfaceAt, renderView, pavedAt, grassAt, headAllowed } = {}) {
+export function createNight(data, surfaceAt, { mobile = false, lampGround = surfaceAt, renderView, headAllowed } = {}) {
   const group = new THREE.Group();
   group.name = 'night';
   const fixtures = new THREE.Group();     // 灯杆：白天也在
@@ -492,15 +482,6 @@ export function createNight(data, surfaceAt, { mobile = false, lampGround = surf
   const poolTiles = new Map();
   const GRID = renderView ? 5 : 8;
   const POOL_WIDTH = 28, POOL_LENGTH = 24;
-  // 只铺铺装面：路灯照的是路，不是草地/水面/屋顶。
-  // 优先用「非种植面」查询；没有的话，用「地表高度 ≈ 草地高度」把草面剔掉。
-  const poolAt = pavedAt ?? ((x, z) => {
-    const y = surfaceAt(x, z);
-    if (y === undefined) return undefined;
-    const g = grassAt?.(x, z);
-    if (g !== undefined && Math.abs(y - g) < .06) return undefined;   // 这就是草面
-    return y;
-  });
   for (const l of lamps) {
     const [beamX, beamZ] = l.flood ?? [l.dx,l.dz];
     const side = [-l.dz, 0, l.dx];
@@ -532,12 +513,10 @@ export function createNight(data, surfaceAt, { mobile = false, lampGround = surf
       const u = gx / (grid - 1), v = gz / (grid - 1);
       const px = cx + -beamZ * (u - 0.5) * width + beamX * (v - 0.5) * length;
       const pz = cz + beamX * (u - 0.5) * width + beamZ * (v - 0.5) * length;
-      const y = poolAt(px, pz);
-      // 不能 continue：一跳过顶点，整片三角就没了，光斑边缘被切成直线（路缘/花坛处最明显）。
-      // 顶点一律保留，不是铺装面的地方用 aTint.a=0 淡出，几何完整、边缘自然消失。
-      const lit = y !== undefined && Math.abs(y - l.y) <= .9;   // 台阶、水面、屋顶、花坛顶不铺光
-      const gy = lit ? y : l.y;
-      idx[gz * grid + gx] = pools.vertex(px, gy + 0.033, pz, u, v, lit ? [1, 1, 1, 1] : [1, 1, 1, 0]);
+      // 光斑只按半径衰减。草坪与地砖齐平，不用高度差切掉整片光。
+      const y = surfaceAt(px, pz);
+      const ground = y !== undefined && Math.abs(y - l.y) <= .9 ? y : l.y;
+      idx[gz * grid + gx] = pools.vertex(px, ground + .055, pz, u, v);
     }
     for (let gz = 0; gz < grid - 1; gz++) for (let gx = 0; gx < grid - 1; gx++) {
       const a = idx[gz * grid + gx], b = idx[gz * grid + gx + 1], c = idx[(gz + 1) * grid + gx + 1], d = idx[(gz + 1) * grid + gx];

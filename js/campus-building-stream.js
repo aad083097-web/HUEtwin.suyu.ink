@@ -2,6 +2,8 @@ import { Box3, BufferGeometry, DoubleSide, Float32BufferAttribute, LinearSRGBCol
 import { DRACOLoader } from 'three/addons/loaders/DRACOLoader.js';
 import { addWindowCharts, isWindowGlass } from './windowGlass.js';
 
+import { fenceSections } from './campusBatches.js?v=20261212-frame';
+
 const ATTRIBUTES = ['position', 'normal', 'uv', 'uv1', 'color'];
 const PREFETCH_RADIUS = 380;
 const RELEASE_RADIUS = 535;
@@ -115,7 +117,18 @@ export function createBuildingStream(zones, { cache, manifestUrl, model, targets
         const geometry = await decoder.decodeGeometry(buffer.slice(offset+16,offset+16+size), {
           attributeIDs:ids, attributeTypes:types, useUniqueIDs:true, vertexColorSpace:LinearSRGBColorSpace,
         });
-        entries.push({target, geometry});
+        const entry = {target, geometry};
+        entries.push(entry);
+        const sections = fenceSections(target.mesh, geometry);
+        let result = sections.next();
+        while (!result.done) {
+          if (performance.now() >= yieldAt) {
+            await yieldMain();
+            yieldAt = performance.now() + 4;
+          }
+          result = sections.next();
+        }
+        entry.sections = result.value;
         if (isWindowGlass(target.mesh.material)) addWindowCharts(geometry);
         offset += 16 + size;
         if (performance.now() >= yieldAt) {
@@ -136,10 +149,17 @@ export function createBuildingStream(zones, { cache, manifestUrl, model, targets
   }
 
   function switchGeometry(zone, detailed) {
-    for (const {target, geometry} of zone.entries) {
+    for (const {target, geometry, sections} of zone.entries) {
       const {mesh, proxy, empty} = target;
       mesh.geometry = detailed ? geometry : proxy;
-      mesh.visible = detailed || !empty;
+      mesh.visible = detailed ? !sections : !empty;
+      if (sections) {
+        if (detailed) mesh.parent.add(sections);
+        else {
+          sections.removeFromParent();
+          for (const tile of sections.children) tile.geometry.dispose();
+        }
+      }
       if (!detailed) geometry.dispose();
     }
     if (zone.shell) zone.shell.visible = !detailed;

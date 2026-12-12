@@ -10,7 +10,7 @@ const STEP = .9;
 const STEP_MOBILE = 1.15;
 const TILE = 72;
 const COMPONENTS = 4;
-const DETAIL_HEIGHT = 23;
+const DETAIL_HEIGHT = 23, ATLAS_HEIGHT = 46, FRINGE = 14;
 // 草株随距离缩小的起止（米）。原来 75~135m 才缩，中景那一段（20~45m）
 // 每丛都是一颗清晰的圆团，从高处看就是一片「点阵」。改成 30~58m 后，
 // 中远景的草株在几个档位里迅速收细、融进地面的程序化草纹，
@@ -95,6 +95,8 @@ function grassMaterial(tier, bands, wind, asset, atlas, mobile) {
           // 稀疏化按水平距离：以前用 length(eye)，相机一飞高整片草都被判成「太远」而变矮变稀
           float thinning = smoothstep(${FAR_DENSITY_START.toFixed(1)}, ${FAR_DENSITY_END.toFixed(1)}, distanceToGrass);
           bool retained = seed < .5;
+          heightScale *= 1. - smoothstep(uGrassBands.y, uGrassBands.y + ${FRINGE.toFixed(1)}, distanceToGrass);
+          heightScale *= 1. - smoothstep(${DETAIL_HEIGHT.toFixed(1)}, ${ATLAS_HEIGHT.toFixed(1)}, abs(eye.y));
           heightScale *= retained ? mix(1., 1.24, thinning) : 1. - thinning;
           vec3 facing=eye/max(.001,length(eye));   // 这里要用三维方向（判断俯视程度），不能拿水平距离当分母
           vec3 right=vec3(facing.z,0.,-facing.x);
@@ -144,8 +146,8 @@ function grassMaterial(tier, bands, wind, asset, atlas, mobile) {
           if (min(vGrassUV.x,vGrassUV.y)<0.0 || max(vGrassUV.x,vGrassUV.y)>1.0) discard;
           vec2 uv=(vGrassUV*(1.0-uAtlasTexel)+uAtlasTexel*.5)*vec2(.5,1.0);
           vec4 grassTexel=mix(texture2D(uGrassAtlas,uv),texture2D(uGrassAtlas,uv+vec2(.5,0.)),vGrassOverhead);
-          if (grassTexel.a<.27) discard;
-          diffuseColor.rgb*=grassTexel.rgb/max(grassTexel.a,.25);
+          if (grassTexel.a<.16) discard;
+          diffuseColor.rgb*=grassTexel.rgb/max(grassTexel.a,.16);
           float grassLuma = dot(diffuseColor.rgb, vec3(.299,.587,.114));
           float green = smoothstep(.01,.08,diffuseColor.g-max(diffuseColor.r,diffuseColor.b));
           diffuseColor.rgb = mix(diffuseColor.rgb,uGrassColor*(grassLuma*2.2+.06),uGrassMix*green);
@@ -185,12 +187,9 @@ export async function createCampusGrass({model, bounds, heightAt, canPlant, canS
   const tiles = [];
   const baseMesh=billboard(atlas.span), baseMaterial=grassMaterial(0,bands,wind,asset,atlas,mobile);
   const padding=Math.max(2.5,atlas.span*scale*2);
-  // 远景 billboard：以前是每个 tile 一个网格、把 tile 里所有草点都当实例提交
-  // （全校 277 万株 = 550 万三角），但片元着色器按 vGrassTransition 只保留
-  // 中景带（44~60m）以内的草 —— 远处那 97% 的顶点在顶点着色器里算完就被 discard。
-  // 现在和 3D 草用同一套「按距离填缓冲」，实例数只等于中景半径内的株数。
+  // 草片比中景多覆盖一段，等 3D 草完全退场后再淡出。
   const middleOuter = Math.max(...Object.values(SCENERY_PRESETS).map(profile=>profile.grassBands[1]));
-  const middleRangeMax = (middleOuter + padding) / scale;
+  const middleRangeMax = (middleOuter + FRINGE + padding) / scale;
   const billboardCapacity = Math.ceil(2 * middleRangeMax / step + 4) ** 2;
   const billboardGeometry = instancedGeometry(baseMesh);
   const billboardRoots = new THREE.InstancedBufferAttribute(new Float32Array(billboardCapacity * COMPONENTS), COMPONENTS)
@@ -259,6 +258,9 @@ export async function createCampusGrass({model, bounds, heightAt, canPlant, canS
     group.add(mesh);
     return {mesh,roots};
   });
+  // 为两次更新间的移动和转向预留距离，避免镜头边缘缺草。
+  const footprint = new THREE.Sphere();
+  const lastFrustum = new THREE.Frustum();
   let visibleTiles = [];
   let visibilityVersion = -1, hasNearGrass = false, lastWind = -Infinity;
   group.userData.plantingPoints = total;
@@ -273,37 +275,55 @@ export async function createCampusGrass({model, bounds, heightAt, canPlant, canS
       group.userData.visibleTiles = visibleTiles.length;
     }
     viewport.copy(view.eye).sub(model.position).divide(model.scale);
-    if (!changed && viewport.distanceToSquared(lastUpdate) < (1/scale)**2) return;
+    const planes = view.frustum.planes;
+    const turned = planes?.some((plane, i) =>
+      plane.normal.distanceToSquared(lastFrustum.planes[i].normal) > .015 ** 2);
+    if (!changed && !turned && viewport.distanceToSquared(lastUpdate) < (1/scale)**2) return;
+    if (planes) lastFrustum.copy(view.frustum);
     lastUpdate.copy(viewport);
     const middleRange = (bands.value.y + padding) / scale;
+    const atlasRange = middleRange + FRINGE / scale;
     const nearRange = (bands.value.w + padding) / scale;
-    const middleRange2 = middleRange * middleRange, nearRange2 = nearRange * nearRange;
+    const atlasRange2 = atlasRange * atlasRange, nearRange2 = nearRange * nearRange;
     let middleCount = 0, nearCount = 0, billboardCount = 0;
     const middleRoots = detail[0].roots.array;
     const nearRoots = detail[1].roots.array;
     const billboardArray = billboardRoots.array;
     for (const tile of visibleTiles) {
-      if (view.eye.y > tile.world.max.y + DETAIL_HEIGHT + padding ||
-          view.eye.y < tile.world.min.y - DETAIL_HEIGHT - padding) continue;
+      if (view.eye.y > tile.world.max.y + ATLAS_HEIGHT + padding ||
+          view.eye.y < tile.world.min.y - ATLAS_HEIGHT - padding) continue;
       // 只用「水平距离」判断远近：草是铺在地上的，相机飞高以后垂直距离几十米，
       // 用三维距离会把附近的 tile 全部判成"太远"→ 一根 3D 草都不生成（自由视角一飞高就只剩远景贴图）。
       const vx = Math.min(Math.max(viewport.x, tile.box.min.x), tile.box.max.x);
       const vz = Math.min(Math.max(viewport.z, tile.box.min.z), tile.box.max.z);
       const fx = viewport.x - vx, fz = viewport.z - vz;
-      if (fx * fx + fz * fz > middleRange2) continue;
+      if (fx * fx + fz * fz > atlasRange2) continue;
       const points = tile.points;
       for (let i = 0; i < points.length; i += COMPONENTS) {
         const dx = viewport.x - points[i], dz = viewport.z - points[i + 2];
         const d2 = dx * dx + dz * dz;
-        if (d2 > middleRange2) continue;
-        // 远景 billboard 和中景 3D 草同一个范围（片元着色器同样只保留这个距离内）
+        if (d2 > atlasRange2) continue;
+        if (planes) {
+          footprint.center.fromArray(points, i).multiply(model.scale).add(model.position);
+          footprint.radius = padding + 1 + .015 * footprint.center.distanceTo(view.eye);
+          if (!view.frustum.intersectsSphere(footprint)) continue;
+        }
+        // 俯视和中远景均由同一批贴片补足。
         if (billboardCount < billboardCapacity) {
           for (let j=0;j<COMPONENTS;j++) billboardArray[billboardCount*COMPONENTS+j]=points[i+j];
           billboardCount++;
         }
-        for (let j=0;j<COMPONENTS;j++) middleRoots[middleCount*COMPONENTS+j]=points[i+j];
-        middleCount++;
-        if (d2 > nearRange2) continue;
+        // 与顶点着色器的抖动和俯视淡出对齐，留足 1 米移动余量。
+        const height = Math.abs(viewport.y - points[i + 1]) * scale;
+        if (height >= DETAIL_HEIGHT + 1) continue;
+        const distance = Math.sqrt(d2) * scale;
+        const jitter = (points[i + 3] - .5) * 2.5;
+        if (distance > bands.value.y + jitter + 1) continue;
+        if (height > 2 || distance + 1 > bands.value.z + jitter) {
+          for (let j=0;j<COMPONENTS;j++) middleRoots[middleCount*COMPONENTS+j]=points[i+j];
+          middleCount++;
+        }
+        if (d2 > nearRange2 || distance > bands.value.w + jitter + 1) continue;
         for (let j=0;j<COMPONENTS;j++) nearRoots[nearCount*COMPONENTS+j]=points[i+j];
         nearCount++;
 

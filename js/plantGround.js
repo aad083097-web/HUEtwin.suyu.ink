@@ -23,6 +23,8 @@ export function createPlantGround(model) {
   model.traverse((mesh) => {
     if (!mesh.isMesh || !mesh.visible) return;
     const name = mesh.userData.name || mesh.name;
+    // 湖底兜底面也用了 grass 材质，不能当作地表生成植被。
+    if (name === '校园地表 · 连续底面') return;
     const base=/^(landscape__|学院湖畔连体草坡__)|树池/.test(name);
     const materials=Array.isArray(mesh.material)?mesh.material:[mesh.material];
     const lawnIndex=i=>materials[i]?.defines?.IS_LAWN!==undefined || looksLawn(name, materials[i]?.name);

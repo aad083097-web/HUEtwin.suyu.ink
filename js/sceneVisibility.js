@@ -24,7 +24,8 @@ export function createSceneVisibility(scene, {mobile, shadow}) {
   const walls = [], entries = [], instanceUpdates = [], hidden = [];
   const worldBounds = new WeakMap();
   let allowSmall = true, invalidated = true, spatialDirty = false;
-  let spatialRoot;
+  let spatialRoot, wallRoot;
+  const nearby = [];
   function partition(items) {
     const box = new T.Box3();
     for (const entry of items) box.union(entry.box);
@@ -71,7 +72,7 @@ export function createSceneVisibility(scene, {mobile, shadow}) {
         const area = normal.length() / 2;
         if (area < WALL_AREA || Math.abs(normal.y) > area * .4) continue;
         const bounds = new T.Box3().setFromPoints([a, b, c]);
-        walls.push({side: m.side, area, bounds, vertices: [a.clone(), b.clone(), c.clone()]});
+        walls.push({side: m.side, area, box: bounds, score: 0, vertices: [a.clone(), b.clone(), c.clone()]});
       }
     });
     invalidated = spatialDirty = true;
@@ -153,6 +154,22 @@ export function createSceneVisibility(scene, {mobile, shadow}) {
 
   const rejected = [];
   let viewportWidth = 0, viewportHeight = 0;
+  function collectWalls(branch) {
+    if (!frustum.intersectsBox(branch.box) || branch.box.distanceToPoint(eye) >= 155) return;
+    if (!branch.items) {
+      collectWalls(branch.left);
+      collectWalls(branch.right);
+      return;
+    }
+    for (const wall of branch.items) {
+      if (!frustum.intersectsBox(wall.box)) continue;
+      const distance = wall.box.distanceToPoint(eye);
+      if (distance >= 155) continue;
+      wall.score = wall.area / Math.max(3, distance) ** 2;
+      nearby.push(wall);
+    }
+  }
+
   function prepare(camera, width, height) {
     clip.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
     if (!invalidated && clip.equals(lastClip) && width === viewportWidth && height === viewportHeight) return;
@@ -166,16 +183,16 @@ export function createSceneVisibility(scene, {mobile, shadow}) {
     stats.walls = stats.occluded = stats.tooSmall = stats.outOfView = 0;
     rejected.length = 0;
     depth.fill(Infinity);
-    if (camera.isPerspectiveCamera) {
-      const nearby = [];
-      for (const wall of walls) {
-        if (!frustum.intersectsBox(wall.bounds)) continue;
-        const distance = wall.bounds.distanceToPoint(eye);
-        if (distance < 155) nearby.push({wall, score: wall.area / Math.max(3, distance)**2});
+    if (walls.length && camera.isPerspectiveCamera) {
+      if (!wallRoot || wallRoot.count !== walls.length) {
+        wallRoot = partition(walls.slice());
+        wallRoot.count = walls.length;
       }
+      nearby.length = 0;
+      collectWalls(wallRoot);
       nearby.sort((a, b) => b.score - a.score);
       for (let i = 0; i < Math.min(MAX_OCCLUDERS, nearby.length); i++) {
-        if (rasterize(nearby[i].wall)) stats.walls++;
+        if (rasterize(nearby[i])) stats.walls++;
       }
     }
     if (spatialDirty) {

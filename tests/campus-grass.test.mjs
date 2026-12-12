@@ -50,8 +50,12 @@ test('all grass grades keep the same roots and add detail only to nearby copies'
   update({...view,version:2});
   assert.equal(base.visible,true);
   assert.equal(near.geometry.instanceCount,base.geometry.instanceCount);
-  // 从高空正俯视：草叶在这个角度本来就会被片元丢弃（groundDetail=0），
-  // 现在连实例都不提交 —— 省下来的是顶点和提交，画面看不出差别。
+  // 俯视时 3D 草先退场，远景贴片仍要接住同一批根点。
+  update({...view,eye:new T.Vector3(2,32,0),version:3});
+  assert.equal(base.geometry.instanceCount,filled.length/4);
+  assert.equal(middle.geometry.instanceCount,0);
+  assert.equal(near.geometry.instanceCount,0);
+  // 更高才停止提交。
   update({...view,eye:new T.Vector3(2,100,0),version:3});
   assert.equal(base.visible,false);
   assert.equal(near.geometry.instanceCount,0);
@@ -72,6 +76,9 @@ test('all grass grades keep the same roots and add detail only to nearby copies'
     frustum:{intersectsBox:()=>true},occluded:()=>false,hide:()=>{}});
   for (const profile of Object.values(SCENERY_PRESETS)) {
     grass.setScenery(profile);
+    at(profile.grassBands[1]+9,2,0);
+    assert.equal(middle.geometry.instanceCount,0);
+    assert.ok(base.geometry.instanceCount>0);
     at(100,3,0);
     assert.equal(middle.geometry.instanceCount,0);
     assert.equal(near.geometry.instanceCount,0);
@@ -90,4 +97,21 @@ test('all grass grades keep the same roots and add detail only to nearby copies'
     assert.equal(grass.tickWind(++now,0),true);
     assert.equal(grass.tickWind(++now,0),false);
   }
+});
+
+test('grass material on the emergency lake bed never creates planting roots', async () => {
+  const {createPlantGround} = await import('../js/plantGround.js');
+  const model = new T.Group();
+  const material = new T.MeshBasicMaterial();
+  material.name = '航拍表面 · grass';
+  const bed = new T.Mesh(new T.PlaneGeometry(20,20).rotateX(-Math.PI/2),material);
+  bed.name = '校园地表 · 连续底面';
+  bed.position.y = -3.57;
+  const lawn = new T.Mesh(new T.PlaneGeometry(4,4).rotateX(-Math.PI/2),material);
+  lawn.name = '校园地表 · 缺口补齐 3';
+  model.add(bed,lawn);
+  const ground = createPlantGround(model);
+  assert.equal(ground.lawn(5,5),undefined);
+  assert.equal(ground(5,5),undefined);
+  assert.ok(Math.abs(ground.lawn(0,0)) < .001);
 });

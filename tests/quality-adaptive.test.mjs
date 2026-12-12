@@ -60,13 +60,20 @@ test('换档会重置自适应比例', () => {
   assert.equal(applied.at(-1)[0], 0);                  // 均衡 → level 0（关反射/凹凸）
 });
 
-test('电影画质只在电脑端保留，手机上落到高画质', () => {
+test('超高清只在电脑端保留，手机上落到高画质', () => {
   assert.equal(normalizeMode('cinematic', false), 'cinematic');
   assert.equal(normalizeMode('cinematic', true), 'high');
   assert.equal(MODE_LEVEL.cinematic, 2);
 });
 
-test('4K 画质已下线：档位表里没有 uhd，老存档与旧链接落到电影画质', () => {
+test('移除原生档，旧设置回落到超高清，手机沿用高画质', () => {
+  assert.deepEqual(QUALITY_MODES, ['low','balanced','high','cinematic']);
+  assert.equal(normalizeMode('native', false), 'cinematic');
+  assert.equal(normalizeMode('native', true), 'high');
+  assert.equal(Math.max(...Object.values(MODE_SHORT_SIDE)), 1080);
+});
+
+test('旧 uhd 存档与链接仍落到超高清', () => {
   assert.equal(QUALITY_MODES.includes('uhd'), false);
   assert.equal(MODE_SHORT_SIDE.uhd, undefined);
   assert.equal(normalizeMode('uhd', false), 'cinematic');
@@ -74,7 +81,7 @@ test('4K 画质已下线：档位表里没有 uhd，老存档与旧链接落到�
   assert.equal(normalizeMode('uhd', true), 'high');      // 手机端电影档也降到高画质
 });
 
-test('电影画质的内部上限与高画质同为 1080p，不再超采样', () => {
+test('超高清的内部上限与高画质同为 1080p，不再超采样', () => {
   assert.equal(MODE_SHORT_SIDE.cinematic, 1080);
   assert.equal(MODE_SHORT_SIDE.high, 1080);
   const { perf } = make('cinematic');

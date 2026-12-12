@@ -8,7 +8,7 @@ import { createWorld } from './scene.js';
 import { createLakeBoats } from './lake-boats.js';
 import { createActors } from './actors.js';
 import { createMinimap } from './minimap.js?v=20261211-pavilions';
-import { createMenus } from './menus.js?v=20261212-grass2';
+import { createMenus } from './menus.js?v=20261212-hd';
 import { createLife, lakeBank } from './life.js';
 import { createCampusWallet } from './campus-vitals.js';
 import { createCampusAnimals } from './campus-animals.js';

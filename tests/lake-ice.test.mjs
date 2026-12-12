@@ -146,3 +146,33 @@ test('shallow wading slows jumps and waist-deep water prevents them', () => {
   walk.jump();
   assert.equal(walk.velocity,0);
 });
+
+test('thin export base allows sinking, shore wading and clear lines around the monument', async () => {
+  const model=new THREE.Group();
+  const add=(name,geometry,x,y,z)=>{
+    const mesh=new THREE.Mesh(geometry,new THREE.MeshBasicMaterial());
+    mesh.name=name;
+    mesh.position.set(x,y,z);
+    model.add(mesh);
+    return mesh;
+  };
+  add('校园地表 · 连续底面',new THREE.PlaneGeometry(40,40),0,-.07,0).rotation.x=-Math.PI/2;
+  add('QGIS 水面 · 精工湖',new THREE.PlaneGeometry(20,20),0,0,0).rotation.x=-Math.PI/2;
+  add('铸新碑',new THREE.BoxGeometry(3,6,1),0,3,14);
+  model.updateMatrixWorld(true);
+  const physics=await createCampusPhysics({model,scale:1,pick:{meshes:[]}});
+  const walk=Object.assign(Object.create(Walk.prototype),{
+    physics,model,scale:1,baseY:0,eyeHeight:1.68,grounded:true,
+    camera:{position:new THREE.Vector3(0,1.635,0)},
+    box:{min:{x:-20,z:-20},max:{x:20,z:20}},
+  });
+  assert.ok(Math.abs(walk.bicycleWater())<.001);
+  walk.swimStep(0,0,1);
+  assert.equal(walk.swimming,true);
+  for(let i=0;i<93;i++) assert.ok(walk.swimStep(.1,0,1/30));
+  assert.equal(walk.swimming,false);
+  assert.ok(walk.grounded && walk.waterMotion.depth>.1 && walk.waterMotion.blend===0);
+  const target=new THREE.Vector3(0,3,17);
+  assert.equal(physics.lineBlocked(new THREE.Vector3(0,3,11),target),true);
+  assert.equal(physics.lineBlocked(new THREE.Vector3(6,3,11),target),false);
+});

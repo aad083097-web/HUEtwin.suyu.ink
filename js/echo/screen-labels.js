@@ -8,6 +8,7 @@ const labels = new Set();
 let layer = null;
 let camera = null;
 let canvasEl = null;
+let lineBlocked;
 const anchor = new T.Vector3();
 const projected = new T.Vector3();
 
@@ -21,7 +22,8 @@ function ensureLayer() {
 }
 
 /** 挂上相机后开始每帧投影。重复调用安全。 */
-export function attachScreenLabels(cam, canvas) {
+export function attachScreenLabels(cam, canvas, blocked) {
+  lineBlocked = blocked;
   camera = cam;
   if (canvas) canvasEl = canvas;
   ensureLayer();
@@ -185,6 +187,11 @@ function paint() {
     const y = Math.round(top + (1 - projected.y) / 2 * height);
     // 跑到画面外的牌子直接不画：DOM 元素留在屏幕坐标外面会撑出滚动、也会拖慢合成
     if (x < left - 60 || y < top - 40 || x > left + width + 60 || y > top + height + 40) {
+      if (label.el.style.display !== 'none') label.el.style.display = 'none';
+      continue;
+    }
+    // 只给视野内的打卡柱检查视线，包含后台改名后重建的标签。
+    if (object.parent.userData.stamp && lineBlocked?.(cam.position, anchor)) {
       if (label.el.style.display !== 'none') label.el.style.display = 'none';
       continue;
     }

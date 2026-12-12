@@ -5,12 +5,12 @@ import { createObstacleField } from './echo/campus-obstacles.js';
 import { createTextDecalMesh } from './text-decal.js';
 // 入口：创建渲染器/相机 → 加载模型 → 搭环境 → 接天气/季节/交互/UI → 按需渲染循环
 import * as THREE from 'three';
-import './fog.js';                      // 必须最先执行：替换 three 内置的雾着色器（朝日染色），所有材质编译前生效
-import { loadCampus, createLibraryFlagWind, nodePath, LIBRARY_MEADOW, LIBRARY_PLAZA_LAWN, CAMPUS_VARIANTS, CAMPUS_VARIANT, CAMPUS_VARIANT_KEY } from './model.js?v=20261211-triple';
+import './fog.js?v=20261212-lights';                      // 必须最先执行：替换 three 内置的雾着色器（朝日染色），所有材质编译前生效
+import { loadCampus, createLibraryFlagWind, nodePath, LIBRARY_MEADOW, LIBRARY_PLAZA_LAWN, CAMPUS_VARIANTS, CAMPUS_VARIANT, CAMPUS_VARIANT_KEY } from './model.js?v=20261212-ground';
 import { applyRoadSurfaces } from './road-surfaces.js';
 import { createEnvironmentControls, createTimeTransition, shortestHourDelta } from './environment-controls.mjs';
-import { createCampusBatches, splitFenceDetails } from './campusBatches.js?v=20261211-spatial';
-import { createSceneVisibility } from './sceneVisibility.js?v=20261211-shadow-frustum';
+import { createCampusBatches, splitFenceDetails } from './campusBatches.js?v=20261212-hd';
+import { createSceneVisibility } from './sceneVisibility.js?v=20261212-hd';
 import { Environment } from './environment.js?v=20261211-p0';
 import { setLowCostMaterials } from './materialFx.js';
 import { WeatherSystem } from './weather.js?v=20261210-fog';
@@ -21,7 +21,7 @@ import { DayTime } from './daytime.js';
 import { Particles } from './particles.js';
 import { createSeasonInsects } from './season-insects.js';
 import { Interaction } from './interaction.js';
-import { Walk } from './walk.js';
+import { Walk } from './walk.js?v=20261212-shore';
 import { attachLakeIce } from './lake-ice-render.js';
 import { createSea } from './sea.js';
 import { createSnowFootprints } from './snow-footprints.js';
@@ -32,21 +32,22 @@ import { installTapFallback } from './echo/tap.js';
 import { installWeChatHint } from './echo/wechat.js';
 import { createForestAudibility, nearbyGrass, wildlifeLevels } from './forest-audio.js';
 import { spaceCampusTrees } from './tree-spacing.mjs';
-import { createCampusGrass } from './campus-grass.js?v=20261212-grass2';
+import { createCampusGrass } from './campus-grass.js?v=20261212-ground';
 import { createGrass } from './grass.js';
-import { loadSyntyGrass, bakeGrassAtlas } from './playground-grass.js?v=20261212-grass2';
+import { loadSyntyGrass, bakeGrassAtlas } from './playground-grass.js?v=20261212-ground';
 import { SCENERY_PRESETS } from './render-range.mjs';
 import { isPlaygroundFieldName, isPlaygroundInfieldMesh } from './playground-surfaces.mjs';
-import { createPlantGround } from './plantGround.js?v=20261211-triple';
-import { addCampusHedges, isHedgePlaceholder } from './campusHedges.js?v=20261211-verges';
-import { createNight, createSurfaceHeight } from './night.js?v=20261211-lakeside';
+import { looksLawn } from './lawn-surface.mjs?v=20261211-triple';
+import { createPlantGround } from './plantGround.js?v=20261212-ground';
+import { addCampusHedges, isHedgePlaceholder } from './campusHedges.js?v=20261212-shore';
+import { createNight, createSurfaceHeight } from './night.js?v=20261212-ground';
 import { createCity } from './city.js';
 import { applyLibraryPreview } from './libraryPreview.js';
 import { loadPureNature, loadGroundMaps } from './pureNatureAssets.js?v=20261211-lakeside';
 import { createPureNaturePlants } from './pureNaturePlants.js?v=20261211-lakeside';
 import { applyPureSurfaces, PURE_WATER, shapeCampusLake } from './pureNatureSurfaces.js?v=20261211-triple';
-import { createPerformance, MODE_NAMES, MODE_SHORT_SIDE, resizeRenderer } from './performance.js?v=20261211-1080p';
-import { DESKTOP_RATIO_CAP } from './render-scale.mjs?v=20261211-1080p';
+import { createPerformance, MODE_NAMES, MODE_SHORT_SIDE, resizeRenderer } from './performance.js?v=20261212-hd';
+import { DESKTOP_RATIO_CAP } from './render-scale.mjs?v=20261212-hd';
 import { PostFX } from './postfx.js?v=20261211-1080p';
 import { syncScreenLabels } from './echo/screen-labels.js';
 import { track, trackVisit } from './analytics.js';
@@ -266,10 +267,10 @@ async function start() {
     ? loadGroundMaps().catch(error => { console.warn('[地表草皮] 贴图加载失败', error); return null; })
     : null;
   const campusRequest = prepareCampus();
-  const gameModule = echoMode ? import('./echo/game.js?v=20261212-grass2').catch(error => ({error})) : null;
-  const treesModule = import('./trees.js?v=20261212-grass2').catch(error => ({ error }));
+  const gameModule = echoMode ? import('./echo/game.js?v=20261212-shore').catch(error => ({error})) : null;
+  const treesModule = import('./trees.js?v=20261212-hd').catch(error => ({ error }));
   const physicsModule = echoMode
-    ? import('./campusPhysics.js?v=20261211-p0').catch(error => ({ error }))
+    ? import('./campusPhysics.js?v=20261212-shore').catch(error => ({ error }))
     : null;
   let campus;
   try {
@@ -288,6 +289,21 @@ async function start() {
   if (!model.userData.paperAppearance) applyRoadSurfaces(model);
   shapeCampusLake(model);
   fitHillPath(model);
+  // 假山土坡和环岛沥青之间有断缝，原连续底面在地下 3.57 米。
+  // 在地表索引、物理和渲染合批前共用一张局部承托面。
+  let gateSlope;
+  model.traverse(mesh => {
+    if (mesh.isMesh && (mesh.userData.name || mesh.name) === '南门 · 假山绿地土坡') gateSlope = mesh;
+  });
+  if (gateSlope) {
+    const geometry = new THREE.PlaneGeometry(62, 54).rotateX(-Math.PI / 2);
+    geometry.translate(9, -.025, 509);
+    const patch = new THREE.Mesh(geometry, gateSlope.material);
+    patch.name = '南门 · 假山绿地承托面';
+    patch.receiveShadow = true;
+    model.add(patch);
+    patch.updateMatrixWorld(true);
+  }
   // 手机上把校园贴图压到 1024 以内：校园那几张 2048 的图在 iPhone 上就吃掉几十 MB 显存，
   // 加上车、猫狗、人物的贴图，微信的 WebView 很容易被系统判定超限而整页重载。
   if (isMobile) slimTextures(model, 1024);
@@ -368,7 +384,7 @@ async function start() {
   // 于是北广场、图书馆广场这些地方看着是草地却一根草都不长。现在只有铺装高过种植面才算被盖住：
   // 铺装只要高过草坪面（4 毫米以上）就算压住了草，铺装压在草坪下面（广场草坪的常见做法）则照常长草。
   const streetAt = createSurfaceHeight(model, mesh =>
-    /^(?:道路 · |道路改版 · (?:连续沥青车行面|路侧同色沥青)|人行道 · )/.test(mesh.userData.name || mesh.name), .35);
+    /^(?:道路 · |道路改版 · (?:连续沥青车行面|路侧同色沥青)|人行道 · |校园地表 · 土路贴地材质|情人坡_思政亭东侧新增小路)/.test(mesh.userData.name || mesh.name), .35);
   const plazaPavingAt=createSurfaceHeight(model,mesh=>/^(?:南门校正 · 图书馆南广场|library_square__图书馆广场(?:浅灰石砖|深灰铺装))$/.test(mesh.userData.name||mesh.name),.35);
   // 操场中间的深色草坪条带是种植面（paperLawn → IS_LAWN），硬化遮罩又不认「草坪」，所以会长出 3D 草叶。
   // 桌面端 Pure Nature 和手机端 fallback 草都走 blockedAt，这里一起排除。
@@ -444,12 +460,12 @@ async function start() {
   // 「绿地硬化路」这类名字害死过人：QGIS 分区里的 `图书馆西侧绿地硬化路` / `精工湖…绿地硬化路`
   // 是货真价实的沥青路，但名字带「绿地」，被 PLANTABLE_NAME 当成草坪 —— 整条路算种植面，
   // 草就长到沥青上了（而且根部落在路面之下的草坪层，只露出半截）。所以「像路」优先于「像草」。
-  const ROADLIKE = /道路|沥青|硬化路|车行|人行道|步道|铺装|地砖|硬化|跑道|路缘|侧石|盲道|栈道|停车/;
+  const ROADLIKE = /土路|土径|小路|水泥|道路|沥青|硬化路|车行|人行道|步道|铺装|地砖|硬化|跑道|路缘|侧石|盲道|栈道|停车/;
   // 注意必须含「绿化带 / 草带 / 绿带」：`道路改版 · 内环1米绿化带 · 铺装修订` 名字里有「道路」，
   // 不加这几个词它就被当成沥青路 → 整块进硬化位图 → 内圈一大片地全是「窄缝」不长草。
   const LAWNLIKE = /草坪|草地|草坡|草床|花草地|植草|嵌草|绿篱底|树冠|灌木丛底|树池|绿化带|草带|绿带|绿地(?!硬化)/;
   const isTerrainUnderlay = name => /^(?:terrain|site_base)/i.test(name) || name === '校园地表 · 连续底面';
-  const isRoadLike = name => ROADLIKE.test(name) && !LAWNLIKE.test(name);
+  const isRoadLike = name => ROADLIKE.test(name) && !LAWNLIKE.test(name) && !/补草|恢复绿地/.test(name);
   const isPlantableMesh = mesh => {
     const name = mesh.userData.name || mesh.name;
     // 操场 / 球场的塑胶、跑道、场地草坪：贴图是绿的，但那是硬地面，永不当种植面。
@@ -457,7 +473,7 @@ async function start() {
     if (isRoadLike(name)) return false;
     if (/^(?:landscape__|学院湖畔连体草坡__)/.test(name) || PLANTABLE_NAME.test(name)) return true;
     const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
-    return mats.some(m => m && (m.defines?.IS_LAWN !== undefined || /草|lawn/i.test(m.name || '')));
+    return mats.some(m => m && (m.defines?.IS_LAWN !== undefined || looksLawn(name, m.name)));
   };
   const pavedTopAt = createSurfaceHeight(model, mesh => {
     if (!mesh.visible || mesh.isInstancedMesh) return false;
@@ -466,18 +482,6 @@ async function start() {
     if (/屋面|屋盖|围墙|外墙/.test(name) || isHedgePlaceholder(mesh)) return false;
     return !isPlantableMesh(mesh);
   }, .35);
-  // 最可靠的一条：草坪面之上只要有东西（沥青、铺装、台阶、屋盖、路缘……），就不许长草。
-  // 之前只按名字匹配铺装网格，名字没匹配上的路（改版路面、拼接块）就漏了，缝里照长。
-  let coveredBlocked = 0, nearPavedCalls = 0;
-  // 以前这里拿 surfaceAt（全场景最高面）比高度，两个后果：
-  //   ① 压在下面那层纯平草「landscape__校园草地」比地形草高十几厘米，整片草坪被判「被盖住」→ 一根草不长；
-  //   ② 树冠（6 米多高）也算「地面」，树底下直接被判死。
-  // 现在只认「非种植面」的顶面（pavedTopAt 已排除草坪/绿地/草坡/绿篱/地形/水面），
-  // 也就是真的沥青、地砖、台阶、屋盖才挡草。
-  const coveredAt = (x, z, ground) => {
-    if ((pavedTopAt(x, z) ?? -Infinity) > ground + .03) { coveredBlocked++; return true; }
-    return false;
-  };
   // ---------- 硬地遮罩（0.5 米格网）----------
   // 只回答一件事：这一格里有没有「贴地的硬东西」（沥青、铺装、台阶、跑道、球场、建筑轮廓……）。
   // 以前那几条判据都不牢：① 名字白名单 —— 路面名字千变万化，新加一条路就漏；
@@ -493,9 +497,10 @@ async function start() {
     const bits = new Uint8Array(W * H);
     const cI = x => Math.floor(x / cell) - minX;
     const cJ = z => Math.floor(z / cell) - minZ;
-    const mark = (x, z) => {
+    const HARD = 1, PATH = 2;
+    const mark = (x, z, mask) => {
       const cx = cI(x), cz = cJ(z);
-      if (cx >= 0 && cx < W && cz >= 0 && cz < H) bits[cz * W + cx] = 1;
+      if (cx >= 0 && cx < W && cz >= 0 && cz < H) bits[cz * W + cx] |= mask;
     };
     // 可以长草的软面：植被、水面、地形。名字里带这些的一律不进遮罩（否则整片草地被判成硬地）
     const SOFT = /草|lawn|植被|绿篱|灌木|树冠|树池|竹|藤|花卉|花坛|水面|湖|湿地|河|岸/i;
@@ -503,7 +508,6 @@ async function start() {
       const name = mesh.userData.name || mesh.name;
       if (isTerrainUnderlay(name)) return false;
       if (isPlaygroundFieldName(name)) return true;                       // 操场/球场/跑道：硬地
-      if (isRoadLike(name)) return true;                                  // 名字带「绿地」的路也是路
       if (isPlantableMesh(mesh)) return false;                            // 草坪、种植面
       if (SOFT.test(name)) return false;
       const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
@@ -514,8 +518,10 @@ async function start() {
     let meshes = 0, tris = 0;
     model.updateMatrixWorld(true);
     model.traverse(mesh => {
-      if (!mesh.isMesh || !mesh.visible || mesh.isInstancedMesh) return;
-      if (!isHard(mesh)) return;
+      if (!mesh.isMesh || mesh.isInstancedMesh) return;
+      const path = isRoadLike(mesh.userData.name || mesh.name);
+      if (!path && (!mesh.visible || !isHard(mesh))) return;
+      const mask = path ? HARD | PATH : HARD;
       const position = mesh.geometry?.attributes?.position;
       if (!position) return;
       const index = mesh.geometry.index;
@@ -529,9 +535,9 @@ async function start() {
         const bx = pb.x, bz = pb.z;
         const pc = v.fromBufferAttribute(position, index ? index.getX(i + 2) : i + 2).applyMatrix4(local);
         const cx = pc.x, cz = pc.z;
-        mark(ax, az); mark(bx, bz); mark(cx, cz);
-        mark((ax + bx) / 2, (az + bz) / 2); mark((bx + cx) / 2, (bz + cz) / 2); mark((cx + ax) / 2, (cz + az) / 2);
-        mark((ax + bx + cx) / 3, (az + bz + cz) / 3);
+        mark(ax, az, mask); mark(bx, bz, mask); mark(cx, cz, mask);
+        mark((ax + bx) / 2, (az + bz) / 2, mask); mark((bx + cx) / 2, (bz + cz) / 2, mask); mark((cx + ax) / 2, (cz + az) / 2, mask);
+        mark((ax + bx + cx) / 3, (az + bz + cz) / 3, mask);
         // 大三角（路面挖方、整块场地）光靠这几个点会中间空一大块：按包围盒逐格做重心测试
         const d = (bz - cz) * (ax - cx) + (cx - bx) * (az - cz);
         if (Math.abs(d) > 1e-9) {
@@ -545,7 +551,7 @@ async function start() {
               if (u < 0 || u > 1) continue;
               const w = ((cz - az) * (px - cx) + (ax - cx) * (pz - cz)) / d;
               if (w < 0 || u + w > 1) continue;
-              bits[cj * W + ci] = 1;
+              bits[cj * W + ci] |= mask;
             }
           }
         }
@@ -566,7 +572,7 @@ async function start() {
       if (fieldBox.max.y - fieldBox.min.y > 4) return;      // 围网、看台、建筑这类纵向构件不参与
       const fi0 = Math.max(0, cI(fieldBox.min.x)), fi1 = Math.min(W - 1, cI(fieldBox.max.x));
       const fj0 = Math.max(0, cJ(fieldBox.min.z)), fj1 = Math.min(H - 1, cJ(fieldBox.max.z));
-      for (let ci = fi0; ci <= fi1; ci++) for (let cj = fj0; cj <= fj1; cj++) bits[cj * W + ci] = 1;
+      for (let ci = fi0; ci <= fi1; ci++) for (let cj = fj0; cj <= fj1; cj++) bits[cj * W + ci] |= HARD;
       fieldBoxes++;
     });
     if (new URLSearchParams(location.search).has('debug')) {
@@ -574,9 +580,18 @@ async function start() {
     }
     return {
       W, H,
+      onPath(x, z) {
+        const i = cI(x), j = cJ(z);
+        if (i < 1 || j < 1 || i >= W-1 || j >= H-1) return false;
+        for (let row = j-1; row <= j+1; row++) {
+          const k = row*W+i;
+          if ((bits[k-1] | bits[k] | bits[k+1]) & PATH) return true;
+        }
+        return false;
+      },
       at(x, z) {
         const cx = cI(x), cz = cJ(z);
-        return cx >= 0 && cx < W && cz >= 0 && cz < H && bits[cz * W + cx] === 1;
+        return cx >= 0 && cx < W && cz >= 0 && cz < H && bits[cz * W + cx] !== 0;
       },
     };
   })();
@@ -598,10 +613,10 @@ async function start() {
   // 注：以前这里有一条「比场地顶面低 12cm 就不种草」的规则，用来抓操场边的坑。
   // 它拿的是全场最高的场地顶面（体育中心那块 0.5m），结果把一整片正常草地都判成坑，草全秃了。
   // 低洼现在交给物理兜底（campusPhysics 给场地补水平碰撞面），判定这边不再猜高度。
-  const blockedBySurface = (x, z, ground) => (pavedTopAt(x, z) ?? -Infinity) >= ground - .02 || coveredAt(x, z, ground) || playgroundInfieldAt(x, z) !== undefined || (plazaPavingAt(x,z)!==undefined&&plazaLawn(x,z)===undefined) || (hardscapeAt(x, z) ?? -Infinity) >= ground + .004
+  const blockedBySurface = (x, z, ground) => (pavedTopAt(x, z) ?? -Infinity) >= ground - .02 || playgroundInfieldAt(x, z) !== undefined || (plazaPavingAt(x,z)!==undefined&&plazaLawn(x,z)===undefined) || (hardscapeAt(x, z) ?? -Infinity) >= ground + .004
     || (streetAt(x, z) ?? -Infinity) >= ground - .018
     || nearPavedAt(x, z, ground);
-  const blockedAt = (x,z,ground) => narrowGapAt(x,z) || blockedBySurface(x,z,ground);
+  const blockedAt = (x,z,ground) => hardMask.onPath(x,z) || narrowGapAt(x,z) || blockedBySurface(x,z,ground);
   // ---------- 标线/贴花与路面共面 → 深度偏移 ----------
   // 新模型把标线做成了独立网格，而且压在和路面完全相同的高度上（实测「路口斑马线」
   // 整校 67 万㎡ 全在 y=2.18，沥青车行面也是 2.18；「跑道浅色线」只比浅蓝铺面高 2~4cm）。
@@ -643,7 +658,7 @@ async function start() {
   Object.assign(plantQuery, { hardscape: hardscapeAt, blocked: blockedAt, water: waterAt,
     lawn: (x,z)=>plantHeight.lawn(x,z), pavedTop: pavedTopAt, street: streetAt, nearPaved: nearPavedAt,
     playground: playgroundInfieldAt, plazaPaving: plazaPavingAt, plazaLawn: plazaLawn,
-    seamBlocked: () => seamBlocked, coveredBlocked: () => coveredBlocked, nearPavedCalls: () => nearPavedCalls,
+    seamBlocked: () => seamBlocked,
     gapBlocked: () => gapBlocked, gapMin: () => GAP_HIT_MIN });
   if (new URLSearchParams(location.search).has('debug')) window.__plantQuery = plantQuery;
   const grassAsset=await grassAssetLoading;
@@ -655,29 +670,16 @@ async function start() {
     const lawnAt = (x,z) => plantHeight.lawn(x,z);
     const grassHooks = {
       heightAt:(x,z)=>plazaLawn(x,z) ?? lawnAt(x,z) ?? plantHeight(x,z),
-      // 草坪是成片的种植面，不是路面拼缝：以前这条会把广场草岛的边缘一圈挖掉，
-      // 看起来就是「草比地砖小一圈、没对齐」。
       canSample:(x,z)=>lawnAt(x,z) !== undefined || !narrowGapAt(x,z),
-      // 判定「这里该不该长草」：
-      //   · 水面上不种；
-      //   · 车行路上一律不种（草坪层可能从路面下面穿过，不能靠高度差判断）；
-      //   · 草坪就是可见顶面（或只是嵌在铺装里几厘米，比如广场草岛）→ 种满；
-      //   · 其余仍走原来的遮挡规则（建筑、硬地、场地都不长）。
-      canPlant:(x,z,y,original)=>{
-        if (waterAt(x,z) !== undefined) return false;
-        if (streetAt(x,z) !== undefined) return false;
-        // 操场 / 球场的场地面（草坪深色、球场绿色、跑道、铺面）：地面是草坪或塑胶贴图，
-        // 但按设计不长 3D 草叶 —— 这条要挡在「草坪面直接种」之前，否则场地里会冒出草叶。
-        if (playgroundInfieldAt(x,z) !== undefined) return false;
-        const lawnY = lawnAt(x,z);
-        if (lawnY !== undefined) {
-          const hard = hardscapeAt(x,z);
-          if (hard === undefined || hard - lawnY <= .08) return true;
-        }
-        return original || !blockedBySurface(x,z,y);
+      canPlant:(x,z,y)=>{
+        // 先排路面和接缝，不能让地下草坪或旧布点覆盖禁种范围。
+        if (hardMask.onPath(x,z) || waterAt(x,z) !== undefined ||
+            streetAt(x,z) !== undefined || playgroundInfieldAt(x,z) !== undefined) return false;
+        if (plazaLawn(x,z) !== undefined) return true;
+        return (pavedTopAt(x,z) ?? -Infinity) < y - .015;
       },
     };
-    if (q.has('debug')) window.__grassHooks = { ...grassHooks, lawnAt };
+    if (q.has('debug')) window.__grassHooks = { ...grassHooks, lawnAt, onPath:hardMask.onPath };
     campusGrassLoading=createCampusGrass({
       model,bounds:box,renderView,mobile:touchMode,asset:grassAsset,atlas:grassAtlas,
       plantingOverrides:q.has('gap') ? null : campus.grassLayout,
@@ -689,7 +691,7 @@ async function start() {
     addPlants(createGrass(plantHeight,surfaceAt,meadowAt,waterAt,{mobile:touchMode,blockedAt, flowersEnabled:false}));
   }
   const vergeAt = createSurfaceHeight(model, mesh =>
-    (mesh.userData.name || mesh.name) === '道路改版 · 内环1米绿化带' && mesh.material.userData.paperLawn, .35);
+    /内环1米绿化带/.test(mesh.userData.name || mesh.name) && !/路缘/.test(mesh.material.name), .35);
   // 保留广场的树池，沿新道路的树根落在绿化带或人行道外侧。
   const PAVEMENT = /^(?:校园道路[ ·]|校园车行路网|校园支路|roads__|.*_(?:earth|concrete)_path__|.*boardwalk__)|步道|土径|人行道|铺装|地砖|硬化|盲道|栈道|停车|球场|塑胶跑道|水泥地/;
   const pavementAt = createSurfaceHeight(model, mesh => {
@@ -703,8 +705,8 @@ async function start() {
     const name = mesh.userData.name || mesh.name;
     return /连续沥青|分区沥青|沥青接驳|车行路网|水泥小路|双侧1米自行车道/.test(name);
   }, .35);
-  addCampusHedges(model, plantHeight, {distanceLOD:true, plantingAt(x,z,roadside) {
-    if (roadside) return;
+  const vergeRows = addCampusHedges(model, plantHeight, {distanceLOD:true, plantingAt(x,z,roadside) {
+    if (roadside) return vergeAt(x,z);
     const y = plantHeight(x,z);
     if (y === undefined || waterAt(x,z) !== undefined) return;
     if ((asphaltAt(x,z) ?? -Infinity) >= y-.035 || (pavementAt(x,z) ?? -Infinity) >= y-.015) return;
@@ -839,6 +841,21 @@ async function start() {
       if (treeOnLand(next)) out.push(next);
       return out;
     }, []);
+    // 按修订后的绿篱中心线补齐行道树，复用现有树种和实例批次。
+    const avenueType = data.species.indexOf('plane');
+    let addedTrees=0;
+    if (avenueType>=0) for (const [x,z,tx,tz,half] of vergeRows ?? []) {
+      const count=Math.floor(half*2/12);
+      for (let i=0;i<count;i++) {
+        const offset=((i+.5)/count*2-1)*half;
+        const px=x+tx*offset, pz=z+tz*offset, y=vergeAt(px,pz);
+        if (y===undefined || !treeOnLand([px,pz])) continue;
+        if (data.trees.some(([a,b])=>(px-a)**2+(pz-b)**2<25)) continue;
+        data.trees.push([px,pz,y,4.2,9.8,avenueType,y,undefined,true]);
+        addedTrees++;
+      }
+    }
+    model.userData.vergeTrees=addedTrees;
     treeRows = data.trees;
     if (nature) {
       purePlants = createPureNaturePlants(nature, data, plantHeight, surfaceAt, waterAt, blockedAt, plazaLawn);
@@ -920,14 +937,8 @@ async function start() {
       }
       return [point.x,point.z,Math.sin(yaw),-Math.cos(yaw),point.id,height,'single',custom ?? { y, fallback: true }];
     }));
-    const litPavementAt = (x,z) => {
-      if (insideBuilding(x,z)) return;
-      const surface = surfaceAt(x,z);
-      const grass = plantHeight(x,z);
-      if (surface !== undefined && (grass === undefined || Math.abs(surface-grass) >= .06)) return surface;
-    };
     night = createNight({...data,lamps:[...baseLamps,...lampRows]}, surfaceAt, {
-      mobile: isMobile, lampGround, renderView, pavedAt: litPavementAt,
+      mobile: isMobile, lampGround, renderView,
       headAllowed: (x,z)=>roofAt(x,z)===undefined,
     });
     night.attach(model);
@@ -949,6 +960,15 @@ async function start() {
   }
 
   const env = new Environment(renderer, scene, box, { shadowMapSize: 1024, ground: model.position.y, natureMaps: nature?.maps, mobile: isMobile });
+  // 先让建筑和路面写入深度，最后绘制覆盖范围最大的草坪与校外地形。
+  env.terrain.renderOrder = 60;
+  model.traverse(mesh => {
+    if (!mesh.isMesh || mesh.renderOrder || mesh.material.transparent || !mesh.material.depthWrite) return;
+    const flags = mesh.material.defines;
+    if (flags?.PN_GROUND !== undefined) mesh.renderOrder = 30;
+    else if (flags?.IS_ASPHALT !== undefined || flags?.IS_PAVING !== undefined ||
+             flags?.IS_PLAZA !== undefined) mesh.renderOrder = 15;
+  });
   const campusGrass=await campusGrassLoading;
   if (campusGrass) scene.add(campusGrass.group);
   const visibility = createSceneVisibility(scene, {mobile: isMobile, shadow: env.sun});
@@ -1083,7 +1103,8 @@ async function start() {
     mobile: isMobile, mode: q.get('quality') || savedQuality || undefined,   // 没存过就按设备默认：手机流畅 / 电脑均衡
     apply: (level, resolution, mode) => {
       requestResize();
-      const scenery=SCENERY_PRESETS[mode];
+      const balanced = mode === 'balanced';
+      const scenery = SCENERY_PRESETS[balanced ? 'balanced' : mode];
       night?.setScenery(scenery);
       campusGrass?.setScenery(scenery);
       visibility.setDetail(!libraryPreview && mode !== 'cinematic');
@@ -1109,7 +1130,7 @@ async function start() {
       // 自适应分辨率退到 0.8 以下说明这台机器已经吃紧：先关辉光把帧率抢回来，
       // 而不是继续降分辨率把画面弄糊。
       if (!forcedFx) {
-        if (isMobile || mode === 'low' || mode === 'balanced') postfx.setMode('off');
+        if (isMobile || mode === 'low' || balanced) postfx.setMode('off');
         else if (mode === 'cinematic') postfx.setMode('cinematic');
         else if (resolution <= .8) postfx.setMode('light');
         else postfx.setMode('full');
@@ -1117,7 +1138,7 @@ async function start() {
       // 阴影是「光影真实」的地基：除了「流畅」，其余档位一律有影子。
       // 均衡给 1024（够看清楼影/树影），高画质与电影 2048；
       // 只有电影档把阴影框拉到 72m —— 阴影框越大，阴影 pass 的三角形越多。
-      const cap = isMobile || mode === 'balanced' ? 1024 : 2048;   // 手机与均衡：阴影贴图不超过 1024
+      const cap = isMobile || balanced ? 1024 : 2048;   // 手机与均衡：阴影贴图不超过 1024
       const wanted = mode === 'low' ? 0 : Math.min(cap, (mode === 'cinematic' || resolution > .7) ? 2048 : 1024);
       env.setShadowSize(wanted);
       const nextRadius = mode === 'low' ? 0 : (isMobile ? 40 : 44) + (mode === 'cinematic' ? 28 : 6);
@@ -1422,8 +1443,7 @@ async function start() {
     };
     setTimeout(kick, 500);
   }
-  renderer.setAnimationLoop(() => {
-    timer.update();
+  renderer.setAnimationLoop(frameNow => {
     if (document.hidden) {
       slowFrames=0;
       frames=callbacks=0;fpsWindowStart=performance.now();
@@ -1432,14 +1452,16 @@ async function start() {
     if (contextNotice) return;
     callbacks++;                         // 绘制机会：节流掉的帧也算，用来判断「是全速跑不动还是待机限帧」
     // 待机帧率闸门：放在取 delta 之前，被跳过的帧不会吃掉计时，恢复后 dt 不会突变。
-    const frameNow = performance.now();
     const idleFor = game?.filming?.tour?.recording ? 0 : frameNow - lastMotion;
     const nextDeep = idleFor >= IDLE_DEEP_MS;
     if (nextDeep !== deepIdle) setDeepIdle(nextDeep);
     // 正常游玩锁 60 帧（高刷屏上不白烧电），静止降到 30，久闲降到 3
     const throttleMs = nextDeep ? 1000 / 3 : idleFor >= IDLE_SOFT_MS ? 1000 / 30 : 1000 / 60;
     if (throttleMs && frameNow - lastFrameAt < throttleMs - 3) return;
-    lastFrameAt = frameNow;
+    // 使用浏览器的刷新时间，避免上一帧的主线程延迟导致误跳帧。
+    const late = frameNow - lastFrameAt - throttleMs;
+    lastFrameAt = lastFrameAt && late < throttleMs ? lastFrameAt + throttleMs : frameNow;
+    timer.update();
     const elapsed = timer.getDelta();
     const dt = Math.min(elapsed, deepIdle ? 0.2 : 0.1);
 

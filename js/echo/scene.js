@@ -253,7 +253,7 @@ export function createWorld({scene, camera, walk, requestRender, content, obstac
   scene.add(group);
   scene.add(camera);
   camera.layers.enable(WORLD_HUD_LAYER);
-  attachScreenLabels(camera, walk.canvas);
+  attachScreenLabels(camera, walk.canvas, walk.physics.lineBlocked);
   const rack=new Map();
   const all=new Map();
   const warp=(g,x,z,yaw=0)=>{
@@ -735,10 +735,10 @@ export function createWorld({scene, camera, walk, requestRender, content, obstac
       sinkBike(id,water,now,copy,point);
     }
   }
-  function parkingSupport(x,z,y) {
+  function parkingSupport(x,z,y,water) {
     const s=walk.scale;
     const top=group.position.y+(y+.12)*s;
-    const support=walk.physics.support(group.position.x+x*s,group.position.z+z*s,top,90*s);
+    const support=walk.physics.support(group.position.x+x*s,group.position.z+z*s,top,90*s,water);
     return support===undefined?undefined:(support-group.position.y)/s;
   }
   function updateDroppedBikes(now,dt) {
@@ -761,8 +761,8 @@ export function createWorld({scene, camera, walk, requestRender, content, obstac
         } else bike.speed=0;
       }
       const wx=group.position.x+parking.x*s,wz=group.position.z+parking.z*s;
-      const floor=parkingSupport(parking.x,parking.z,bike.baseY);
       const water=walk.physics.water(wx,wz,group.position.y+(bike.baseY+.15)*s,90*s);
+      const floor=parkingSupport(parking.x,parking.z,bike.baseY,water);
       const waterY=water===undefined?undefined:(water-group.position.y)/s;
       bike.fallSpeed+=9.81*dt;
       const nextY=bike.baseY-bike.fallSpeed*dt;
@@ -815,7 +815,7 @@ export function createWorld({scene, camera, walk, requestRender, content, obstac
     mesh.name=mesh.userData.rig?'落水的电单车':'落水的自行车';
     const s=walk.scale;
     const bottom=walk.physics.support(group.position.x+mesh.position.x*s,
-      group.position.z+mesh.position.z*s,water-.06*s,12*s);
+      group.position.z+mesh.position.z*s,water-.06*s,12*s,water);
     submergedBikes.set(id,{mesh,started:now,height:mesh.position.y,tilt:mesh.rotation.z,
       bottom:((bottom??water-1.6*s)-group.position.y)/s,roadside:point});
   }

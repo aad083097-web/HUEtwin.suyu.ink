@@ -44,6 +44,7 @@ export async function createCampusPhysics(campus, treeRows = [], groundAt, onIce
   const stepSurfaces = new Map();
   let colliders = 0, triangles = 0, campusLake, iceHandle, lakeMesh, lampPosts = 0;
   let iceBottom = Infinity, iceTop = -Infinity;
+  let continuousBase;
   const drySupport = model.children.find(mesh => mesh.userData.dryTurfSupport);
   function addMesh(mesh, isWater, isRoad = false) {
     const a = mesh.geometry.attributes.position, idx = mesh.geometry.index;
@@ -64,6 +65,9 @@ export async function createCampusPhysics(campus, treeRows = [], groundAt, onIce
     const desc = RAPIER.ColliderDesc.trimesh(vertices, indices, RAPIER.TriMeshFlags.FIX_INTERNAL_EDGES_TWO_SIDED);
     if (isWater) desc.setSensor(true);
     const collider = world.createCollider(desc);
+    if (!drySupport && (mesh.userData.name || mesh.name) === '校园地表 · 连续底面') {
+      continuousBase = collider.handle;
+    }
     if (isWater) {
       water.add(collider.handle);
       const bounds = { minX: Infinity, maxX: -Infinity, minZ: Infinity, maxZ: -Infinity };
@@ -219,23 +223,40 @@ export async function createCampusPhysics(campus, treeRows = [], groundAt, onIce
     // Only offer water with no solid surface masking it from above.
     if(rayY(x,z,top,top-level-.045*scale,solidAt(x,z))===undefined) return level;
   }
+  function blocked(a,b,filter=solid) {
+    const dx=b.x-a.x, dy=b.y-a.y, dz=b.z-a.z;
+    const distance=Math.hypot(dx,dy,dz);
+    if (!distance) return false;
+    const ray=new RAPIER.Ray(a,{x:dx/distance,y:dy/distance,z:dz/distance});
+    return world.castRay(ray,distance,false,excludeSensors,undefined,player,undefined,filter)!==null;
+  }
   function fishingArcClear(start,x,y,z) {
     // Give the cast some lift to clear a low bank or rail, not a building.
     const from={x:toX(start.x),y:toY(start.y),z:toZ(start.z)};
     const dest={x:toX(x),y:toY(y)+.13,z:toZ(z)};
     const arc={x:(from.x+dest.x)*.5,y:Math.max(from.y+1.25,dest.y+1.7),z:(from.z+dest.z)*.5};
-    const blocked=(a,b)=>{
-      const dx=b.x-a.x, dy=b.y-a.y, dz=b.z-a.z;
-      const distance=Math.hypot(dx,dy,dz);
-      const ray=new RAPIER.Ray(a,{x:dx/distance,y:dy/distance,z:dz/distance});
-      return world.castRay(ray,distance,false,excludeSensors,undefined,player,undefined,solid)!==null;
-    };
     return !blocked(from,arc)&&!blocked(arc,dest);
   }
   const blocksBike = c => solid(c) && !roads.has(c.handle) && !floors.has(c.handle);
   const blocksOnLawn = c => solid(c) && !roads.has(c.handle) && !lawns.has(c.handle);
   const excludeSensors = RAPIER.QueryFilterFlags.EXCLUDE_SENSORS;
   const levelAt = (x,z) => rayY(x,z,origin.y+8*scale,24*scale,c=>c.handle===campusLake);
+  // 湖面网格在岸边直接截断。沿八个方向找最近的岸线，在约三米内渐变至游泳深度。
+  const shoreDirs = Array.from({length:8}, (_,i)=>[Math.cos(i*Math.PI/4),Math.sin(i*Math.PI/4)]);
+  function shoreBed(x,z,surface) {
+    let radius=3;
+    for (const [dx,dz] of shoreDirs) {
+      const wet = r => levelAt(x+dx*r*scale,z+dz*r*scale)!==undefined;
+      if (wet(radius)) continue;
+      let lo=0;
+      for (let i=0;i<6;i++) {
+        const mid=(lo+radius)*.5;
+        if (wet(mid)) lo=mid;
+        else radius=mid;
+      }
+    }
+    if (radius<3) return surface - radius*.32*scale;
+  }
   let storage;
   try { storage = globalThis.localStorage; } catch { /* session only */ }
   const ice = createLakeIce({ storage, onImpact: onIceImpact, waterAt: (x,z) =>
@@ -435,11 +456,19 @@ export async function createCampusPhysics(campus, treeRows = [], groundAt, onIce
     },
     ...(audit ? { audit, auditSkip: Object.fromEntries(audit.skipNames), auditSkipped: [...audit.skipNames.keys()] } : {}),
     terrain(x, z, top) { return rayY(x, z, top, top - origin.y + 60 * scale, c => floors.has(c.handle)); },
-    support(x, z, top, depth = 240 * scale) {
+    support(x, z, top, depth = 240 * scale, waterSurface) {
       const base = solidAt(x, z);
-      const filter = c => base(c) && !dynamicObstacles.has(c.handle);
+      // 整校模型的连续底面在水下仅 7cm。只在精工湖测水深时排除它。
+      const ignoreBase = waterSurface !== undefined && continuousBase !== undefined &&
+        Math.abs(levelAt(x, z) - waterSurface) < .01 * scale;
+      const filter = c => base(c) && !dynamicObstacles.has(c.handle) &&
+        (!ignoreBase || c.handle !== continuousBase);
       const direct = rayY(x, z, top, depth, filter, true);
       if (direct !== undefined) return direct;
+      if (ignoreBase) {
+        const bed=shoreBed(x,z,waterSurface);
+        return bed<=top && bed>=top-depth ? bed : undefined;
+      }
       // Draco 压缩出来的大三角在个别方向上会漏判（点状空腔）：单射线打空，人就直接掉下去。
       // 落地点判定补打相邻 4 个点，取最高的有效落点，掉洞的概率从点状降到零。
       let best;
@@ -462,10 +491,12 @@ export async function createCampusPhysics(campus, treeRows = [], groundAt, onIce
     fishingArcClear,
     lakeIce,
     lakeWater(x,z,top,depth) { return rayY(x,z,top,depth,c=>c.handle===campusLake); },
-    clearAt(x, floor, z) {
+    clearAt(x, floor, z, waterSurface) {
       const center = {x: toX(x), y: toY(floor) + CENTER + SKIN * 2, z: toZ(z)};
       const base = solidAt(x, z);
-      return !world.intersectionWithShape(center, IDENTITY, player.shape, undefined, undefined, player, undefined, c => base(c) && !dynamicObstacles.has(c.handle));
+      const wading=waterSurface!==undefined && continuousBase!==undefined && levelAt(x,z)!==undefined;
+      return !world.intersectionWithShape(center, IDENTITY, player.shape, undefined, undefined, player, undefined,
+        c => base(c) && !dynamicObstacles.has(c.handle) && !(wading && c.handle===continuousBase));
     },
     bikeObstacle(eyePosition, eyeHeight, dx, dz, reach) {
       const distance=Math.hypot(dx,dz)/scale;
@@ -567,6 +598,11 @@ export async function createCampusPhysics(campus, treeRows = [], groundAt, onIce
       const hit = world.castShape(start, rotation, {x: 0, y: -1, z: 0}, shoeShapes.get(stature),
         .005, .60, true, RAPIER.QueryFilterFlags.EXCLUDE_SENSORS, undefined, player, undefined, solidAt(center.x,center.z));
       if (hit) return (.34 - hit.time_of_impact) * scale;
+    },
+    lineBlocked(from,to) {
+      return blocked({x:toX(from.x),y:toY(from.y),z:toZ(from.z)},
+        {x:toX(to.x),y:toY(to.y),z:toZ(to.z)},
+        c=>solid(c) && !dynamicObstacles.has(c.handle));
     },
     clipCamera(from, desired) {
       const start = {x: toX(from.x), y: toY(from.y), z: toZ(from.z)};

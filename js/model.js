@@ -1,4 +1,4 @@
-import { createBuildingStream, registerBuildingTargets } from './campus-building-stream.js?v=20261212-grass2';
+import { createBuildingStream, registerBuildingTargets } from './campus-building-stream.js?v=20261212-frame';
 // 模型加载：GLTFLoader + Draco 解码 → 修复常见问题 → 居中/缩放/接地 → 建立拾取映射表
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
@@ -549,11 +549,12 @@ function fixModel(model, brickSidewalks) {
   hidden.forEach((o) => o.removeFromParent());
 
   model.traverse((o) => {
-    // 缩放异常：0 / NaN / 负缩放归一（负缩放会导致面反）
-    const s = o.scale;
-    if (![s.x, s.y, s.z].every((v) => Number.isFinite(v) && v > 0)) {
-      o.scale.set(Math.abs(s.x) || 1, Math.abs(s.y) || 1, Math.abs(s.z) || 1);
-      stats.fixedScale++;
+    // 负缩放是 GLB 的镜像变换。取绝对值会把图书馆停车棚翻进精工湖。
+    for (const axis of ['x','y','z']) {
+      if (!Number.isFinite(o.scale[axis]) || o.scale[axis] === 0) {
+        o.scale[axis] = 1;
+        stats.fixedScale++;
+      }
     }
     if (!o.isMesh) return;
     stats.meshes++;

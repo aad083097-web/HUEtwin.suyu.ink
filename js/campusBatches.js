@@ -91,56 +91,68 @@ export function createCampusBatches(model, {mobile = false, skipRoots = [], byte
 
 // Keep the original continuous fence for collision and picking. Render just
 // the visible stretches with a shared vertex buffer and per-cell index lists.
+const FENCE_DETAIL = /围墙深色铁栅栏|体育中心外围[_ ·]*黑色铁艺栅栏/;
+
+// 流式几何在解码阶段分段建索引，全部就绪后再切换显示。
+export function* fenceSections(fence, source) {
+  const name = fence.userData.name || fence.name;
+  if (!FENCE_DETAIL.test(name) || !source.index || Array.isArray(fence.material)) return null;
+  const a = new THREE.Vector3(), b = new THREE.Vector3(), c = new THREE.Vector3();
+  const center = new THREE.Vector3(), world = new THREE.Vector3();
+  const {index,attributes,drawRange}=source;
+  if (drawRange.start || drawRange.count<index.count) return null;
+  const cells=new Map(), positions=attributes.position;
+  for (let i=0;i+2<index.count;i+=3) {
+    if (i && i % 24576 === 0) yield;
+    const ia=index.getX(i), ib=index.getX(i+1), ic=index.getX(i+2);
+    a.fromBufferAttribute(positions,ia); b.fromBufferAttribute(positions,ib);
+    c.fromBufferAttribute(positions,ic);
+    center.copy(a).add(b).add(c).multiplyScalar(1/3);
+    world.copy(center).applyMatrix4(fence.matrixWorld);
+    const key=`${Math.floor(world.x/64)}:${Math.floor(world.z/64)}`;
+    if (!cells.has(key)) cells.set(key,{indices:[],box:new THREE.Box3()});
+    const {indices,box}=cells.get(key);
+    indices.push(ia,ib,ic);
+    box.expandByPoint(a).expandByPoint(b).expandByPoint(c);
+  }
+  if (!cells.size) return null;
+  const group=new THREE.Group();
+  group.name='铁栅栏分块';
+  group.matrix.copy(fence.matrix);
+  group.matrixAutoUpdate=false;
+  for (const {indices,box} of cells.values()) {
+    const geometry=new THREE.BufferGeometry();
+    for (const [key,attribute] of Object.entries(attributes)) geometry.setAttribute(key,attribute);
+    geometry.setIndex(new THREE.BufferAttribute(new index.array.constructor(indices),1));
+    geometry.boundingBox=box;
+    geometry.boundingSphere=box.getBoundingSphere(new THREE.Sphere());
+    const mesh=new THREE.Mesh(geometry,fence.material);
+    mesh.userData.skipBatch=true;
+    mesh.castShadow=fence.castShadow;
+    mesh.layers.mask=fence.layers.mask;
+    mesh.renderOrder=fence.renderOrder;
+    mesh.receiveShadow=fence.receiveShadow;
+    group.add(mesh);
+  }
+  return group;
+}
+
 export function splitFenceDetails(model) {
   model.updateWorldMatrix(true, true);
-  const fences=[];
-  model.traverseVisible(mesh=>{
-    const name=mesh.userData.name||mesh.name;
-    if (mesh.isMesh && mesh.geometry.index && !mesh.children.length &&
-        /围墙深色铁栅栏|体育中心外围[_ ·]*黑色铁艺栅栏/.test(name)) fences.push(mesh);
+  const fences = [];
+  model.traverseVisible(mesh => {
+    if (mesh.isMesh && !mesh.userData.streamBuildingPart && !mesh.children.length &&
+        FENCE_DETAIL.test(mesh.userData.name || mesh.name)) fences.push(mesh);
   });
-  const a=new THREE.Vector3(), b=new THREE.Vector3(), c=new THREE.Vector3();
-  const center=new THREE.Vector3(), world=new THREE.Vector3();
-  const groups=[];
+  const groups = [];
   for (const fence of fences) {
-    if (Array.isArray(fence.material)) continue;
-    const {index,attributes,drawRange}=fence.geometry;
-    if (drawRange.start || drawRange.count<index.count) continue;
-    const cells=new Map(), positions=attributes.position;
-    for (let i=0;i+2<index.count;i+=3) {
-      const ia=index.getX(i), ib=index.getX(i+1), ic=index.getX(i+2);
-      a.fromBufferAttribute(positions,ia); b.fromBufferAttribute(positions,ib);
-      c.fromBufferAttribute(positions,ic);
-      center.copy(a).add(b).add(c).multiplyScalar(1/3);
-      world.copy(center).applyMatrix4(fence.matrixWorld);
-      const key=`${Math.floor(world.x/64)}:${Math.floor(world.z/64)}`;
-      if (!cells.has(key)) cells.set(key,{indices:[],box:new THREE.Box3()});
-      const {indices,box}=cells.get(key);
-      indices.push(ia,ib,ic);
-      box.expandByPoint(a).expandByPoint(b).expandByPoint(c);
-    }
-    if (!cells.size) continue;
-    const group=new THREE.Group();
-    group.name='铁栅栏分块';
-    group.matrix.copy(fence.matrix);
-    group.matrixAutoUpdate=false;
-    for (const {indices,box} of cells.values()) {
-      const geometry=new THREE.BufferGeometry();
-      for (const [key,attribute] of Object.entries(attributes)) geometry.setAttribute(key,attribute);
-      geometry.setIndex(new THREE.BufferAttribute(new index.array.constructor(indices),1));
-      geometry.boundingBox=box;
-      geometry.boundingSphere=box.getBoundingSphere(new THREE.Sphere());
-      const mesh=new THREE.Mesh(geometry,fence.material);
-      mesh.userData.skipBatch=true;
-      mesh.castShadow=fence.castShadow;
-      mesh.layers.mask=fence.layers.mask;
-      mesh.renderOrder=fence.renderOrder;
-      mesh.receiveShadow=fence.receiveShadow;
-      group.add(mesh);
-    }
-    fence.parent.add(group);
-    fence.visible=false;
-    groups.push(group);
+    const sections = fenceSections(fence, fence.geometry);
+    let result = sections.next();
+    while (!result.done) result = sections.next();
+    if (!result.value) continue;
+    fence.parent.add(result.value);
+    fence.visible = false;
+    groups.push(result.value);
   }
   return groups;
 }

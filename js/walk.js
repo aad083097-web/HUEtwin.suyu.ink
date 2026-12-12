@@ -489,7 +489,11 @@ export class Walk extends THREE.EventDispatcher {
   bicycleWater() {
     const p=this.camera.position,s=this.scale;
     const water=this.physics.water(p.x,p.z,p.y+s,8*s);
-    if(water!==undefined&&water-p.y+(this.eyeHeight??BIKE_EYE)*s>.24*s) return water;
+    if(water===undefined) return;
+    const wheels=p.y-(this.eyeHeight??BIKE_EYE)*s;
+    if(wheels>water+.10*s) return;
+    const bed=this.physics.support(p.x,p.z,p.y,14*s,water);
+    if(bed===undefined || water-bed>.08*s) return water;
   }
 
   enterWater() {
@@ -505,7 +509,7 @@ export class Walk extends THREE.EventDispatcher {
     const top=p.y+.8*s;
     const surface=this.physics.water(x,z,top,13*s);
     if(surface===undefined&&!previous) return false;
-    let ground=this.physics.support(x,z,top,14*s);
+    let ground=this.physics.support(x,z,top,14*s,surface);
     if(surface===undefined) ground=this.walkableGround(x,z)??ground;
     const depth=surface===undefined?0:ground===undefined?2:Math.max(0,(surface-ground)/s);
     const currentFoot=p.y-(this.eyeHeight??EYE_HEIGHT)*s;
@@ -524,7 +528,7 @@ export class Walk extends THREE.EventDispatcher {
       return true;
     }
     if(depth<.96&&(ground===undefined||((dx||dz)&&
-      (ground>currentFoot+.33*s||!this.physics.clearAt(x,ground+.045*s,z))))) return false;
+      (ground>currentFoot+.33*s||!this.physics.clearAt(x,ground+.045*s,z,surface))))) return false;
     const swimming=depth>=(this.swimming?SWIM_STAND_DEPTH:SWIM_START_DEPTH);
     const blend=swimBlend(depth,swimming);
     const standingEye=(ground??surface)+EYE_HEIGHT*s;

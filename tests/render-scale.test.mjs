@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { drawScaleFor, drawMegapixels, DESKTOP_RATIO_CAP } from '../js/render-scale.mjs';
+import { fullHDScale, drawScaleFor, drawMegapixels, DESKTOP_RATIO_CAP } from '../js/render-scale.mjs';
 
 const px = (scale, w, h) => Math.round(scale * w) * Math.round(scale * h) / 1e6;
 
@@ -53,11 +53,9 @@ test('自适应分辨率是最后的乘数，下限 0.65 时仍是清晰可读�
   assert.equal(drawMegapixels(low, 1440, 900), 0.79);
 });
 
-test('电脑端电影画质按内部 1440p 短边出图，4K 屏仍按这个预算缩小', () => {
-  const cinematic = { mobile: false, level: 2, targetShortSide: 1440, forceShortSide: true, ratioCap: 2 };
-  const retina = drawScaleFor({ ...cinematic, shortSide: 900, dpr: 2 });
-  const fourK = drawScaleFor({ ...cinematic, shortSide: 2160, dpr: 1 });
-  assert.equal(retina, 1.6);
-  assert.ok(Math.abs(fourK - 1440 / 2160) < 1e-3);
-  assert.ok(retina > DESKTOP_RATIO_CAP);
+test('超高清限制横屏、竖屏与超宽屏最大缓冲尺寸', () => {
+  assert.equal(fullHDScale(3840,2160), .5);
+  assert.equal(fullHDScale(2160,3840), .5);
+  assert.equal(fullHDScale(3840,1600), .5);
+  assert.equal(fullHDScale(2560,1600), .675);
 });

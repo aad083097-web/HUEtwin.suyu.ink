@@ -80,7 +80,7 @@ export async function loadSyntyGrass() {
 }
 
 
-// Bake front and top projections of the original alpha-cutout mesh. The atlas
+// Bake front and oblique projections of the original alpha-cutout mesh. The atlas
 // keeps the plant's fine silhouette even when the scene submits one triangle.
 export function bakeGrassAtlas(renderer, asset) {
   const dim=96;
@@ -109,7 +109,11 @@ export function bakeGrassAtlas(renderer, asset) {
     for (let angle=0;angle<2;angle++) {
       camera.position.copy(center);
       if (!angle) camera.position.z+=3;
-      else camera.position.y+=3;
+      else {
+        // 原草全是竖直卡片，正上方烘焙的 alpha 全为零。斜俯拍保留叶片面积。
+        camera.position.y+=2.3;
+        camera.position.z+=1.9;
+      }
       camera.up.set(0,angle?0:1,angle?-1:0);
       camera.lookAt(center);
       renderer.setRenderTarget(target);
