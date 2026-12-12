@@ -1,5 +1,4 @@
 import { decodeGrid } from './route-worker.js';
-import { loadNavigation } from './navigation-data.js';
 
 const ns='http://www.w3.org/2000/svg';
 const toSvg=(name,attrs={})=>{
@@ -178,16 +177,16 @@ export function createMinimap(onOpen, host) {
     render();
   },{passive:true});
   attach(button);
-  Promise.all([
-    fetch(new URL('../../assets/echo-campus-vector.svg?v=qgis-20261211-pavilions',import.meta.url)).then(r=>{if(!r.ok)throw Error();return r.text();}),
-    loadNavigation(),
-  ]).then(([markup,data])=>{
+  fetch(new URL('../../assets/echo-campus-vector.svg?v=model-7d2b17d1',import.meta.url)).then(r=>{if(!r.ok)throw Error();return r.text();}).then(markup=>{
     const doc=new DOMParser().parseFromString(markup,'image/svg+xml');
     layers=[...doc.documentElement.children].filter(n=>n.localName==='path'||n.localName==='rect');
-    if(!layers.length||!data.grid) throw Error('Missing map layers');
+    if(!layers.length) throw Error('Missing map layers');
+    for(const view of views) paint(view);
+    render();
+  }).catch(()=>{render();});
+  fetch(new URL('../../assets/echo-map-grid.json?v=model-7d2b17d1',import.meta.url)).then(r=>{if(!r.ok)throw Error();return r.json();}).then(data=>{
     bounds=data.bounds;
     grid=decodeGrid(data);
-    for(const view of views) paint(view);
     worker=new Worker(new URL('./route-worker.js',import.meta.url),{type:'module'});
     worker.postMessage({type:'grid',config:data});
     worker.onmessage=({data})=>{

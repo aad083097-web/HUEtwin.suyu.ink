@@ -1,4 +1,4 @@
-import { buildDormRoom, bestBay } from './dorm-room.js?v=20261211-dorm14';
+import { buildDormRoom, bestBay } from './dorm-room.js?v=20261212-dorm16';
 
 // 宿舍系统：负责「进哪间、怎么进去、怎么出来、物理怎么接」。
 // 房间本身（几何、家具、窗外遮罩）在 dorm-room.js，这里只管状态与传送。

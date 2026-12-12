@@ -267,7 +267,7 @@ async function start() {
     ? loadGroundMaps().catch(error => { console.warn('[地表草皮] 贴图加载失败', error); return null; })
     : null;
   const campusRequest = prepareCampus();
-  const gameModule = echoMode ? import('./echo/game.js?v=20261212-shore').catch(error => ({error})) : null;
+  const gameModule = echoMode ? import('./echo/game.js?v=20261212-map').catch(error => ({error})) : null;
   const treesModule = import('./trees.js?v=20261212-hd').catch(error => ({ error }));
   const physicsModule = echoMode
     ? import('./campusPhysics.js?v=20261212-shore').catch(error => ({ error }))
@@ -1331,7 +1331,7 @@ async function start() {
       // ?selftest=1：在真浏览器里跑一遍自测（地面站不站得住、灯杆有没有碰撞、标线还共不共面、
       // 帧率），结果挂到 globalThis.__selftest 上，tools/selftest.mjs 读它。
       // 宿舍系统：左下角「宿舍」按钮 → 选楼选层 → 传送进房间（窗外是校内实时场景）
-      void import('./dorm-ui.js?v=20261211-dorm14')
+      void import('./dorm-ui.js?v=20261212-dorm16')
         .then(({ mountDormUI }) => mountDormUI(twin))
         .catch(error => console.warn('[宿舍]', error));
       if (q.has('selftest')) {

@@ -284,9 +284,11 @@ export function buildDormRoom(model, { building = '第一社区 A 栋', floor = 
   group.add(glass);
 
   // —— 门（背墙，关着：这版走廊还没有内容，不让人走出去） ——
-  boxAt('woodDark', innerX + .02, floorY + 1.03, zCenter + .8, .05, 2.06, .92);
-  boxAt('trim', innerX + .04, floorY + 1.05, zCenter + .8, .06, 2.12, 1.02);
-  boxAt('metal', innerX + .07, floorY + 1, zCenter + .42, .04, .12, .05);
+  // 必须正对中间那条 1.6 米过道。之前门放在 zCenter + .8，正好压在右侧床架和
+  // 衣柜前面 —— 门框和床柱贴在一起，看着就是「门被床堵死」。
+  boxAt('woodDark', innerX + .02, floorY + 1.03, zCenter, .05, 2.06, .92);
+  boxAt('trim', innerX + .04, floorY + 1.05, zCenter, .06, 2.12, 1.02);
+  boxAt('metal', innerX + .07, floorY + 1, zCenter + .38, .04, .12, .05);
 
   // —— 地面：600 砖，中间留缝（照片里是亮面米色大砖） ——
   const tile = .6;
@@ -325,9 +327,11 @@ export function buildDormRoom(model, { building = '第一社区 A 栋', floor = 
     }
     boxAt('green', (ux0 + ux1) / 2, deckY + .3, zf(.93), 1.02, .22, .022);
     for (const bx of [ux0 + .05, ux1 - .05]) boxAt('bedFrame', bx, deckY + .3, zf(.47), .035, .5, .035);
-    // 爬梯：贴过道一侧立一根，横档朝外
-    boxAt('bedFrame', ux1 - .12, floorY + .87, zf(.9), .035, 1.74, .04);
-    for (let step = 1; step <= 4; step++) boxAt('bedFrame', ux1 - .12, floorY + .34 * step, zf(.78), .035, .028, .26);
+    // 爬梯：贴过道一侧立一根，横档朝外。**必须放在床头（贴背墙那一端）**：
+    // 靠窗那两套的床尾离外墙只有 0.3 米，爬梯立在那儿正好两根柱子把窗夹住，
+    // 站在屋里看出去就是「窗户两边各竖一根杆」，等于看不见外面。
+    boxAt('bedFrame', ux0 + .12, floorY + .87, zf(.9), .035, 1.74, .04);
+    for (let step = 1; step <= 4; step++) boxAt('bedFrame', ux0 + .12, floorY + .34 * step, zf(.78), .035, .028, .26);
     // 书桌 + 桌下绿柜
     const deskX = ux0 + .55;
     boxAt('wood', deskX, floorY + .74, zf(.3), 1.08, .04, .6);
@@ -402,50 +406,83 @@ export function buildDormRoom(model, { building = '第一社区 A 栋', floor = 
   }
 
   // —— 窗外：把窗洞空间体积里的遮挡全剔掉，再按每层遮罩自己的 x 补回去 ——
-  // 楼体外皮里插入的遮挡有三层：砖墙（本来就有洞）、立面后衬（深色竖幕，每栋一圈）、
-  // 实拍式窗台与百叶（贴在立面上的装饰片）。后衬要补（否则从楼外看是一个大洞），
-  // 窗台百叶是纯装饰，直接剔掉，位置由我们自己的窗框和窗台板接手。
-  let backing = null;
+  // 楼体外皮里插入的遮挡有四类：砖墙（本来就有洞）、立面后衬（深色竖幕，每栋一圈）、
+  // 实拍式窗台与百叶、补齐窗间百叶（背板/叶片/边框）、航拍窗扇与航拍玻璃（模型自带的
+  // 窗贴片，从室内看就是一堵假窗）。后衬要补（否则从楼外看是一个大洞），
+  // 其余都是纯装饰，直接剔掉，位置由我们自己的窗框和窗台板接手。
+  //
+  // **必须反复剔**：建筑区块流式会把主包里的替身几何换成详细区块（实测同一块窗台板
+  // 651 三角 → 5432 三角、geometry.uuid 直接换掉），进房间那一刻剔掉的几何过几秒就
+  // 被丢进垃圾堆了，窗口又变回一堵墙。所以房间存在期间盯着 uuid，一换就重剔。
   const volume = {
     x: [faceX - .9, wallFaceX + .1],
     y: [winY0 - .05, winY1 + .05],
     z: [winZ0 - .05, winZ1 + .05],
   };
-  const blockers = [];
-  model.traverse(object => {
-    if (!object.isMesh) return;
-    const name = object.userData?.name || object.name || '';
-    if (/远景建筑立面后衬/.test(name) || /实拍式窗台与百叶/.test(name)) blockers.push(object);
-  });
-  const patches = [];
-  for (const blocker of blockers) {
-    const removed = cutInVolume(blocker, volume);
-    if (!removed) continue;
-    if (!/后衬/.test(blocker.userData?.name || blocker.name || '')) continue;   // 装饰片不补
-    const at = (removed.min.x + removed.max.x) / 2;
-    const plane = (y0, y1, zA, zB) => {
-      if (y1 - y0 < .02 || zB - zA < .02) return;
-      const geometry = new THREE.PlaneGeometry(zB - zA, y1 - y0);
-      geometry.rotateY(Math.PI / 2);
-      geometry.translate(at + .03, (y0 + y1) / 2, (zA + zB) / 2);
-      patches.push(geometry);
-    };
-    plane(removed.min.y, winY0, removed.min.z, removed.max.z);
-    plane(winY1, removed.max.y, removed.min.z, removed.max.z);
-    plane(winY0, winY1, removed.min.z, winZ0);
-    plane(winY0, winY1, winZ1, removed.max.z);
-  }
-  if (patches.length) {
-    const geometry = mergeGeometries(patches, false);
-    patches.forEach(item => item.dispose());
-    if (geometry) {
-      backing = new THREE.Mesh(geometry, MATERIALS.backing);
-      backing.name = '宿舍房间 · backing-patch';
-      backing.userData.name = backing.name;
-      backing.renderOrder = 1;
-      group.add(backing);
+  // 砖墙也必须算进来：进房间那一刻量到的窗洞是「主包替身」的几何，等建筑区块把
+  // 详细几何换上来，真实洞口只有 1.1 米宽、而且一间开间里是两个洞（中间隔着墙垛），
+  // 我们按替身量出的 2.6 米窗必然跨过墙垛 —— 那半扇窗后面就是砖。剔掉窗口体积内的
+  // 砖墙三角，窗口严格等于我们自己造的那扇窗，从楼外看是窗套 + 玻璃，仍然是一扇窗。
+  //
+  // 还要认材质名：campusBatches 会把「社区宿舍 · 百叶深色底」这类小件合并进
+  // `campus-batches` 下的大网格（名字丢了、材质还在），按名字挑必然漏 —— 漏的那块
+  // 正好竖在窗中间，看起来就是一根挡视线的深灰柱子。
+  const BLOCKER_NAME = /明亮橙砖墙|远景建筑立面后衬|实拍式窗台与百叶|补齐百叶|补齐窗间百叶|航拍窗扇|航拍玻璃|航拍 ?· ?深灰铝窗框|航拍 ?· ?宿舍浅灰窗台/;
+  const BLOCKER_MATERIAL = /百叶|窗扇|窗台|窗框|后衬|幕墙|立面遮罩/;
+  const isBlocker = object => BLOCKER_NAME.test(object.userData?.name || object.name || '') ||
+    BLOCKER_MATERIAL.test(object.material?.name || '');
+  // 剔除过的几何记下来，没换就不重算（区块替换才是常态，别每 1.2 秒全扫一遍三角）
+  const cut = new Map();
+  let backing = null, backingHits = 0;
+
+  function refitWindow() {
+    const blockers = [];
+    model.traverse(object => {
+      if (object.isMesh && isBlocker(object)) blockers.push(object);
+    });
+    let changed = false;
+    const patches = [];
+    for (const blocker of blockers) {
+      const key = `${blocker.uuid}|${blocker.geometry.uuid}`;
+      if (cut.get(blocker) === key) continue;
+      const removed = cutInVolume(blocker, volume);
+      cut.set(blocker, key);
+      if (!removed) continue;
+      changed = true;
+      if (!/后衬/.test(blocker.userData?.name || blocker.name || '')) continue;   // 装饰片不补
+      backingHits++;
+      const at = (removed.min.x + removed.max.x) / 2;
+      const plane = (y0, y1, zA, zB) => {
+        if (y1 - y0 < .02 || zB - zA < .02) return;
+        const geometry = new THREE.PlaneGeometry(zB - zA, y1 - y0);
+        geometry.rotateY(Math.PI / 2);
+        geometry.translate(at + .03, (y0 + y1) / 2, (zA + zB) / 2);
+        patches.push(geometry);
+      };
+      plane(removed.min.y, winY0, removed.min.z, removed.max.z);
+      plane(winY1, removed.max.y, removed.min.z, removed.max.z);
+      plane(winY0, winY1, removed.min.z, winZ0);
+      plane(winY0, winY1, winZ1, removed.max.z);
     }
+    if (!changed) return false;
+    if (patches.length) {
+      const geometry = mergeGeometries(patches, false);
+      patches.forEach(item => item.dispose());
+      if (geometry) {
+        if (backing) { group.remove(backing); backing.geometry.dispose(); }
+        backing = new THREE.Mesh(geometry, MATERIALS.backing);
+        backing.name = '宿舍房间 · backing-patch';
+        backing.userData.name = backing.name;
+        backing.renderOrder = 1;
+        group.add(backing);
+      }
+    }
+    return true;
   }
+
+  refitWindow();
+  // 区块替换发生在移动/镜头变化之后，1.2 秒一轮足够跟上，而且只重算换过几何的那几个网格
+  const refitTimer = setInterval(refitWindow, 1200);
 
   scene.add(group);
 
@@ -457,8 +494,10 @@ export function buildDormRoom(model, { building = '第一社区 A 栋', floor = 
     lookAt: new THREE.Vector3(faceX + 8, floorY + 1.5, zCenter),
     center: { x: (wallBox.min.x + wallBox.max.x) / 2, z: zCenter },
     label: `${building.replace('第一社区 ', '')} · ${level} 楼 ${bayIndex + 1} 号房`,
-    stats: { triangles: Math.round(triangles), backing: backing ? 'patched' : 'none' },
+    stats: { triangles: Math.round(triangles), backing: backing ? 'patched' : 'none', backingHits },
+    refitWindow,
     dispose() {
+      clearInterval(refitTimer);
       scene.remove(group);
       group.traverse(object => { if (object.isMesh) object.geometry.dispose(); });
     },
