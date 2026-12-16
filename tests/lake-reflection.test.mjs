@@ -52,7 +52,7 @@ test('lake clips submerged geometry, aligns shoreline and restores render state'
   assert.deepEqual(renderer.shadowMap, {autoUpdate:true,needsUpdate:true});
 });
 
-test('lake skips regular quality levels, ice, underwater, distant and offscreen cameras', () => {
+test('lake skips an unprepared shore, ice, underwater, distant and offscreen cameras', () => {
   const {reflection, camera, draw} = setup();
   draw('low');
   draw('balanced');
@@ -89,4 +89,35 @@ test('cinematic reflection follows every camera step and releases its target on 
   assert.equal(disposed, true);
   assert.equal(reflection.uniforms.pnMirror.value, null);
   assert.equal(reflection.uniforms.pnMirrorStrength.value, 0);
+});
+
+test('regular presets reflect the current shore each frame without rendering the gameplay scene', () => {
+  const {reflection, camera, renderer, water, sky, draw} = setup();
+  const model = new T.Group();
+  const wall = new T.Mesh(new T.BoxGeometry(8,10,4),new T.MeshBasicMaterial({name:'砖墙 3'}));
+  wall.position.set(0,6,-22);
+  model.add(wall);
+  reflection.prepare(model, [[5,-19,1,4,8], [700,700,1,4,8]], sky);
+  assert.equal(reflection.stats.trees,1);
+  assert.ok(reflection.stats.shoreTriangles > 20);
+  const draws = [];
+  renderer.render = (scene, mirror) => {
+    assert.equal(water.visible,true);
+    assert.equal(scene.children.length,3);
+    assert.ok(scene.children[0].geometry.index.count > 0);
+    assert.equal(scene.children[1].count,1);
+    assert.equal(scene.children[2].material,sky.material);
+    assert.ok(scene.children[2].position.equals(mirror.position));
+    draws.push([renderer.target.width,mirror.position.x]);
+  };
+  for (const mode of ['low','balanced','high','high']) {
+    camera.position.x++;
+    draw(mode);
+    assert.equal(reflection.uniforms.pnMirrorStrength.value,1);
+  }
+  draw('high',1);
+  assert.equal(reflection.uniforms.pnMirrorStrength.value,0);
+  assert.deepEqual(draws,[[256,1],[384,2],[512,3],[512,4]]);
+  assert.equal(renderer.target,null);
+  assert.equal(wall.parent,model);
 });

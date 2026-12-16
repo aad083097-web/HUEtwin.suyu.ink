@@ -46,7 +46,7 @@ import { createCity } from './city.js';
 import { applyLibraryPreview } from './libraryPreview.js';
 import { loadPureNature, loadGroundMaps } from './pureNatureAssets.js?v=20261211-lakeside';
 import { createPureNaturePlants } from './pureNaturePlants.js?v=20261211-lakeside';
-import { applyPureSurfaces, PURE_WATER, shapeCampusLake } from './pureNatureSurfaces.js?v=20261215-snow';
+import { applyPureSurfaces, lightLakeReflection, PURE_WATER, shapeCampusLake } from './pureNatureSurfaces.js?v=20261215-snow';
 import { createPerformance, MODE_NAMES, MODE_SHORT_SIDE, resizeRenderer } from './performance.js?v=20261215-snow';
 import { DESKTOP_RATIO_CAP } from './render-scale.mjs?v=20261215-snow';
 import { PostFX } from './postfx.js?v=20261211-1080p';
@@ -318,6 +318,7 @@ async function start() {
   // 整套纯自然资源在的时候，水面/岸石也一起换；只有地表贴图时只铺草皮，水和岸保持原样
   const natureSurfaces = nature && surfaceMaps ? applyPureSurfaces(model, surfaceMaps) : null;
   if (!nature && surfaceMaps) applyPureSurfaces(model, surfaceMaps, { groundOnly: true });
+  const lakeReflection = natureSurfaces?.reflection ?? lightLakeReflection(model);
   const underwaterFog=new THREE.FogExp2('#406d74',.16/campus.scale);
   const waterTint=new THREE.Color('#406d74');
   const underwaterBackground=new THREE.Color();
@@ -1001,6 +1002,7 @@ async function start() {
   }
 
   const env = new Environment(renderer, scene, box, { shadowMapSize: 1024, ground: model.position.y, natureMaps: nature?.maps, mobile: isMobile });
+  lakeReflection.prepare(model, purePlants?.woodlandTrees ?? treeRows, env.sky);
   // 先让建筑和路面写入深度，最后绘制覆盖范围最大的草坪与校外地形。
   env.terrain.renderOrder = 60;
   model.traverse(mesh => {
@@ -1355,6 +1357,7 @@ async function start() {
     },
     requestRender, performance: performanceSettings, changeQuality, touchMode, orientationBlocked, visibility };
   if (isDebug) {
+    twin.lakeReflection=lakeReflection;
     twin.campusGrass=campusGrass;
     twin.buildingStream = buildingStream;
     twin.grassAsset=grassAsset;
@@ -1666,7 +1669,7 @@ async function start() {
           env.sky.visible=sky;
         }
       } else {
-        natureSurfaces?.reflection.render(renderer, scene, liveCamera, env.sky, performanceSettings.mode, currentClimate.ice);
+        lakeReflection.render(renderer, scene, liveCamera, env.sky, performanceSettings.mode, currentClimate.ice);
         postfx.render(scene, liveCamera);
       }
       // 世界内的名字/牌子：用刚渲染这一帧的相机矩阵投影，避免文字比画面落后一帧（会看着偏）

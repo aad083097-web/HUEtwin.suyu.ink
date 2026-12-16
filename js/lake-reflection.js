@@ -1,6 +1,7 @@
 import * as THREE from 'three';
+import {createLakeSilhouette} from './lake-silhouette.js';
 
-// 只有电影档需要第二次绘制场景。镜面和主画面必须用同一帧的相机，
+// 常用档画精简岸景，电影档画完整场景。镜面和主画面必须用同一帧的相机，
 // 把旧视点的透视图投到新视点的水面会在平移时拉长岸边的物体。
 export function createLakeReflection() {
   const mirror = new THREE.PerspectiveCamera();
@@ -12,7 +13,13 @@ export function createLakeReflection() {
     pnMirror: {value: null}, pnMirrorVP: {value: new THREE.Matrix4()}, pnMirrorStrength: {value: 0},
   };
   const stats = {frames: 0, active: false};
-  let lake, target;
+  let lake, target, shore;
+  function prepare(model, trees, sky) {
+    if (!lake || shore) return;
+    shore = createLakeSilhouette(model, lake, trees, sky);
+    stats.shoreTriangles = shore.triangles;
+    stats.trees = shore.trees;
+  }
   function add(mesh, bounds) {
     water.push(mesh);
     lake = bounds;
@@ -40,18 +47,20 @@ export function createLakeReflection() {
             vec2 edge = min(uv, 1. - uv);
             float valid = smoothstep(.002,.042,min(edge.x, edge.y));
             vec3 mirrored = texture2D(pnMirror, uv).rgb * vec3(.79,.88,.91);
-            outgoingLight = mix(outgoingLight, mirrored, pnMirrorStrength * valid * (.14 + .47*fresnel) * (1. - uIce));
+            outgoingLight = mix(outgoingLight, mirrored, pnMirrorStrength * valid * (.23 + .56*fresnel) * (1. - uIce));
           }
           #include <opaque_fragment>`);
     };
   }
 
   function render(renderer, scene, camera, sky, mode, ice) {
-    if (mode !== 'cinematic' && target) {
+    const full = mode === 'cinematic';
+    const width = full ? 640 : mode === 'high' ? 512 : mode === 'balanced' ? 384 : 256;
+    if (target && target.width !== width) {
       target.dispose();
       target = uniforms.pnMirror.value = null;
     }
-    const enabled = mode === 'cinematic' && lake && camera.isPerspectiveCamera && ice < .95;
+    const enabled = (full || shore) && lake && camera.isPerspectiveCamera && ice < .95;
     stats.active = false;
     uniforms.pnMirrorStrength.value = 0;
     if (!enabled) return;
@@ -90,20 +99,20 @@ export function createLakeReflection() {
     p[2] = clip.x; p[6] = clip.y; p[10] = clip.z + 1; p[14] = clip.w;
     mirror.projectionMatrixInverse.copy(mirror.projectionMatrix).invert();
 
-    target ??= new THREE.WebGLRenderTarget(640, 360);
+    target ??= new THREE.WebGLRenderTarget(width, width * 9/16);
     const previous = renderer.getRenderTarget();
     const shadow = renderer.shadowMap;
     const {autoUpdate, needsUpdate} = shadow;
     savedSky.copy(sky.position);
     try {
-      for (const mesh of water) if (mesh.visible) {
+      if (full) for (const mesh of water) if (mesh.visible) {
         hidden.push(mesh);
         mesh.visible = false;
       }
       shadow.autoUpdate = shadow.needsUpdate = false;
-      sky.position.copy(mirror.position);
+      (full ? sky : shore.dome).position.copy(mirror.position);
       renderer.setRenderTarget(target);
-      renderer.render(scene, mirror);
+      renderer.render(full ? scene : shore.scene, mirror);
       uniforms.pnMirror.value = target.texture;
       uniforms.pnMirrorVP.value.multiplyMatrices(mirror.projectionMatrix, mirror.matrixWorldInverse);
       uniforms.pnMirrorStrength.value = weight;
@@ -118,5 +127,5 @@ export function createLakeReflection() {
       hidden.length = 0;
     }
   }
-  return {uniforms, add, patch, render, stats};
+  return {uniforms, add, patch, prepare, render, stats};
 }

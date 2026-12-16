@@ -290,6 +290,24 @@ const WATER_SURFACE = /* glsl */ `
   roughnessFactor = mix(.17 + length(ripple) * .11, .40, foam);
 `;
 
+// 没有整套水面贴图的设备也保留精工湖倒影，只给主湖克隆独立材质。
+export function lightLakeReflection(model) {
+  const reflection = createLakeReflection();
+  model.traverse(mesh => {
+    const name = mesh.userData.name || mesh.name;
+    if (!mesh.isMesh || !(name === CAMPUS_LAKE || /QGIS.*精工湖$/.test(name))) return;
+    if (!mesh.material.isMeshStandardMaterial) return;
+    const material = mesh.material.clone();
+    delete material.userData.fxPatched;
+    patchMaterial(material, 'water');
+    reflection.patch(material);
+    mesh.material = material;
+    mesh.userData.skipBatch = true;
+    reflection.add(mesh, new THREE.Box3().setFromObject(mesh, true));
+  });
+  return reflection;
+}
+
 export function applyPureSurfaces(model, maps, { groundOnly = false } = {}) {
   const zones = [];
   const reflection = createLakeReflection();
