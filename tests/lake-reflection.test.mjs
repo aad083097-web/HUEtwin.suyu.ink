@@ -16,7 +16,7 @@ function setup() {
   camera.lookAt(0,1,0);
   sky.position.copy(camera.position);
   const reflection = createLakeReflection();
-  reflection.add(water, new T.Box3(new T.Vector3(-15,1,-15), new T.Vector3(15,1,15)), true);
+  reflection.add(water, new T.Box3(new T.Vector3(-15,1,-15), new T.Vector3(15,1,15)));
   const renderer = {
     target: null,
     getRenderTarget() {return this.target;},
@@ -24,7 +24,7 @@ function setup() {
     shadowMap: {autoUpdate:true, needsUpdate:true},
     render() {throw Error('unexpected draw');},
   };
-  const draw = (mode='high', ice=0) => reflection.render(renderer,scene,camera,sky,mode,ice);
+  const draw = (mode='cinematic', ice=0) => reflection.render(renderer,scene,camera,sky,mode,ice);
   return {reflection, camera, renderer, water, sky, draw};
 }
 
@@ -45,17 +45,19 @@ test('lake clips submerged geometry, aligns shoreline and restores render state'
   assert.equal(renderer.target,null);
   assert.deepEqual(renderer.shadowMap, {autoUpdate:true,needsUpdate:true});
   renderer.render = () => {throw Error('draw interrupted');};
-  assert.throws(() => draw('balanced'), /draw interrupted/);
+  assert.throws(() => draw('cinematic'), /draw interrupted/);
   assert.equal(water.visible,true);
   assert.ok(sky.position.equals(camera.position));
   assert.equal(renderer.target,null);
   assert.deepEqual(renderer.shadowMap, {autoUpdate:true,needsUpdate:true});
 });
 
-test('lake skips low quality, ice, underwater, distant and offscreen cameras', () => {
+test('lake skips regular quality levels, ice, underwater, distant and offscreen cameras', () => {
   const {reflection, camera, draw} = setup();
   draw('low');
-  draw('high',1);
+  draw('balanced');
+  draw('high');
+  draw('cinematic',1);
   camera.position.y = .5;
   draw();
   camera.position.set(0,5,250);
@@ -65,4 +67,26 @@ test('lake skips low quality, ice, underwater, distant and offscreen cameras', (
   draw();
   assert.equal(reflection.stats.frames,0);
   assert.equal(reflection.uniforms.pnMirrorStrength.value,0);
+});
+
+test('cinematic reflection follows every camera step and releases its target on downgrade', () => {
+  const {reflection, camera, renderer, draw} = setup();
+  let disposed = false;
+  const positions = [];
+  renderer.render = (_, mirror) => {
+    positions.push(mirror.position.x);
+    renderer.target.addEventListener('dispose', () => { disposed = true; });
+  };
+  draw();
+  const previous = reflection.uniforms.pnMirrorVP.value.clone();
+  camera.position.x += .3;
+  draw();
+  assert.deepEqual(positions, [0,.3]);
+  assert.ok(!previous.equals(reflection.uniforms.pnMirrorVP.value));
+  assert.equal(reflection.stats.frames, 2);
+  assert.equal(disposed, false);
+  draw('high');
+  assert.equal(disposed, true);
+  assert.equal(reflection.uniforms.pnMirror.value, null);
+  assert.equal(reflection.uniforms.pnMirrorStrength.value, 0);
 });

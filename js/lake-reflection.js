@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 
-// 精工湖只用一个镜像相机。水纹每帧在主视图算，昂贵的倒影按画质限频，
-// 复用上次的投影矩阵，这样相机转动时楼房倒影仍然锚在世界坐标上。
+// 只有电影档需要第二次绘制场景。镜面和主画面必须用同一帧的相机，
+// 把旧视点的透视图投到新视点的水面会在平移时拉长岸边的物体。
 export function createLakeReflection() {
   const mirror = new THREE.PerspectiveCamera();
   const frustum = new THREE.Frustum(), vp = new THREE.Matrix4();
@@ -12,10 +12,10 @@ export function createLakeReflection() {
     pnMirror: {value: null}, pnMirrorVP: {value: new THREE.Matrix4()}, pnMirrorStrength: {value: 0},
   };
   const stats = {frames: 0, active: false};
-  let lake, target, last = -Infinity;
-  function add(mesh, bounds, main) {
+  let lake, target;
+  function add(mesh, bounds) {
     water.push(mesh);
-    if (main) lake = bounds;
+    lake = bounds;
   }
 
   function patch(material) {
@@ -29,7 +29,6 @@ export function createLakeReflection() {
           uniform sampler2D pnMirror;
           uniform mat4 pnMirrorVP;
           uniform float pnMirrorStrength;
-          vec2 lakeDistortion = vec2(0.);
         `)
         .replace('#include <opaque_fragment>', `
           if (cameraPosition.y > vWorldPosFx.y && pnMirrorStrength > .0 && uIce < .95) {
@@ -37,18 +36,22 @@ export function createLakeReflection() {
             float fresnel = pow(1. - clamp(lakeView.y,0.,1.),3.);
             vec4 proj = pnMirrorVP * vec4(vWorldPosFx, 1.);
             vec2 uv = .5 + .5 * proj.xy / max(.001, proj.w);
-            uv += lakeDistortion * mix(1., .45, fresnel);
+            uv += lakeSlope * vec2(.012, .048) * mix(1., .35, fresnel);
             vec2 edge = min(uv, 1. - uv);
             float valid = smoothstep(.002,.042,min(edge.x, edge.y));
             vec3 mirrored = texture2D(pnMirror, uv).rgb * vec3(.79,.88,.91);
-            outgoingLight = mix(outgoingLight, mirrored, pnMirrorStrength * valid * (.28 + .61*fresnel) * (1. - uIce));
+            outgoingLight = mix(outgoingLight, mirrored, pnMirrorStrength * valid * (.14 + .47*fresnel) * (1. - uIce));
           }
           #include <opaque_fragment>`);
     };
   }
 
   function render(renderer, scene, camera, sky, mode, ice) {
-    const enabled = mode !== 'low' && lake && camera.isPerspectiveCamera && ice < .95;
+    if (mode !== 'cinematic' && target) {
+      target.dispose();
+      target = uniforms.pnMirror.value = null;
+    }
+    const enabled = mode === 'cinematic' && lake && camera.isPerspectiveCamera && ice < .95;
     stats.active = false;
     uniforms.pnMirrorStrength.value = 0;
     if (!enabled) return;
@@ -63,13 +66,6 @@ export function createLakeReflection() {
     const weight = 1 - THREE.MathUtils.smoothstep(distance, range * .78, range);
     vp.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
     if (!frustum.setFromProjectionMatrix(vp).intersectsBox(lake)) return;
-    const width = mode === 'cinematic' ? 960 : mode === 'high' ? 640 : 384;
-    const now = performance.now();
-    if (target?.width === width && now - last < (width === 960 ? 48 : width === 640 ? 90 : 160)) {
-      stats.active = true;
-      uniforms.pnMirrorStrength.value = weight;
-      return;
-    }
     mirror.position.y = 2 * height - mirror.position.y;
     camera.getWorldDirection(direction);
     direction.y *= -1;
@@ -94,8 +90,7 @@ export function createLakeReflection() {
     p[2] = clip.x; p[6] = clip.y; p[10] = clip.z + 1; p[14] = clip.w;
     mirror.projectionMatrixInverse.copy(mirror.projectionMatrix).invert();
 
-    if (!target) target = new THREE.WebGLRenderTarget(width, width * 9/16);
-    target.setSize(width, width * 9/16);
+    target ??= new THREE.WebGLRenderTarget(640, 360);
     const previous = renderer.getRenderTarget();
     const shadow = renderer.shadowMap;
     const {autoUpdate, needsUpdate} = shadow;
@@ -112,7 +107,6 @@ export function createLakeReflection() {
       uniforms.pnMirror.value = target.texture;
       uniforms.pnMirrorVP.value.multiplyMatrices(mirror.projectionMatrix, mirror.matrixWorldInverse);
       uniforms.pnMirrorStrength.value = weight;
-      last = now;
       stats.active = true;
       stats.frames++;
     } finally {

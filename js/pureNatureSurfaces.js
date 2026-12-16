@@ -246,7 +246,7 @@ function makeShoreMap(mesh) {
 const WATER_COMMON = /* glsl */ `
   uniform sampler2D pnRipples, pnFoam, pnShore;
   uniform vec4 pnShoreRect;
-  uniform float pnWaterTime, pnSoftLake;
+  uniform float pnSoftLake;
 `;
 const WATER_SURFACE = /* glsl */ `
   vec2 waterXZ = vWorldPosFx.xz;
@@ -254,15 +254,16 @@ const WATER_SURFACE = /* glsl */ `
   float bank = texture2D(pnShore,region).r * 18.0;
   float towardDeep = smoothstep(.28, mix(12.5,6.0,pnSoftLake), bank);
   vec2 rippleUV = waterXZ * .072;
-  vec2 currentA = texture2D(pnRipples, rippleUV + pnWaterTime * vec2(.014, .010)).rg * 2.0 - 1.0;
-  vec2 currentB = texture2D(pnRipples, rippleUV.yx * 2.56 + pnWaterTime * vec2(-.017, .012)).rg * 2.0 - 1.0;
+  vec2 currentA = texture2D(pnRipples, rippleUV + uWaterSeconds * vec2(.014, .010)).rg * 2.0 - 1.0;
+  vec2 currentB = texture2D(pnRipples, rippleUV.yx * 2.56 + uWaterSeconds * vec2(-.017, .012)).rg * 2.0 - 1.0;
   vec2 ripple = mix(currentA, currentB, .33);
   vec3 eye = normalize(cameraPosition - vWorldPosFx);
   float grazing = pow(1.0 - clamp(abs(eye.y), 0.0, 1.0), 3.0);
   bool below = eye.y < 0.0;
+  bankShade = (1. - smoothstep(.2, 12., bank)) * (.32 + .68 * grazing);
   if (pnSoftLake > .5) {
     diffuseColor.a = below ? mix(.26, .72, grazing)
-      : mix(.48, .77, towardDeep) + grazing * .20;
+      : mix(.71, .94, towardDeep) + grazing * .055;
     diffuseColor.a = mix(diffuseColor.a, .98, uIce);
     // 冬天湖底会积雪，半透明的水把白色透上来，整片湖看着像一块雪地。
     // 结冰时把水压成不透明的钢蓝色，湖面就是「冰」，不是「雪」。
@@ -283,43 +284,11 @@ const WATER_SURFACE = /* glsl */ `
     float ripples = smoothstep(.19,.80,length(currentA + currentB*.65));
     totalEmissiveRadiance += vec3(.025,.076,.092) * (.30 + uDay) * (.66 + ripples * .75);
   }
-  // 大浪：低频、方向一致，让整片水面缓慢起伏；只靠细密水纹的话稍远看就像一块静止的板
-  float swell = sin(waterXZ.x * .016 + pnWaterTime * .62) * cos(waterXZ.y * .013 - pnWaterTime * .47)
-              + .6 * sin((waterXZ.x + waterXZ.y) * .009 - pnWaterTime * .33);
-  normal = normalize(normal + mat3(viewMatrix) * vec3(ripple.x * .40 + swell * .080, 0.0, ripple.y * .40 - swell * .058) * (1.0 - uIce));
-  diffuseColor.rgb *= 1.0 + swell * .055 * (1.0 - uIce);
-  vec3 reflectWorld = reflect(-eye, inverseTransformDirection(normal, viewMatrix));
-  if (!below && pnSoftLake > .5) {
-    float glint = pow(max(dot(normalize(uFogSunDir), reflectWorld), 0.0), 195.0);
-    totalEmissiveRadiance += uFogSunColor * glint * 1.15 * uDay * (1.0 - uIce);
-  }
-  #ifdef ENVMAP_TYPE_CUBE_UV
-    vec3 reflectedSky = textureCubeUV(envMap, envMapRotation * reflectWorld, .12).rgb;
-    if (!below) totalEmissiveRadiance += reflectedSky * (.10 + grazing * .24) * (1.0 - uIce) * (.28 + .72 * uDay);
-  #endif
-  #ifdef PN_LAKE_MIRROR
-    lakeDistortion = ripple * vec2(.012,.046) + swell * vec2(.0009,.002);
-  #endif
+  // 法线贴图的坐标沿湖面平流。远处靠 mipmap 滤除小波，避免反光像素跳动。
+  lakeSlope += ripple * vec2(.17, .24);
+  normal = normalize(normal + mat3(viewMatrix) * vec3(lakeSlope.x, 0., lakeSlope.y) * (1. - uIce));
   roughnessFactor = mix(.17 + length(ripple) * .11, .40, foam);
 `;
-
-// 手机只给主湖面注入投影，沿用轻量波纹，不加载整套自然资源。
-export function lightLakeReflection(model) {
-  const reflection = createLakeReflection();
-  model.traverse(mesh => {
-    const name = mesh.userData.name || mesh.name;
-    if (!mesh.isMesh || !(name === CAMPUS_LAKE || /QGIS.*精工湖$/.test(name))) return;
-    if (!mesh.material.isMeshStandardMaterial) return;
-    const material = mesh.material.clone();
-    delete material.userData.fxPatched;
-    patchMaterial(material, 'water');
-    reflection.patch(material);
-    mesh.material = material;
-    mesh.userData.skipBatch = true;
-    reflection.add(mesh, new THREE.Box3().setFromObject(mesh, true), true);
-  });
-  return reflection;
-}
 
 export function applyPureSurfaces(model, maps, { groundOnly = false } = {}) {
   const zones = [];
@@ -351,8 +320,10 @@ export function applyPureSurfaces(model, maps, { groundOnly = false } = {}) {
       zones.push(zone);
       mesh.castShadow = false;
       mesh.userData.isWater = true;
-      mesh.userData.skipBatch = true;
-      reflection.add(mesh, zone.bounds, softLake);
+      if (softLake) {
+        mesh.userData.skipBatch = true;
+        reflection.add(mesh, zone.bounds);
+      }
       mesh.material = new THREE.MeshStandardMaterial({
         name: 'Pure Nature · 湖水 · ' + name, color: model.userData.paperAppearance ? mats[0].color : '#5a867c',
         roughness: .21, metalness: .20, envMapIntensity: 1.24,
@@ -360,10 +331,9 @@ export function applyPureSurfaces(model, maps, { groundOnly = false } = {}) {
         transparent:softLake,depthWrite:!softLake,forceSinglePass:softLake,
       });
       patchMaterial(mesh.material, 'water');
-      mesh.material.defines.PN_FULL_WATER = '';
       withSurface(mesh.material, 'water', {
         pnRipples: { value: maps.Water01_n }, pnFoam: { value: maps.Water01_foam_mask },
-        pnShore: { value: tex }, pnShoreRect: { value: rect }, pnWaterTime: t, pnSoftLake:{value:Number(softLake)},
+        pnShore: { value: tex }, pnShoreRect: { value: rect }, pnSoftLake:{value:Number(softLake)},
       }, WATER_COMMON, WATER_SURFACE);
       if (softLake) reflection.patch(mesh.material);
       return;

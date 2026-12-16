@@ -57,6 +57,9 @@ uniform float uSnow, uWinterCover, uGrassCure, uBloom;
 #endif
 #ifdef IS_WATER
   uniform float uWaterSeconds;
+  uniform vec3 uWindowSky, uWindowHorizon;
+  vec2 lakeSlope = vec2(0.);
+  float bankShade = 0.;
 #endif
 uniform float uWet;
 uniform float uDesat;
@@ -288,22 +291,34 @@ const APPLY_GLSL = /* glsl */ `
 // Rebalance the fully lit surfaces before tone mapping, including lake reflections.
 const NIGHT_SURFACE_GLSL = /* glsl */ `
 #if defined(IS_WATER)
-  #ifndef PN_FULL_WATER
-    // 轻量水面用天空渐变和两组交叉短波，不需要额外绘制一次场景。
-    vec3 viewRay = normalize(cameraPosition - vWorldPosFx);
-    if (viewRay.y > 0.) {
-      vec2 wp = vWorldPosFx.xz;
-      float ripple = sin(dot(wp,vec2(.68,3.3)) + uWaterSeconds * 1.2)
-                   + sin(dot(wp,vec2(-1.3,4.2)) - uWaterSeconds * 1.4);
-      vec3 ray = reflect(-viewRay,normalize(vec3(.031*ripple,1.,.049*ripple)));
-      #ifdef PN_LAKE_MIRROR
-        lakeDistortion = vec2(.003,.008) * ripple;
-      #endif
-      float spec = pow(max(dot(ray, uBuildingSunDir),0.),125.);
-      vec3 lake = mix(vec3(.018,.075,.092),vec3(.33,.53,.69),pow(1.-clamp(mix(viewRay.y,ray.y,.32),0.,1.),3.));
-      outgoingLight = mix(outgoingLight, (lake + spec * vec3(1.,.84,.64)) * uLightTint, .8*uDay*(1.-uIce));
-    }
-  #endif
+  // 使用当前视线和世界坐标计算天光与风纹，不读取屏幕或上一帧的颜色。
+  vec3 waterEye = normalize(cameraPosition - vWorldPosFx);
+  vec2 lakeXZ = vWorldPosFx.xz;
+  float footprint = max(length(dFdx(lakeXZ)), length(dFdy(lakeXZ)));
+  float waveFade = 1. - smoothstep(.14, 1.25, footprint);
+  if (waterEye.y > 0. && uIce < .99) {
+    vec2 wind = lakeXZ + uWaterSeconds * vec2(.11, -.19);
+    float drift = fxNoise(wind * vec2(.60,1.14));
+    float gust = fxNoise((lakeXZ - uWaterSeconds * vec2(.13,.17)) * .23);
+    float wave = sin(dot(wind, vec2(.74, 3.25)) + drift * 5. + gust * 6.);
+    float chop = sin(dot(lakeXZ, vec2(-2.1, 7.6)) + uWaterSeconds * 1.31 + drift * 8.);
+    lakeSlope += vec2(.011 * wave - .010 * chop, .015 * wave + .018 * chop) * waveFade * (.5 + gust);
+    vec3 ray = reflect(-waterEye, normalize(vec3(lakeSlope.x, 1., lakeSlope.y)));
+    float up = clamp(ray.y, 0., 1.);
+    float rim = pow(1. - clamp(mix(waterEye.y, up, .58), 0., 1.), 4.);
+    vec3 sky = mix(uWindowHorizon, uWindowSky, smoothstep(.015,.47,up));
+    #ifdef ENVMAP_TYPE_CUBE_UV
+      // 复用全场已有的模糊天空，波纹只改变采样方向。
+      sky = mix(sky, textureCubeUV(envMap, envMapRotation * ray, .32).rgb, .38);
+    #endif
+    float glint = pow(max(dot(ray,uBuildingSunDir),0.), 310.);
+    vec3 depthColor = vec3(.017,.076,.086) * uLightTint * (.24 + .76*uDay);
+    vec3 lake = mix(depthColor, sky * vec3(.67,.82,.86), .10 + .51 * rim);
+    lake *= mix(vec3(1.),vec3(.58,.72,.63),bankShade);
+    lake += uLightTint * glint * (1.12 * uDay);
+    // 留下直接光和夜景灯光，水下视角与冰面使用各自原本的材质。
+    outgoingLight = mix(outgoingLight, lake, (.42 + .44 * uDay) * (1. - uIce));
+  }
   outgoingLight *= mix(1.0, .57, smoothstep(.24, 1.0, uNight));
 #elif defined(IS_NIGHT_GROUND) || defined(IS_GRASS) || defined(PN_GROUND)
   float facingSky = inverseTransformDirection(normal, viewMatrix).y;
