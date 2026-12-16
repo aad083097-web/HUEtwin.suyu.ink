@@ -7,7 +7,7 @@ import { fx, vegFx, patchMaterial } from './materialFx.js';
 import { createSky } from './sky.js';
 import { createTerrain, grassDetail } from './terrain.js';
 import { skyPalette } from './skyPalette.js';
-import { applyPureGround } from './pureNatureSurfaces.js?v=20261211-triple';
+import { applyPureGround } from './pureNatureSurfaces.js?v=20261215-snow';
 
 const { smoothstep, clamp } = THREE.MathUtils;
 const DAY_GROUND_BOUNCE = new THREE.Color('#a39b8e');
@@ -124,8 +124,11 @@ export class Environment {
       r = Math.min(this.radius * 1.5,clamp(d * 0.7,140,this.radius) * CAMPUS_DETAIL_RANGE);
       cx = t.x; cz = t.z;
     }
-    if (this.shadowRadius) r = this.shadowRadius;
-    const moved = Math.hypot(cx - sh.x, cz - sh.z) > sh.r * 0.22;
+    if (this.shadowRadius) {
+      const h = Math.max(0, p.y - this.ground - 2);
+      r = view.flying ? Math.max(this.shadowRadius, clamp(h * 1.6 + 60, this.shadowRadius, 360)) : this.shadowRadius;
+    }
+    const moved = Math.hypot(cx - sh.x, cz - sh.z) > sh.r * 0.10;
     const resized = r > sh.r * 1.08 || r < sh.r * 0.7;
     if (!sh.dirty && !moved && !resized) return;
     sh.dirty = false;
@@ -153,7 +156,8 @@ export class Environment {
     this.sun.shadow.bias = -0.00025;
     this.sun.shadow.normalBias = Math.min(.44,texel * 2.2);
     // 半影宽度由 apply() 按太阳高度算好（这里只负责跟着新的阴影半径重算一次）
-    this.sun.shadow.radius = this.shadowRadiusPx ?? 1.6;
+    this.sun.shadow.radius = this.shadowRadiusPx ?? 2.2;
+    fx.uShadowFade.value.set(sh.x, sh.z, R * 0.56, R * 0.94);
     this.sun.shadow.needsUpdate = true;
   }
 
@@ -248,10 +252,11 @@ export class Environment {
     const high = Boolean(this.sun.castShadow);
     const penumbra = high ? THREE.MathUtils.lerp(0.95, 0.22, smoothstep(p.sunElevation, 3, 52)) : 0.12;
     const texel = (this.shadowFit.r * 2) / Math.max(1, this.shadowMapSize);
-    this.shadowRadiusPx = clamp(penumbra / Math.max(texel, 1e-4), 0.8, 8);
+    this.shadowRadiusPx = clamp(penumbra / Math.max(texel, 1e-4), 1.6, 8);
     this.sun.shadow.radius = this.shadowRadiusPx;
-    this.sun.shadow.intensity = p.shadow * (high ? 0.88 : 1);
-    this.hemi.intensity = p.hemi * (1 + p.day * 1.10);
+    // 阴影必须 100% 拦住太阳/月光的直射与湿面高光，避免被建筑挡住后仍穿墙反光；阴影内亮度由 hemi + env 补足
+    this.sun.shadow.intensity = high ? 1 : 0;
+    this.hemi.intensity = p.hemi * (1 + p.day * 1.18);
     this.hemi.color.copy(p.hemiColor);
     this.hemi.groundColor.set('#4a5a32').lerp(DAY_GROUND_BOUNCE, p.day).lerp(p.fogColor, 0.35).multiplyScalar(THREE.MathUtils.lerp(0.25, 1, p.day));
     if (playing) {

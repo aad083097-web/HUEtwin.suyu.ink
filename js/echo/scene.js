@@ -208,7 +208,7 @@ async function addRoadsideBikes(group,walk,requestRender,visibility) {
   }
   group.add(rack);
   requestRender();
-  return {points,writeBike};
+  return {points,writeBike,group:rack};
 }
 
 function smallObject(kind, ghost=false) {
@@ -288,6 +288,7 @@ export function createWorld({scene, camera, walk, requestRender, content, obstac
       hx:vehicleSize.x/2/s*.9, hy:vehicleSize.y/2/s, hz:vehicleSize.z/2/s*.9,
     });
   }
+  const storyProps=[];
   for (const [site,kind,bearing] of [
     ['gateStorage','chest',180], ['j01Supplies','chest',180],
     ['lakeBench','bench',0], ['stadiumEquipment','chest',90]
@@ -298,6 +299,7 @@ export function createWorld({scene, camera, walk, requestRender, content, obstac
     prop.name=site;
     warp(prop,x,z,bearing);
     group.add(prop);
+    storyProps.push(prop);
   }
   for(const place of PLACES.filter(p=>p.bike)) {
     const g=bikeModel();g.name=place.name+'借车点';addContactShadow(g,.85,2.15);const label=nameTag('借还自行车',{compact:true});label.position.y=1.55;label.scale.multiplyScalar(.70);g.add(label);
@@ -408,11 +410,16 @@ export function createWorld({scene, camera, walk, requestRender, content, obstac
   const submergedBikes=new Map();
   const iceBikes=new Map();
   const droppedBikes=new Map();
+  let boardsVisible=true, vehiclesVisible=true;
   addRoadsideBikes(group,walk,requestRender,visibility)
-    .then(result=>{roadside=result;})
+    .then(result=>{
+      roadside=result;
+      if (!vehiclesVisible && roadside?.group) roadside.group.visible=false;
+    })
     .catch(error=>console.warn('路边自行车未能加载',error));
 
   function nearbyRoadside(p) {
+    if (!vehiclesVisible) return [];
     const nearby=bike=>bike!==ridingShared&&bicycleReady(bike.id)&&Math.hypot(bike.x-p.x,bike.z-p.z)<=4.5;
     return [...(roadside?.points.filter(nearby)??[]),...scooterPoints.filter(nearby)];
   }
@@ -605,8 +612,34 @@ export function createWorld({scene, camera, walk, requestRender, content, obstac
         all.set(item.id,{mesh,item});
       }
       const record=all.get(item.id);record.item=item;
+      record.mesh.visible=boardsVisible;
       warp(record.mesh,item.x,item.z,item.angle);
     }
+    requestRender();
+  }
+  function setBoardsVisible(visible) {
+    boardsVisible = visible !== false;
+    for (const {mesh} of all.values()) mesh.visible = boardsVisible;
+    for (const prop of storyProps) prop.visible = boardsVisible;
+    requestRender();
+  }
+  function setVehiclesVisible(visible) {
+    vehiclesVisible = visible !== false;
+    scooters.visible = vehiclesVisible;
+    if (roadside?.group) roadside.group.visible = vehiclesVisible;
+    for (const [id, bike] of rack) {
+      bike.visible = vehiclesVisible;
+      syncVehicleCollider('bike:rack:' + id, bike, vehiclesVisible);
+    }
+    for (const item of scooterPoints) {
+      const show = vehiclesVisible && item !== ridingShared;
+      if (item.mesh) {
+        item.mesh.visible = show;
+        syncVehicleCollider('bike:' + item.id, item.mesh, show);
+      }
+    }
+    if (!vehiclesVisible) parked.visible = false;
+    for (const bike of droppedBikes.values()) bike.mesh.visible = vehiclesVisible;
     requestRender();
   }
   function preview(item) {
@@ -641,12 +674,12 @@ export function createWorld({scene, camera, walk, requestRender, content, obstac
     }
     if (movingBike!==movingScooter||!active) setHeadlight(false);
     ridingShadow.visible=active;
-    for(const [id,g] of rack) { g.visible=bicycleReady(id)&&(station||parking?.phase)!==id; syncVehicleCollider('bike:rack:'+id, g, g.visible); }
+    for(const [id,g] of rack) { g.visible=vehiclesVisible&&bicycleReady(id)&&(station||parking?.phase)!==id; syncVehicleCollider('bike:rack:'+id, g, g.visible); }
     showParkedBike(parking);
     requestRender();
   }
   function showParkedBike(parking) {
-    parked.visible=Boolean(parking&&bicycleReady(parking.phase));
+    parked.visible=Boolean(vehiclesVisible&&parking&&bicycleReady(parking.phase));
     if(parked.visible) {
       parkBike(parked,parking.x,parking.z,-parking.bearing);
       parkedShadow.visible=!parking.roll;
@@ -684,6 +717,7 @@ export function createWorld({scene, camera, walk, requestRender, content, obstac
   // 摔在地上/滑出去的车：现在能扶起来再骑。原来它们永久占着 droppedBikes，
   // bicycleReady() 一票否决，于是「有些车就是骑不了」。
   function droppedNear(p, radius=3.6) {
+    if (!vehiclesVisible) return [];
     const out=[];
     for (const [id,bike] of droppedBikes) {
       const {mesh,parking}=bike;
@@ -919,5 +953,5 @@ export function createWorld({scene, camera, walk, requestRender, content, obstac
     const floor=walk.surfaceAt(worldX,worldZ);
     return floor!==undefined && !walk.waterAt(worldX,worldZ,floor) && walk.physics.clearAt(worldX,floor,worldZ);
   }
-  return {updateBoards, preview, rider, nearbyRoadside, droppedNear, cancelBikeDrop, pickRoadside, parkRoadside, dropBike, cancelBikeDrop, updateDroppedBikes, updateRide, sinkBike, updateIceBikes, updateSubmergedBikes, bicycleReady, pedalAngle:()=>movingBike.visible?(movingBike.userData.rig?0:pedalPhase):undefined, bikeFloor:()=>rideFloor, bikePitch:()=>ridePitch, bikeLean:()=>movingBike.rotation.z, target, detail, canPlace, fishingCast, fishingPoint, fishingTarget, fishingIceNearby, onFishingIce, setFishingTarget, fishingMotion, fishingPose, tickFishing};
+  return {updateBoards, setBoardsVisible, setVehiclesVisible, preview, rider, nearbyRoadside, droppedNear, cancelBikeDrop, pickRoadside, parkRoadside, dropBike, cancelBikeDrop, updateDroppedBikes, updateRide, sinkBike, updateIceBikes, updateSubmergedBikes, bicycleReady:id=>vehiclesVisible&&bicycleReady(id), pedalAngle:()=>movingBike.visible?(movingBike.userData.rig?0:pedalPhase):undefined, bikeFloor:()=>rideFloor, bikePitch:()=>ridePitch, bikeLean:()=>movingBike.rotation.z, target, detail, canPlace, fishingCast, fishingPoint, fishingTarget, fishingIceNearby, onFishingIce, setFishingTarget, fishingMotion, fishingPose, tickFishing};
 }

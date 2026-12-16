@@ -813,8 +813,7 @@ export function createActivitiesWorld({ scene, walk, obstacles, requestRender })
     propRegistry.set(`stamp-${CHECKIN_STAMPS[idx].id}`, { obj: totem, spot: CHECKIN_STAMPS[idx], tagY: 3.55, box: [0.55, 1.6, 0.55] });
   });
 
-  // 「活动道具」开关只管这一组可搬动的摊位，位置数据一直留着，关掉只是不显示
-  const ACTIVITY_PROP_IDS = ['gate-snack', 'pg-snack', 'notice-board', 'flea-market'];
+  // 「活动道具」开关覆盖全部活动与打卡物料（地标打卡柱、漂流瓶、小吃车、公告板、集市、操场活动与舞台）
   let propsVisible = true;
 
   function pushCollider(id, entry) {
@@ -836,7 +835,7 @@ export function createActivitiesWorld({ scene, walk, obstacles, requestRender })
   function syncPropColliders() {
     if (!obstacles) return;
     for (const [id, entry] of propRegistry) {
-      if (!propsVisible && ACTIVITY_PROP_IDS.includes(id)) continue;
+      if (!propsVisible) continue;
       pushCollider(id, entry);
     }
   }
@@ -845,14 +844,13 @@ export function createActivitiesWorld({ scene, walk, obstacles, requestRender })
   function setPropsVisible(visible) {
     const next = visible !== false;
     propsVisible = next;
-    for (const id of ACTIVITY_PROP_IDS) {
-      const entry = propRegistry.get(id);
-      if (!entry) continue;
+    for (const [id, entry] of propRegistry) {
       entry.obj.visible = next;
       if (!obstacles) continue;
       if (next) pushCollider(id, entry);
       else obstacles.remove(`act:${id}`);
     }
+    if (!next) beacon.visible = false;
     requestRender?.();
   }
 
@@ -1359,6 +1357,7 @@ export function createActivitiesWorld({ scene, walk, obstacles, requestRender })
     reground,
     applyPropOverrides,
     setPropsVisible,
+    isPropsVisible: () => propsVisible,
     syncStamps,
     setBeacon,
     startThief,

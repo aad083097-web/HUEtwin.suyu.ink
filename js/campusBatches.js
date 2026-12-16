@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { isFacadeDetail } from './sceneVisibility.js?v=20261211-spatial';
+import { isFacadeDetail } from './sceneVisibility.js?v=20261215-snow';
 
 // Keep original geometry available to picking and collision queries.
 export function createCampusBatches(model, {mobile = false, skipRoots = [], byteBudget = (mobile ? 8 : 17) * 1024 * 1024} = {}) {
@@ -12,8 +12,8 @@ export function createCampusBatches(model, {mobile = false, skipRoots = [], byte
   const inverse = model.matrixWorld.clone().invert();
   const relative = new THREE.Matrix4(), bounds = new THREE.Box3();
   const center = new THREE.Vector3(), extent = new THREE.Vector3();
-  const cellSize = mobile ? 105 : 135;
-  const vertexBudget = mobile ? 28000 : 50000;
+  const cellSize = mobile ? 320 : 480;
+  const vertexBudget = mobile ? 45000 : 80000;
   if (byteBudget > 0) model.traverseVisible(mesh => {
     if (!mesh.isMesh || mesh.isSkinnedMesh || mesh.isInstancedMesh || mesh.morphTargetInfluences || mesh.children.length) return;
     if (mesh.userData.skipBatch || mesh.userData.dynamicGeometry || Number.isFinite(mesh.userData.viewRange) || mesh.userData.minViewRange || isFacadeDetail(mesh)) return;

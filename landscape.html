@@ -76,7 +76,7 @@
     const touch=/Android|iPhone|iPad|iPod/i.test(navigator.userAgent)||navigator.maxTouchPoints>0||matchMedia('(pointer: coarse)').matches;
 
     // 重新打开标签页也能记住刚才的中断。画面稳定一段时间后才清除记录。
-    const BOOT_KEY='campus-entry-boots-v2';
+    const BOOT_KEY='campus-entry-boots-v3';
     const BOOT_WINDOW=180000;
     const STABLE_TIME=30000;
     const liteMode=new URLSearchParams(location.search).get('quality')==='low';

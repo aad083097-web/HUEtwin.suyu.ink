@@ -5,12 +5,12 @@ export const MODE_NAMES = {
   low: '流畅',
   balanced: '均衡',
   high: '高画质',
-  cinematic: '超高清',
+  cinematic: '电影画质',
 };
 // 四档短边（内部渲染像素预算）：540 / 720 / 1080 / 1080。
 // 超高清的上限同样是 1080p —— 它和「高画质」的差别只在光影与后期（辉光、太阳洒射、
 // 阴影 2048、远景细节全部保留），不再靠超采样堆像素，4K 屏也不会按原生像素出图。
-export { MODE_SHORT_SIDE } from './render-scale.mjs?v=20261212-hd';
+export { MODE_SHORT_SIDE } from './render-scale.mjs?v=20261215-snow';
 export const MODE_LEVEL = { low: 0, balanced: 0, high: 2, cinematic: 2 };
 export const DEFAULT_MODE = mobile => (mobile ? 'low' : 'balanced');
 export const RESOLUTION_FLOOR = 0.65;

@@ -12,8 +12,8 @@ import {
   maxScaleForBuffer,
   MODE_SHORT_SIDE,
   DESKTOP_RATIO_CAP,
-} from './render-scale.mjs?v=20261212-hd';
-import { createPerformance, MODE_NAMES, QUALITY_MODES, DEFAULT_MODE } from './quality-adaptive.mjs?v=20261212-hd';
+} from './render-scale.mjs?v=20261215-snow';
+import { createPerformance, MODE_NAMES, QUALITY_MODES, DEFAULT_MODE } from './quality-adaptive.mjs?v=20261215-snow';
 
 export { createPerformance, MODE_NAMES, MODE_SHORT_SIDE, QUALITY_MODES, DEFAULT_MODE };
 

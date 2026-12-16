@@ -71,6 +71,7 @@ function hullModel(color) {
     blade.position.y=.99;
     oar.add(shaft,blade);
     oar.rotation.z=-side*Math.PI/2;
+    pivot.rotation.y=side*.18;
     pivot.add(oar);
     const rowlock=new THREE.Mesh(new THREE.CylinderGeometry(.045,.052,.11,8),paint);
     rowlock.position.copy(pivot.position);
@@ -92,11 +93,51 @@ export function createPeerBoat(color = 0xb8523a) {
   };
 }
 
-export function createLakeBoats({scene,walk,requestRender}, say) {
+export function createLakeBoats({scene,walk,requestRender}, say, audio) {
   const {model,scale,physics}=walk;
   const origin=model.position;
   const boats=[];
   let aboard;
+  // 划船船尾尾流波纹与桨叶入水涟漪（对象池复用，零 GC）
+  const wakeGroup=new THREE.Group();
+  wakeGroup.name='划船水波纹';
+  scene.add(wakeGroup);
+  const wakeGeo=new THREE.RingGeometry(.46,.62,24);
+  wakeGeo.rotateX(-Math.PI/2);
+  const wakes=Array.from({length:28},()=>{
+    const mat=new THREE.MeshBasicMaterial({
+      color:0xdaf2f7,transparent:true,opacity:0,depthWrite:false,side:THREE.DoubleSide,
+      polygonOffset:true,polygonOffsetFactor:-1,polygonOffsetUnits:-2,
+    });
+    const mesh=new THREE.Mesh(wakeGeo,mat);
+    mesh.visible=false;
+    mesh.renderOrder=4;
+    wakeGroup.add(mesh);
+    return {mesh,mat,age:0,life:0,startScale:1,endScale:3,maxOpacity:.5};
+  });
+  let wakeCursor=0, wakeTimer=0;
+  function spawnWake(wx,wy,wz,startScale,endScale,life,maxOpacity) {
+    const w=wakes[wakeCursor++%wakes.length];
+    w.mesh.position.set(wx,wy+.035*scale,wz);
+    w.mesh.scale.setScalar(startScale*scale);
+    w.mesh.visible=true;
+    w.mat.opacity=maxOpacity;
+    w.age=0;w.life=life;w.startScale=startScale;w.endScale=endScale;w.maxOpacity=maxOpacity;
+  }
+  function tickWakes(dt) {
+    let alive=false;
+    for (const w of wakes) {
+      if (!w.mesh.visible) continue;
+      w.age+=dt;
+      const t=w.age/w.life;
+      if (t>=1) { w.mesh.visible=false; continue; }
+      alive=true;
+      const ease=1-Math.pow(1-t,1.6);
+      w.mesh.scale.setScalar((w.startScale+(w.endScale-w.startScale)*ease)*scale);
+      w.mat.opacity=w.maxOpacity*(1-t)*(1-t*.35);
+    }
+    return alive;
+  }
   const worldX=x=>origin.x+x*scale, worldZ=z=>origin.z+z*scale;
   const height=(x,z)=>physics.lakeWater(worldX(x),worldZ(z),origin.y+8*scale,24*scale);
   const water=(x,z)=>physics.fishingWater(worldX(x),worldZ(z),origin.y+8*scale,24*scale);
@@ -195,7 +236,8 @@ export function createLakeBoats({scene,walk,requestRender}, say) {
     requestRender();
   }
   function tick(dt,paused) {
-    if(!aboard) return;
+    const wakesAlive=tickWakes(dt);
+    if(!aboard) { if (wakesAlive) requestRender(); return; }
     const b=aboard;
     const oldYaw=b.yaw;
     const sailing=!paused&&!walk.inputPaused&&!walk.actorFishing;
@@ -209,12 +251,16 @@ export function createLakeBoats({scene,walk,requestRender}, say) {
         !boats.some(other=>other!==b&&Math.hypot(other.x-x,other.z-z)<3.3)) {
       Object.assign(b,{x,z,yaw});
     } else if(x!==b.x||z!==b.z) b.speed=0;
+    const prevCos=Math.cos(b.phase);
+    const strength=sailing?Math.max(Math.abs(f),Math.abs(r)*.66):0;
     if(sailing&&(f||r)) b.phase+=dt*(3.4+Math.abs(f)*2.2);
+    const nextCos=Math.cos(b.phase);
+    const dir=Math.sign(f||1);
     for(const {pivot,oar,side} of b.paddles) {
-      const strength=sailing?Math.max(Math.abs(f),Math.abs(r)*.66):0;
       const phase=b.phase+side*r*.75;
-      pivot.rotation.y=Math.sin(phase)*side*.44*strength*Math.sign(f||1);
-      oar.rotation.z=-side*(Math.PI/2+Math.cos(phase)*.30*strength);
+      // 桨叶下压入水(cos>0)时向船尾(+Z)向后划水推船前行(-Z)，出水时向前复位
+      pivot.rotation.y=-Math.sin(phase)*side*.46*strength*dir+side*.18;
+      oar.rotation.z=-side*(Math.PI/2+Math.cos(phase)*.32*strength);
     }
     const ice=physics.lakeIce.surface(worldX(b.x),worldZ(b.z));
     const level=Math.max(b.y,ice??b.y);
@@ -222,7 +268,26 @@ export function createLakeBoats({scene,walk,requestRender}, say) {
     b.boat.position.set(worldX(b.x),level,worldZ(b.z));
     b.boat.rotation.y=b.yaw;
     positionRider(b);
-    if(levelChanged||oldYaw!==b.yaw||f||r||Math.abs(b.speed)>.015) requestRender();
+    // 划桨入水音效 + 双桨涟漪
+    if (sailing && strength > .12 && prevCos <= .15 && nextCos > .15 && ice === undefined) {
+      audio?.boatStroke?.(strength);
+      const sa=Math.sin(b.yaw), ca=Math.cos(b.yaw);
+      for (const side of [-1, 1]) {
+        const ox=b.x+ca*side*1.45-sa*.12, oz=b.z-sa*side*1.45-ca*.12;
+        spawnWake(worldX(ox),level,worldZ(oz),.32,1.95,1.15,.44);
+      }
+    }
+    // 船尾持续波纹（移动时在船后方逐圈扩散）
+    wakeTimer-=dt;
+    if (Math.abs(b.speed)>.22 && ice === undefined && wakeTimer<=0) {
+      wakeTimer=Math.max(.12,.26-Math.abs(b.speed)*.03);
+      const sa=Math.sin(b.yaw), ca=Math.cos(b.yaw);
+      const backSign=b.speed>=0?1:-1;
+      const sx=b.x+sa*1.72*backSign, sz=b.z+ca*1.72*backSign;
+      const spdK=Math.min(1,Math.abs(b.speed)/3.6);
+      spawnWake(worldX(sx),level,worldZ(sz),.50,2.8+spdK*1.5,1.65,.34+.22*spdK);
+    }
+    if(levelChanged||oldYaw!==b.yaw||f||r||Math.abs(b.speed)>.015||wakesAlive) requestRender();
   }
   function check(p,offer) {
     if(aboard) {offer('leave-boat','下船',leave,null,0,'exit-vehicle');return;}

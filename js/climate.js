@@ -46,7 +46,7 @@ export function composeClimate(s, w, hours, morningFog = false, worldUnitsPerMet
   const sunColor = tint.color.clone().lerp(WHITE, 1 - w.sunMul).lerp(COOL, w.coolTint * .5);
   const sunIntensity = s.sunIntensity * tint.scale * w.sunMul * smoothstep(el, -3, 10) *
     lerp(.75, 1, smoothstep(el, 5, 40));
-  const moonIntensity = .55 * (1 - smoothstep(el, -17, -9)) * (1 - w.overcast * .75);
+  const moonIntensity = .55 * (1 - smoothstep(el, -17, -9)) * Math.pow(1 - w.overcast, 1.8);
   const lightColor = MOON.clone().lerp(sunColor, solarDirection);
   const dayShadow = w.shadow * lerp(.68, 1, smoothstep(el, 10, 60));
   const shadow = lerp(.45 * (1 - w.overcast), dayShadow, solarDirection);

@@ -2,15 +2,14 @@ import { Box3, BufferGeometry, DoubleSide, Float32BufferAttribute, LinearSRGBCol
 import { DRACOLoader } from 'three/addons/loaders/DRACOLoader.js';
 import { addWindowCharts, isWindowGlass } from './windowGlass.js';
 
-import { fenceSections } from './campusBatches.js?v=20261212-frame';
+import { fenceSections } from './campusBatches.js?v=20261215-snow';
 
 const ATTRIBUTES = ['position', 'normal', 'uv', 'uv1', 'color'];
-const PREFETCH_RADIUS = 380;
-const RELEASE_RADIUS = 535;
-// 手机上常驻半径要小得多：整校 26 个区块的几何全进显存差不多 150~200MB，
-// iOS 的 WebView 一次内存告警就把整个页面杀掉重载（表现为「一直在加载封面」）。
-const MOBILE_PREFETCH_RADIUS = 165;
-const MOBILE_RELEASE_RADIUS = 260;
+const PREFETCH_RADIUS = 620;
+const RELEASE_RADIUS = 820;
+// 手机端仍保留内存保护半径，同时保证视野内建筑立面线条清晰完整
+const MOBILE_PREFETCH_RADIUS = 260;
+const MOBILE_RELEASE_RADIUS = 380;
 const RELEASE_DELAY = 8000;
 const MAGIC = 0x31445a43; // CZD1
 const shellMaterial = new MeshStandardMaterial({color:0x6d453c,roughness:.9,side:DoubleSide});
@@ -117,6 +116,8 @@ export function createBuildingStream(zones, { cache, manifestUrl, model, targets
         const geometry = await decoder.decodeGeometry(buffer.slice(offset+16,offset+16+size), {
           attributeIDs:ids, attributeTypes:types, useUniqueIDs:true, vertexColorSpace:LinearSRGBColorSpace,
         });
+        if (!geometry.attributes.normal) geometry.computeVertexNormals();
+        geometry.computeBoundingSphere();
         const entry = {target, geometry};
         entries.push(entry);
         const sections = fenceSections(target.mesh, geometry);

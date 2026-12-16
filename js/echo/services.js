@@ -197,8 +197,10 @@ export function createServices(twin, state, tools) {
       }
     }
     const badge = nameTag(hub.label,{compact:true});badge.position.y=signHeight;badge.scale.multiplyScalar(.67);node.add(badge);
-    place(node,hub);group.add(node);markers.push({hub,badge});
+    place(node,hub);group.add(node);markers.push({hub,badge,node});
   }
+  let markersVisible = true;
+  let vehiclesVisible = true;
 
   try {
     createLoopFleet(10).forEach((track,index)=>{
@@ -366,13 +368,13 @@ export function createServices(twin, state, tools) {
       return;
     }
     const parked=cartPose();
-    if(cartLoaned&&!state.bike&&!state.utility&&!walk.swimming) {
+    if(vehiclesVisible&&cartLoaned&&!state.bike&&!state.utility&&!walk.swimming) {
       offer('parked-cart','开巡检车',()=>tools.mountCart(parked),parked,4.5,'board');
     }
-    for (const [id,hub] of Object.entries(HUBS)) {
+    if (markersVisible) for (const [id,hub] of Object.entries(HUBS)) {
       const interact=(action,label,run)=>offer(action,label,run,hub);
       if (Math.hypot(p.x-hub.x,p.z-hub.z)>(id==='workshop'?7.5:5.8)) continue;
-      if (id==='dispatch'&&!state.bike&&!state.utility) offer('dispatch','查看接驳站牌',tools.dispatch,hub);
+      if (id==='dispatch'&&vehiclesVisible&&!state.bike&&!state.utility) offer('dispatch','查看接驳站牌',tools.dispatch,hub);
       if (id==='archive'&&!state.bike&&!state.utility) {
         interact('archive',record.archiveDone?'查看声音档案':record.recording?'交回录音机':'领取录音机',()=>{
           if (record.archiveDone) {tools.say('已归档：精工湖与体育中心的校园声景');return;}
@@ -388,7 +390,7 @@ export function createServices(twin, state, tools) {
           record[id]=true;reward('记录成功 · '+(Number(record.lake||false)+Number(record.stadium||false))+'/2');
         });
       }
-      if (id==='workshop' && !state.bike) {
+      if (id==='workshop' && vehiclesVisible && !state.bike) {
         if (!state.utility&&!cartLoaned) offer('cart','向器材员借巡检车',()=>{
           if(!tools.mountCart(parked)) return;
           cartLoaned=true;
@@ -407,10 +409,25 @@ export function createServices(twin, state, tools) {
         });
       }
     }
+    if (!vehiclesVisible) return;
     const bus=nearest(p);
     if (!state.bike&&!state.utility&&bus&&Math.hypot(p.x-bus.track.position.x,p.z-bus.track.position.z)<4.6) {
       offer('board-shuttle','乘坐校园接驳车',()=>board(bus),bus.track.position,4.6,'board');
     }
+  }
+
+  function setMarkersVisible(visible) {
+    markersVisible = visible !== false;
+    for (const m of markers) m.node.visible = markersVisible;
+    requestRender();
+  }
+
+  function setVehiclesVisible(visible) {
+    vehiclesVisible = visible !== false;
+    if (!vehiclesVisible && passenger) leave();
+    for (const bus of fleet) bus.root.visible = vehiclesVisible;
+    cart.visible = vehiclesVisible;
+    requestRender();
   }
 
   function cartPose() {
@@ -428,6 +445,6 @@ export function createServices(twin, state, tools) {
     walk.cartCabin=undefined;
     requestRender();
   }
-  return {tick,check,info,board,leave,parkCart,cartPose,
+  return {tick,check,info,board,leave,parkCart,cartPose,setMarkersVisible,setVehiclesVisible,
     atWorkshop:({x,z})=>Math.hypot(x-HUBS.workshop.x,z-HUBS.workshop.z)<7.5,get passenger(){return Boolean(passenger);},get transit(){return (passenger||nearest())?.track;}};
 }

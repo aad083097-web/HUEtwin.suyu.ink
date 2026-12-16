@@ -174,7 +174,7 @@ void main() {
     float mc = dot(dir, uMoonDir);
     float moonUp = smoothstep(-0.02, 0.06, uMoonDir.y);
     col += uNight * moonUp * (vec3(1.0, 0.97, 0.9) * smoothstep(0.99985, 0.99992, mc) * 3.0
-                              + vec3(0.25, 0.32, 0.5) * pow(max(mc, 0.0), 300.0) * 0.12);
+                              + vec3(0.25, 0.32, 0.5) * pow(max(mc, 0.0), 300.0) * 0.12) * showSunDisc;
   }
 
   // ---------- 太阳圆盘（在云的后面，薄云遮不住）----------

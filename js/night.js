@@ -23,7 +23,14 @@ const srgb = (r, g, b) => new THREE.Color().setRGB(r, g, b, THREE.SRGBColorSpace
 // 遍历一遍模型、把三角面复制成一份 Float32Array —— 十几份加起来是几百 MB，手机上直接崩。
 // 现在整份模型只建一份索引，各查询只按自己的 accept 过滤，查询时再比各自的高度门槛。
 const MIN_UP = .18;          // 索引里保留的最“平”的面；各查询自己的门槛在查询时再筛
-const SURFACE_CELL = 6;
+const SURFACE_CELL = 8;
+// 扩展模型包含 8km 外围背景地形；地面高度查询只覆盖校内及周边，避免远景大三角撑爆手机内存。
+const INDEX_MIN_X = -1150, INDEX_MAX_X = 1150;
+const INDEX_MIN_Z = -1050, INDEX_MAX_Z = 1050;
+const CELL_MIN_I = Math.floor(INDEX_MIN_X / SURFACE_CELL);
+const CELL_MAX_I = Math.floor(INDEX_MAX_X / SURFACE_CELL);
+const CELL_MIN_J = Math.floor(INDEX_MIN_Z / SURFACE_CELL);
+const CELL_MAX_J = Math.floor(INDEX_MAX_Z / SURFACE_CELL);
 const surfaceIndexes = new WeakMap();
 const surfaceKey = (i, j) => (i + 4096) * 8192 + (j + 4096);
 
@@ -62,6 +69,10 @@ function buildSurfaceIndex(model) {
       if (len < 1e-9) continue;
       const up = n.y / len;
       if (up <= MIN_UP) continue;                            // 只留朝上的面（竖直的墙、立面都不进来）
+      const triMinX = Math.min(a.x, b.x, c.x), triMaxX = Math.max(a.x, b.x, c.x);
+      if (triMaxX < INDEX_MIN_X || triMinX > INDEX_MAX_X) continue;
+      const triMinZ = Math.min(a.z, b.z, c.z), triMaxZ = Math.max(a.z, b.z, c.z);
+      if (triMaxZ < INDEX_MIN_Z || triMinZ > INDEX_MAX_Z) continue;
       if (count === capacity) grow();
       const o = count * 9;
       tris[o] = a.x; tris[o + 1] = a.y; tris[o + 2] = a.z;
@@ -69,8 +80,10 @@ function buildSurfaceIndex(model) {
       tris[o + 6] = c.x; tris[o + 7] = c.y; tris[o + 8] = c.z;
       ups[count] = up;
       mids[count] = id;
-      const i0 = Math.floor(Math.min(a.x, b.x, c.x) / SURFACE_CELL), i1 = Math.floor(Math.max(a.x, b.x, c.x) / SURFACE_CELL);
-      const j0 = Math.floor(Math.min(a.z, b.z, c.z) / SURFACE_CELL), j1 = Math.floor(Math.max(a.z, b.z, c.z) / SURFACE_CELL);
+      const i0 = Math.max(CELL_MIN_I, Math.floor(triMinX / SURFACE_CELL));
+      const i1 = Math.min(CELL_MAX_I, Math.floor(triMaxX / SURFACE_CELL));
+      const j0 = Math.max(CELL_MIN_J, Math.floor(triMinZ / SURFACE_CELL));
+      const j1 = Math.min(CELL_MAX_J, Math.floor(triMaxZ / SURFACE_CELL));
       for (let ci = i0; ci <= i1; ci++) for (let cj = j0; cj <= j1; cj++) {
         const k = surfaceKey(ci, cj);
         counts.set(k, (counts.get(k) || 0) + 1);
@@ -86,8 +99,10 @@ function buildSurfaceIndex(model) {
   for (let id = 0; id < count; id++) {
     const o = id * 9;
     const ax = T[o], az = T[o + 2], bx = T[o + 3], bz = T[o + 5], cx = T[o + 6], cz = T[o + 8];
-    const i0 = Math.floor(Math.min(ax, bx, cx) / SURFACE_CELL), i1 = Math.floor(Math.max(ax, bx, cx) / SURFACE_CELL);
-    const j0 = Math.floor(Math.min(az, bz, cz) / SURFACE_CELL), j1 = Math.floor(Math.max(az, bz, cz) / SURFACE_CELL);
+    const i0 = Math.max(CELL_MIN_I, Math.floor(Math.min(ax, bx, cx) / SURFACE_CELL));
+    const i1 = Math.min(CELL_MAX_I, Math.floor(Math.max(ax, bx, cx) / SURFACE_CELL));
+    const j0 = Math.max(CELL_MIN_J, Math.floor(Math.min(az, bz, cz) / SURFACE_CELL));
+    const j1 = Math.min(CELL_MAX_J, Math.floor(Math.max(az, bz, cz) / SURFACE_CELL));
     for (let ci = i0; ci <= i1; ci++) for (let cj = j0; cj <= j1; cj++) {
       const cell = cells.get(surfaceKey(ci, cj));
       if (cell && cell.n < cell.ids.length) cell.ids[cell.n++] = id;
@@ -326,6 +341,8 @@ export function createNight(data, surfaceAt, { mobile = false, lampGround = surf
   // ---------- 路灯落地：每盏灯找到脚下的路面高度，找不到就跳过 ----------
   const lamps = [];
   for (const [x, z, dx, dz, id, height=6.55, style='single', custom] of data.lamps) {
+    // 去掉南门广场及入口区域路灯
+    if (Math.abs(x) < 95 && z > 460) continue;
     const y = custom?.y ?? lampGround(x, z);
     if (y === undefined) continue;
     const isDual = style === 'dual';
@@ -534,7 +551,7 @@ export function createNight(data, surfaceAt, { mobile = false, lampGround = surf
     uniforms: Object.assign(fogUniforms(), { uColor: { value: srgb(0.74, 0.55, 0.31) }, uNight: nightU, uGain: { value: 0.80 } }),
     vertexShader: POOL_VERT, fragmentShader: POOL_FRAG,
     transparent: true, depthWrite: false, side: THREE.DoubleSide, fog: true,
-    blending: THREE.AdditiveBlending, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1,
+    blending: THREE.AdditiveBlending, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -12,
   });
 
   const addMesh = (surface, material, order) => {

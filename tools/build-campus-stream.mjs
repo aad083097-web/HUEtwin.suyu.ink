@@ -42,6 +42,8 @@ const flag = (name, fallback) => {
 };
 const outFlag = args.indexOf('--out');
 const outDir = outFlag >= 0 ? args[outFlag + 1] : 'models/campus-blocks';
+const refFlag = args.indexOf('--ref-bounds');
+const refBounds = refFlag >= 0 ? args[refFlag + 1].split(',').map(Number) : null;
 const [input, id, label = ''] = positional;
 if (!input || !id) {
   console.error('用法：node tools/build-campus-stream.mjs <输入.glb> <变体id> <显示名> [--cell 300] [--ratio .12] [--min-tris 800]');
@@ -393,7 +395,7 @@ log(`最大区块 ${biggest.file} ${(biggest.bytes / 1024).toFixed(0)}KB`);
 
 // ——— 5. 主包：贴图 WebP + 几何 Draco ————————————————
 await doc.transform(textureCompress({ encoder: sharp, targetFormat: 'webp', resize: [1024, 1024] }));
-await doc.transform(draco({ quantizePosition: 14, quantizeNormal: 10, quantizeTexcoord: 12 }));
+await doc.transform(draco({ quantizePosition: 16, quantizeNormal: 10, quantizeTexcoord: 12 }));
 const glb = Buffer.from(await io.writeBinary(doc));
 const revision = createHash('sha256').update(glb).digest('hex').slice(0, 16);
 const modelFile = `campus-${revision}.glb`;
@@ -418,6 +420,7 @@ const manifest = {
   turf: null,
   road: null,
   buildingZones: zoneAssets,
+  ...(refBounds && refBounds.length === 6 && refBounds.every(Number.isFinite) ? { referenceBounds: refBounds } : {}),
 };
 const manifestFile = `manifest-campus-stream-${id}.json`;
 writeFileSync(join(outDir, manifestFile), `${JSON.stringify(manifest, null, 2)}\n`);

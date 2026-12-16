@@ -12,7 +12,7 @@ import { createRequire, registerHooks } from 'node:module';
 
 const ROOT = new URL('../', import.meta.url);
 export const THREE_URL = new URL('libs/three/build/three.module.js', ROOT).href;
-export const MANIFEST = 'models/campus-blocks/manifest-f07a2286f701a21e-brick-sidewalks.json';
+export const MANIFEST = 'models/campus-blocks/manifest-campus-stream-original.json';
 
 const read = path => readFileSync(new URL(path, ROOT));
 

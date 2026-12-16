@@ -1,9 +1,9 @@
 import * as THREE from 'three';
 import { patchMaterial } from './materialFx.js';
-import { looksLawn } from './lawn-surface.mjs?v=20261211-triple';
+import { looksLawn } from './lawn-surface.mjs?v=20261215-snow';
 
 // 整校模型的湖面名（QGIS 水面 · 精工湖 / 水面 01…）也要认，否则不算水：不能游泳、不结冰、树和灯会种进水里。
-export const PURE_WATER = /湖水$|湿地水$|景观池塘灰绿水$|池塘\s*·\s*清蓝水面$|^QGIS 水面 · /;
+export const PURE_WATER = /湖水$|湿地水$|景观池塘灰绿水$|池塘\s*·\s*清蓝水面$|^QGIS 水面 · |^湖水(?:\s+\d+)?$|^Pure Nature · 湖水 · /;
 const CAMPUS_LAKE = 'lake__校园湖水';
 const LAKE_BANK = 'lake_natural_bank__精工湖自然岸坡';
 const LAKE_BED = 'lake__精工湖底地面';
@@ -204,6 +204,9 @@ function makeShoreMap(mesh) {
     ctx.closePath();
   }
   ctx.fill();
+  ctx.lineWidth = 2.5;
+  ctx.lineJoin = 'round';
+  ctx.stroke();
   const pixels = ctx.getImageData(0, 0, SHORE_SIZE, SHORE_SIZE).data;
   const sx = width / SHORE_SIZE, sz = depth / SHORE_SIZE, sd = Math.hypot(sx, sz);
   const dist = Float32Array.from({ length: SHORE_SIZE ** 2 }, (_, i) => pixels[i * 4 + 3] > 128 ? 99 : 0);
@@ -266,13 +269,13 @@ const WATER_SURFACE = /* glsl */ `
     diffuseColor.a = mix(diffuseColor.a, .94, icy);
     diffuseColor.rgb = mix(diffuseColor.rgb, vec3(.24, .34, .42), icy * .62);
   }
-  vec3 shallow = mix(vec3(.123,.216,.133),vec3(.026,.095,.126),pnSoftLake);
+  vec3 shallow = mix(vec3(.036,.110,.128),vec3(.024,.092,.128),pnSoftLake);
   vec3 deep = vec3(.021, .087, .133);
   vec3 waterColor = mix(shallow, deep, towardDeep);
   float foamMap = texture2D(pnFoam, waterXZ * .085 + ripple * .03).r;
-  float foam = (1.0 - smoothstep(.42, 1.13, bank)) * smoothstep(.55, .91, foamMap);
+  float foam = (1.0 - smoothstep(.30, .85, bank)) * smoothstep(.62, .95, foamMap);
   float dayColor = .48 + .52 * uDay;
-  diffuseColor.rgb = mix(waterColor * dayColor, vec3(.35, .45, .40) * dayColor, foam * .26 * (1.0-pnSoftLake));
+  diffuseColor.rgb = mix(waterColor * dayColor, vec3(.14, .24, .26) * dayColor, foam * .08 * (1.0-pnSoftLake));
   totalEmissiveRadiance += waterColor * dayColor * (.29 + .20 * grazing) * (1.0 - uIce);
   if (below && pnSoftLake > .5) {
     diffuseColor.rgb = mix(waterColor, vec3(.18,.38,.43), max(0.0, -eye.y) * (.18 + .45 * uDay));
@@ -319,13 +322,14 @@ export function applyPureSurfaces(model, maps, { groundOnly = false } = {}) {
       return;
     }
     if (PURE_WATER.test(name) || mats.some(m => PURE_WATER.test(m.name))) {
-      const softLake=name===CAMPUS_LAKE;
+      const softLake=name===CAMPUS_LAKE || /QGIS.*精工湖/.test(name);
       const zone = makeShoreMap(mesh);
       const { tex, rect } = zone;
       zones.push(zone);
       mesh.castShadow = false;
+      mesh.userData.isWater = true;
       mesh.material = new THREE.MeshStandardMaterial({
-        name: 'Pure Nature · ' + name, color: model.userData.paperAppearance ? mats[0].color : '#5a867c',
+        name: 'Pure Nature · 湖水 · ' + name, color: model.userData.paperAppearance ? mats[0].color : '#5a867c',
         roughness: .21, metalness: .20, envMapIntensity: 1.24,
         side: softLake ? THREE.DoubleSide : mesh.material.side ?? THREE.FrontSide,
         transparent:softLake,depthWrite:!softLake,forceSinglePass:softLake,

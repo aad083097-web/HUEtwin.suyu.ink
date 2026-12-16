@@ -519,7 +519,7 @@ export function createMenus(game) {
     quality.setAttribute('aria-label','画质');
     const qualityModes=[['low','流畅'],['balanced','均衡'],['high','高画质']];
     if(!twin.touchMode){
-      qualityModes.push(['cinematic','超高清']);
+      qualityModes.push(['cinematic','电影画质']);
     }
     for(const [value,label] of qualityModes) {
       quality.add(new Option(label,value,value===twin.performance.mode,value===twin.performance.mode));
@@ -590,7 +590,7 @@ export function createMenus(game) {
     colorRow.append(custom);
     paintColors();
     fields.append(field('称号颜色',colorRow));
-    // 活动道具：小吃车、公告板、跳蚤集市这组可搬动的摊位，关掉就从场景里消失（位置照旧存着）
+    // 活动道具：地标打卡、试游路标、湖畔观察点、漂流瓶、小吃车、公告板、集市摊位等全部一起显隐
     const activityPropsOn=()=>{
       try{return localStorage.getItem('campus-echo-activity-props')!=='0';}catch{return true;}
     };
@@ -601,16 +601,37 @@ export function createMenus(game) {
     Object.assign(propToggle.style,{width:'18px',height:'18px',minHeight:'18px',flex:'0 0 auto',accentColor:'#c8912f',margin:'0'});
     propToggle.addEventListener('change',()=>{
       const on=propToggle.checked;
-      game.activities?.setPropsVisible?.(on);
+      game.setActivityPropsVisible?.(on);
       try{localStorage.setItem('campus-echo-activity-props',on?'1':'0');}catch{ /* 无痕模式存不了，本次照样生效 */ }
     });
     const propRow=el('div');
     Object.assign(propRow.style,{display:'flex',alignItems:'center',gap:'8px'});
-    const propLabel=el('span','小吃车 / 公告板 / 集市摊位');
+    const propLabel=el('span','地标 / 路标 / 观察点 / 漂流瓶 / 摊位');
     propLabel.style.fontSize='12.5px';
     propLabel.style.color='#425466';
     propRow.append(propToggle,propLabel);
     fields.append(field('活动道具',propRow));
+    // 校园车辆：单独控制小黄车、电单车与校园接驳车显隐
+    const vehiclesOn=()=>{
+      try{return localStorage.getItem('campus-echo-vehicles')!=='0';}catch{return true;}
+    };
+    const vehicleToggle=el('input');
+    vehicleToggle.type='checkbox';
+    vehicleToggle.checked=vehiclesOn();
+    vehicleToggle.setAttribute('aria-label','校园车辆');
+    Object.assign(vehicleToggle.style,{width:'18px',height:'18px',minHeight:'18px',flex:'0 0 auto',accentColor:'#c8912f',margin:'0'});
+    vehicleToggle.addEventListener('change',()=>{
+      const on=vehicleToggle.checked;
+      game.setVehiclesVisible?.(on);
+      try{localStorage.setItem('campus-echo-vehicles',on?'1':'0');}catch{ /* 无痕模式存不了，本次照样生效 */ }
+    });
+    const vehicleRow=el('div');
+    Object.assign(vehicleRow.style,{display:'flex',alignItems:'center',gap:'8px'});
+    const vehicleLabel=el('span','小黄车 / 电单车 / 接驳车');
+    vehicleLabel.style.fontSize='12.5px';
+    vehicleLabel.style.color='#425466';
+    vehicleRow.append(vehicleToggle,vehicleLabel);
+    fields.append(field('校园车辆',vehicleRow));
     if (twin.touchMode) {
       quality.title='画质设置会自动保存。';
       const look=el('input');

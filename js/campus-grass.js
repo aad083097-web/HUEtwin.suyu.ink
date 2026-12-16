@@ -7,7 +7,7 @@ import { SCENERY_PRESETS } from './render-range.mjs';
 const STEP = .9;
 // 手机上株距放大到 1.15m：布点要逐点做地面查询（每点数十次射线），
 // 在手机上光这一步就几十秒，而且整套点集还要吃几十 MB 内存 —— 这是「手机端一直在加载」的主因之一。
-const STEP_MOBILE = 1.15;
+const STEP_MOBILE = 1.65;
 const TILE = 72;
 const COMPONENTS = 4;
 const DETAIL_HEIGHT = 23, ATLAS_HEIGHT = 46, FRINGE = 14;

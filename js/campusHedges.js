@@ -71,8 +71,8 @@ function fitRows(plantingAt) {
     const [ax,az,length,width] = w < l ? [-tz,tx,l,w] : [tx,tz,w,l];
     const steps = Math.ceil(2 * length / .32);
     const step = 2 * length / steps;
-    const offsets = roadside ? [0,.2,-.2,.4,-.4,.6,-.6,.8,-.8,1,-1,1.25,-1.25,1.5,-1.5,1.75,-1.75,2,-2] : [0];
-    const widths = roadside ? [.35,.24,.15] : [Math.min(width,.58)];
+    const offsets = roadside ? [0,.15,-.15,.3,-.3,.45,-.45,.6,-.6,.8,-.8,1,-1,1.25,-1.25,1.5,-1.5,1.75,-1.75,2,-2] : [0];
+    const widths = roadside ? [.72,.62,.52,.44,.35,.24] : [Math.min(width,.58)];
     let run;
     function finish(end) {
       if (!run || (end-run.start)*step < .64) return;
@@ -82,7 +82,7 @@ function fitRows(plantingAt) {
     }
     function fits(i, offset, halfWidth) {
       for (const u of [0,.5,1]) for (const edge of [-1,0,1]) {
-        const t = -length + (i+u)*step, v = offset + edge*(halfWidth+.045);
+        const t = -length + (i+u)*step, v = offset + edge*(halfWidth+.012);
         if (plantingAt(x+ax*t-az*v,z+az*t+ax*v,roadside) === undefined) return false;
       }
       return true;

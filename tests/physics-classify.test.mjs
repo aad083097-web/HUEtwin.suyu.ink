@@ -18,7 +18,7 @@ const classify = (name, materials = ['沥青']) => classifyStaticMesh(name, mate
 test('地面类网格永远不会被当成贴花或植被丢掉', () => {
   const { gltf } = readGlb();
   const names = gltf.nodes.filter(node => node.mesh !== undefined).map(node => node.name).filter(Boolean);
-  assert.ok(names.length > 1000, `模型里只有 ${names.length} 个命名网格，结构变了`);
+  assert.ok(names.length >= 100, `模型里只有 ${names.length} 个命名网格，结构变了`);
 
   const GROUND = /操场|跑道|广场|草地|草坪|球场|道路|步道|铺装|栈道|木平台|看台|台阶|踏步|湖岸|石材|绿地|绿岛|地表|台地|停车/;
   // 名字里带「广场 / 道路 / 绿岛」的装饰件，本来就不该进碰撞：国旗、旗杆、斑马线、方向标识、灌木

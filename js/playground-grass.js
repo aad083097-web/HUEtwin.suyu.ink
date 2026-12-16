@@ -19,7 +19,7 @@ function brighten(material) {
   material.onBeforeCompile = (shader, renderer) => {
     compile(shader, renderer);
     shader.fragmentShader = shader.fragmentShader.replace('#include <lights_fragment_begin>', `
-      totalEmissiveRadiance += diffuseColor.rgb * mix(.03, .42, uDay);
+      totalEmissiveRadiance += diffuseColor.rgb * mix(.025, .18, uDay);
       #include <lights_fragment_begin>
     `);
   };
@@ -72,7 +72,7 @@ export async function loadSyntyGrass() {
   });
   // Synty 这张贴图本身带色，只需要把整体亮度抬一点（原管线就是这么做的）；
   // brighten() 还会补一层最亮 0.42 的自发光，所以底色不能给太高。
-  material.color.setRGB(1.06, 1.10, 1.02);
+  material.color.setRGB(0.95, 0.99, 0.90);
   patchMaterial(material, 'grass');
   brighten(material);
 

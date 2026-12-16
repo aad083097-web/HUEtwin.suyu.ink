@@ -9,7 +9,7 @@
 //   · 桌面永远不超过设备像素比（不无意义超采样），也不超过 1.25×；
 //   · 手机高画质顶到设备原生（长边 1440 封顶），流畅/均衡严格按短边目标；
 //   · 自适应分辨率（resolution 0.65~1）作为最后的乘数，让弱机保住 60 帧。
-export const MODE_SHORT_SIDE = { low: 540, balanced: 720, high: 1080, cinematic: 1080 };
+export const MODE_SHORT_SIDE = { low: 480, balanced: 720, high: 1080, cinematic: 1080 };
 // 横竖屏均保持宽高比，超宽屏也不超过全高清像素预算。
 export function fullHDScale(width, height) {
   return Math.min(1080 / Math.min(width, height), 1920 / Math.max(width, height));

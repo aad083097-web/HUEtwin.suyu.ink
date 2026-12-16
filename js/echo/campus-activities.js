@@ -888,6 +888,7 @@ export function createCampusActivities({ twin, say, go, navigateTo, wallet, audi
 
   // 注册世界内靠近互动按钮（按 F 即可互动）
   function collectInteractions(current, offer) {
+    if (world.isPropsVisible && !world.isPropsVisible()) return;
     // 1. 抓捕外卖大盗（高优先级）
     if (activeEvent?.kind === 'thief') {
       const tp = world.thiefPosition();

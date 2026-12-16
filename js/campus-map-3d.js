@@ -4,33 +4,40 @@
 // 坐标约定：模型不做任何缩放/平移，场景坐标与库里的 x/z 完全一致（米制，x 东西、z 南北、y 高度）。
 // 投放物是「真的」：树木走游戏同款 ez-tree，路灯走游戏同款灯杆，自定义模型走 GLB，
 // 落一次点场景里就多一棵树/一盏灯，所见即所得。
+import './fog.js?v=20261212-lights';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
-import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
-import { DRACOLoader } from 'three/addons/loaders/DRACOLoader.js';
+import { loadCampus, LIBRARY_PLAZA_LAWN } from './model.js?v=20261215-snow6';
+import { applyRoadSurfaces } from './road-surfaces.js';
+import { loadGroundMaps } from './pureNatureAssets.js?v=20261211-lakeside';
+import { applyPureSurfaces, PURE_WATER, shapeCampusLake } from './pureNatureSurfaces.js?v=20261215-snow';
+import { createPlantGround } from './plantGround.js?v=20261215-snow2';
+import { looksLawn } from './lawn-surface.mjs?v=20261215-snow';
+import { fx } from './materialFx.js';
 import { createTrees } from './trees.js';
 import { spaceCampusTrees } from './tree-spacing.mjs';
-import { addCampusHedges } from './campusHedges.js';
-import { createNight, createSurfaceHeight } from './night.js';
+import { addCampusHedges, isHedgePlaceholder } from './campusHedges.js?v=20261215-snow';
+import { createNight, createSurfaceHeight } from './night.js?v=20261215-snow2';
 import { createGrass } from './grass.js';
 import { isPlaygroundInfieldMesh } from './playground-surfaces.mjs';
 import { makeContentModel } from './echo/campus-content-model.js';
 // 和游戏前端同一套「内部像素预算」：编辑器不再按 devicePixelRatio×2 出图，
 // 否则 Retina 上一帧就是 5MP＋，改一个投放点都要重画整张地图。
-import { drawScaleFor } from './render-scale.mjs';
+import { drawScaleFor } from './render-scale.mjs?v=20261215-snow';
 import { bikeModel } from './echo/bicycle-model.js';
 import { makeElectricScooter } from './echo/electric-scooter.js';
 import { createTextDecalMesh } from './text-decal.js';
 
-const DEFAULT_MANIFEST = './models/campus-blocks/manifest-f07a2286f701a21e-brick-sidewalks.json';
+const DEFAULT_MANIFEST = './models/campus-blocks/manifest-campus-stream-original.json';
 const DEFAULT_TREES = './js/data/trees.json';
 const DEFAULT_NIGHT = './js/data/night.json';
 
 export const KINDS = { tree: '树木', lamp: '路灯', prop: '摆件', text: '贴字', cat: '流浪猫', dog: '流浪狗', bicycle: '自行车', scooter: '电单车', npc: 'NPC' };
 const COLORS = { tree: '#237456', lamp: '#b96e09', prop: '#7a5c3e', text: '#c2410c', cat: '#a33e66', dog: '#8b532f', bicycle: '#276ec5', scooter: '#624ec4', npc: '#2f7d8a' };
 
-// 水面：判定树、灯不能落在水里（和游戏里的 PURE_WATER 一致）
-const WATER = /湖水$|湿地水$|景观池塘灰绿水$|池塘\s*·\s*清蓝水面$/;
+// 水面与非地面材质判定：与线上游戏 main.js 严格保持一致
+const WATER = PURE_WATER;
+const NON_GROUND_MATERIAL = /^(?:树木及木材|屋面|玻璃|住宅玻璃|连廊玻璃护栏|金属|砖墙|住宅墙面|标线)(?:\s+\d+)?$/;
 // 模型里自带的树/灌木：管理端用游戏同款植被重画，这些旧网格先藏起来
 const BAKED_VEG = /树冠|乔灌|夏季树冠|shrubs|低矮绿植|湖心岛植被/;
 
@@ -160,7 +167,7 @@ export function createCampusMap3d(host, options = {}) {
   controls.target.copy(HOME.target);
   controls.addEventListener('change', () => { dirty = true; });
 
-  // 和游戏一致的朝向：太阳在南偏西、天光偏冷
+  // 和游戏一致的朝向：太阳在南偏西、天光偏冷；同时同步 materialFx 全局光照参数，确保玻璃/草坪/路面与线上视觉 1:1
   const hemi = new THREE.HemisphereLight(0xfffdf6, 0x9e937f, 2.0);
   scene.add(hemi);
   const sun = new THREE.DirectionalLight(0xfff3dc, 2.3);
@@ -169,6 +176,14 @@ export function createCampusMap3d(host, options = {}) {
   const fill = new THREE.DirectionalLight(0xdfe8f0, 0.7);
   fill.position.set(700, 420, -560);
   scene.add(fill);
+  fx.uDay.value = 1;
+  fx.uNight.value = 0;
+  fx.uSnow.value = 0;
+  fx.uWinterCover.value = 0;
+  fx.uWet.value = 0;
+  fx.uWindowSky.value.set('#5a8fd4');
+  fx.uWindowHorizon.value.set('#c4d8ea');
+  fx.uBuildingSunDir.value.copy(sun.position).normalize();
 
   const modelGroup = new THREE.Group();     // 校园模型本体（无变换，坐标即米制）
   const hedgeLayer = new THREE.Group();     // 游戏同款绿篱
@@ -475,14 +490,16 @@ export function createCampusMap3d(host, options = {}) {
   };
 
   let dirty = true, disposed = false, tween = null, treeCount = 0, animalCount = 0, lampCount = 0, trees = null, grass = null;
-  let mainScene = null;
+  let mainScene = null, buildingStream = null, natureSurfaces = null;
+  let placedLampSigForDedup = '';
 
   // 两种模式都不用轨道相机：自由飞行走 fly 那套 WASD，正射图自己平移缩放
   controls.enabled = false;
   if (state.mode === 'plan') scene.fog = null;
 
-  // ---- 高度查询：和游戏一样，把朝上的三角面建成网格索引，查询是 O(1)（逐点射线在上万网格上太慢）----
-  let surfaceQuery = null, waterQuery = null, lawnQuery = null, blockedAt = null;
+  // ---- 高度查询：与线上游戏 main.js 严格 1:1 对齐（过滤地下 -3.57m 底板与非地面材质，防止投放物沉进地底）----
+  let plantHeight = null, surfaceQuery = null, waterQuery = null, lawnQuery = null;
+  let vergeQuery = null, streetQuery = null, pavedTopQuery = null, roofQuery = null, blockedAt = null;
   function buildGroundIndex() {
     const roof = /屋面|屋盖|围墙|外墙/;
     const isWaterMesh = mesh => {
@@ -490,39 +507,114 @@ export function createCampusMap3d(host, options = {}) {
       const materials = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
       return WATER.test(name) || materials.some(material => WATER.test(material?.name ?? ''));
     };
-    surfaceQuery = createSurfaceHeight(modelGroup, mesh => mesh.visible && !isWaterMesh(mesh) && !roof.test(mesh.userData.name || mesh.name));
-    waterQuery = createSurfaceHeight(modelGroup, mesh => isWaterMesh(mesh), 0.2);
-    lawnQuery = createSurfaceHeight(modelGroup, mesh => mesh.visible && /草坪|草地|绿地|草坡|花草地|种植/.test(mesh.userData.name || mesh.name));
+    plantHeight = createPlantGround(mainScene);
+    surfaceQuery = createSurfaceHeight(mainScene, mesh => {
+      if (!mesh.visible || mesh.isInstancedMesh || isHedgePlaceholder(mesh) || /^(terrain|site_base)/.test(mesh.name)) return false;
+      const name = mesh.userData.name || mesh.name;
+      if (roof.test(name) || isWaterMesh(mesh)) return false;
+      const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+      return !mats.some(mat => mat && (WATER.test(mat.name || '') || NON_GROUND_MATERIAL.test(mat.name || '')));
+    });
+    waterQuery = natureSurfaces?.waterAt ?? createSurfaceHeight(mainScene, mesh => isWaterMesh(mesh), 0.2);
+    lawnQuery = (x, z) => plantHeight.lawn(x, z);
+    vergeQuery = createSurfaceHeight(mainScene, mesh =>
+      /内环1米绿化带/.test(mesh.userData.name || mesh.name) && !/路缘/.test(mesh.material?.name || ''), 0.35);
+    roofQuery = createSurfaceHeight(mainScene, mesh => {
+      const name = mesh.userData.name || mesh.name;
+      if (/屋面|屋盖|屋顶|结构底板|环廊楼板|雨棚|连廊|楼顶/.test(name)) return true;
+      const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+      return mats.some(m => /^屋面(?:\s+\d+)?$/.test(m?.name || ''));
+    }, 0.22);
     // 与游戏主程序 main.js 完全一致的硬化/道路/广场铺装遮罩，确保道路和硬地一根草都不长
     const namedRoad = /^(?:道路 · |道路改版 · (?!内环1米绿化带))/;
-    const hardscapeAt = createSurfaceHeight(modelGroup, mesh => {
+    const ROADLIKE = /土路|土径|小路|水泥|道路|沥青|硬化路|车行|人行道|步道|铺装|地砖|硬化|跑道|路缘|侧石|盲道|栈道|停车/;
+    const LAWNLIKE = /草坪|草地|草坡|草床|花草地|植草|嵌草|绿篱底|树冠|灌木丛底|树池|绿化带|草带|绿带|绿地(?!硬化)/;
+    const isPlantable = mesh => {
+      const name = mesh.userData.name || mesh.name;
+      if (isPlaygroundInfieldMesh(mesh)) return false;
+      if (ROADLIKE.test(name) && !LAWNLIKE.test(name) && !/补草|恢复绿地/.test(name)) return false;
+      const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+      return mats.some(m => m && (m.defines?.IS_LAWN !== undefined || looksLawn(name, m.name)));
+    };
+    pavedTopQuery = createSurfaceHeight(mainScene, mesh => {
+      if (!mesh.visible || mesh.isInstancedMesh) return false;
+      const name = mesh.userData.name || mesh.name;
+      if (/^(?:terrain|site_base)/i.test(name) || name === '校园地表 · 连续底面' || isWaterMesh(mesh)) return false;
+      if (roof.test(name) || isHedgePlaceholder(mesh)) return false;
+      return !isPlantable(mesh);
+    }, 0.35);
+    const hardscapeAt = createSurfaceHeight(mainScene, mesh => {
       if (!mesh.visible) return false;
       const name = mesh.userData.name || mesh.name;
       if (namedRoad.test(name) || /^(校园道路[ ·]|校园车行路网|校园支路|roads__|.*_(?:earth|concrete)_path__|.*boardwalk__)|步道|土径|人行道|屋盖|屋面|台阶|桥面/.test(name)) return true;
-      return !/草坪|草地|绿地|草坡|花草地/.test(name) && /铺装|地砖|硬化|盲道|栈道|停车|球场|塑胶跑道|水泥地/.test(name);
+      const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+      const isVeg = mats.some(m => m?.defines?.IS_LAWN !== undefined || m?.defines?.PN_MIXED_GROUND !== undefined);
+      return !isVeg && /铺装|地砖|硬化|盲道|栈道|停车|球场|塑胶跑道|水泥地/.test(name);
     }, 0.35);
-    const streetAt = createSurfaceHeight(modelGroup, mesh =>
-      mesh.visible && /^(?:道路 · |道路改版 · (?:连续沥青车行面|路侧同色沥青)|人行道 · )/.test(mesh.userData.name || mesh.name), 0.35);
-    const plazaPavingAt = createSurfaceHeight(modelGroup, mesh =>
+    streetQuery = createSurfaceHeight(mainScene, mesh =>
+      mesh.visible && /^(?:道路 · |道路改版 · (?:连续沥青车行面|路侧同色沥青)|人行道 · |校园地表 · 土路贴地材质|情人坡_思政亭东侧新增小路)/.test(mesh.userData.name || mesh.name), 0.35);
+    const plazaPavingAt = createSurfaceHeight(mainScene, mesh =>
       mesh.visible && /^(?:南门校正 · 图书馆南广场|library_square__图书馆广场(?:浅灰石砖|深灰铺装))$/.test(mesh.userData.name || mesh.name), 0.35);
-    const plazaLawn = createSurfaceHeight(modelGroup, mesh => {
+    const plazaLawn = createSurfaceHeight(mainScene, mesh => {
       if (!mesh.visible) return false;
       const name = mesh.userData.name || mesh.name;
-      return /^(?:南门校正 · 图书馆南广场绿地|library_square__图书馆馆脚绿篱底)$/.test(name) || /(?:square__|plaza|广场).*(?:草坪|草地|种植池|绿篱底)/i.test(name);
+      return LIBRARY_PLAZA_LAWN.test(name) || /(?:square__|plaza|广场).*(?:草坪|草地|种植池|绿篱底)/i.test(name);
     });
-    const playgroundInfieldAt = createSurfaceHeight(modelGroup, isPlaygroundInfieldMesh);
+    const playgroundInfieldAt = createSurfaceHeight(mainScene, isPlaygroundInfieldMesh);
     blockedAt = (x, z, ground) =>
+      (pavedTopQuery(x, z) ?? -Infinity) >= ground - 0.02 ||
       playgroundInfieldAt(x, z) !== undefined ||
       (plazaPavingAt(x, z) !== undefined && plazaLawn(x, z) === undefined) ||
       (hardscapeAt(x, z) ?? -Infinity) >= ground + 0.004 ||
-      (streetAt(x, z) ?? -Infinity) >= ground - 0.018;
+      (streetQuery(x, z) ?? -Infinity) >= ground - 0.018;
   }
-  const surfaceAt = (x, z) => (surfaceQuery ? surfaceQuery(x, z) : undefined);
-  const groundAt = (x, z) => surfaceAt(x, z) ?? 0;
+  const surfaceAt = (x, z, maxHeight = Infinity) => (surfaceQuery ? surfaceQuery(x, z, maxHeight) : undefined);
+  const placementGround = (x, z) => {
+    // 与线上 main.js 完全一致：过滤地下 -3.57m 兜底底板，确保所有投放物准确落在可见表层
+    const gRaw = plantHeight?.(x, z);
+    const grassY = gRaw !== undefined && gRaw > -0.5 ? gRaw : undefined;
+    const sRaw = surfaceAt(x, z, grassY === undefined ? 4.5 : grassY + 1.2);
+    if (sRaw !== undefined && sRaw > -0.5) {
+      return grassY !== undefined ? Math.max(sRaw, grassY) : sRaw;
+    }
+    return grassY;
+  };
+  const groundForPlacement = (x, z) => {
+    const direct = placementGround(x, z);
+    if (direct !== undefined) return direct;
+    if (inWater(x, z)) return undefined;
+    for (const radius of [0.25, 0.6, 1.2, 2.4]) {
+      for (const [dx, dz] of [[-1, 0], [1, 0], [0, -1], [0, 1], [-0.7, -0.7], [-0.7, 0.7], [0.7, -0.7], [0.7, 0.7]]) {
+        const nearby = placementGround(x + dx * radius, z + dz * radius);
+        if (nearby !== undefined) return nearby;
+      }
+    }
+    return undefined;
+  };
+  const insideBuilding = (x, z) => Boolean(roofQuery) && [[0, 0], [0.28, 0], [-0.28, 0], [0, 0.28], [0, -0.28]]
+    .some(([dx, dz]) => roofQuery(x + dx, z + dz) !== undefined);
+  const lampGround = (x, z) => {
+    if (insideBuilding(x, z)) return undefined;
+    const sRaw = surfaceAt(x, z);
+    const surface = sRaw !== undefined && sRaw > -0.5 ? sRaw : undefined;
+    const verge = vergeQuery?.(x, z);
+    if (verge === undefined && streetQuery?.(x, z) !== undefined) return undefined;
+    const pRaw = verge ?? plantHeight?.(x, z);
+    const ground = pRaw !== undefined && pRaw > -0.5 ? pRaw : undefined;
+    let y;
+    if (ground === undefined) y = surface;
+    else if (surface === undefined) y = ground;
+    else y = ground < surface - 0.45 ? surface : ground;
+    if (y === undefined) y = groundForPlacement(x, z);
+    const onHill = x > -180 && x < 160 && z > -610 && z < -390;
+    if (y !== undefined && y > 2.5 && !onHill) return undefined;
+    return y;
+  };
+  const groundAt = (x, z) => groundForPlacement(x, z) ?? 0;
   function inWater(x, z) {
     const surface = waterQuery?.(x, z);
     if (surface === undefined) return false;
-    const ground = surfaceAt(x, z);
+    const ground = placementGround(x, z);
     return ground === undefined || surface >= ground - .06;
   }
 
@@ -773,7 +865,7 @@ export function createCampusMap3d(host, options = {}) {
       const rows = treeRowsFor(points, species);
       if (!rows.length) continue;
       try {
-        const obj = createTrees({ species: [species], trees: rows }, (x, z) => surfaceAt(x, z));
+        const obj = createTrees({ species: [species], trees: rows }, (x, z) => groundAt(x, z));
         obj.attach(mainScene ?? new THREE.Object3D());
         obj.setSeason('summer', 0, false, 0);
         obj.setQuality(1);
@@ -811,7 +903,7 @@ export function createCampusMap3d(host, options = {}) {
     if (!rows.length) { dirty = true; return; }
     try {
       const point = { position: new THREE.Vector3(), scale: new THREE.Vector3(1, 1, 1) };
-      const night = createNight({ lamps: rows }, (x, z) => surfaceAt(x, z) ?? 0, { lampGround: (x, z) => surfaceAt(x, z) ?? 0 });
+      const night = createNight({ lamps: rows }, (x, z) => groundAt(x, z), { lampGround: (x, z) => groundAt(x, z) });
       night.attach(point);
       night.setQuality(0);      // 管理端不要六盏聚光灯抢性能
       night.setWeight(1);       // 但灯泡、光晕、光池要看得见
@@ -1089,17 +1181,21 @@ export function createCampusMap3d(host, options = {}) {
     const wantSurfaceNormal = editorTool === 'place' && state.placing === 'text';
     let chosen = null;
     if (wantSurfaceNormal) {
-      chosen = hits[0];
+      chosen = hits.find(h => h.object.visible) ?? hits[0];
     } else {
       for (const hit of hits) {
+        if (!hit.object.visible) continue;
+        // 忽略地下 -0.5m 以下的兜底底板命中，防止投放落到原模型地基下边被表层草土挡住
+        if (hit.point.y < -0.5 && !inWater(hit.point.x, hit.point.z)) continue;
         const normal = hit.face?.normal;
         if (!normal || Math.abs(normal.y) > 0.42) { chosen = hit; break; }
       }
     }
     const point = chosen ?? hits[0];
     const x = clamp(point.point.x, -900, 900);
-    const z = clamp(point.point.z, -700, 700);
-    const y = Number(point.point.y.toFixed(2));
+    const z = clamp(point.point.z, -850, 750);
+    const ground = groundForPlacement(x, z);
+    const y = Number((wantSurfaceNormal ? point.point.y : (ground ?? point.point.y)).toFixed(2));
     const wn = point.face?.normal
       ? point.face.normal.clone().transformDirection(point.object.matrixWorld).normalize()
       : new THREE.Vector3(0, 1, 0);
@@ -1107,7 +1203,6 @@ export function createCampusMap3d(host, options = {}) {
     const toCam = activeCamera().position.clone().sub(point.point);
     if (wn.dot(toCam) < 0) wn.negate();
     // 点到的可能是楼顶、雨棚、台阶顶面：实体按地面高度落地会钻进去，所以先把高差报出去
-    const ground = surfaceAt(x, z);
     const raised = ground === undefined ? 0 : Math.max(0, point.point.y - ground);
     return {
       x: Math.round(x * 100) / 100,
@@ -1796,6 +1891,12 @@ export function createCampusMap3d(host, options = {}) {
     // 正射图是正交俯视：相机吊在 1400 米高空，按真实距离算 LOD 会让全校园都退成远景片。
     // 这里把 LOD 基准放到画面中心的地面上，近处该细的还是细的。
     const lodPoint = state.mode === 'plan' ? planGround.set(plan.cx, 0, plan.cz) : camera.position;
+    if (buildingStream) {
+      const streamEye = state.mode === 'plan'
+        ? { getWorldPosition: out => out.copy(lodPoint), getWorldDirection: out => out.set(0, -1, 0) }
+        : camera;
+      buildingStream.update(streamEye, now);
+    }
     if (trees) trees.update(lodPoint);
     for (const item of placedTreeObjects) item.update(lodPoint);
     grass?.update(camera.position, now / 1000);
@@ -1828,11 +1929,20 @@ export function createCampusMap3d(host, options = {}) {
     else progress.classList.add('done');
   }
 
-  // 绿篱：游戏里用真实几何替换占位网格，这里同一套
+  // 绿篱：与线上游戏 main.js 使用完全相同的路侧种植判定
   function buildHedges() {
     if (!mainScene) return;
     try {
-      addCampusHedges(mainScene, (x, z, base) => surfaceAt(x, z) ?? base);
+      addCampusHedges(mainScene, (x, z, base) => groundForPlacement(x, z) ?? base, {
+        distanceLOD: false,
+        plantingAt(x, z, roadside) {
+          if (!roadside) return undefined;
+          const y = vergeQuery?.(x, z) ?? plantHeight?.lawn(x, z) ?? plantHeight?.(x, z);
+          if (y === undefined || y < -0.5 || inWater(x, z)) return undefined;
+          if (streetQuery?.(x, z) !== undefined || (pavedTopQuery?.(x, z) ?? -Infinity) >= y - 0.015) return undefined;
+          return y;
+        },
+      });
       hedgeLayer.add(...mainScene.children.filter(child => child.name === '校园绿篱'));
       hedgeLayer.visible = state.layers.hedges;
       dirty = true;
@@ -1867,7 +1977,7 @@ export function createCampusMap3d(host, options = {}) {
         if (Number.isFinite(ed.height)) row[4] = ed.height;
         if (Number.isFinite(ed.bearing)) row[7] = ed.bearing;
       }
-      if (!Number.isFinite(row[0]) || !Number.isFinite(row[1]) || surfaceAt(row[0], row[1]) === undefined || inWater(row[0], row[1])) continue;
+      if (!Number.isFinite(row[0]) || !Number.isFinite(row[1]) || groundForPlacement(row[0], row[1]) === undefined || inWater(row[0], row[1])) continue;
       indexed.push({ idx, row });
     }
     // 与游戏主程序一致使用 spaceCampusTrees 抽稀，确保植被分布 1:1 完全对齐
@@ -1882,7 +1992,7 @@ export function createCampusMap3d(host, options = {}) {
       bearing: row[7] ?? 0,
     }));
     if (!keptRows.length) { treeCount = 0; dirty = true; return 0; }
-    trees = createTrees({ species: speciesList, trees: keptRows }, (x, z) => surfaceAt(x, z));
+    trees = createTrees({ species: speciesList, trees: keptRows }, (x, z) => groundForPlacement(x, z));
     trees.attach(mainScene ?? new THREE.Object3D());
     trees.setSeason('summer', 0, false, 0);
     trees.setQuality(1);
@@ -1909,6 +2019,8 @@ export function createCampusMap3d(host, options = {}) {
       nightObj = null;
     }
     const edits = sceneEdits?.lamps || {};
+    const placedLamps = state.placements.filter(p => p.kind === 'lamp' && Number.isFinite(p.x) && Number.isFinite(p.z));
+    placedLampSigForDedup = placedLamps.map(p => `${p.x},${p.z}`).join('|');
     const rows = [];
     activeLamps = [];
     const list = rawLampData.lamps ?? [];
@@ -1927,12 +2039,18 @@ export function createCampusMap3d(host, options = {}) {
         }
         if (typeof ed.type === 'string' && ed.type) row[4] = ed.type;
       }
+      // 与线上 main.js 保持 1:1：跳过南门路灯，并剔除在线上投放路灯 10m 内的内置重复路灯
+      if (Math.abs(row[0]) < 95 && row[1] > 460) continue;
+      if (placedLamps.some(p => (p.x - row[0]) ** 2 + (p.z - row[1]) ** 2 < 100)) continue;
       const bearing = Math.round(((THREE.MathUtils.radToDeg(Math.atan2(row[2] || 0, -(row[3] ?? -1))) % 360) + 360) % 360);
       activeLamps.push({ idx, x: row[0], z: row[1], type: String(row[4] ?? 'street'), bearing });
       rows.push(row);
     }
     if (!rows.length) { lampCount = 0; dirty = true; return 0; }
-    nightObj = createNight({ ...rawLampData, lamps: rows }, (x, z) => surfaceAt(x, z) ?? 0);
+    nightObj = createNight({ ...rawLampData, lamps: rows }, (x, z) => groundAt(x, z), {
+      lampGround,
+      headAllowed: (x, z) => !roofQuery || roofQuery(x, z) === undefined,
+    });
     nightObj.setWeight(timeOfDay === 'night' ? 1 : timeOfDay === 'dusk' ? 0.55 : 0);
     lampLayer.add(nightObj.group);
     lampLayer.visible = state.layers.lamps;
@@ -1948,7 +2066,7 @@ export function createCampusMap3d(host, options = {}) {
   }
 
   function buildGrass() {
-    grass = createGrass((x, z) => lawnQuery?.(x, z), (x, z) => surfaceAt(x, z), () => undefined,
+    grass = createGrass((x, z) => lawnQuery?.(x, z), (x, z) => groundForPlacement(x, z), () => undefined,
       (x, z) => (inWater(x, z) ? { bank: 1, height: 0 } : undefined), { mobile: false, blockedAt });
     grass.attach?.(mainScene ?? new THREE.Object3D());
     grassLayer.add(grass.group);
@@ -1957,170 +2075,42 @@ export function createCampusMap3d(host, options = {}) {
   }
 
   const ready = (async () => {
-    const manifest = await (await fetch(manifestUrl, { cache: 'no-cache' })).json();
-    const main = manifest.model;
-    const terrainBlocks = (manifest.terrain ?? []).filter(item => item && item.file);
-    const deferredBlocks = (manifest.deferred ?? []).filter(item => item && item.file);
-    // 与游戏主程序 model.js 严格 1:1 对齐：载入 model + terrain + deferred（西/东/北区全部教学楼与宿舍）
-    const blocks = [
-      { ...main, _role: 'main' },
-      ...terrainBlocks.map(b => ({ ...b, _role: 'terrain' })),
-      ...deferredBlocks.map(b => ({ ...b, _role: 'deferred' })),
-    ].filter(item => item && item.file);
-    const total = blocks.reduce((sum, block) => sum + (block.bytes || 0), 0) || 1;
-    let loaded = 0;
-    const draco = new DRACOLoader();
-    draco.setDecoderPath(resolve('./libs/draco/'));
-    const loader = new GLTFLoader();
-    loader.setDRACOLoader(draco);
-    const basePath = resolve('./models/campus-blocks/');
-    setProgress('正在载入校园完整模型…');
-    const cache = await globalThis.caches?.open('echo-campus-glb-v1').catch(() => null);
-    const terrainScenes = [];
-    const deferredScenes = [];
-    for (const block of blocks) {
-      const urlObj = new URL(block.file, basePath);
-      if (block.revision) urlObj.searchParams.set('v', block.revision);
-      const url = urlObj.href;
-      try {
-        let buffer = null;
-        if (cache) {
-          const cached = await cache.match(url).catch(() => null);
-          if (cached) {
-            const ab = await cached.arrayBuffer();
-            if (!block.bytes || ab.byteLength === block.bytes) buffer = ab;
-          }
-        }
-        if (!buffer) {
-          buffer = await fetchWithProgress(url, (got, sum) => {
-            setProgress(`正在载入 ${block.name ?? '校园'} · ${Math.min(99, Math.round((loaded + got * (block.bytes ? Math.min(1, sum ? got / sum : 1) : 1)) / total * 100))}%`);
-          });
-          if (cache && buffer?.byteLength) {
-            void cache.put(url, new Response(buffer.slice(0), { headers: { 'content-type': 'model/gltf-binary' } })).catch(() => {});
-          }
-        }
-        const gltf = await loader.parseAsync(buffer, basePath);
-        relight(gltf.scene);
-        if (block._role === 'main') {
-          mainScene = gltf.scene;
-          modelGroup.add(mainScene);
-        } else if (block._role === 'terrain') {
-          terrainScenes.push({ block, scene: gltf.scene });
-        } else {
-          deferredScenes.push({ block, scene: gltf.scene });
-        }
-      } catch (error) {
-        console.warn('[三维投放] 分块未能加载', block.file, error);
-      }
-      loaded += block.bytes || 0;
-      setProgress(`正在载入校园模型 · ${Math.min(99, Math.round(loaded / total * 100))}%`);
-    }
-    draco.dispose();
-    if (!mainScene) throw new Error('校园模型没有载入成功');
+    setProgress('正在载入线上同款校园模型…');
+    const groundMapsPromise = loadGroundMaps().catch(() => null);
+    // 严格复用线上游戏 model.js 的 loadCampus()：直接加载线上同款压缩主包 + 流式建筑区块 + 全套材质修色与玻璃透视
+    const campus = await loadCampus(meta => {
+      const pct = meta?.total ? Math.min(99, Math.round((meta.loaded / meta.total) * 100)) : 50;
+      setProgress(`正在载入线上同款校园模型 · ${pct}%`);
+    }, { mobile: false });
+    mainScene = campus.model;
+    // 投放台保持 1:1 米制世界坐标（与数据库 x/z 一致），不做缩放平移
+    mainScene.position.set(0, 0, 0);
+    mainScene.scale.set(1, 1, 1);
+    mainScene.updateMatrixWorld(true);
+    modelGroup.add(mainScene);
 
-    const applyBrickSidewalks = root => {
-      root.traverse(node => {
-        const name = node.userData.name;
-        if (!name) return;
-        if (name.startsWith('道路改版 · ') && node.position.y < -0.18) node.position.y += 0.237;
-        if (name.startsWith('道路 · ')) node.position.y += 0.012;
-        if (name.startsWith('人行道 · ')) node.position.y += 0.025;
-        if (/^(?:道路(?:改版)?|人行道) · /.test(name)) {
-          for (const child of node.children) if (child.isMesh && !child.userData.name) child.userData.name = name;
-        }
-      });
-    };
-
-    // 1) 主场景先应用道路/人行道高度修正
-    applyBrickSidewalks(mainScene);
-
-    // 2) 与 model.js reuseTerrain 完全一致的地形替换逻辑
-    if (terrainScenes.length) {
-      const terrainMap = new Map();
-      for (const { block, scene: src } of terrainScenes) {
-        const wanted = new Set(block.nodes ?? []);
-        src.updateMatrixWorld(true);
-        src.traverse(node => {
-          const name = node.userData.name || node.name;
-          if (wanted.has(name)) terrainMap.set(name, node);
-        });
-      }
-      let hasCustomHill = false;
-      const replaced = [];
-      mainScene.traverse(node => {
-        const name = node.userData.name || node.name;
-        if (name === '情人坡__校园草地') hasCustomHill = true;
-        if (terrainMap.has(name) || /^植被 · (?:树冠 [ABC]|树干)$/.test(name)) replaced.push(node);
-      });
-      for (const node of replaced) node.removeFromParent();
-      for (const [name, node] of terrainMap.entries()) {
-        if (hasCustomHill && name === 'landscape__校园草地') {
-          node.traverse(mesh => {
-            if (!mesh.isMesh) return;
-            const pos = mesh.geometry?.getAttribute('position');
-            if (!pos) return;
-            let changed = false;
-            for (let i = 0; i < pos.count; i++) {
-              const x = pos.getX(i), y = pos.getY(i), z = pos.getZ(i);
-              if (y > 0.02 && x >= -130 && x <= 265 && z >= -600 && z <= -450) { pos.setY(i, 0); changed = true; }
-            }
-            if (changed) { pos.needsUpdate = true; mesh.geometry.computeVertexNormals(); mesh.geometry.computeBoundingBox(); mesh.geometry.computeBoundingSphere(); }
-          });
-        }
-        mainScene.attach(node);
-      }
+    // 严格按线上 main.js 顺序挂载路面材质、湖岸形态、山坡路径、地表草皮贴图与湖面水体着色器
+    if (!mainScene.userData.paperAppearance) applyRoadSurfaces(mainScene);
+    shapeCampusLake(mainScene);
+    const surfaceMaps = await groundMapsPromise;
+    natureSurfaces = surfaceMaps ? applyPureSurfaces(mainScene, surfaceMaps) : null;
+    if (campus.streamBuildings) {
+      buildingStream = campus.streamBuildings(() => { dirty = true; });
     }
 
-    // 3) 挂载全部 deferred 区域（西区/东区/北区全部建筑，与游戏端 1:1 完整一致）
-    for (const { block, scene: zone } of deferredScenes) {
-      zone.name = block.name || block.file;
-      applyBrickSidewalks(zone);
-      mainScene.add(zone);
-    }
-
-    // 4) 与 model.js fixModel 严格同步隐藏节点（去掉旧广场草坪贴纸和仅渲染用地面）
-    const GAME_HIDDEN = new Set([
-      'central_square__草坪深色',
-      'library_flower_meadow__草坪深色',
-      'library_square__图书馆广场石砖细缝',
-      'library_square__图书馆广场低草坪',
-      'garden_shrubs__夏季树冠 · hedge',
-      '南门校正 · 入口绿岛四处灌木',
-      'QGIS 水面 · 精工湖',
-    ]);
-    const LIBRARY_PLAZA_STONE = /^(?:南门校正 · 图书馆南广场|library_square__图书馆广场(?:浅灰石砖|深灰铺装))$/;
-    const CURRENT_LIBRARY_PLAZA = /^南门校正 · 图书馆南广场(?:绿地)?$/;
-    const toRemove = [];
     mainScene.traverse(node => {
+      if (!node.isMesh || !node.visible) return;
       const name = node.userData.name || node.name;
-      if (name.includes('仅渲染用地面') || GAME_HIDDEN.has(name)) {
-        toRemove.push(node);
-        return;
-      }
-      if (!node.isMesh) return;
       if (BAKED_VEG.test(name)) { node.visible = false; return; }
-      if (name === 'library_square__夏季树冠 · hedge') {
-        node.geometry?.computeBoundingBox?.();
-        const minY = node.geometry?.boundingBox ? node.geometry.boundingBox.min.y : 0.6;
-        node.position.y -= Math.max(0.45, minY - 0.08);
-      }
       const mats = Array.isArray(node.material) ? node.material : [node.material];
-      for (const m of mats) {
-        if (!m) continue;
-        if (CURRENT_LIBRARY_PLAZA.test(name) || LIBRARY_PLAZA_STONE.test(name) || name === 'library_square__图书馆馆脚绿篱底') {
-          Object.assign(m, { polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: LIBRARY_PLAZA_STONE.test(name) ? -12 : -14 });
-        }
-        if (name === 'library_square__图书馆广场深灰铺装') {
-          Object.assign(m, { polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -13 });
-        }
-      }
       surfaces.push(node);
-      if (/草坪|草地|绿地|草坡|花草地|种植/.test(name)) lawnMeshes.push(node);
+      if (/草坪|草地|绿地|草坡|花草地|种植/.test(name) || mats.some(m => m && (m.defines?.IS_LAWN !== undefined || looksLawn(name, m.name)))) {
+        lawnMeshes.push(node);
+      }
       const isWater = WATER.test(name) || mats.some(material => WATER.test(material?.name ?? ''));
       if (isWater) waterMeshes.push(node);
       else land.push(node);
     });
-    for (const node of toRemove) node.removeFromParent();
     mainScene.updateMatrixWorld(true);
     if (!surfaces.length) throw new Error('校园模型没有载入成功');
     setProgress('正在整理地面高度…');
@@ -2135,6 +2125,7 @@ export function createCampusMap3d(host, options = {}) {
     placedLampKey = '__rebuild__';
     buildHedges();
     rebuildMarkers();
+    syncContent();
     rebuildPlacedTrees();
     rebuildPlacedLamps();
     rebuildPlacedVehicles();
@@ -2217,6 +2208,8 @@ export function createCampusMap3d(host, options = {}) {
       rebuildPlacedVehicles();
       rebuildNpcRoutes();
       syncContent();
+      const nextLampSig = placements.filter(p => p.kind === 'lamp' && Number.isFinite(p.x) && Number.isFinite(p.z)).map(p => `${p.x},${p.z}`).join('|');
+      if (rawLampData && nextLampSig !== placedLampSigForDedup) rebuildBaseLamps();
       dirty = true;
     },
     setDraft(draft) {
@@ -2302,17 +2295,25 @@ export function createCampusMap3d(host, options = {}) {
       timeOfDay = next || 'day';
       const w = timeOfDay === 'night' ? 1 : timeOfDay === 'dusk' ? 0.55 : 0;
       nightObj?.setWeight?.(w);
+      fx.uNight.value = w;
+      fx.uDay.value = timeOfDay === 'night' ? 0.05 : timeOfDay === 'dusk' ? 0.45 : 1;
       if (timeOfDay === 'night') {
         scene.background = new THREE.Color(0x0f1a2b);
         if (scene.fog) scene.fog.color.setHex(0x0f1a2b);
+        fx.uWindowSky.value.set('#16243d');
+        fx.uWindowHorizon.value.set('#22324d');
         sun.intensity = 0.25; hemi.intensity = 0.45;
       } else if (timeOfDay === 'dusk') {
         scene.background = new THREE.Color(0xd99b72);
         if (scene.fog) scene.fog.color.setHex(0xd99b72);
+        fx.uWindowSky.value.set('#7a658a');
+        fx.uWindowHorizon.value.set('#e2a57a');
         sun.intensity = 0.95; hemi.intensity = 1.1;
       } else {
         scene.background = new THREE.Color('#ece6da');
         if (scene.fog) scene.fog.color.set('#ece6da');
+        fx.uWindowSky.value.set('#5a8fd4');
+        fx.uWindowHorizon.value.set('#c4d8ea');
         sun.intensity = 2.3; hemi.intensity = 2.0;
       }
       dirty = true;

@@ -2,12 +2,12 @@
 // 三种玩法都走同一条路：改内存里的 placements → 三维里立刻长出实体 → 最后一次性 PUT 回库。
 //   自由飞行：准星投放，右键锁/松鼠标，点已有的自动选中
 //   正射图：先「选择」（框选 / 套索），再「操作」（转向、对齐、删除）
-import { createCampusMap3d, KINDS } from './campus-map-3d.js';
+import { createCampusMap3d, KINDS } from './campus-map-3d.js?v=20261215-snow6';
 import { requestGlbThumb, requestObjectThumb } from './glb-thumb.js';
 import { bikeModel } from './echo/bicycle-model.js';
 import { makeElectricScooter } from './echo/electric-scooter.js';
 import { createTrees } from './trees.js';
-import { createNight } from './night.js';
+import { createNight } from './night.js?v=20261215-snow2';
 import { makeCharacter } from './echo/character.js';
 import { ACTIVITY_PROP_DEFAULTS } from './echo/campus-activities-data.mjs';
 
@@ -1155,7 +1155,7 @@ function pointCard(point) {
       onCommit: v => commit(() => { point.yOffset = v; state.pending.add(point.id); }),
     }),
     makeScrubPill({
-      tag: 'Z', tagClass: 'tz', value: point.z, sensitivity: 0.08, min: -700, max: 700,
+      tag: 'Z', tagClass: 'tz', value: point.z, sensitivity: 0.08, min: -850, max: 750,
       onPreview: v => { point.z = v; liveMove(); },
       onCommit: v => commit(() => { point.z = v; state.pending.add(point.id); }),
     }),
@@ -1436,7 +1436,7 @@ function batchCard(points) {
 
   const bearingRow = el('div', 'row');
   const bearingField = el('label');
-  bearingField.append(el('span', '', '统一朝向（度）'));
+  bearingField.append(el('span', '', points.every(p => VEHICLE_LABEL[p.kind]) ? '整排旋转（首车朝向°）' : '统一朝向（度）'));
   const bearing = el('input');
   bearing.type = 'number'; bearing.min = '0'; bearing.max = '359'; bearing.step = '1';
   bearing.value = String(Math.round(Number(points[0].bearing) || 0));
@@ -1985,9 +1985,29 @@ function selectBy(pick) {
   setStatus(`已选中 ${ids.length} 项 · 在右侧改属性，或用「操作」批量处理`);
 }
 
+// 每帧从手势起点计算，避免连续拖动累积舍入误差。
+function rotateVehicleRow(points, delta) {
+  if (points.length < 2 || !points.every(o => VEHICLE_LABEL[pointOf(o.id)?.kind])) return false;
+  const cx = points.reduce((sum, o) => sum + o.x, 0) / points.length;
+  const cz = points.reduce((sum, o) => sum + o.z, 0) / points.length;
+  const angle = delta * Math.PI / 180;
+  const c = Math.cos(angle), s = Math.sin(angle);
+  for (const o of points) {
+    const p = pointOf(o.id);
+    const x = o.x - cx, z = o.z - cz;
+    p.x = Number((cx + x * c - z * s).toFixed(2));
+    p.z = Number((cz + x * s + z * c).toFixed(2));
+    p.bearing = (((Number(o.bearing) || 0) + delta) % 360 + 360) % 360;
+    state.pending.add(p.id);
+  }
+  return true;
+}
+
 function setBearing(ids, degrees) {
   const value = ((Number(degrees) % 360) + 360) % 360;
   commit(() => {
+    const points = ids.map(pointOf).filter(Boolean);
+    if (rotateVehicleRow(points, value - (Number(points[0]?.bearing) || 0))) return;
     for (const id of ids) {
       const point = pointOf(id);
       if (!point) continue;
@@ -2714,7 +2734,9 @@ async function boot() {
         const snappedDelta = shiftKey ? snapAngle45(deltaDeg, true) : deltaDeg;
         const radDelta = snappedDelta * Math.PI / 180;
         const cos = Math.cos(radDelta), sin = Math.sin(radDelta);
-        for (const orig of gizmoDragOrigin.pts) {
+        const first = gizmoDragOrigin.pts[0]?.bearing ?? 0;
+        const rowDelta = snapAngle45(first + deltaDeg, shiftKey) - first;
+        if (gizmoDragOrigin.scene.length || !rotateVehicleRow(gizmoDragOrigin.pts, rowDelta)) for (const orig of gizmoDragOrigin.pts) {
           const p = pointOf(orig.id);
           if (!p) continue;
           p.bearing = snapAngle45(orig.bearing + deltaDeg, shiftKey);
@@ -3107,7 +3129,9 @@ function wire() {
     } else if (axisSlide.mode === 'r') {
       const deltaDeg = Math.round(dxPx * 0.7);
       const useSnap = event.shiftKey === true;
-      for (const orig of pts) {
+      const first = pts[0]?.bearing ?? 0;
+      const rowDelta = snapAngle45(first + deltaDeg, useSnap) - first;
+      if (sceneItems.length || !rotateVehicleRow(pts, rowDelta)) for (const orig of pts) {
         const p = pointOf(orig.id);
         if (!p) continue;
         p.bearing = snapAngle45(orig.bearing + deltaDeg, useSnap);

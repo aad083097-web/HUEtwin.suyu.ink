@@ -336,7 +336,7 @@
         import('./js/campus-content-ui.js').then(({mountCampusContent})=>{
           if(!state.token||$('#campus-content').childElementCount) return;
           mountCampusContent($('#campus-content'),{api:'./echo-api/content/admin',images:'./echo-api/content/images',
-            map:'./assets/echo-campus-vector.svg',token:()=>state.token});
+            map:'./assets/echo-campus-vector.svg?v=model-7d2b17d1',token:()=>state.token});
         }).catch(error=>toast(error.message));
       }
     });

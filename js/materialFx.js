@@ -26,6 +26,8 @@ export const fx = {
   uFogSunDir: { value: new THREE.Vector3(0, 1, 0) },
   uFogSunColor: { value: new THREE.Color(1, 1, 1) },
   uFogSunK: { value: 0 },
+  // 圆形软边阴影淡出：xy = 阴影框中心(世界 XZ)，z = 开始淡出半径，w = 完全淡出半径
+  uShadowFade: { value: new THREE.Vector4(0, 0, 1e5, 2e5) },
 };
 
 // 植被专用：季节颜色
@@ -155,8 +157,8 @@ const APPLY_GLSL = /* glsl */ `
     vec2 edge = abs(fract(tile + .5) - .5);
     vec2 pixel = clamp(fwidth(tile), vec2(.002), vec2(.4));
     vec2 interior = smoothstep(vec2(.022) - pixel, vec2(.022) + pixel, edge);
-    float tileFade = 1.0 - smoothstep(.14, .6, length(pixel));
-    pavement *= mix(1.0, mix(.88, 1.12, fxHash(floor(tile))) * (.76 + .24 * interior.x * interior.y), tileFade);
+    float tileFade = 1.0 - smoothstep(.22, .85, length(pixel));
+    pavement *= mix(1.0, mix(.86, 1.14, fxHash(floor(tile))) * (.72 + .28 * interior.x * interior.y), tileFade);
   #endif
   diffuseColor.rgb *= mix(1.0, pavement, smoothstep(.25, .8, upness));
 #endif
@@ -200,7 +202,7 @@ const APPLY_GLSL = /* glsl */ `
   diffuseColor.rgb *= 1.0 - 0.34 * wet;
   // 湿面要反光，但不能镜面到把路灯、月光反成一块比光源还亮的白斑；夜里再哑一点
   #ifndef IS_DRY_FINISH
-    roughnessFactor = mix(roughnessFactor, mix(0.32, 0.21, uDay), wet);
+    roughnessFactor = mix(roughnessFactor, mix(0.38, 0.24, uDay), wet);
   #endif
 
   #ifdef IS_BARK
@@ -238,6 +240,9 @@ const APPLY_GLSL = /* glsl */ `
   float leafSky = 0.5 + 0.5 * dot(normal, upV);
   vec3 shadeLift = diffuseColor.rgb * vec3(.92, 1.0, .84);
   totalEmissiveRadiance += shadeLift * mix(.032, .32 + .15 * leafSky, uDay) * (1.0 - snow);
+#elif defined(IS_LAWN)
+  // 让远景/背阴地面草坪与近处 3D 草叶保持一致的明度与暖绿基调，消除草叶淡出边界色差
+  totalEmissiveRadiance += diffuseColor.rgb * mix(.02, .16, uDay) * (1.0 - snow);
 #elif !defined(IS_VEG) && !defined(IS_WATER) && !defined(IS_BARK)
   if (uDay > .01) {
     vec3 wallNormal = inverseTransformDirection(normal, viewMatrix);
@@ -277,7 +282,7 @@ const NIGHT_SURFACE_GLSL = /* glsl */ `
 
 const DEFINES = {
   matteCurb: ['IS_DRY_FINISH'], hedge: ['IS_VEG', 'IS_DRY_FINISH'], verge: ['IS_VEG', 'IS_GRASS', 'IS_LAWN', 'IS_DRY_FINISH'],
-  plaza: ['IS_PLAZA'], asphalt: ['IS_ASPHALT'], paving: ['IS_PAVING'], treeImpostor: ['IS_VEG', 'IS_FOLIAGE', 'IS_TREE_IMPOSTOR'], meadow: ['IS_VEG', 'IS_GRASS', 'IS_LAWN'], lawn: ['IS_VEG', 'IS_GRASS', 'IS_LAWN'], glass: ['IS_WINDOW_GLASS'], civicGlass: ['IS_CIVIC_GLASS', 'IS_WINDOW_GLASS'], libraryGlass: ['IS_FLOOR_GLASS', 'IS_WINDOW_GLASS'], administrationGlass: ['IS_FLOOR_GLASS', 'IS_WINDOW_GLASS'], conferenceGlass: ['IS_FLOOR_GLASS', 'IS_WINDOW_GLASS'], foliage: ['IS_VEG', 'IS_FOLIAGE'], bark: ['IS_BARK'], veg: ['IS_VEG'], grass: ['IS_VEG', 'IS_GRASS'], water: ['IS_WATER'] };
+  plaza: ['IS_PLAZA'], asphalt: ['IS_ASPHALT'], paving: ['IS_PAVING'], treeImpostor: ['IS_VEG', 'IS_FOLIAGE', 'IS_TREE_IMPOSTOR'], meadow: ['IS_VEG', 'IS_GRASS', 'IS_LAWN'], lawn: ['IS_VEG', 'IS_GRASS', 'IS_LAWN'], glass: ['IS_WINDOW_GLASS'], civicGlass: ['IS_CIVIC_GLASS', 'IS_WINDOW_GLASS'], libraryGlass: ['IS_FLOOR_GLASS', 'IS_WINDOW_GLASS'], administrationGlass: ['IS_FLOOR_GLASS', 'IS_WINDOW_GLASS'], conferenceGlass: ['IS_FLOOR_GLASS', 'IS_WINDOW_GLASS'], teachingGlass: ['IS_FLOOR_GLASS', 'IS_WINDOW_GLASS'], foliage: ['IS_VEG', 'IS_FOLIAGE'], bark: ['IS_BARK'], veg: ['IS_VEG'], grass: ['IS_VEG', 'IS_GRASS'], water: ['IS_WATER'] };
 
 /** 给一个材质挂上效果补丁。kind：base 普通 / bark 树皮 / veg 树冠 / grass 草地 / water 水面 / glass 建筑玻璃 */
 export function patchMaterial(material, kind = 'base') {
@@ -321,6 +326,21 @@ export function patchMaterial(material, kind = 'base') {
         ${treeVertex}`);
     shader.fragmentShader = shader.fragmentShader
       .replace('#include <common>', '#include <common>\nvarying vec3 vWorldPosFx;' + floorVarying + civicUniform + treeVarying + '\n' + COMMON_GLSL + WINDOW_GLASS_GLSL)
+      .replace('#include <shadowmap_pars_fragment>', `#include <shadowmap_pars_fragment>
+        #ifdef USE_SHADOWMAP
+          uniform vec4 uShadowFade;
+          #if defined( SHADOWMAP_TYPE_PCF )
+          float getSoftCircularShadow( sampler2DShadow shadowMap, vec2 shadowMapSize, float shadowIntensity, float shadowBias, float shadowRadius, vec4 shadowCoord ) {
+          #else
+          float getSoftCircularShadow( sampler2D shadowMap, vec2 shadowMapSize, float shadowIntensity, float shadowBias, float shadowRadius, vec4 shadowCoord ) {
+          #endif
+            float s = getShadow( shadowMap, shadowMapSize, shadowIntensity, shadowBias, shadowRadius, shadowCoord );
+            float d = length( vWorldPosFx.xz - uShadowFade.xy );
+            float fade = smoothstep( uShadowFade.z, uShadowFade.w, d );
+            return mix( s, 1.0, fade );
+          }
+          #define getShadow getSoftCircularShadow
+        #endif`)
       .replace('#include <alphatest_fragment>', `#include <alphatest_fragment>
         #ifdef IS_TREE_IMPOSTOR
           vec3 facing = abs(normalize(vTreeView));

@@ -3,19 +3,24 @@
 const civicEdges = [0, 5, 9.2, 13.5, 17.7, 25.2];
 export const FACADE_FLOORS = {
   libraryGlass: {
-    edges: [0, 7.8, 12, 18.6, 25.2, 33, 37, 42],
-    light: [.32, 0, .35, .37, 0, .41, .37],
-    color: [.85, .88, .96],
+    edges: [0, 7.8, 12, 18.6, 25.2, 33, 37, 46.5],
+    light: [.24, .18, .26, .28, .20, .28, .22],
+    color: [1.0, .88, .68],
   },
   administrationGlass: {
     edges: civicEdges,
-    light: [.27, .34, .35, .40, .34],
+    light: [.26, .30, .32, .36, .30],
     color: [1, .85, .67],
   },
   conferenceGlass: {
     edges: civicEdges,
-    light: [.29, .34, .34, .38, .32],
+    light: [.28, .32, .32, .36, .30],
     color: [1, .89, .75],
+  },
+  teachingGlass: {
+    edges: [0, 4.4, 8.6, 12.8, 17.0, 21.2, 28.0],
+    light: [.24, .30, .28, .32, .26, .22],
+    color: [1, .87, .68],
   },
 };
 
@@ -68,19 +73,20 @@ export function facadeFloorShader(kind) {
       float pillarFw = fwidth(along);
       float pillarSoft = max(pillarFw * .55, .001);
       float pillarLine = 1.0 - smoothstep(.032, .055 + pillarSoft, pillar);
-      float pillarFade = 1.0 - smoothstep(.55, 1.55, pillarFw);
+      // 无论多远都保持竖向幕墙线条清晰可见
+      float pillarFade = mix(.62, 1.0, 1.0 - smoothstep(.75, 2.20, pillarFw));
       mullion = max(mullion, pillarLine * pillarFade
         * smoothstep(3.3, 5.7, vWindowChart.z));`;
   return /* glsl */ `
     {
       vec3 p = vFloorPosition;
-      vec3 face = inverseTransformDirection(normal, viewMatrix);
-      float upright = 1.0 - smoothstep(.34, .62, abs(face.y));
-      // A small, discrete pane belongs wholly to one storey. Tall curtain
-      // walls are split only at floor slabs, never into independent cells.
+      // 使用真实几何面法线判断竖直立面，避免 3D 窗盒顶底面法线插值导致图书馆/教学楼夜间大片不亮
+      vec3 rawFloorFace = cross(dFdx(vWorldPosFx), dFdy(vWorldPosFx));
+      float rawFloorLen = length(rawFloorFace);
+      vec3 face = rawFloorLen > 1e-7 ? (rawFloorFace / rawFloorLen) : inverseTransformDirection(normal, viewMatrix);
+      float upright = 1.0 - smoothstep(.38, .72, abs(face.y));
       float curtain = step(3.45, vWindowChart.w);
-      float paneCenter = p.y + (.5 - vWindowChart.y) * vWindowChart.w;
-      float floorY = mix(paneCenter, p.y, curtain);
+      float floorY = p.y;
       float level = ${floorLevels};
       float edge = min(fwidth(p.y) * .7, .10);
       float slab = (1.0 - smoothstep(.075, .115 + edge, ${floorJoints})) * curtain;
@@ -88,7 +94,10 @@ export function facadeFloorShader(kind) {
       ${verticalJoints}
       vec3 lampColor = vec3(${color.map(gl).join(', ')});
       float lighting = smoothstep(.18, .88, uNight);
-      outgoingLight += lampColor * level * lighting * upright;
+      float bayAlong = abs(face.x) > abs(face.z) ? p.z : p.x;
+      float baySeedF = fract(sin(floor(bayAlong / 4.2) * 19.7 + floor(p.y / 4.2) * 37.3) * 43758.5453);
+      float bayMod = mix(.48, 1.18, baySeedF);
+      outgoingLight += lampColor * level * bayMod * lighting * upright;
       vec3 frameColor = mix(vec3(.015,.021,.025), vec3(.088,.108,.120), uDay);
       outgoingLight = mix(outgoingLight, frameColor, mullion * upright * .92);
     }

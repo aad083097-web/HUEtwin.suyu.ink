@@ -32,9 +32,9 @@ test('桌面永远不超过设备像素比，不做无意义超采样', () => {
   }
 });
 
-test('流畅/均衡仍按 540p / 720p 短边目标', () => {
+test('流畅/均衡按 480p / 720p 短边目标', () => {
   const at = target => drawScaleFor({ shortSide: 900, dpr: 2, mobile: false, level: 0, targetShortSide: target, forceShortSide: true });
-  assert.equal(at(540), 0.6);      // 1440×900 → 864×540
+  assert.equal(at(480), 0.534);    // 1440×900 → 769×480
   assert.equal(at(720), 0.8);      // → 1152×720
 });
 

@@ -1,4 +1,4 @@
-import { createBuildingStream, registerBuildingTargets } from './campus-building-stream.js?v=20261212-frame';
+import { createBuildingStream, registerBuildingTargets } from './campus-building-stream.js?v=20261215-snow6';
 // 模型加载：GLTFLoader + Draco 解码 → 修复常见问题 → 居中/缩放/接地 → 建立拾取映射表
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
@@ -13,9 +13,7 @@ import { BUILDINGS } from './data/buildings.js';
 // 它带建筑区块流式分包，但和新三套是两套几何，维护两份没意义。
 // 默认用「原版 · 实拍材质」——最接近真实校园观感；老存档里的 `default` 认不出，自动回落到第一项。
 export const CAMPUS_VARIANTS = [
-  { id: 'original', label: '原版 · 实拍材质', manifest: 'manifest-campus-stream-original.json' },
-  { id: 'cg', label: 'CG · 卡通渲染', manifest: 'manifest-campus-stream-cg.json' },
-  { id: 'mg', label: 'MG · 手绘渲染', manifest: 'manifest-campus-stream-mg.json' },
+  { id: 'original', label: '雪境巡游 · 档案馆修订版', manifest: 'manifest-campus-stream-original.json' },
 ];
 export const CAMPUS_VARIANT_KEY = 'campus-model-variant';
 const findVariant = id => CAMPUS_VARIANTS.find(variant => variant.id === id);
@@ -50,11 +48,39 @@ const NOT_PICKABLE_CATEGORY = new Set(['道路广场', '绿化景观', '正射�
 // 水面 mesh（精工湖、湿地湖、荷花池）
 // 2026-12 整校模型把湖面改名为「QGIS 水面 · 精工湖 / 水面 01…」，旧的 /湖水$/ 匹配不到，
 // 结果湖面不结冰、不挂水面材质，还会被当成普通铺装。
-const WATER = /湖水$|湿地水$|^QGIS 水面 · /;
+const WATER = /湖水$|湿地水$|^QGIS 水面 · |^湖水(?:\s+\d+)?$/;
 const LAWN_MATERIALS = new Set([
   '精工湖自然岸坡', '湖心岛自然土岸', 'J01景观 · 混合草地', 'J01景观 · 庭院草坪',
-  '内环 · 绿化带草面', '内环 · 绿化带草面.001',
+  '内环 · 绿化带草面', '内环 · 绿化带草面.001', '积雪 11', '校园材质 45',
 ]);
+const NO_CAST_SHADOW_MATERIAL = /^(?:积雪|校园材质 45|校园材质 32|校园材质 65|校园材质 53|校园材质 54|校园材质 55|住宅玻璃|道路|铺装|标线|湖水|精工湖土质步道|校园地表 · 上层封缝底板|第一操场|红色跑道|蓝色跑道|球场绿色|操场草坪)(?:\s+\d+)?/;
+const FLOOR_GLASS_OWNERS = [
+  [/图书馆/, 'libraryGlass'],
+  [/会议服务中心/, 'conferenceGlass'],
+  [/综合服务中心|行政楼/, 'administrationGlass'],
+  [/第一公共教学楼|第二公共教学楼|数理学院|能源与环境|土木工程|水利水电|工程实训|研究生部|学术交流中心/, 'teachingGlass'],
+];
+function ownerGlassKind(mesh) {
+  let cur = mesh;
+  for (let d = 0; cur && d < 3; d++, cur = cur.parent) {
+    const label = cur.userData?.name || cur.name || '';
+    for (const [re, kind] of FLOOR_GLASS_OWNERS) if (re.test(label)) return kind;
+  }
+  return '';
+}
+const DESNOW_COLORS = {
+  '校园材质 27': [0.26, 0.28, 0.30],
+  '屋面 6': [0.54, 0.55, 0.57],
+  '校园材质 0': [0.66, 0.67, 0.69],
+  // 建筑玻璃参考原版深蓝灰底色，避免雪版浅天蓝像不透明贴纸，并让室内透视层清晰可见
+  '玻璃 2': [0.042, 0.072, 0.095],
+  '住宅玻璃 59': [0.036, 0.062, 0.085],
+  // 参考原版模型「三社区淡黄地砖」与「浅色铺装」暖石砖色调
+  '铺装 5': [0.64, 0.59, 0.46],
+  // 参考原版模型「内环 · 浅砖红铺砖」(#cf9e9d) 与「内环 · 黄色条形盲道」(#ebcc83)
+  '校园材质 32': [0.56, 0.31, 0.29],
+  '校园材质 65': [0.76, 0.56, 0.20],
+};
 export const LIBRARY_MEADOW = 'library_flower_meadow__图书馆西南花草地';
 // 纸艺版调色抬高了亭子的暗色通道，保留纸纹并恢复原版瓦、木、石的底色。
 const PAVILION_BASE_COLORS = {
@@ -96,7 +122,7 @@ function materialKind(mesh, m) {
   if (FLOOR_GLASS.has(name)) return FLOOR_GLASS.get(name);
   if (LIBRARY_PLAZA_STONE.test(name)) return 'plaza';
   if (CIVIC_NIGHT_GLASS.test(name)) return 'civicGlass';
-  if (isWindowGlass(m)) return 'glass';
+  if (isWindowGlass(m)) return ownerGlassKind(mesh) || 'glass';
   if (WATER.test(mesh.name) || WATER.test(m.name)) return 'water';
   if (name === '道路改版 · 内环1米绿化带') return m.userData.paperLawn ? 'verge' : 'matteCurb';
   if (m.userData.paperLawn) return 'lawn';
@@ -314,7 +340,7 @@ export async function loadCampus(onProgress, { mobile = false } = {}) {
   const manifestUrl = new URL(MODEL_URL, location.href);
   const response = await fetch(manifestUrl, { cache: 'no-cache' });
   if (!response.ok) throw new Error(`模型清单 HTTP ${response.status}`);
-  const { version, style, model: single, terrain = [], facades, turf, roads, buildingZones, grassLayout, deferred = [], blocks: primary } = await response.json();
+  const { version, style, model: single, terrain = [], facades, turf, roads, buildingZones, grassLayout, referenceBounds, deferred = [], blocks: primary } = await response.json();
   const validAsset = asset => asset && Number.isSafeInteger(asset.bytes) && asset.bytes > 0 && /^[a-f0-9]{16}$/.test(asset.revision);
   if (buildingZones !== undefined && (!Array.isArray(buildingZones) || !buildingZones.every(zone =>
     validAsset(zone) && zone.file === `building-${zone.revision}.bin` &&
@@ -413,7 +439,7 @@ export async function loadCampus(onProgress, { mobile = false } = {}) {
   const stats = { ...fixModel(model, brickSidewalks), blocks: blocks.length };
   if (fittedTurf) applyFittedTurf(model, supplementScene(fittedTurf));
   const buildingTargets = buildingZones?.length ? registerBuildingTargets(model) : null;
-  const { box, scale } = normalize(model);
+  const { box, scale } = normalize(model, referenceBounds);
   if (buildingTargets) {
     for (const {mesh,empty} of buildingTargets.values()) if (empty) mesh.visible = false;
   }
@@ -576,7 +602,8 @@ function fixModel(model, brickSidewalks) {
       o.position.y -= Math.max(0.45, minY - 0.08);
     }
     if (!g.attributes.normal) { g.computeVertexNormals(); stats.fixedNormals++; }
-    o.castShadow = true;
+    const initMats = Array.isArray(o.material) ? o.material : [o.material];
+    o.castShadow = !initMats.every(m => m && NO_CAST_SHADOW_MATERIAL.test(m.name || ''));
     o.receiveShadow = true;
 
     // 水面单独克隆一份材质（它们和铺装共用调色板材质），这样才能做到“不积雪、冬天结冰”
@@ -585,7 +612,9 @@ function fixModel(model, brickSidewalks) {
     if (/^site_base/.test(o.name)) o.material = o.material.clone();
     // 幕墙共用调色板，独立材质使每栋楼保留自己的楼层和夜灯配置。
     const name = o.userData.name || o.name;
-    if (CIVIC_NIGHT_GLASS.test(name) || FLOOR_GLASS.has(name) || name === LIBRARY_MULLIONS || name === LIBRARY_HEDGE_BED || CURRENT_LIBRARY_PLAZA.test(name) || LIBRARY_PLAZA_STONE.test(name)) {
+    const matsForCheck = Array.isArray(o.material) ? o.material : [o.material];
+    const hasOwnerFloorGlass = matsForCheck.some(m => m && isWindowGlass(m)) && Boolean(ownerGlassKind(o));
+    if (hasOwnerFloorGlass || CIVIC_NIGHT_GLASS.test(name) || FLOOR_GLASS.has(name) || name === LIBRARY_MULLIONS || name === LIBRARY_HEDGE_BED || CURRENT_LIBRARY_PLAZA.test(name) || LIBRARY_PLAZA_STONE.test(name)) {
       const isolate = material => {
         const copy = material.clone();
         // Three 克隆 userData，但不克隆 onBeforeCompile。
@@ -629,6 +658,21 @@ function fixModel(model, brickSidewalks) {
         m.roughness = Math.min(m.roughness, m.name.includes('窗扇') ? .27 : .20);
         m.metalness = 0;
         m.envMapIntensity = 1.25;
+        m.side = THREE.DoubleSide;
+        // 玻璃轻度前推以压过共面深色背板，同时避免吃掉凸出窗面的细金属窗框线条
+        m.polygonOffset = true;
+        m.polygonOffsetFactor = -2;
+        m.polygonOffsetUnits = -4;
+      }
+      if (m.name === '校园材质 12' || m.name === '校园材质 21') {
+        m.polygonOffset = true;
+        m.polygonOffsetFactor = -3;
+        m.polygonOffsetUnits = -9;
+      }
+      if (m.name === '校园地表 · 上层封缝底板') {
+        m.polygonOffset = true;
+        m.polygonOffsetFactor = 3;
+        m.polygonOffsetUnits = 6;
       }
       // 全金属但没有环境反射的材质会发黑；本模型里橙砖是纯自发光材质（底色黑），金属度清零即可
       if (m.metalness === 1 && !m.metalnessMap) m.metalness = 0;
@@ -636,11 +680,15 @@ function fixModel(model, brickSidewalks) {
       const pavilionColor = model.userData.paperAppearance && PAVILION_BASE_COLORS[m.name];
       if (pavilionColor) m.color.setRGB(...pavilionColor);
       // 几层几乎重合的地面（底座 1.80 / 校园草地 1.84 / 草坪 1.85 / 铺装 1.85）：越靠下的层往后推得越多，避免远看闪烁
-      if (!model.userData.paperAppearance && (m.name === '裸地 · 土色' || LAWN_MATERIALS.has(m.name))) m.color.setRGB(0.15, 0.27, 0.06);
+      if (!model.userData.paperAppearance && (m.name === '裸地 · 土色' || LAWN_MATERIALS.has(m.name))) m.color.setRGB(0.185, 0.285, 0.044);
+      if (!model.userData.paperAppearance && DESNOW_COLORS[m.name]) m.color.setRGB(...DESNOW_COLORS[m.name]);
       const offset = /^site_base/.test(o.name) ? 4 : /^landscape__/.test(o.userData.name || o.name) ? 2 : /· campus · veg$/.test(m.name) ? 2 : /· grass · veg$/.test(m.name) ? 1 : 0;
       if (offset) Object.assign(m, { polygonOffset: true, polygonOffsetFactor: offset, polygonOffsetUnits: offset * 2 });
       // Keep the glazing and its frames ahead of the backing surface when
       // the campus-scale depth buffer can't resolve their separation.
+      if (m.name === '精工湖土质步道' || /^(?:第一操场|红色跑道|蓝色跑道|球场绿色|操场草坪)/.test(m.name)) Object.assign(m, {
+        polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -5,
+      });
       if (name === LIBRARY_GLAZING || name === LIBRARY_MULLIONS) Object.assign(m, {
         polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: name === LIBRARY_GLAZING ? -10 : -12,
       });
@@ -749,10 +797,15 @@ export function createLibraryFlagWind(model) {
 }
 
 /** 计算包围盒 → 居中到原点 → 统一缩放 → 最低点接地 */
-function normalize(model) {
+function normalize(model, referenceBounds) {
   model.updateMatrixWorld(true);
   const box = new THREE.Box3();
-  model.traverse((o) => { if (o.isMesh && o.visible) box.expandByObject(o); });
+  if (Array.isArray(referenceBounds) && referenceBounds.length === 6 && referenceBounds.every(Number.isFinite)) {
+    box.min.set(referenceBounds[0], referenceBounds[1], referenceBounds[2]);
+    box.max.set(referenceBounds[3], referenceBounds[4], referenceBounds[5]);
+  } else {
+    model.traverse((o) => { if (o.isMesh && o.visible) box.expandByObject(o); });
+  }
   const size = box.getSize(new THREE.Vector3());
   const scale = TARGET_SIZE / Math.max(size.x, size.y, size.z);
   const center = box.getCenter(new THREE.Vector3());
@@ -761,8 +814,9 @@ function normalize(model) {
   model.position.set(-center.x * scale, -box.min.y * scale, -center.z * scale);
   model.updateMatrixWorld(true);
 
-  const out = new THREE.Box3();
-  model.traverse((o) => { if (o.isMesh && o.visible) out.expandByObject(o); });
+  const out = box.clone();
+  out.min.multiplyScalar(scale).add(model.position);
+  out.max.multiplyScalar(scale).add(model.position);
   return { box: out, scale };
 }
 

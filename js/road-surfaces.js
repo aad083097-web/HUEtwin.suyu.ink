@@ -1,10 +1,10 @@
 import * as THREE from 'three';
 import { patchMaterial } from './materialFx.js';
 
-export const ROAD_MARKING = /虚线|实线|标线|斑马线|铺花|盲道|细缝|压缝|车道黄|道路中线/;
+export const ROAD_MARKING = /虚线|实线|标线|斑马线|铺花|盲道|细缝|压缝|车道黄|道路中线|^校园材质 65$/;
 const CENTER_PAINT = /车道黄|道路黄色虚线/;
-const ASPHALT = /校园道路$|校园车行路网|沥青|灰色硬化/;
-const PAVING = /铺装|石砖|石材|步道|人行道|砖红|水泥|红砖|停车铺地|广场.*(?:铺地|铺面)|地砖/;
+const ASPHALT = /校园道路$|校园车行路网|沥青|灰色硬化|^道路(?:\s+\d+)?$/;
+const PAVING = /铺装|石砖|石材|步道|人行道|砖红|水泥|红砖|停车铺地|广场.*(?:铺地|铺面)|地砖|^校园材质 32$/;
 
 export function roadKind(name, material = '') {
   if (ROAD_MARKING.test(material || name) || /草|裸地|绿化|雕塑|金属|路缘|侧石|墙|栏杆|台阶|橙砖|窗/.test(material || name)) return '';
@@ -26,7 +26,7 @@ export function applyRoadSurfaces(model) {
       if (source.defines?.IS_VEG !== undefined) return source;
       const surface = roadKind(name, source.name);
       const kind = surface === 'paving' && /square__|plaza|广场/.test(name) ? 'plaza' : surface;
-      const marking = ROAD_MARKING.test(source.name) && /路|广场|砖|铺装|停车/.test(name);
+      const marking = ROAD_MARKING.test(source.name) && (/路|广场|砖|铺装|停车/.test(name) || /^标线(?:\s+\d+)?$|^校园材质 65$/.test(source.name));
       if (!kind && !marking) return source;
       const libraryStone = name.startsWith('library_square__') && kind === 'plaza';
       const key = source.id + ':' + (marking ? 'marking' : kind) + ':' + libraryStone;

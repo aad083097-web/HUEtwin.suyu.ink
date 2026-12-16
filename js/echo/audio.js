@@ -549,20 +549,22 @@ export function createGameAudio() {
     const landing=kind==='land';
     const power=strength*(landing?1.28:1);
     if(surface==='grass') {
-      fishingNoise(at,.086,'lowpass',950*variation,230,.24*power);
-      fishingNoise(at+.017,.135,'highpass',1800*variation,2950,.092*power);
+      fishingNoise(at,.076,'lowpass',820*variation,210,.22*power);
+      fishingNoise(at+.016,.118,'highpass',2100*variation,3100,.068*power);
     } else if(surface==='ice') {
       fishingNoise(at,.047,'bandpass',4350*variation,2650,.24*power,2.2);
       fishingNoise(at+.018,.11,'bandpass',2150*variation,960,.14*power,1.35);
       note(campusMix,780*variation,at,.10,.04*power,'sine',.007);
     } else if(surface==='asphalt') {
-      fishingNoise(at,.085,'bandpass',1550*variation,730,.23*power,1.1);
-      fishingNoise(at+.012,.11,'highpass',1180,2320,.07*power);
+      // 柏油路面：短促干脆的橡胶鞋底轻叩声（去除此前 110ms 高通沙沙尾音，避免听起来像踩草地）
+      fishingNoise(at,.038,'bandpass',1280*variation,520,.21*power,2.1);
+      fishingNoise(at+.010,.046,'lowpass',420*variation,150,.13*power);
     } else {
-      fishingNoise(at,.054,'bandpass',1950*variation,860,.22*power,1.6);
-      fishingNoise(at+.014,.075,'lowpass',740,250,.11*power);
+      // 石砖/水泥人行道：更清脆一点的硬质脚步声
+      fishingNoise(at,.034,'bandpass',2150*variation,960,.21*power,2.2);
+      fishingNoise(at+.010,.044,'lowpass',600*variation,210,.11*power);
     }
-    note(campusMix,(landing?66:surface==='grass'?81:103)*variation,at,.095,.096*power,'sine',.009);
+    note(campusMix,(landing?66:surface==='grass'?78:surface==='asphalt'?114:128)*variation,at,.085,.092*power,'sine',.008);
   }
 
   // ---------- 附近玩家：带距离衰减和左右声道的动作声 ----------
@@ -770,6 +772,55 @@ export function createGameAudio() {
     if(context&&master) master.gain.setTargetAtTime(0,context.currentTime,.004);
     if (!event.persisted && timer) clearInterval(timer);
   });
+  let lastBoatStroke=-Infinity;
+  function boatStroke(strength=1) {
+    if (muted||document.hidden||context?.state!=='running') return;
+    const now=performance.now();
+    if (now-lastBoatStroke<360) return;
+    lastBoatStroke=now;
+    const at=context.currentTime;
+    const vol=Math.min(1,Math.max(.25,strength));
+    // 桨叶入水拨水声：带通滤波噪声扫频 + 轻微低频水泡声
+    const dur=.44;
+    const len=Math.ceil(context.sampleRate*dur);
+    const buf=context.createBuffer(1,len,context.sampleRate);
+    const data=buf.getChannelData(0);
+    let lp=0;
+    for (let i=0;i<len;i++) {
+      lp=lp*.72+(Math.random()*2-1)*.28;
+      const t=i/len;
+      const env=Math.sin(Math.min(1,t*3.2)*Math.PI*.5)*Math.pow(1-t,1.35);
+      data[i]=lp*env*2.4;
+    }
+    const src=context.createBufferSource();
+    src.buffer=buf;
+    const bp=context.createBiquadFilter();
+    bp.type='bandpass';
+    bp.Q.value=1.1;
+    bp.frequency.setValueAtTime(240,at);
+    bp.frequency.exponentialRampToValueAtTime(660,at+.12);
+    bp.frequency.exponentialRampToValueAtTime(220,at+dur);
+    const g=context.createGain();
+    g.gain.setValueAtTime(.0001,at);
+    g.gain.exponentialRampToValueAtTime(.28*vol,at+.07);
+    g.gain.exponentialRampToValueAtTime(.0001,at+dur);
+    src.connect(bp).connect(g).connect(campusMix);
+    src.start(at);
+    src.stop(at+dur+.02);
+    src.onended=()=>{src.disconnect();bp.disconnect();g.disconnect();};
+    // 轻柔入水波咚声
+    const osc=context.createOscillator(), og=context.createGain();
+    osc.type='sine';
+    osc.frequency.setValueAtTime(148+Math.random()*22,at);
+    osc.frequency.exponentialRampToValueAtTime(68,at+.16);
+    og.gain.setValueAtTime(.0001,at);
+    og.gain.exponentialRampToValueAtTime(.075*vol,at+.025);
+    og.gain.exponentialRampToValueAtTime(.0001,at+.18);
+    osc.connect(og).connect(campusMix);
+    osc.start(at);
+    osc.stop(at+.19);
+    osc.onended=()=>{osc.disconnect();og.disconnect();};
+  }
   return {
     cue,
     notifyChat,
@@ -784,6 +835,7 @@ export function createGameAudio() {
     scooter,
     bikeCrash,
     swimSplash,
+    boatStroke,
     shuttle,
     cartDrive,
     setNature,

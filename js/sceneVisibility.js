@@ -3,11 +3,12 @@ import * as T from 'three';
 const COLS = 48, ROWS = 27;
 const WALL_AREA = 18;
 const MAX_OCCLUDERS = 72;
-const WALL = /外墙|墙体|立面墙|主体|墙面|围墙|承重墙|wall|facade/i;
+const WALL = /外墙|墙体|立面墙|主体|墙面|围墙|承重墙|砖墙|石材|wall|facade/i;
 const NON_SOLID = /玻璃|窗|幕墙|栏杆|格栅|栅栏|glass|window|fence|grille|水|water/i;
 const FACADE_DETAIL = /窗框|窗棂|细格栅|铝合金线脚|暖白铝板与线脚|幕墙竖梃/;
 export function isFacadeDetail(mesh) {
-  return FACADE_DETAIL.test(mesh.userData.name || mesh.name);
+  const matName = Array.isArray(mesh.material) ? '' : (mesh.material?.name || '');
+  return FACADE_DETAIL.test(mesh.userData.name || mesh.name) || FACADE_DETAIL.test(matName);
 }
 
 // Use real opaque faces. Filling a whole depth cell requires all four corners to
@@ -52,7 +53,8 @@ export function createSceneVisibility(scene, {mobile, shadow}) {
       const {material: m} = mesh;
       const names = (mesh.userData.name || mesh.name) + ' ' + (m.name || '');
       const detail = extractWalls && isFacadeDetail(mesh);
-      const range = mesh.userData.viewRange ?? (detail ? (mobile ? 65 : 92) : maxDistance);
+      // 建筑窗框/幕墙线条无论距离多远都始终保持显示，不做距离裁切
+      const range = mesh.userData.viewRange ?? (detail ? Infinity : maxDistance);
       // Wide roads, terrain sheets and building shells keep their original footprint.
       if ((width < 150 || Number.isFinite(range)) && size.y < 80 && !mesh.userData.dynamicGeometry) {
         entries.push({mesh, box, range, detail, minRange:mesh.userData.minViewRange ?? 0});

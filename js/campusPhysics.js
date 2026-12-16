@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import RAPIER from '../libs/rapier/rapier.mjs';
 import { roadKind, ROAD_MARKING } from './road-surfaces.js';
 import { createLakeIce, ICE_SURFACE_OFFSET } from './lake-ice.mjs';
-import { PURE_WATER } from './pureNatureSurfaces.js?v=20261211-triple';
+import { PURE_WATER } from './pureNatureSurfaces.js?v=20261215-snow';
 import { BICYCLE_STEP_HEIGHT } from './ride-tuning.mjs';
 
 const SURFACE = /墙|幕墙|玻璃|屋[面顶盖]|地[面砖形毯]|铺装|铺面|台阶|踏步|楼梯|基座|侧石|栏杆|护栏|扶手|围网|雨棚|过梁|道路|路网|步道|草[坪地坡面]|土坡|栈道|桥|停车|球场|硬化|石材|护岸|岸坡|围栏|石台|立柱|柱身|构件|门扇|车库|广场|绿岛|绿地|绿格|坐阶|地雕|木平台|补草|草球场|场地|台地|^南门片区__南门(?:门柱|门卫室|隔离石墩|中央校名石|交通岛)|landscape|site_base|road|paving|boardwalk/i;
@@ -19,8 +19,9 @@ export function classifyStaticMesh(name = '', materialNames = []) {
   const vergeCurb = name === '道路改版 · 内环1米绿化带' && names.every(material => /路缘|侧石/.test(material));
   // 宿舍房间的天花板只用来挡视线，不能当可站立面：从上方落下会站在天花板上（实测过）
   const ceiling = name === '宿舍房间 · ceiling';
-  const skip = !isWater && (ceiling || vergeCurb || DECAL.test(name) || /模型底座|仅渲染用/.test(name));
-  const veg = !isWater && !skip && VEGETATION.test(name);
+  const decalMaterial = names.length > 0 && names.every(material => /^标线(?:\s+\d+)?$/.test(material));
+  const skip = !isWater && (ceiling || vergeCurb || decalMaterial || DECAL.test(name) || /模型底座|仅渲染用/.test(name));
+  const veg = !isWater && !skip && (VEGETATION.test(name) || names.some(material => /^树木及木材(?:\s+\d+)?$/.test(material)));
   const road = !isWater && !skip && names.length > 0 && names.every(material => roadKind(name, material)
     || ROAD_MARKING.test(material) || /路缘|侧石|盲道/.test(material));
   return {isWater, skip, veg, road};
@@ -55,12 +56,23 @@ export async function createCampusPhysics(campus, treeRows = [], groundAt, onIce
     // fallback lake bed and must sit far enough below the water for swimming.
     const bedDrop = drySupport &&
       (mesh.userData.name || mesh.name) === '校园地表 · 连续底面' ? 2 : 0;
+    let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
     for (let i = 0; i < a.count; i++) {
       point.fromBufferAttribute(a, i).applyMatrix4(matrix);
       point.y -= bedDrop;
       point.toArray(vertices, i * 3);
+      if (point.x < minX) minX = point.x; if (point.x > maxX) maxX = point.x;
+      if (point.z < minZ) minZ = point.z; if (point.z > maxZ) maxZ = point.z;
     }
-    const indices = Uint32Array.from({ length: idx?.count ?? a.count }, (_, i) => idx ? idx.getX(i) : i);
+    // 远景外围背景块（距离校园中心 > 1.3km）只做视觉地平线，不进物理碰撞，大幅节省手机内存与建树耗时。
+    if (!isWater && (maxX < -1300 || minX > 1300 || maxZ < -1200 || minZ > 1200)) return;
+    let indices;
+    if (idx) {
+      indices = idx.array instanceof Uint32Array ? idx.array : new Uint32Array(idx.array);
+    } else {
+      indices = new Uint32Array(a.count);
+      for (let i = 0; i < a.count; i++) indices[i] = i;
+    }
     if (indices.length < 3 || indices.length % 3) return;
     const desc = RAPIER.ColliderDesc.trimesh(vertices, indices, RAPIER.TriMeshFlags.FIX_INTERNAL_EDGES_TWO_SIDED);
     if (isWater) desc.setSensor(true);
@@ -78,7 +90,7 @@ export async function createCampusPhysics(campus, treeRows = [], groundAt, onIce
         bounds.maxZ = Math.max(bounds.maxZ, vertices[i+2]);
       }
       waterBounds.push(bounds);
-      if ((mesh.userData.name || mesh.name) === 'lake__校园湖水' || /^QGIS 水面 · 精工湖$/.test(mesh.userData.name || mesh.name)) {
+      if ((mesh.userData.name || mesh.name) === 'lake__校园湖水' || /QGIS.*精工湖/.test(mesh.userData.name || mesh.name)) {
         campusLake = collider.handle;
         lakeMesh = mesh;
         const raised = vertices.slice();
@@ -131,7 +143,8 @@ export async function createCampusPhysics(campus, treeRows = [], groundAt, onIce
       const name=mesh.userData.name||mesh.name;
       const materials=Array.isArray(mesh.material)?mesh.material:[mesh.material];
       const surface=materials.some(m=>roadKind(name,m.name)==='asphalt')?'asphalt'
-        : materials.some(m=>m.userData.paperLawn||/草[坪地坡面]|草皮|混合草|土岸/.test(m.name))
+        : materials.some(m=>roadKind(name,m.name)==='paving')?'paving'
+        : materials.some(m=>m.userData.paperLawn||m.name==='积雪 11'||m.name==='校园材质 45'||/草[坪地坡面]|草皮|混合草|土岸/.test(m.name))
           ||/草[坪地坡面]|草皮|自然岸坡|湖心岛自然土岸/.test(name)?'grass'
         : 'paving';
       stepSurfaces.set(collider.handle,surface);
@@ -155,32 +168,46 @@ export async function createCampusPhysics(campus, treeRows = [], groundAt, onIce
     try { return new URLSearchParams(globalThis.location?.search || '').has('debug'); } catch { return false; }
   })();
   const audit = DEBUG ? { total: 0, added: 0, skipDecal: 0, skipVeg: 0, skipGeom: 0, skipNames: new Map() } : null;
-  function registerStaticGroup(root) {
+  function collectStaticMeshes(root) {
     root.updateMatrixWorld(true);
+    const items = [];
     root.traverse(mesh => {
       if (!mesh.isMesh || !mesh.visible) return;
       const name = mesh.userData.name || mesh.name;
       const materials = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
-      // 以前只认白名单（名字里得有道路/铺装/草坪…），新模型里一大批「绿岛 / 补齐绿地 / 景观广场 /
-      // 贴地坐阶 / 岗亭 / 校名石」名字对不上，就压根没有碰撞面 —— 人走上去直接掉进底座。
-      // 现在反过来：只要看得见、不是贴花、不是植被，就给它碰撞体（见 classifyStaticMesh）。
-      const {isWater, skip, veg, road: hasRoad} = classifyStaticMesh(name, materials.map(material => material?.name));
-      if (audit) {
-        audit.total++;
-        if (skip) { audit.skipDecal++; audit.skipNames.set(name, 'decal'); return; }
-        if (veg) { audit.skipVeg++; audit.skipNames.set(name, 'veg'); return; }
-        const before = colliders;
-        addMesh(mesh, isWater, hasRoad);
-        if (colliders > before) audit.added++;
-        else { audit.skipGeom++; audit.skipNames.set(name, 'geom'); }
-        return;
-      }
-      if (isWater) { addMesh(mesh, true); return; }
-      if (skip || veg) return;
-      addMesh(mesh, false, hasRoad);
+      const classified = classifyStaticMesh(name, materials.map(material => material?.name));
+      const isWater = Boolean(mesh.userData.isWater) || classified.isWater;
+      const {skip, veg, road: hasRoad} = classified;
+      if (audit) audit.total++;
+      if (!isWater && skip) { if (audit) { audit.skipDecal++; audit.skipNames.set(name, 'decal'); } return; }
+      if (!isWater && veg) { if (audit) { audit.skipVeg++; audit.skipNames.set(name, 'veg'); } return; }
+      items.push({ mesh, name, isWater, hasRoad });
     });
+    return items;
   }
-  registerStaticGroup(model);
+  function addCollectedItem({ mesh, name, isWater, hasRoad }) {
+    const before = colliders;
+    addMesh(mesh, isWater, isWater ? false : hasRoad);
+    if (audit) {
+      if (colliders > before) audit.added++;
+      else { audit.skipGeom++; audit.skipNames.set(name, 'geom'); }
+    }
+  }
+  function registerStaticGroup(root) {
+    for (const item of collectStaticMeshes(root)) addCollectedItem(item);
+  }
+  // 手机端分片让出主线程，避免一次性构建近两百万三角碰撞树触发浏览器卡死超时。
+  {
+    const initial = collectStaticMeshes(model);
+    let sliceAt = performance.now() + 20;
+    for (let i = 0; i < initial.length; i++) {
+      addCollectedItem(initial[i]);
+      if ((i & 15) === 15 && performance.now() >= sliceAt) {
+        await new Promise(resolve => setTimeout(resolve, 0));
+        sliceAt = performance.now() + 20;
+      }
+    }
+  }
   if (drySupport) addMesh(drySupport, false);
   let trunks = 0;
   for (const [x, z, y, width, height, , reference = 1.8] of treeRows) {
@@ -481,10 +508,22 @@ export async function createCampusPhysics(campus, treeRows = [], groundAt, onIce
     topSolid(x,z,top,depth) { return rayY(x,z,top,depth,solidAt(x,z)); },
     water(x, z, top, depth) { return rayY(x, z, top, depth, waterFilterAt(x,z)); },
     stepSurface(x,z,foot) {
-      const ray=new RAPIER.Ray({x:toX(x),y:toY(foot)+.18,z:toZ(z)},{x:0,y:-1,z:0});
-      const hit=world.castRayAndGetNormal(ray,.65,false,excludeSensors,undefined,player,undefined,solidAt(x,z));
+      const base=solidAt(x,z);
+      const origin={x:toX(x),y:toY(foot)+.18,z:toZ(z)};
+      const ray=new RAPIER.Ray(origin,{x:0,y:-1,z:0});
+      const hit=world.castRayAndGetNormal(ray,.65,false,excludeSensors,undefined,player,undefined,base);
       if (!hit) return 'paving';
-      return hit.collider.handle===iceHandle?'ice':stepSurfaces.get(hit.collider.handle)||'paving';
+      if (hit.collider.handle===iceHandle) return 'ice';
+      const surf=stepSurfaces.get(hit.collider.handle)||'paving';
+      // 道路边缘与草皮常共面（仅差几厘米），若脚下紧贴着硬质路面则优先按路面发声，不误播草地声
+      if (surf==='grass') {
+        const hardHit=world.castRayAndGetNormal(ray,.65,false,excludeSensors,undefined,player,undefined,
+          c=>base(c)&&(stepSurfaces.get(c.handle)==='asphalt'||stepSurfaces.get(c.handle)==='paving'));
+        if (hardHit && Math.abs(hardHit.timeOfImpact - hit.timeOfImpact) <= .08) {
+          return stepSurfaces.get(hardHit.collider.handle)||'paving';
+        }
+      }
+      return surf;
     },
     nearFishingWater,
     fishingWater,

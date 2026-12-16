@@ -10,8 +10,8 @@ const BIKE_SPEED = 9.5, SCOOTER_SPEED = 11.5, SCOOTER_BOOST_SPEED = 22;
 const BIKE_COAST_DECEL = BIKE_SPEED ** 2 / (2 * 25);
 const BIKE_BRAKE_DECEL = 11.5;
 const BIKE_REVERSE_SPEED = 1.45;
-// 只有真正骑快了撞上才会被甩下车：30 km/h 以下顶上去只是停下
-const BIKE_CRASH_SPEED = 30 / 3.6;
+// 只有速度超过 40 km/h 撞上才会自动下车：40 km/h 及以下碰撞不甩车，而是自动向旁边挤开
+const BIKE_CRASH_SPEED = 40 / 3.6;
 const towards=(value,target,maxDelta)=>value+THREE.MathUtils.clamp(target-value,-maxDelta,maxDelta);
 const FLY_SPEED = 16, FLY_BOOST = 35;                   // 米/秒
 const FLY_CEILING = 160;                                // 飞行高度上限（米，相对校园地面）
@@ -320,6 +320,19 @@ export class Walk extends THREE.EventDispatcher {
     return this.walkableGround(m.position.x + x * s, m.position.z + z * s) !== undefined;
   }
 
+  /** 在当前脚下高度附近找可站立地面（避免从高空向下打射线直接把人传到楼顶） */
+  groundNear({ x, z }, refFloor = this.floor) {
+    const m = this.model, s = this.scale;
+    const wx = m.position.x + x * s, wz = m.position.z + z * s;
+    if (this.outside(wx, wz, .34 * s, false)) return null;
+    const base = Number.isFinite(refFloor) ? refFloor : this.floor;
+    const top = base + 1.45 * s;
+    const ground = this.physics.support(wx, wz, top, 3.2 * s);
+    if (ground === undefined || Math.abs(ground - base) > 1.45 * s) return null;
+    if (this.waterAt(wx, wz, ground) || !this.physics.clearAt(wx, ground, wz)) return null;
+    return { wx, wz, ground };
+  }
+
   /** 回到南门内侧，朝北，落在地面上 */
   placeAtGate() {
     this.rotation.set(0, 0, 0);
@@ -482,7 +495,7 @@ export class Walk extends THREE.EventDispatcher {
     return (this.camera.position.y - this.baseY) / this.scale - (this.eyeHeight ?? EYE_HEIGHT) - .025;
   }
 
-  waterAt(x, z, floor, top = floor + 1.5 * this.scale) {
+  waterAt(x, z, floor, top = floor + 8 * this.scale) {
     return this.physics.water(x, z, top, top - floor + .08 * this.scale) !== undefined;
   }
 
@@ -721,7 +734,40 @@ export class Walk extends THREE.EventDispatcher {
       }
     }
     if (this.camera.position.y < this.baseY - 45 * s) this.placeAtGate();
+    else this.rescueUnderground(eye);
     return changed;
+  }
+
+  /** 若人物/骑行意外穿到校内上层地表下方（非湖水区域），自动无缝传回正上方地面 */
+  rescueUnderground(eye = EYE_HEIGHT) {
+    if (this.flying || this.swimming || this.waterMotion) return false;
+    const s = this.scale, p = this.camera.position;
+    const footY = p.y - eye * s;
+    const localFoot = (footY - this.baseY) / s;
+    if (localFoot >= -0.55) return false;
+    // 在湖水里正常游泳/涉水时不能误传上岸
+    const waterY = this.physics.water(p.x, p.z, this.baseY + 4 * s, 10 * s);
+    if (waterY !== undefined && footY <= waterY + 0.35 * s) return false;
+    const liftTo = (wx, wz) => {
+      const top = this.walkableGround(wx, wz);
+      if (top === undefined || (top - this.baseY) / s < -0.5) return false;
+      if (!this.physics.clearAt(wx, top + 0.05 * s, wz)) return false;
+      p.set(wx, top + eye * s, wz);
+      this.floor = top;
+      this.eye = p.y;
+      this.velocity = 0;
+      this.grounded = true;
+      this.fallStartFoot = undefined;
+      return true;
+    };
+    if (liftTo(p.x, p.z)) return true;
+    for (const r of [1.8, 3.6, 6.0, 9.5, 14.0]) {
+      for (let i = 0; i < 8; i++) {
+        const a = i * Math.PI / 4;
+        if (liftTo(p.x + Math.cos(a) * r * s, p.z + Math.sin(a) * r * s)) return true;
+      }
+    }
+    return false;
   }
 
   get bicycleBearing() {
@@ -804,16 +850,26 @@ export class Walk extends THREE.EventDispatcher {
     if(this.incapacitated) return true;
     const speed=Math.min(Math.abs(movement),Math.hypot(p.x-x,p.z-z)/(this.scale*dt));
     const impact=Math.max(Math.abs(prior),this.bikeSpeed||0);
-    if (!this.vehicleSpeed&&(noseHit||this.bikeWallImpact)&&impact>=BIKE_CRASH_SPEED&&impact-speed>1.65) {
+    if (!this.vehicleSpeed&&(noseHit||this.bikeWallImpact)&&impact>BIKE_CRASH_SPEED&&impact-speed>1.65) {
       this.bikeCrash={side:r<0?1:-1};
       this.driveSpeed=this.bikeSpeed=0;
       return true;
     }
-    if (noseHit) this.driveSpeed=0;
+    if (!this.vehicleSpeed&&(noseHit||this.bikeWallImpact)) {
+      // 40 km/h 及以下碰撞不下车，自动检测左右空隙向旁边平滑挤开
+      const rx = Math.cos(this.bikeYaw), rz = -Math.sin(this.bikeYaw);
+      const foot = p.y - BIKE_EYE * this.scale;
+      const rightClear = this.physics.clearAt(p.x + rx * .65 * this.scale, foot + .12 * this.scale, p.z + rz * .65 * this.scale);
+      const leftClear  = this.physics.clearAt(p.x - rx * .65 * this.scale, foot + .12 * this.scale, p.z - rz * .65 * this.scale);
+      const pushSide = r ? Math.sign(r) : (rightClear && !leftClear ? 1 : leftClear && !rightClear ? -1 : 1);
+      const nudge = Math.min(.55, Math.max(.22, impact * dt * 1.4)) * this.scale;
+      this.moveBody(rx * pushSide * nudge, 0, rz * pushSide * nudge, BIKE_EYE);
+      this.bikeYaw -= pushSide * Math.min(.16, dt * 3.8);
+      if (noseHit) this.driveSpeed = Math.sign(this.driveSpeed || 1) * Math.min(Math.abs(this.driveSpeed || 0), 2.8);
+    }
     if (!this.vehicleSpeed&&Math.abs(movement)>.6&&speed<.10) {
       this.bikeBlockedFor=(this.bikeBlockedFor||0)+dt;
-      if (this.bikeBlockedFor>.12) this.driveSpeed=0;
-      this.bikeYaw=priorYaw;
+      if (this.bikeBlockedFor>.24) this.driveSpeed=0;
     } else this.bikeBlockedFor=0;
     this.bikeSpeed=THREE.MathUtils.damp(this.bikeSpeed||0,speed,15,dt);
     if (this.bikeSpeed<.08) this.bikeSpeed=0;
