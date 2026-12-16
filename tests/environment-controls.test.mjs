@@ -24,3 +24,17 @@ test('chapter time takes the short path across midnight in either direction', ()
     assert.deepEqual(chapter(1.1), { hours: to, done: true });
   }
 });
+
+test('summer preset follows world time, yields to drills and restores the automatic sky', () => {
+  const calendar = {hours:23, season:'winter', weather:'snowy'};
+  const controls = createEnvironmentControls();
+  controls.setTime(6, 23);
+  controls.summer(15.25, calendar.hours);
+  assert.equal(controls.target, null);
+  assert.deepEqual(controls.update(calendar, 1), {hours:15.25, season:'summer', weather:'sunny'});
+  assert.equal(controls.update({...calendar,hours:0}, 1).hours, 16.25);
+  const drill = {...calendar, drill:'snow'};
+  assert.equal(controls.update(drill, 1), drill);
+  controls.restore(15.25, 23);
+  assert.deepEqual(controls.update(calendar, 12), calendar);
+});

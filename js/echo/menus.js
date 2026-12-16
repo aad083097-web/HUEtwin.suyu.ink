@@ -348,6 +348,18 @@ export function createMenus(game) {
     const pauseTime=timePauseButton(()=>syncTime());
     const syncSeason=presetGroup('season','季节',SEASONS,Object.keys(SEASONS));
     const syncWeather=presetGroup('weather','天气',WEATHERS,['sunny','clear','clouds','cloudy','overcast','rainy','snowy','foggy']);
+    const actions=el('div',undefined,'echo-environment-actions');
+    for(const [label,hour] of [['盛夏午后',15.25],['湖畔落日',18.7]]) {
+      actions.append(button(label,()=>{
+        twin.environmentControls.summer(hour,twin.automaticEnvironment().hours);
+        twin.updateWorld(true);
+        twin.applyClimate();
+        syncTime();
+        syncSeason();
+        syncWeather();
+        twin.requestRender(2);
+      }));
+    }
     const restore=button('恢复自动',()=>{
       // 「恢复自动」= 一切回到自动：先退出剧情给的时间锁定，再清掉手选的时间/季节/天气。
       // 之前只清季节天气、但没有解开剧情时间，所以在个人世界里点了没反应。
@@ -363,8 +375,6 @@ export function createMenus(game) {
       twin.requestRender();
     },'echo-auto-restore');
     syncTime();
-    // 暂停时间和「恢复自动」并排放在最底下一行，左右各占一半
-    const actions=el('div',undefined,'echo-environment-actions');
     actions.append(pauseTime.control,restore);
     layout.append(timePanel,weatherPanel,actions);
     return layout;

@@ -145,7 +145,7 @@ export function createTrees(data, heightAt, {renderView} = {}) {
     const trunkScale = name === 'plane' && wantH > 10.5 ? new THREE.Vector3(wScale * 0.72, hScale, wScale * 0.72) : s;
     const randomYaw = rand() * Math.PI * 2;
     const q = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), Number.isFinite(bearing) ? -THREE.MathUtils.degToRad(bearing) : randomYaw);
-    const color = 0.86 + rand() * 0.22;
+    const color = 0.81 + rand() * 0.41;
     const ground = heightAt(x, z);
     if (ground === undefined) continue;
     const pos = new THREE.Vector3(x, ground - .08, z);
@@ -332,6 +332,7 @@ export function createTrees(data, heightAt, {renderView} = {}) {
     previousCoverage = coverage;
     for (const { sp, near, far, impostor } of entries) {
       targetColor.set(key === 'autumn' ? sp.autumn : sp.green);
+      if (key === 'summer') targetColor.lerp(new THREE.Color(sp.lobed ? '#42813b' : '#86a541'), .34);
       if (key === 'spring') {
         if (sp.spring) targetColor.set(sp.spring);
         else targetColor.lerp(springTint, .22);

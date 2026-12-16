@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { createLakeReflection } from './lake-reflection.js';
 import { patchMaterial } from './materialFx.js';
 import { looksLawn } from './lawn-surface.mjs?v=20261215-snow';
 
@@ -152,7 +153,7 @@ const GROUND_SURFACE = /* glsl */ `
   vec3 turf = texture2D(pnGrass, groundUV).rgb;
   vec3 dirt = texture2D(pnSoil, groundXZ * .174).rgb;
   float patchiness = smoothstep(.55, .91, variation) * .085;
-  vec3 foliageGround = turf * vec3(1.68, 1.67, 2.3) * mix(.91, 1.11, variation);
+  vec3 foliageGround = turf * vec3(1.83, 1.54, 1.93) * mix(.82, 1.17, variation);
   foliageGround = mix(foliageGround, dirt * .88, patchiness);
   foliageGround = fxGrassTint(foliageGround) * fxTurfPattern(groundXZ);
   #ifdef PN_MIXED_GROUND
@@ -270,7 +271,7 @@ const WATER_SURFACE = /* glsl */ `
     diffuseColor.rgb = mix(diffuseColor.rgb, vec3(.24, .34, .42), icy * .62);
   }
   vec3 shallow = mix(vec3(.036,.110,.128),vec3(.024,.092,.128),pnSoftLake);
-  vec3 deep = vec3(.021, .087, .133);
+  vec3 deep = vec3(.018, .084, .096);
   vec3 waterColor = mix(shallow, deep, towardDeep);
   float foamMap = texture2D(pnFoam, waterXZ * .085 + ripple * .03).r;
   float foam = (1.0 - smoothstep(.30, .85, bank)) * smoothstep(.62, .95, foamMap);
@@ -294,13 +295,35 @@ const WATER_SURFACE = /* glsl */ `
   }
   #ifdef ENVMAP_TYPE_CUBE_UV
     vec3 reflectedSky = textureCubeUV(envMap, envMapRotation * reflectWorld, .12).rgb;
-    if (!below) totalEmissiveRadiance += reflectedSky * (.13 + grazing * .47) * (1.0 - uIce) * (.28 + .72 * uDay);
+    if (!below) totalEmissiveRadiance += reflectedSky * (.10 + grazing * .24) * (1.0 - uIce) * (.28 + .72 * uDay);
+  #endif
+  #ifdef PN_LAKE_MIRROR
+    lakeDistortion = ripple * vec2(.012,.046) + swell * vec2(.0009,.002);
   #endif
   roughnessFactor = mix(.17 + length(ripple) * .11, .40, foam);
 `;
 
+// 手机只给主湖面注入投影，沿用轻量波纹，不加载整套自然资源。
+export function lightLakeReflection(model) {
+  const reflection = createLakeReflection();
+  model.traverse(mesh => {
+    const name = mesh.userData.name || mesh.name;
+    if (!mesh.isMesh || !(name === CAMPUS_LAKE || /QGIS.*精工湖$/.test(name))) return;
+    if (!mesh.material.isMeshStandardMaterial) return;
+    const material = mesh.material.clone();
+    delete material.userData.fxPatched;
+    patchMaterial(material, 'water');
+    reflection.patch(material);
+    mesh.material = material;
+    mesh.userData.skipBatch = true;
+    reflection.add(mesh, new THREE.Box3().setFromObject(mesh, true), true);
+  });
+  return reflection;
+}
+
 export function applyPureSurfaces(model, maps, { groundOnly = false } = {}) {
   const zones = [];
+  const reflection = createLakeReflection();
   const t = { value: 0 };
   model.updateMatrixWorld(true);
   model.traverse(mesh => {
@@ -328,6 +351,8 @@ export function applyPureSurfaces(model, maps, { groundOnly = false } = {}) {
       zones.push(zone);
       mesh.castShadow = false;
       mesh.userData.isWater = true;
+      mesh.userData.skipBatch = true;
+      reflection.add(mesh, zone.bounds, softLake);
       mesh.material = new THREE.MeshStandardMaterial({
         name: 'Pure Nature · 湖水 · ' + name, color: model.userData.paperAppearance ? mats[0].color : '#5a867c',
         roughness: .21, metalness: .20, envMapIntensity: 1.24,
@@ -335,10 +360,12 @@ export function applyPureSurfaces(model, maps, { groundOnly = false } = {}) {
         transparent:softLake,depthWrite:!softLake,forceSinglePass:softLake,
       });
       patchMaterial(mesh.material, 'water');
+      mesh.material.defines.PN_FULL_WATER = '';
       withSurface(mesh.material, 'water', {
         pnRipples: { value: maps.Water01_n }, pnFoam: { value: maps.Water01_foam_mask },
         pnShore: { value: tex }, pnShoreRect: { value: rect }, pnWaterTime: t, pnSoftLake:{value:Number(softLake)},
       }, WATER_COMMON, WATER_SURFACE);
+      if (softLake) reflection.patch(mesh.material);
       return;
     }
     const paper=model.userData.paperAppearance;
@@ -380,6 +407,7 @@ export function applyPureSurfaces(model, maps, { groundOnly = false } = {}) {
   });
   let last = -Infinity;
   return {
+    reflection,
     waterCount: zones.length,
     waterAt(x, z) {
       const worldX = model.position.x + x * model.scale.x;

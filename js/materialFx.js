@@ -15,6 +15,9 @@ export const fx = {
   uTint: { value: new THREE.Color(1, 1, 1) }, // 季节整体色调（色温）
   uLightTint: { value: new THREE.Color(1, 1, 1) }, // 自发光的昼夜色调（橙砖墙在夜里变暗变冷）
   uDay: { value: 1 },
+  uCanopyMap: { value: null },
+  uCanopyRect: { value: new THREE.Vector4() },
+  uWaterSeconds: { value: 0 },
   uBuildingSunDir: { value: new THREE.Vector3(0, 1, 0) },
   uWindowSky: { value: new THREE.Color() },
   uWindowHorizon: { value: new THREE.Color() },
@@ -48,6 +51,13 @@ vec3 fxGrassTint(vec3 live) {
 
 const COMMON_GLSL = /* glsl */ `
 uniform float uSnow, uWinterCover, uGrassCure, uBloom;
+#if defined(PN_GROUND) || defined(IS_LAWN) || defined(IS_NIGHT_GROUND)
+  uniform sampler2D uCanopyMap;
+  uniform vec4 uCanopyRect;
+#endif
+#ifdef IS_WATER
+  uniform float uWaterSeconds;
+#endif
 uniform float uWet;
 uniform float uDesat;
 uniform float uEmissive;
@@ -148,7 +158,10 @@ const APPLY_GLSL = /* glsl */ `
 
 #if defined(IS_ASPHALT) || defined(IS_PAVING)
   vec2 roadXZ = vWorldPosFx.xz;
-  float pavement = mix(.89, 1.12, fxNoise(roadXZ * .24));
+  #ifdef IS_ASPHALT
+    diffuseColor.rgb *= mix(vec3(1.), vec3(.69,.62,.52), uDay);
+  #endif
+  float pavement = mix(.93, 1.07, fxNoise(roadXZ * .24));
   float aggregateFade = 1.0 - smoothstep(.04, .32, length(fwidth(roadXZ)));
   pavement *= 1.0 + (fxNoise(roadXZ * 17.0) - .5) * .30 * aggregateFade;
   #ifdef IS_PAVING
@@ -238,7 +251,9 @@ const APPLY_GLSL = /* glsl */ `
 #ifdef IS_FOLIAGE
   // 叶片透射和树冠内部的天空散射，沿用同一季节色。
   float leafSky = 0.5 + 0.5 * dot(normal, upV);
-  vec3 shadeLift = diffuseColor.rgb * vec3(.92, 1.0, .84);
+  float summerLeaf = (1.0 - uGrassCure) * (1.0 - snow) * uDay;
+  diffuseColor.rgb *= mix(vec3(1.), vec3(1.25,1.09,.84), summerLeaf);
+  vec3 shadeLift = diffuseColor.rgb * vec3(.98, 1.0, .89);
   totalEmissiveRadiance += shadeLift * mix(.032, .32 + .15 * leafSky, uDay) * (1.0 - snow);
 #elif defined(IS_LAWN)
   // 让远景/背阴地面草坪与近处 3D 草叶保持一致的明度与暖绿基调，消除草叶淡出边界色差
@@ -273,10 +288,36 @@ const APPLY_GLSL = /* glsl */ `
 // Rebalance the fully lit surfaces before tone mapping, including lake reflections.
 const NIGHT_SURFACE_GLSL = /* glsl */ `
 #if defined(IS_WATER)
+  #ifndef PN_FULL_WATER
+    // 轻量水面用天空渐变和两组交叉短波，不需要额外绘制一次场景。
+    vec3 viewRay = normalize(cameraPosition - vWorldPosFx);
+    if (viewRay.y > 0.) {
+      vec2 wp = vWorldPosFx.xz;
+      float ripple = sin(dot(wp,vec2(.68,3.3)) + uWaterSeconds * 1.2)
+                   + sin(dot(wp,vec2(-1.3,4.2)) - uWaterSeconds * 1.4);
+      vec3 ray = reflect(-viewRay,normalize(vec3(.031*ripple,1.,.049*ripple)));
+      #ifdef PN_LAKE_MIRROR
+        lakeDistortion = vec2(.003,.008) * ripple;
+      #endif
+      float spec = pow(max(dot(ray, uBuildingSunDir),0.),125.);
+      vec3 lake = mix(vec3(.018,.075,.092),vec3(.33,.53,.69),pow(1.-clamp(mix(viewRay.y,ray.y,.32),0.,1.),3.));
+      outgoingLight = mix(outgoingLight, (lake + spec * vec3(1.,.84,.64)) * uLightTint, .8*uDay*(1.-uIce));
+    }
+  #endif
   outgoingLight *= mix(1.0, .57, smoothstep(.24, 1.0, uNight));
 #elif defined(IS_NIGHT_GROUND) || defined(IS_GRASS) || defined(PN_GROUND)
   float facingSky = inverseTransformDirection(normal, viewMatrix).y;
   outgoingLight *= 1.0 - .27 * smoothstep(.24, 1.0, uNight) * smoothstep(.21, .80, facingSky);
+#endif
+#if defined(PN_GROUND) || defined(IS_LAWN) || defined(IS_NIGHT_GROUND)
+  if (uCanopyRect.z > .0) {
+    vec2 uvShade = (vWorldPosFx.xz - uCanopyRect.xy) / uCanopyRect.zw;
+    float canopy = 1. - texture2D(uCanopyMap, uvShade).r;
+    vec2 sunShift = uBuildingSunDir.xz * 3. / max(.45,uBuildingSunDir.y);
+    float distant = 1. - texture2D(uCanopyMap, uvShade + sunShift / uCanopyRect.zw).r;
+    float warmth = uDay * (1.-uWinterCover) * (1.-uGrassCure*.52);
+    outgoingLight *= 1. - (canopy*.46 + distant*.38) * warmth;
+  }
 #endif
 `;
 

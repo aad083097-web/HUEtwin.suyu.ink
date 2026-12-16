@@ -30,6 +30,13 @@ export function createEnvironmentControls() {
       target = hours;
       transition = { advance: createTimeTransition(displayed, hours - displayed) };
     },
+    // 只偏移本地显示时间，保留世界时钟、暂停状态和演练的优先级。
+    summer(hours, automatic) {
+      reset();
+      season = 'summer';
+      weather = 'sunny';
+      offset = hours - automatic;
+    },
     reset,
     restore(displayed, automatic) {
       reset();

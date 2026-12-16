@@ -592,8 +592,16 @@
 .echo-environment {display:grid;grid-template-columns:max-content minmax(0,1fr);align-items:start;gap:12px}
 .echo-environment-options {display:grid;gap:5px}
 .echo-environment .echo-time-pause {display:block;margin:10px auto 0}
-/* 底部一行：左边「暂停时间」，右边「恢复自动」，各占一半 */
-.echo-environment-actions {grid-column:1/-1;display:flex;gap:8px;margin-top:10px}
+/* 快速光照预设和时间操作 */
+.echo-environment-actions {grid-column:1/-1;display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px}
+.echo-environment .echo-environment-actions button {width:100%;padding-inline:3px}
+@media(max-width:410px) {
+  .echo-environment-actions {grid-template-columns:repeat(2,minmax(0,1fr))}
+}
+@media(orientation:landscape) and (max-height:450px) {
+  .touch-campus .echo-environment {row-gap:6px}
+  .touch-campus .echo-environment-options {gap:3px}
+}
 .echo-environment-actions button {flex:1 1 0;min-width:0;justify-content:center;white-space:nowrap}
 .echo-environment .echo-environment-actions .echo-time-pause {display:block;margin:0;flex:1 1 0}
 .echo-dialog .echo-time-pause[aria-pressed="true"] {background:#dbe9f3;color:var(--blue)}

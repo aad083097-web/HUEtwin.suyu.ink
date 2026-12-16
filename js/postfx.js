@@ -124,7 +124,13 @@ void main(){
     }
   }
 
+  // 轻微的胶片对比度和边缘压光，保持 HUD 与暗部细节。
   c = encode(c);
+  vec2 center = vUv - .5;
+  float luminance = dot(c, vec3(.2126,.7152,.0722));
+  c += (c - luminance) * .075;
+  c += .19 * c * (1. - c) * (2. * c - 1.);
+  c *= 1. - .10 * smoothstep(.06, .52, dot(center,center));
   if (uDither > 0.0) {
     // 电影画质：交错梯度噪声（IGN），比 sin hash 更不容易出条纹；普通档保留旧噪声以免观感漂移
     float n = uDitherIgn > 0.5

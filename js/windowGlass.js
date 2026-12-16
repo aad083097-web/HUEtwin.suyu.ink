@@ -190,6 +190,11 @@ export const APPLY_WINDOW_GLASS_GLSL = /* glsl */ `
     vec3 transmitted = windowRoom(effectiveChart, sightline, effectiveSeed, detail, indoorLight, lightColor);
     outgoingLight += transmitted * interior * interiorFade;
   }
+  // 幕墙在白天以连续的天空渐变为主，入夜保留室内视差和灯光。
+  float altitude = smoothstep(-.23, .34, reflection.y);
+  vec3 glazing = mix(vec3(.027,.069,.109), vec3(.153,.314,.466), altitude);
+  glazing += sky * (.065 + rim * .22);
+  outgoingLight = mix(outgoingLight, glazing * uLightTint, upright * uDay * (.78 + .12 * rim));
 }
 #endif
 `;

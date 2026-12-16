@@ -12,6 +12,7 @@ import { createEnvironmentControls, createTimeTransition, shortestHourDelta } fr
 import { createCampusBatches, splitFenceDetails } from './campusBatches.js?v=20261215-snow';
 import { createSceneVisibility } from './sceneVisibility.js?v=20261215-snow6';
 import { Environment } from './environment.js?v=20261215-snow6';
+import { bakeCanopyShade } from './canopy-shade.js';
 import { setLowCostMaterials } from './materialFx.js';
 import { WeatherSystem } from './weather.js?v=20261210-fog';
 import { SeasonSystem } from './season.js';
@@ -45,7 +46,7 @@ import { createCity } from './city.js';
 import { applyLibraryPreview } from './libraryPreview.js';
 import { loadPureNature, loadGroundMaps } from './pureNatureAssets.js?v=20261211-lakeside';
 import { createPureNaturePlants } from './pureNaturePlants.js?v=20261211-lakeside';
-import { applyPureSurfaces, PURE_WATER, shapeCampusLake } from './pureNatureSurfaces.js?v=20261215-snow';
+import { applyPureSurfaces, lightLakeReflection, PURE_WATER, shapeCampusLake } from './pureNatureSurfaces.js?v=20261215-snow';
 import { createPerformance, MODE_NAMES, MODE_SHORT_SIDE, resizeRenderer } from './performance.js?v=20261215-snow';
 import { DESKTOP_RATIO_CAP } from './render-scale.mjs?v=20261215-snow';
 import { PostFX } from './postfx.js?v=20261211-1080p';
@@ -317,6 +318,7 @@ async function start() {
   // 整套纯自然资源在的时候，水面/岸石也一起换；只有地表贴图时只铺草皮，水和岸保持原样
   const natureSurfaces = nature && surfaceMaps ? applyPureSurfaces(model, surfaceMaps) : null;
   if (!nature && surfaceMaps) applyPureSurfaces(model, surfaceMaps, { groundOnly: true });
+  const lakeReflection = natureSurfaces?.reflection ?? lightLakeReflection(model);
   const underwaterFog=new THREE.FogExp2('#406d74',.16/campus.scale);
   const waterTint=new THREE.Color('#406d74');
   const underwaterBackground=new THREE.Color();
@@ -904,6 +906,7 @@ async function start() {
       for(const point of markedTrees) attachPlacement(point,groundForPlacement(point.x,point.z));
       treeRows=[...treeRows,...rows];
     }
+    bakeCanopyShade(model, treeRows, isMobile);
     if (echoMode) forestAudibility = createForestAudibility(purePlants?.woodlandTrees ?? treeRows, data.species.indexOf('bush'));
   } catch (error) {
     console.error('校园树木加载失败', error);
@@ -1117,6 +1120,10 @@ async function start() {
     }
     return changed || advanced || force;
   };
+  const look = q.get('look');
+  if (echoMode && look !== 'auto') {
+    worldEnvironmentControls.summer(look === 'sunset' ? 18.7 : 15.25, clock.sample().hours);
+  }
   updateWorld(true);
   if (!echoMode && !touchMode && isDebug) {
     if (q.get('season')) { season.set(q.get('season')); season.blend.jump(); }
@@ -1659,7 +1666,13 @@ async function start() {
           scene.background=background;
           env.sky.visible=sky;
         }
-      } else postfx.render(scene, liveCamera);
+      } else {
+        // 触屏设备仅高画质开低分辨率倒影。
+        const mode = performanceSettings.mode;
+        const mirrorMode = touchMode ? (mode === 'high' ? 'balanced' : 'low') : mode;
+        lakeReflection.render(renderer, scene, liveCamera, env.sky, mirrorMode, currentClimate.ice);
+        postfx.render(scene, liveCamera);
+      }
       // 世界内的名字/牌子：用刚渲染这一帧的相机矩阵投影，避免文字比画面落后一帧（会看着偏）
       game?.filming?.tour?.afterRender?.();
       syncScreenLabels(liveCamera);

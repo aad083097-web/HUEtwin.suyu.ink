@@ -105,6 +105,7 @@ export class Environment {
     // 阴影框半径（米）：null = 按相机自动。手机档收窄到眼前一圈，
     // 阴影 pass 的 draw call 直接按面积比例下降，阴影也更清晰。
     this.shadowRadius = null;
+    this.shadowForward = new THREE.Vector3();
     // 画质档：>=2（高画质/电影/4K）用更软的半影，让阴影边缘像真实阳光那样过渡
     this.qualityLevel = 2;
     this.shadowRadiusPx = 1.6;
@@ -126,7 +127,15 @@ export class Environment {
     }
     if (this.shadowRadius) {
       const h = Math.max(0, p.y - this.ground - 2);
-      r = view.flying ? Math.max(this.shadowRadius, clamp(h * 1.6 + 60, this.shadowRadius, 360)) : this.shadowRadius;
+      const aerial = view.flying || h > 12;
+      r = aerial ? clamp(h * 2.15 + 75, this.shadowRadius, 500) : this.shadowRadius;
+      if (aerial && (view.walking || view.flying)) {
+        // 俯拍让阴影覆盖镜头前方的建筑，步行原地转身仍用稳定的整圈阴影。
+        const forward = camera.getWorldDirection(this.shadowForward);
+        const reach = Math.min(.66 * r, h / Math.max(.24, -forward.y));
+        cx += forward.x * reach;
+        cz += forward.z * reach;
+      }
     }
     const moved = Math.hypot(cx - sh.x, cz - sh.z) > sh.r * 0.10;
     const resized = r > sh.r * 1.08 || r < sh.r * 0.7;
@@ -269,7 +278,7 @@ export class Environment {
     this.renderer.toneMappingExposure = p.exposure;
 
     this.scene.fog.color.copy(p.fogColor);
-    this.scene.fog.density = p.fogDensity;
+    this.fogDensity = this.scene.fog.density = p.fogDensity;
     fx.uFogSunDir.value.copy(p.sunDir);
     fx.uFogSunColor.value.copy(p.sunTint.color).multiplyScalar(Math.min(p.sunTint.scale, 1.3));
     fx.uFogSunK.value = p.fogSunK;
@@ -298,7 +307,7 @@ export class Environment {
     u.uBurn.value = sky.burn;
     this.flashBase = p.flash;                          // 实际闪烁强度在 tick() 里按时间算，这里只存“这个天气下有多少闪电”
     u.uFogColor.value.copy(p.fogColor);
-    u.uFog.value = clamp((p.fogDensity - 0.0003) / 0.0012, 0, 1);
+    u.uFog.value = clamp((p.fogDensity - 0.00075) / 0.0012, 0, 1);
     u.uDenseFog.value = p.denseFog;
     u.uNight.value = smoothstep(-p.sunElevation, -2, 10) * (1 - p.overcast * 0.85);
     u.uGain.value = 1;
@@ -334,6 +343,10 @@ export class Environment {
   /** 天空跟着相机走，永远在最远处；阴影范围跟着视野走。view：{ walking, flying, target } */
   follow(camera, view) {
     this.sky.position.copy(camera.position);
+    // 高空俯视时保留地表层次，不削弱雾天和晨雾。
+    if (this.fogDensity < .001) {
+      this.scene.fog.density = this.fogDensity / (1 + Math.max(0, camera.position.y - this.ground - 65) * .0016);
+    }
     if (this.sun.castShadow) {
       if (view) this.#fitShadow(camera, view);
     } else {
@@ -346,6 +359,7 @@ export class Environment {
   tick(dt) {
     this.time += dt;
     this.skyU.time.value = this.time;
+    fx.uWaterSeconds.value = this.time;
     this.envWait -= dt;
     if (this.envDirty && this.envWait <= 0 && this.envEnabled !== false) {
       this.envDirty = false;
