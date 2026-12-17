@@ -291,6 +291,20 @@ for (const zone of zones.values()) {
     }
   }
 }
+// dedup can share a sequential index accessor between unrelated meshes.
+// Detach before *any* simplification, including a zero-area proxy.
+function detachShared(primitive) {
+  const shared = accessor => accessor.listParents().some(p=>p!==root && p!==primitive);
+  const index=primitive.getIndices();
+  if (index && shared(index)) primitive.setIndices(index.clone());
+  for (const semantic of primitive.listSemantics()) {
+    const attr=primitive.getAttribute(semantic);
+    if (shared(attr)) primitive.setAttribute(semantic,attr.clone());
+  }
+}
+const retained = new Map();
+for (const mesh of root.listMeshes()) for (const p of mesh.listPrimitives())
+  if (p.getIndices()) retained.set(p,p.getIndices().getCount());
 function emptyPrimitive(primitive, bounds) {
   const cx = (bounds.min[0] + bounds.max[0]) * .5;
   const cy = (bounds.min[1] + bounds.max[1]) * .5;
@@ -312,6 +326,8 @@ function emptyPrimitive(primitive, bounds) {
 
 for (const zone of zones.values()) {
   for (const entry of zone.items) {
+    retained.delete(entry.item.primitive);
+    detachShared(entry.item.primitive);
     entry.trianglesAfter = EMPTY_PROXY
       ? emptyPrimitive(entry.item.primitive, entry.item.bounds)
       : (simplifyPrimitive(entry.item.primitive, RATIO, true) ?? entry.trianglesBefore);
@@ -320,6 +336,8 @@ for (const zone of zones.values()) {
 }
 let softenBefore = 0, softenAfter = 0;
 for (const entry of soften) {
+  retained.delete(entry.primitive);
+  detachShared(entry.primitive);
   softenBefore += entry.triangles;
   softenAfter += simplifyPrimitive(entry.primitive, entry.ratio) ?? entry.triangles;
 }
@@ -419,6 +437,9 @@ log(`最大区块 ${biggest.file} ${(biggest.bytes / 1024).toFixed(0)}KB`);
 
 // ——— 5. 主包：贴图 WebP + 几何 Draco ————————————————
 await doc.transform(textureCompress({ encoder: sharp, targetFormat: 'webp', resize: [1024, 1024] }));
+for (const [p,count] of retained) {
+  if (p.getIndices().getCount() !== count) throw Error('主包几何被流式拆分意外修改：'+p.getMaterial()?.getName());
+}
 await doc.transform(draco({ quantizePosition: 16, quantizeNormal: 10, quantizeTexcoord: 12 }));
 const glb = Buffer.from(await io.writeBinary(doc));
 const revision = createHash('sha256').update(glb).digest('hex').slice(0, 16);

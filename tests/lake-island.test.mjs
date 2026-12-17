@@ -6,8 +6,8 @@ import { createRequire, registerHooks } from 'node:module';
 const require = createRequire(import.meta.url);
 const get = path => readFileSync(new URL(path, import.meta.url));
 const asset = name => get('../models/campus-blocks/' + name);
-const CAP = 'lake_crescent_island__湖心岛植被';
-const BASE = '校园地表 · 连续底面';
+const CAP = '精工湖 · 岛顶';
+const BASE = '校区_06-04_5';
 const WATER = 'QGIS 水面 · 精工湖';   // 整校模型里的湖面名（旧分块里叫 lake__校园湖水）
 
 function nodeTriangles(draco, file, name) {

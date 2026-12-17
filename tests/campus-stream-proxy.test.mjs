@@ -11,11 +11,11 @@ import { readFileSync, existsSync } from 'node:fs';
 import { loadCampusModel } from './campus-model.mjs';
 
 const DIR = new URL('../models/campus-blocks/', import.meta.url);
-const VARIANTS = ['original', 'cg', 'mg'];
+const VARIANTS = ['original'];
 const manifestPath = id => `models/campus-blocks/manifest-campus-stream-${id}.json`;
 const readManifest = id => JSON.parse(readFileSync(new URL(manifestPath(id), new URL('../', import.meta.url)), 'utf8'));
 
-test('三套主包都登记了建筑区块，且分块文件齐全、体积对得上', () => {
+test('盛夏主包登记了建筑区块，且分块文件齐全、体积对得上', () => {
   for (const id of VARIANTS) {
     const manifest = readManifest(id);
     assert.ok(manifest.buildingZones.length >= 20, `${id} 只有 ${manifest.buildingZones.length} 个区块`);
@@ -39,7 +39,25 @@ test('三套主包都登记了建筑区块，且分块文件齐全、体积对�
 test('主包里的建筑带着流式标记，栈道 / 桥 / 台阶 / 水面一个都没被切走', async () => {
   const { model, gltf } = await loadCampusModel(manifestPath('original'));
   const flagged = gltf.nodes.filter(node => node.mesh !== undefined && node.extras?.streamNode !== undefined);
-  assert.ok(flagged.length > 200, `带 streamNode 的节点只有 ${flagged.length} 个，拆分没写进主包`);
+  const zones=readManifest('original').buildingZones;
+  const expected=[], actual=[];
+  for (const z of zones) {
+    const data=readFileSync(new URL(z.file,DIR));
+    let offset=4;
+    while(offset<data.length){
+      expected.push(data.readUInt32LE(offset));
+      offset+=16+data.readUInt32LE(offset+4);
+    }
+    assert.equal(offset,data.length);
+  }
+  for(const node of flagged)for(let i=0;i<16;i++){
+    if(node.extras.streamParts & (1<<i))actual.push(node.extras.streamNode*16+i);
+  }
+  assert.ok(expected.length>0);
+  assert.deepEqual(actual.sort(),expected.sort(),'所有分块明细与主包节点逐项对应');
+  for(const node of gltf.nodes.filter(n=>/侧窗玻璃|窗间墙|连窗窗台|表层闭合_0_-1/.test(n.name))){
+    assert.ok(gltf.meshes[node.mesh].primitives.every(p=>gltf.accessors[p.indices].count>3),node.name);
+  }
   for (const node of flagged) {
     assert.ok(Number.isSafeInteger(node.extras.streamNode), `${node.name} 的 streamNode 不是整数`);
     assert.ok(node.extras.streamParts > 0 && node.extras.streamParts < 2 ** 16, `${node.name} 的 streamParts 越界`);

@@ -33,6 +33,7 @@ const SUPPORT_PROBES = [[.35, 0], [-.35, 0], [0, .35], [0, -.35], [.5, .5], [-.5
 
 export async function createCampusPhysics(campus, treeRows = [], groundAt, onIceImpact) {
   await RAPIER.init();
+  const mobile=!!campus.mobile;
   const world = new RAPIER.World({ x: 0, y: -9.81, z: 0 });
   const model = campus.model;
   const picked = new Set(campus.pick.meshes);
@@ -40,6 +41,7 @@ export async function createCampusPhysics(campus, treeRows = [], groundAt, onIce
   const scale = campus.scale;
   const inv = model.matrixWorld.clone().invert();
   const matrix = new THREE.Matrix4(), point = new THREE.Vector3();
+  const upperGround = new Set();
   const floors = new Set(), lawns = new Set(), water = new Set(), roads = new Set();
   const waterBounds = [];
   const stepSurfaces = new Map();
@@ -51,7 +53,7 @@ export async function createCampusPhysics(campus, treeRows = [], groundAt, onIce
     const a = mesh.geometry.attributes.position, idx = mesh.geometry.index;
     if (a.count < 3) return;
     matrix.multiplyMatrices(inv, mesh.matrixWorld);
-    const vertices = new Float32Array(a.count * 3);
+    let vertices = new Float32Array(a.count * 3);
     // Fitted turf supplies the dry ground. The continuous export base is the
     // fallback lake bed and must sit far enough below the water for swimming.
     const bedDrop = drySupport &&
@@ -74,7 +76,61 @@ export async function createCampusPhysics(campus, treeRows = [], groundAt, onIce
       for (let i = 0; i < a.count; i++) indices[i] = i;
     }
     if (indices.length < 3 || indices.length % 3) return;
-    const desc = RAPIER.ColliderDesc.trimesh(vertices, indices, RAPIER.TriMeshFlags.FIX_INTERNAL_EDGES_TWO_SIDED);
+    // Keep all walkable surfaces. For tall mixed tiles retain the lower shell,
+    // without uploading unused roof and facade vertices to the WASM heap.
+    if(mobile && !isWater && (!isRoad || mesh.material?.name==="石材 4") && mesh.parent && !mesh.userData.dryTurfSupport){
+      const tag=(mesh.userData.name||mesh.name)+' '+(mesh.material?.name||'');
+      // Decorative glazing belongs to the off-campus skyline. Keep its walls.
+      if (minZ > 645.5 && mesh.material?.name === '住宅玻璃 59') return;
+      const keepWalkable = /水岸亭_|航拍表面 · grass|校园材质 (?:16|17|62)$|连廊|平台门|门槛|封墙|楼梯|第一公共教学楼|第二公共教学楼|校区_0[567]-0[56]_.*石材 4/.test(tag);
+      if(!keepWalkable && /栅栏|铁艺|百叶|格栅|装饰条|窗台 · 浅灰石|窗洞 · 背阴陶砖|座椅|座席|筒瓦|线脚|遮阳板|围网|窗框|栏杆|扶手|看台座/.test(tag))return;
+      const terrain=/地表|道路|台阶|楼梯|草地|草坪|草坡|山体|桥|栈道|步道|广场|铺装|屋顶平台|坡道|看台.*通道|跑道|球场|湿地|操场|岛|宿舍房间|地形/.test(tag);
+      if(!terrain && !keepWalkable){
+        const remap=new Uint32Array(a.count),compact=new Float32Array(vertices.length);
+        const used=new Uint32Array(indices.length);
+        let n=0,k=0;
+        for(let j=0;j<indices.length;j+=3){
+          const i=indices[j]*3,b=indices[j+1]*3,c=indices[j+2]*3;
+          if(Math.min(vertices[i+1],vertices[b+1],vertices[c+1])>3.4)continue;
+
+          for(let t=j;t<j+3;t++){
+            const old=indices[t];
+            if(!remap[old]){
+              compact.set(vertices.subarray(old*3,old*3+3),n*3);
+              remap[old]=++n;
+            }
+            used[k++]=remap[old]-1;
+          }
+        }
+        if(!k)return;
+        indices=used.subarray(0,k);vertices=compact.subarray(0,n*3);
+      }
+    }
+    if(mobile){
+      // Exact vertex welding: UV seams and split normals don't affect collision.
+      const map=new Uint32Array(vertices.length/3);
+      const slots=new Uint32Array(2**Math.ceil(Math.log2(map.length*2))),mask=slots.length-1;
+      const bits=new Uint32Array(vertices.buffer,vertices.byteOffset,vertices.length);
+      let count=0;
+      for(let i=0;i<vertices.length;i+=3){
+        let slot=(Math.imul(bits[i],73856093)^Math.imul(bits[i+1],19349663)^Math.imul(bits[i+2],83492791))>>>0;
+        slot=(slot^(slot>>>16))&mask;
+        while(slots[slot]){
+          const offset=(slots[slot]-1)*3;
+          if(vertices[i]===vertices[offset]&&vertices[i+1]===vertices[offset+1]&&vertices[i+2]===vertices[offset+2])break;
+          slot=(slot+1)&mask;
+        }
+        let index=slots[slot]-1;
+        if(index<0){
+          index=count++;slots[slot]=index+1;
+          vertices.copyWithin(index*3,i,i+3);
+        }
+        map[i/3]=index;
+      }
+      vertices=vertices.subarray(0,count*3);
+      indices=indices.map(i=>map[i]);
+    }
+    const desc = RAPIER.ColliderDesc.trimesh(vertices, indices, mobile?0:RAPIER.TriMeshFlags.FIX_INTERNAL_EDGES_TWO_SIDED);
     if (isWater) desc.setSensor(true);
     const collider = world.createCollider(desc);
     if (!drySupport && (mesh.userData.name || mesh.name) === '校园地表 · 连续底面') {
@@ -105,6 +161,13 @@ export async function createCampusPhysics(campus, treeRows = [], groundAt, onIce
       }
     }
     if (isRoad) roads.add(collider.handle);
+    // A secondary foot probe must not snap to roofs, bridges, the deep
+    // export base or the flat underlay underneath the actual slopes.
+    const surfaceName = mesh.userData.name || mesh.name;
+    if (!isWater && !/底板|补缺|连续底面|屋顶|平台|栈道|桥/.test(surfaceName)
+        && /航拍表面 · grass|精工湖土质步道|^道路 7$|浅砖红铺砖|广场浅灰石砖|中性灰水泥石子|^铺装 5$/.test(mesh.material?.name || '')) {
+      upperGround.add(collider.handle);
+    }
     // 这块网格是不是「地面」：按三角形法线的面积加权，平均 |ny| 高 = 平平地铺在地上。
     // 不能用包围盒厚度判：2 米高的围墙厚度也只有 2 米，会被误当成地面（骑车直接穿墙）。
     let groundLike = false;
@@ -338,6 +401,12 @@ export async function createCampusPhysics(campus, treeRows = [], groundAt, onIce
     if (closest < Infinity) return y - closest * scale;
   }
 
+  const isUpperGround = collider => upperGround.has(collider.handle);
+  function upperAt(x,z,top,depth) {
+    const y = rayY(x,z,top,depth,isUpperGround,true);
+    return y !== undefined && toY(y) > -2.55 ? y : undefined;
+  }
+
   function onlyFloorContacts() {    const count = controller.numComputedCollisions();
     if (!count) return false;
     for (let i = 0; i < count; i++) {
@@ -482,6 +551,7 @@ export async function createCampusPhysics(campus, treeRows = [], groundAt, onIce
       return list;
     },
     ...(audit ? { audit, auditSkip: Object.fromEntries(audit.skipNames), auditSkipped: [...audit.skipNames.keys()] } : {}),
+    upperAt,
     terrain(x, z, top) { return rayY(x, z, top, top - origin.y + 60 * scale, c => floors.has(c.handle)); },
     support(x, z, top, depth = 240 * scale, waterSurface) {
       const base = solidAt(x, z);
@@ -609,6 +679,18 @@ export async function createCampusPhysics(campus, treeRows = [], groundAt, onIce
           result.x*wanted.x+result.z*wanted.z<distanceSq*.70) {
         const step=climbBikeLip(eyePosition,eye,center,wanted);
         if (step) {result=step;grounded=true;}
+      }
+      // After the capsule sweep, correct small downward penetrations at
+      // triangle boundaries. Keep XY and never step through a ceiling.
+      if ((mode === 'walk' || mode === 'ride') && dy <= 0 && (wasGrounded || grounded)) {
+        const x=eyePosition.x+result.x*scale, z=eyePosition.z+result.z*scale;
+        const start=eyePosition.y-eye*scale;
+        const floor=upperAt(x,z,start+.32*scale,.76*scale);
+        if (floor!==undefined && floor > start+(result.y+.015)*scale &&
+            floor <= start+.32*scale && this.clearAt(x,floor,z)) {
+          result.y=(floor-start)/scale+SKIN;
+          grounded=true;
+        }
       }
       let ceiling = false;
       if (dy > 0) {

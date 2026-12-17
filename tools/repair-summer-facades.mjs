@@ -1,7 +1,7 @@
 // Operate on the integrated summer export, before Draco and zone splitting.
 import { BoxGeometry } from '../libs/three/build/three.module.js';
 
-export function repairSummer(doc, scene) {
+export function repairSummer(doc, scene, groundFaces=[], seamFaces=[]) {
   const root=doc.getRoot(), buffer=root.listBuffers()[0];
   const nodes=new Map(root.listNodes().map(n=>[n.getName(),n]));
   if(!nodes.has('第二公共教学楼_4') || !nodes.has('校区_05-05_13')) return;
@@ -23,6 +23,26 @@ export function repairSummer(doc, scene) {
       .setIndices(attr('SCALAR',new Uint32Array(idx)));
     if(uv)p.setAttribute('TEXCOORD_0',attr('VEC2',new Float32Array(uv)));
     scene.addChild(doc.createNode(name).setMesh(doc.createMesh(name).addPrimitive(p)));
+  }
+  // Triangulated negative space only. Keep each group local to minimise
+  // Draco quantisation error; rendering and Rapier use these same faces.
+  for(const [faces,kind] of [[groundFaces,"表层闭合"],[seamFaces,"分区边缘"]]){
+  const cells=new Map();
+  for(const tri of faces){
+    const [a,b,c]=tri;
+    const cell=Math.floor(a[0]/120)+'_'+Math.floor(a[2]/120);
+    if(!cells.has(cell))cells.set(cell,{xyz:[],uv:[],idx:[],normal:[]});
+    const {xyz,uv,idx,normal}=cells.get(cell);
+    const ny=(b[2]-a[2])*(c[0]-a[0])-(b[0]-a[0])*(c[2]-a[2]);
+    if(Math.abs(ny)<.000001)continue;
+    for(const [x,h,z] of ny>0?tri:[a,c,b]){
+      idx.push(xyz.length/3);
+      xyz.push(x,h,z);
+      normal.push(0,1,0);uv.push(x/6,z/6);
+    }
+  }
+  for(const [cell,g] of cells)
+    emit('校园草地 · '+kind+'_'+cell,material('航拍表面 · grass'),g.xyz,g.normal,g.idx,g.uv);
   }
   let seq=0;
   function box(label,mat,x,y,z,w,h,d){

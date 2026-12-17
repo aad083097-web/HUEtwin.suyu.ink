@@ -19,13 +19,13 @@ import { loadCampusModel } from './campus-model.mjs';
 const LANDMARKS = [
   '第一操场__第一操场蓝色跑道',
   '第一操场__草坪深色',
-  'QGIS 道路 · 水泥',
-  'QGIS 广场 · 第二餐厅南广场',
-  '情人坡__校园草地',
-  'wetland_boardwalk__湿地栈道深红褐木',
-  '体育中心__体育中心看台灰色通道',
+  '校区_04-05_8',
+  '土木工程学院 · 落地圆角铺坪',
+  '情人坡 · 山路接坡',
+  '湿地栈道 · 贴地接路与跨水桩',
+  '体育中心 · 西侧环路',
   '一二社区之间的篮球场和排球场__排球场深青绿铺装',
-  'west_lotus_footbridge__湖岸石材',
+  '水岸亲水亭与台阶平台_1',
 ];
 
 // 整校模型解一次，两个用例共用（解码 + 建几何约 1 秒）。
@@ -83,6 +83,10 @@ test('整校地面：没有掉洞、没有塌陷，地标处站的就是它自�
       sampled++;
       const terrain = physics.terrain(x, z, 120);
       if (terrain === undefined) continue;
+      // Water sensors sit above steep submerged banks. Those banks are
+      // swimming terrain, not a walkable floor. Test bridges above water.
+      const water = physics.water(x,z,120,180);
+      if (water !== undefined && terrain < water) continue;
       withTerrain++;
       const support = physics.support(x, z, 120);
       if (!Number.isFinite(support)) { holes.push([+x.toFixed(1), +z.toFixed(1), +terrain.toFixed(2)]); continue; }
@@ -123,3 +127,33 @@ test('整校地面：没有掉洞、没有塌陷，地标处站的就是它自�
   assert.deepEqual(failures, [], failures.join('；'));
   assert.ok(checked >= 6, `只验到 ${checked} 个地标，样本太少`);
 }, { timeout: 300000 });
+
+test('手机和桌面连续跨过高处草地分块线、北岸与路肩，两端连廊门均拦住玩家', async () => {
+  const {model,pick}=await ready;
+  const {createCampusPhysics}=await import('../js/campusPhysics.js');
+  for(const mobile of [true,false]){
+    const physics=await createCampusPhysics({model,scale:1,pick:{meshes:pick},mobile},[]);
+    for(const [x,z,dx,dz,top,steps] of [
+      [-5,-516,.08,0,24,100],[35,-379,0,.08,1,265],[-53,-29,0,.08,1,65],
+      [174,-24,0,.08,9,150],[174,-40,0,-.08,9,150],
+      [60,-525,.06,0,24,155],[0,-510,.06,0,33,155],
+    ]){
+      const y=physics.support(x,z,top);
+      assert.ok(Number.isFinite(y));
+      if(top>10)assert.ok(y>15,'起点必须在山坡上');
+      const p={x,y:y+1.705,z};
+      let grounded=true,dy=-.01;
+      for(let i=0;i<steps;i++){
+        const delta=physics.move(p,1.68,dx,dy,dz,'walk',grounded);
+        p.x+=delta.x;p.z+=delta.z;p.y+=delta.y;
+        grounded=delta.grounded;dy=grounded?-.01:dy-.005;
+        const floor=physics.upperAt(p.x,p.z,top+6,50);
+        if(floor!==undefined)assert.ok(p.y-1.68>=floor-.06,JSON.stringify({mobile,x,z,i,p,floor}));
+      }
+      if(x===174){
+        assert.ok(p.y>10);
+        assert.ok(dz>0?p.z< -15.5&&p.z> -16.4:p.z> -48.5&&p.z< -47.5);
+      }else assert.ok(Math.hypot(p.x-x,p.z-z)>.7*steps*Math.hypot(dx,dz));
+    }
+  }
+});

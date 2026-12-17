@@ -2,7 +2,7 @@
 // --uncompressed 输出作为 build-campus-stream.mjs 的输入。输出目录会被清理。
 import { createHash } from 'node:crypto';
 import { readFileSync, writeFileSync, mkdirSync, rmSync, readdirSync } from 'node:fs';
-import { gzipSync } from 'node:zlib';
+import { gzipSync, gunzipSync } from 'node:zlib';
 import { join, basename } from 'node:path';
 
 const CLI = '/Users/suyu/.npm-global/lib/node_modules/@gltf-transform/cli/node_modules';
@@ -317,7 +317,15 @@ if (refStelePath) {
 }
 
 import {repairSummer} from './repair-summer-facades.mjs';
-repairSummer(doc,scene);
+const surface = args.find(a=>a.startsWith('--surface='))?.slice(10);
+// The measured elevation seams are tied to this exact export, never to a later GLB.
+const summerHash='1e3332ab93b3736cb6ef5b4659e4b7e59c727ab09c866a68d686660747e40fa3';
+if(createHash('sha256').update(readFileSync(inputPath)).digest('hex')===summerHash) {
+  const survey=surface ? readFileSync(surface,'utf8') :
+    gunzipSync(readFileSync(new URL('./summer-upper-1e3332ab.json.gz',import.meta.url)));
+  const seams=surface ? [] : JSON.parse(gunzipSync(readFileSync(new URL('./summer-seams-1e3332ab.json.gz',import.meta.url))));
+  repairSummer(doc,scene,JSON.parse(survey),seams);
+}
 // 2. 合并重复材质/贴图 + 清理冗余 + WebP（如带 --uncompressed 则暂不做 Draco，交给 build-campus-stream 拆分 42 分区后再 Draco）
 const transforms = [
   dedup(),

@@ -41,7 +41,7 @@ export function readGlb(manifestPath = MANIFEST) {
 
 // 解一个节点的所有三角（扁平成 xyz 序列），失败返回 null。
 export function decodeNode(draco, file, jsonSize, gltf, name) {
-  const node = gltf.nodes.find(item => item.name === name);
+  const node = typeof name === 'object' ? name : gltf.nodes.find(item => item.name === name);
   if (!node || node.mesh === undefined) return null;
   const positions = [];
   for (const primitive of gltf.meshes[node.mesh].primitives) {
@@ -81,15 +81,19 @@ export async function loadCampusModel(manifestPath = MANIFEST) {
   for (const node of gltf.nodes) {
     if (node.mesh === undefined) continue;
     const name = node.name || gltf.meshes[node.mesh].name || `mesh-${node.mesh}`;
-    const positions = decodeNode(draco, file, jsonSize, gltf, name);
+    // 区块允许同名。用节点本身解码，避免重复第一块并漏掉后面的几何。
+    const positions = decodeNode(draco, file, jsonSize, gltf, node);
     if (!positions) continue;
     const geometry = new THREE.BufferGeometry();
     geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
     geometry.computeVertexNormals();
-    const mesh = new THREE.Mesh(geometry, new THREE.MeshStandardMaterial({name}));
+    const materials = gltf.meshes[node.mesh].primitives.map(p =>
+      new THREE.MeshStandardMaterial({name:gltf.materials[p.material]?.name || name}));
+    const mesh = new THREE.Mesh(geometry, materials.length === 1 ? materials[0] : materials);
     mesh.name = name;
     mesh.userData.name = name;
     if (node.translation) mesh.position.fromArray(node.translation);
+    if (node.rotation) mesh.quaternion.fromArray(node.rotation);
     if (node.scale) mesh.scale.fromArray(node.scale);
     model.add(mesh);
     pick.push(mesh);

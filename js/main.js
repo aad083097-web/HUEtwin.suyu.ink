@@ -1057,7 +1057,7 @@ async function start() {
     try {
       const { createCampusPhysics, error } = await physicsModule;
       if (error) throw error;
-      const physics = await createCampusPhysics(campus, treeRows, treeGroundAt,
+      const physics = await createCampusPhysics({...campus,mobile:isMobile}, treeRows, treeGroundAt,
         broken => gameAudio?.iceCrack?.(broken));
       updateLakeIce = attachLakeIce(physics.lakeIce.mesh, campus, physics.lakeIce);
       walk = new Walk(camera, canvas, campus, interaction, physics, requestRender);

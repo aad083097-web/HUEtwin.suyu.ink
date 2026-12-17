@@ -45,7 +45,9 @@ export function isStreamableBuilding(name = '', materialNames = [], triangles = 
   // 太小：切开只是把一次请求换成几十次，净亏。
   // 图书馆立面窗框仅 6772 三角，留在主包保持 100% 原始精度，杜绝隔湖远看时窗框简化成大块黑影。
   if (!(triangles >= minTriangles)) return false;
-  if (/图书馆|仅渲染用窗洞收边/.test(name)) return false;
+  if (/图书馆|仅渲染用窗洞收边|窗洞 · 背阴陶砖|窗台 · 浅灰石|^校区_0[56]-08_2$/.test(name)) return false;
+  // The numbered tiles include playing fields, not just facade detail.
+  if (materialNames.includes('校园材质 16')) return false;
   if (FLAT_SURFACE.test(name) || VEGETATION.test(name) || DECAL.test(name)) return false;
   // 名字没给出语义时，退回看材质：拷了铺装/草地的材质就不是楼。
   if (materialNames.some(material => material && FLAT_MATERIAL.test(material))) return false;
@@ -67,9 +69,9 @@ const TERRAIN_SOFT = /草[坪坡地带面]|土坡|护岸|岸坡|景观|缓坡|�
  * @param {number} [ratio] 地形简化比例，默认 0.45
  */
 export function softenRatio(name = '', materialNames = [], triangles = 0, ratio = .45) {
-  // These tiles share shoreline vertices with the lake bed. Dropping the
-  // shallow shelf interpolates lawn roots down to the submerged base.
-  if (/^校区_0[56]-0[34]_/.test(name) && materialNames.some(m=>/grass/i.test(m))) return 1;
+  // Shared tiles contain the walkable surface and submerged base together.
+  // Simplifying a tile can replace a flat shelf with a slope into the base.
+  if (materialNames.includes('航拍表面 · grass')) return 1;
   if (UNTOUCHABLE.test(name) || DECAL.test(name)) return 1;
   if (!(triangles >= 3000)) return 1;   // 小件简化省不了几个字节，还容易缺胳膊
   const terrain = TERRAIN_SOFT.test(name)
