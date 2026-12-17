@@ -14,11 +14,11 @@
 使用支持 `node:sqlite` 的 Node.js，建议 Node.js 24。项目的浏览器依赖已随工程提供。克隆后在仓库根目录运行：
 
 ```sh
-node serve.mjs 8768
+node serve.mjs 8765
 node --test tests/*.test.mjs
 ```
 
-然后打开 [进入游戏](http://127.0.0.1:8768/model-v2/?echo=1) 或 [校园地图](http://127.0.0.1:8768/model-v2/?view=overview)。本地数据库默认位于 `state/echo.sqlite`，可用 `ECHO_DB` 指定其他路径。无 AI 配置时仍可探索、推进主线和骑行。
+然后打开 [进入游戏](http://127.0.0.1:8765/model-v2/?echo=1) 或 [校园地图](http://127.0.0.1:8765/model-v2/?view=overview)。本地数据库默认位于 `state/echo.sqlite`，可用 `ECHO_DB` 指定其他路径。无 AI 配置时仍可探索、推进主线和骑行。
 
 ## 项目文档
 

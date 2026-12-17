@@ -1,20 +1,76 @@
 import * as THREE from 'three';
+import { createLakeReflection } from './lake-reflection.js';
 import { patchMaterial } from './materialFx.js';
+import { looksLawn } from './lawn-surface.mjs?v=20261215-snow';
 
-export const PURE_WATER = /湖水$|湿地水$|景观池塘灰绿水$|池塘\s*·\s*清蓝水面$/;
+// 整校模型的湖面名（QGIS 水面 · 精工湖 / 水面 01…）也要认，否则不算水：不能游泳、不结冰、树和灯会种进水里。
+export const PURE_WATER = /湖水$|湿地水$|景观池塘灰绿水$|池塘\s*·\s*清蓝水面$|^QGIS 水面 · |^湖水(?:\s+\d+)?$|^Pure Nature · 湖水 · /;
 const CAMPUS_LAKE = 'lake__校园湖水';
 const LAKE_BANK = 'lake_natural_bank__精工湖自然岸坡';
 const LAKE_BED = 'lake__精工湖底地面';
 
 export function shapeCampusLake(model) {
-  let lake, bank;
+  let lake, bank, qgisLake, islandTop, fittedTurf;
+  const islandParts = [];
+  const islandFoliage = /湖心岛植被|夏季树冠/;
   model.updateMatrixWorld(true);
   model.traverse(mesh=>{
-    if(!mesh.isMesh) return;
     const name=mesh.userData.name||mesh.name;
+    if (/^lake_(?:crescent_island|island_trees)__/.test(name) &&
+        !/^lake_(?:crescent_island|island_trees)__/.test(mesh.parent?.userData.name||mesh.parent?.name||'')) {
+      islandParts.push(mesh);
+      if (name.endsWith('湖心岛植被')) islandTop=mesh;
+    }
+    if(!mesh.isMesh) return;
+    if(mesh.userData.fittedTurf) fittedTurf=mesh;
     if(name===CAMPUS_LAKE) lake=mesh;
     if(name===LAKE_BANK) bank=mesh;
+    if(name==='QGIS 水面 · 精工湖') qgisLake=mesh;
   });
+  if (qgisLake && islandTop && !model.userData.islandAtWaterline) {
+    const waterY = new THREE.Box3().setFromObject(qgisLake,true).max.y;
+    const islandBounds = new THREE.Box3().setFromObject(islandTop,true);
+    const islandY = islandBounds.max.y;
+    const offset = waterY + .065 * model.scale.y - islandY;
+    const position = new THREE.Vector3();
+    for (const part of islandParts) {
+      part.getWorldPosition(position);
+      position.y += offset;
+      part.position.copy(part.parent.worldToLocal(position));
+      const name=part.userData.name||part.name;
+      if (!islandFoliage.test(name)) continue;
+      part.traverse(mesh=>{
+        if (!mesh.isMesh) return;
+        const tint = material => {
+          const copy = material.clone();
+          delete copy.userData.fxPatched;
+          patchMaterial(copy,name.endsWith('湖心岛植被')?'lawn':'veg');
+          return copy;
+        };
+        mesh.material = Array.isArray(mesh.material) ? mesh.material.map(tint) : tint(mesh.material);
+      });
+    }
+    // The grass infill treats the water mesh's island cutout as dry land.
+    // Remove that flat infill above this island so its own shore supplies the floor.
+    if (fittedTurf?.geometry.index) {
+      const source = fittedTurf.geometry;
+      const indices = [];
+      const v = new THREE.Vector3();
+      const margin = .45 * model.scale.x;
+      for (let i=0; i<source.index.count; i+=3) {
+        const triangle = [source.index.getX(i),source.index.getX(i+1),source.index.getX(i+2)];
+        const islandInfill = triangle.every(index=>{
+          v.fromBufferAttribute(source.attributes.position,index).applyMatrix4(fittedTurf.matrixWorld);
+          return v.y > islandY && v.x > islandBounds.min.x-margin && v.x < islandBounds.max.x+margin &&
+            v.z > islandBounds.min.z-margin && v.z < islandBounds.max.z+margin;
+        });
+        if (!islandInfill) indices.push(...triangle);
+      }
+      source.setIndex(indices);
+    }
+    model.userData.islandAtWaterline = true;
+    model.updateMatrixWorld(true);
+  }
   if(!lake||!bank) return;
   const scale=model.scale.y;
   const vertex=new THREE.Vector3();
@@ -64,7 +120,7 @@ export function shapeCampusLake(model) {
   lake.castShadow=false;
 }
 
-const LANDSCAPE_MESH = /草地|草坪|草坡|树池|绿篱底|地被种植带|草面/;
+const LANDSCAPE_MESH = /草地|草坪|草坡|土坡|树池|绿篱底|地被种植带|草面/;
 const SHORE_SIZE = 256;
 
 function withSurface(material, cacheKey, uniforms, common, surface) {
@@ -97,7 +153,7 @@ const GROUND_SURFACE = /* glsl */ `
   vec3 turf = texture2D(pnGrass, groundUV).rgb;
   vec3 dirt = texture2D(pnSoil, groundXZ * .174).rgb;
   float patchiness = smoothstep(.55, .91, variation) * .085;
-  vec3 foliageGround = turf * vec3(1.68, 1.67, 2.3) * mix(.91, 1.11, variation);
+  vec3 foliageGround = turf * vec3(1.83, 1.54, 1.93) * mix(.82, 1.17, variation);
   foliageGround = mix(foliageGround, dirt * .88, patchiness);
   foliageGround = fxGrassTint(foliageGround) * fxTurfPattern(groundXZ);
   #ifdef PN_MIXED_GROUND
@@ -149,6 +205,9 @@ function makeShoreMap(mesh) {
     ctx.closePath();
   }
   ctx.fill();
+  ctx.lineWidth = 2.5;
+  ctx.lineJoin = 'round';
+  ctx.stroke();
   const pixels = ctx.getImageData(0, 0, SHORE_SIZE, SHORE_SIZE).data;
   const sx = width / SHORE_SIZE, sz = depth / SHORE_SIZE, sd = Math.hypot(sx, sz);
   const dist = Float32Array.from({ length: SHORE_SIZE ** 2 }, (_, i) => pixels[i * 4 + 3] > 128 ? 99 : 0);
@@ -187,7 +246,7 @@ function makeShoreMap(mesh) {
 const WATER_COMMON = /* glsl */ `
   uniform sampler2D pnRipples, pnFoam, pnShore;
   uniform vec4 pnShoreRect;
-  uniform float pnWaterTime, pnSoftLake;
+  uniform float pnSoftLake;
 `;
 const WATER_SURFACE = /* glsl */ `
   vec2 waterXZ = vWorldPosFx.xz;
@@ -195,51 +254,71 @@ const WATER_SURFACE = /* glsl */ `
   float bank = texture2D(pnShore,region).r * 18.0;
   float towardDeep = smoothstep(.28, mix(12.5,6.0,pnSoftLake), bank);
   vec2 rippleUV = waterXZ * .072;
-  vec2 currentA = texture2D(pnRipples, rippleUV + pnWaterTime * vec2(.014, .010)).rg * 2.0 - 1.0;
-  vec2 currentB = texture2D(pnRipples, rippleUV.yx * 2.56 + pnWaterTime * vec2(-.017, .012)).rg * 2.0 - 1.0;
+  vec2 currentA = texture2D(pnRipples, rippleUV + uWaterSeconds * vec2(.014, .010)).rg * 2.0 - 1.0;
+  vec2 currentB = texture2D(pnRipples, rippleUV.yx * 2.56 + uWaterSeconds * vec2(-.017, .012)).rg * 2.0 - 1.0;
   vec2 ripple = mix(currentA, currentB, .33);
   vec3 eye = normalize(cameraPosition - vWorldPosFx);
   float grazing = pow(1.0 - clamp(abs(eye.y), 0.0, 1.0), 3.0);
   bool below = eye.y < 0.0;
+  bankShade = (1. - smoothstep(.2, 12., bank)) * (.32 + .68 * grazing);
   if (pnSoftLake > .5) {
     diffuseColor.a = below ? mix(.26, .72, grazing)
-      : mix(.48, .77, towardDeep) + grazing * .20;
+      : mix(.71, .94, towardDeep) + grazing * .055;
     diffuseColor.a = mix(diffuseColor.a, .98, uIce);
+    // 冬天湖底会积雪，半透明的水把白色透上来，整片湖看着像一块雪地。
+    // 结冰时把水压成不透明的钢蓝色，湖面就是「冰」，不是「雪」。
+    float icy = smoothstep(.25, .9, uIce);
+    diffuseColor.a = mix(diffuseColor.a, .94, icy);
+    diffuseColor.rgb = mix(diffuseColor.rgb, vec3(.24, .34, .42), icy * .62);
   }
-  vec3 shallow = mix(vec3(.123,.216,.133),vec3(.026,.095,.126),pnSoftLake);
-  vec3 deep = vec3(.021, .087, .133);
+  vec3 shallow = mix(vec3(.036,.110,.128),vec3(.024,.092,.128),pnSoftLake);
+  vec3 deep = vec3(.018, .084, .096);
   vec3 waterColor = mix(shallow, deep, towardDeep);
   float foamMap = texture2D(pnFoam, waterXZ * .085 + ripple * .03).r;
-  float foam = (1.0 - smoothstep(.42, 1.13, bank)) * smoothstep(.55, .91, foamMap);
+  float foam = (1.0 - smoothstep(.30, .85, bank)) * smoothstep(.62, .95, foamMap);
   float dayColor = .48 + .52 * uDay;
-  diffuseColor.rgb = mix(waterColor * dayColor, vec3(.35, .45, .40) * dayColor, foam * .26 * (1.0-pnSoftLake));
+  diffuseColor.rgb = mix(waterColor * dayColor, vec3(.14, .24, .26) * dayColor, foam * .08 * (1.0-pnSoftLake));
   totalEmissiveRadiance += waterColor * dayColor * (.29 + .20 * grazing) * (1.0 - uIce);
   if (below && pnSoftLake > .5) {
     diffuseColor.rgb = mix(waterColor, vec3(.18,.38,.43), max(0.0, -eye.y) * (.18 + .45 * uDay));
     float ripples = smoothstep(.19,.80,length(currentA + currentB*.65));
     totalEmissiveRadiance += vec3(.025,.076,.092) * (.30 + uDay) * (.66 + ripples * .75);
   }
-  normal = normalize(normal + mat3(viewMatrix) * vec3(ripple.x, 0.0, ripple.y) * .24 * (1.0 - uIce));
-  vec3 reflectWorld = reflect(-eye, inverseTransformDirection(normal, viewMatrix));
-  if (!below && pnSoftLake > .5) {
-    float glint = pow(max(dot(normalize(uFogSunDir), reflectWorld), 0.0), 195.0);
-    totalEmissiveRadiance += uFogSunColor * glint * 1.15 * uDay * (1.0 - uIce);
-  }
-  #ifdef ENVMAP_TYPE_CUBE_UV
-    vec3 reflectedSky = textureCubeUV(envMap, envMapRotation * reflectWorld, .12).rgb;
-    if (!below) totalEmissiveRadiance += reflectedSky * (.13 + grazing * .47) * (1.0 - uIce) * (.28 + .72 * uDay);
-  #endif
+  // 法线贴图的坐标沿湖面平流。远处靠 mipmap 滤除小波，避免反光像素跳动。
+  lakeSlope += ripple * vec2(.17, .24);
+  normal = normalize(normal + mat3(viewMatrix) * vec3(lakeSlope.x, 0., lakeSlope.y) * (1. - uIce));
   roughnessFactor = mix(.17 + length(ripple) * .11, .40, foam);
 `;
 
-export function applyPureSurfaces(model, maps) {
+// 没有整套水面贴图的设备也保留精工湖倒影，只给主湖克隆独立材质。
+export function lightLakeReflection(model) {
+  const reflection = createLakeReflection();
+  model.traverse(mesh => {
+    const name = mesh.userData.name || mesh.name;
+    if (!mesh.isMesh || !(name === CAMPUS_LAKE || /QGIS.*精工湖$/.test(name))) return;
+    if (!mesh.material.isMeshStandardMaterial) return;
+    const material = mesh.material.clone();
+    delete material.userData.fxPatched;
+    patchMaterial(material, 'water');
+    reflection.patch(material);
+    mesh.material = material;
+    mesh.userData.skipBatch = true;
+    reflection.add(mesh, new THREE.Box3().setFromObject(mesh, true));
+  });
+  return reflection;
+}
+
+export function applyPureSurfaces(model, maps, { groundOnly = false } = {}) {
   const zones = [];
+  const reflection = createLakeReflection();
   const t = { value: 0 };
   model.updateMatrixWorld(true);
   model.traverse(mesh => {
     if (!mesh.isMesh) return;
     const name = mesh.userData.name || mesh.name;
     const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+    // groundOnly：只铺草皮，水面与岸石保持原样（手机端只补了地表贴图时走这条）
+    if (groundOnly && (name === LAKE_BED || PURE_WATER.test(name) || mats.some(m => PURE_WATER.test(m.name)))) return;
     if(name===LAKE_BED) {
       withSurface(mesh.material,'lake-bed',{pnSediment:{value:maps.Mud01_a},pnWaterTime:t},
         'uniform sampler2D pnSediment; uniform float pnWaterTime;', /* glsl */ `
@@ -253,13 +332,18 @@ export function applyPureSurfaces(model, maps) {
       return;
     }
     if (PURE_WATER.test(name) || mats.some(m => PURE_WATER.test(m.name))) {
-      const softLake=name===CAMPUS_LAKE;
+      const softLake=name===CAMPUS_LAKE || /QGIS.*精工湖/.test(name);
       const zone = makeShoreMap(mesh);
       const { tex, rect } = zone;
       zones.push(zone);
       mesh.castShadow = false;
+      mesh.userData.isWater = true;
+      if (softLake) {
+        mesh.userData.skipBatch = true;
+        reflection.add(mesh, zone.bounds);
+      }
       mesh.material = new THREE.MeshStandardMaterial({
-        name: 'Pure Nature · ' + name, color: model.userData.paperAppearance ? mats[0].color : '#5a867c',
+        name: 'Pure Nature · 湖水 · ' + name, color: model.userData.paperAppearance ? mats[0].color : '#5a867c',
         roughness: .21, metalness: .20, envMapIntensity: 1.24,
         side: softLake ? THREE.DoubleSide : mesh.material.side ?? THREE.FrontSide,
         transparent:softLake,depthWrite:!softLake,forceSinglePass:softLake,
@@ -267,8 +351,9 @@ export function applyPureSurfaces(model, maps) {
       patchMaterial(mesh.material, 'water');
       withSurface(mesh.material, 'water', {
         pnRipples: { value: maps.Water01_n }, pnFoam: { value: maps.Water01_foam_mask },
-        pnShore: { value: tex }, pnShoreRect: { value: rect }, pnWaterTime: t, pnSoftLake:{value:Number(softLake)},
+        pnShore: { value: tex }, pnShoreRect: { value: rect }, pnSoftLake:{value:Number(softLake)},
       }, WATER_COMMON, WATER_SURFACE);
+      if (softLake) reflection.patch(mesh.material);
       return;
     }
     const paper=model.userData.paperAppearance;
@@ -291,7 +376,10 @@ export function applyPureSurfaces(model, maps) {
         mesh.material = Array.isArray(mesh.material) ? mesh.material.map(m => m === material ? finish : m) : finish;
         continue;
       }
-      const lawn = material.defines?.IS_LAWN !== undefined;
+      // 老模型给草坪材质挂了 IS_LAWN；CG / MG 两套复修模型只有 33 个通用材质名
+      // （CG · grass / MG · turf…），没有标记 —— 于是整片草地拿不到程序化草纹，
+      // 只剩模型自带的浅绿贴图，看着像一块块平涂。这里复用同一套名字规则。
+      const lawn = material.defines?.IS_LAWN !== undefined || looksLawn(name, material.name);
       const aerialGrass = material.defines?.IS_VEG !== undefined;
       if (lawn || aerialGrass) {
         applyPureGround(material, maps, !lawn);
@@ -307,6 +395,7 @@ export function applyPureSurfaces(model, maps) {
   });
   let last = -Infinity;
   return {
+    reflection,
     waterCount: zones.length,
     waterAt(x, z) {
       const worldX = model.position.x + x * model.scale.x;
@@ -321,8 +410,16 @@ export function applyPureSurfaces(model, maps) {
         }
       }
     },
+    // 到最近水域边缘的直线距离（世界坐标，米）：用来控制湖浪声的远近
+    shoreDistance(position) {
+      let best = Infinity;
+      for (const zone of zones) best = Math.min(best, zone.bounds.distanceToPoint(position));
+      return best;
+    },
     update(now, position, quality) {
-      if (quality === 0 || now - last < 1 / 24 || !zones.some(zone => zone.bounds.distanceToPoint(position) < 145)) return false;
+      // 低画质也让水面动：只是把推进频率降到 12 Hz，水纹靠 uniform 驱动，几乎不花性能
+      const rate = quality === 0 ? 1 / 12 : 1 / 24;
+      if (now - last < rate || !zones.some(zone => zone.bounds.distanceToPoint(position) < 145)) return false;
       last = t.value = now;
       return true;
     },

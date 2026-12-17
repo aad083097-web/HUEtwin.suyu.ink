@@ -9,6 +9,7 @@ const ECHO_WINDOW = 400;      // 毫秒：这段时间内到达的真实 click �
 
 let synthesizing = false;     // 正在派发我们自己合成的 click
 const echoes = new WeakMap();
+let recentTouches = [];
 
 export function installTapFallback() {
   document.addEventListener('pointerdown', event => {
@@ -16,7 +17,10 @@ export function installTapFallback() {
     const target = event.target.closest?.(TAP_TARGET);
     if (!target || !target.isConnected || target.matches('#echo-touch-jump,#echo-touch-boost,#echo-hud-restore,.echo-fishing [data-hold]')) return;
     event.preventDefault();                 // 别让浏览器再把这一下算成滚动或长按
-    echoes.set(target,performance.now() + ECHO_WINDOW);
+    const at=performance.now();
+    recentTouches=recentTouches.filter(touch=>at-touch.at<=ECHO_WINDOW);
+    recentTouches.push({at,x:event.clientX,y:event.clientY,pointerId:event.pointerId});
+    echoes.set(target,at + ECHO_WINDOW);
     synthesizing = true;
     try { target.click(); } finally { synthesizing = false; }
   }, true);
@@ -24,8 +28,16 @@ export function installTapFallback() {
   document.addEventListener('click', event => {
     if (synthesizing) return;               // 上面那次合成 click 放行，让按钮自己的逻辑收到
     const target=event.target.closest?.(TAP_TARGET);
-    if(!target||event.detail===0||performance.now()>(echoes.get(target)??0)) return;
-    echoes.delete(target);
+    if(!event.detail) return;
+    const at=performance.now();
+    // The synthetic click may remove its own button. The native click can then
+    // arrive on a different control at the same screen position.
+    const index=recentTouches.findIndex(touch=>at-touch.at<=ECHO_WINDOW&&
+      (event.pointerType==='touch'&&event.pointerId===touch.pointerId||
+        Math.hypot(event.clientX-touch.x,event.clientY-touch.y)<=24));
+    if(index<0&&(!target||at>(echoes.get(target)??0))) return;
+    if(index>=0) recentTouches.splice(index,1);
+    if(target) echoes.delete(target);
     event.stopImmediatePropagation();      // 连 document 上的点击音一起挡掉，否则一次点击响两下
     event.preventDefault();
   }, true);

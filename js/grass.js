@@ -1,5 +1,5 @@
 import { CAMPUS_DETAIL_RANGE } from './render-range.mjs';
-// 网页端草坪：在模型草坪表面按世界网格补草，远处由草坪材质承接。
+// 草坪细节和远景草簇共用原有校园地表查询。
 import * as THREE from 'three';
 import { patchMaterial } from './materialFx.js';
 
@@ -25,9 +25,10 @@ function tuftGeometry() {
   return g;
 }
 
-function flowerGeometry() {
+export function flowerGeometry() {
   const positions=[], colors=[];
-  const leaf=new THREE.Color('#879b51'), petal=new THREE.Color('#fff8df'), center=new THREE.Color('#e7ad46');
+  // 手机端的季节野花：以前花瓣是白色（#fff8df），远看就是一片白点，和"去掉白花"的要求冲突，改成红色。
+  const leaf=new THREE.Color('#879b51'), petal=new THREE.Color('#d9544c'), center=new THREE.Color('#e7ad46');
   function triangle(a,b,c,color) {
     positions.push(...a,...b,...c);
     for(let i=0;i<3;i++) colors.push(color.r,color.g,color.b);
@@ -73,28 +74,35 @@ function addPlantSway(material, clock) {
   material.customProgramCacheKey=()=>key+'-lawn-wind';
 }
 
-export function createGrass(heightAt, surfaceAt, meadowAt, waterAt, { mobile = false, blockedAt } = {}) {
+export function createGrass(heightAt, surfaceAt, meadowAt, waterAt, { mobile = false, flowersEnabled = true, blockedAt, grass = null } = {}) {
   const group = new THREE.Group();
   group.name = 'lawn-blades';
-  const STEP=mobile?.51:.65, NEAR=34, FAR=92*CAMPUS_DETAIL_RANGE, COARSE=5;
-  const capacity = 2 * (Math.ceil(2 * NEAR / STEP) + 2) ** 2
-    + (Math.ceil(NEAR*CAMPUS_DETAIL_RANGE / STEP) + 2) ** 2
-    + (Math.ceil(2 * FAR / (STEP * COARSE)) + 2) ** 2;
-  const mat = new THREE.MeshStandardMaterial({ color: '#6c983b', roughness: .97, side: THREE.DoubleSide });
-  patchMaterial(mat, 'grass');
-  const wind={value:0};
+  // 手机上草就是最大的开销：网格放宽到 0.62m、外圈收近，远景交给草坪贴图
+  const STEP=mobile?.62:.65, COARSE=mobile?7:5;
+  // 桌面外圈也从 184m 收到 132m：那圈只有 3 米多一株的点，占掉四分之一的实例却几乎看不见
+  const NEAR_MAX=mobile?25:34, FAR_MAX=mobile?80:66*CAMPUS_DETAIL_RANGE;
+  const capacity = 2 * (Math.ceil(2 * NEAR_MAX / STEP) + 2) ** 2
+    + (Math.ceil(NEAR_MAX*CAMPUS_DETAIL_RANGE / STEP) + 2) ** 2
+    + (Math.ceil(2 * FAR_MAX / (STEP * COARSE)) + 2) ** 2;
+  // 传了 grass（Synty 的 SM_Env_Grass_01）就用真草网格；没传退回程序生成的草簇
+  const mat = grass?.material ?? new THREE.MeshStandardMaterial({ color: '#6c983b', roughness: .97, side: THREE.DoubleSide });
+  if (!grass) patchMaterial(mat, 'grass');
+  // 手机上把裁切阈值抬一点：草叶边缘多切掉一圈像素，双面 alpha 卡片的 overdraw 直接少一截
+  if (mobile) mat.alphaTest = Math.max(mat.alphaTest ?? 0, .45);
+  const wind = grass?.wind ?? {value:0};
   const reduceMotion=matchMedia('(prefers-reduced-motion: reduce)');
-  if (mobile) addPlantSway(mat,wind);
-  const mesh = new THREE.InstancedMesh(tuftGeometry(), mat, capacity);
+  if (mobile || grass) addPlantSway(mat,wind);
+  const mesh = new THREE.InstancedMesh(grass?.geometry ?? tuftGeometry(), mat, capacity);
   mesh.frustumCulled = false;
-  mesh.receiveShadow = true;
+  // 草叶是双面透明裁切的卡片，收阴影等于每个片元多采样一次 shadow map，手机上直接关掉
+  mesh.receiveShadow = !mobile;
   mesh.count = 0;
   mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
   group.add(mesh);
   let flowers, detail=[];
   const flowering={value:0};
   const flowerColors=['#fff8e9','#f1b6ce','#d4cbff','#ffe7a6'].map(color=>new THREE.Color(color));
-  if (mobile) {
+  if (mobile && flowersEnabled) {
     const petals=new THREE.MeshStandardMaterial({vertexColors:true,roughness:.94,side:THREE.DoubleSide});
     patchMaterial(petals);
     addPlantSway(petals,wind);
@@ -123,7 +131,11 @@ export function createGrass(heightAt, surfaceAt, meadowAt, waterAt, { mobile = f
   const p = new THREE.Vector3(), inverse = new THREE.Matrix4();
   const matrix = new THREE.Matrix4();
   let lastX = Infinity, lastZ = Infinity;
-  let nearRadius = NEAR, farRadius = FAR, nearDetail = 0, lastWind = -Infinity;
+  let nearRadius = mobile?20:NEAR_MAX, farRadius = mobile?62:FAR_MAX, nearDetail = 0, lastWind = -Infinity;
+  // 重建距离：手机挪 8 米才重算一遍，桌面 6 米；再加最小间隔，避免走路时每帧都在铺草
+  const REBUILD = mobile ? 8 : 6;
+  const MIN_INTERVAL = mobile ? 220 : 0;
+  let lastBuild = -Infinity;
   function setDetail(variants) {
     detail=variants.map(({name,parts})=>{
       // Each variant gets its own instance buffer. Bound the near-field cost on mobile.
@@ -142,9 +154,15 @@ export function createGrass(heightAt, surfaceAt, meadowAt, waterAt, { mobile = f
   }
 
   function setQuality(level) {
-    nearRadius = [21, 27, NEAR][level];
-    farRadius = [42,64,92][level]*CAMPUS_DETAIL_RANGE;
-    nearDetail=[29,36,43][level];
+    if (mobile) {
+      nearRadius = [16,20,25][level];
+      farRadius = [46,62,80][level];
+      nearDetail = [20,24,30][level];
+    } else {
+      nearRadius = [21,27,NEAR_MAX][level];
+      farRadius = [66,96,FAR_MAX][level];
+      nearDetail = [29,36,43][level];
+    }
     lastX = Infinity;
   }
 
@@ -159,8 +177,9 @@ export function createGrass(heightAt, surfaceAt, meadowAt, waterAt, { mobile = f
       lastX = Infinity;
       return;
     }
-    if ((p.x - lastX) ** 2 + (p.z - lastZ) ** 2 < 6 ** 2) return;
-    lastX = p.x; lastZ = p.z;
+    if ((p.x - lastX) ** 2 + (p.z - lastZ) ** 2 < REBUILD ** 2) return;
+    if (now - lastBuild < MIN_INTERVAL) return;
+    lastX = p.x; lastZ = p.z; lastBuild = now;
     let count = 0, flowerCount = 0;
     for (const variant of detail) variant.count=0;
 

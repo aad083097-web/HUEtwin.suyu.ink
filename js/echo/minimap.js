@@ -40,6 +40,8 @@ export function createMinimap(onOpen, host) {
   let pattern='',series=0,sent=0,since=0,origin,pending=false,routeLine='';
   const views=[];
   let storyPoints=[];
+  let teamPoints=[],teamSignature='';
+  let thiefPoint=null;
   let worker, grid;
   function attach(host,overview=false) {
     const map=toSvg('svg',{viewBox:bounds.join(' '),'aria-hidden':'true',class:overview?'echo-vector-full':'echo-vector-map',preserveAspectRatio:overview?'xMidYMid meet':'xMidYMid slice'});
@@ -53,21 +55,88 @@ export function createMinimap(onOpen, host) {
     pointer.append(toSvg('circle',{class:'echo-map-radar',r:7}),toSvg('path',{class:'echo-map-player',d:overview?'M0,-6 4.3,4 0,2 -4.3,4Z':'M0,-10 7,6 0,3 -7,6Z','vector-effect':'non-scaling-stroke'}));
     const mark=toSvg('circle',{class:'echo-map-selection',r:12,visibility:'hidden','vector-effect':'non-scaling-stroke'});
     const stories=toSvg('g',{'pointer-events':'none'});
-    plane.append(land,lineBack,line,stories,target,pointer,mark);map.append(plane);
+    const dots=toSvg('g',{'pointer-events':'none'});
+    const thiefDot=toSvg('g',{'pointer-events':'none',visibility:'hidden'});
+    thiefDot.append(
+      toSvg('circle',{class:'echo-map-thief-halo',r:10,fill:'#ef4444',opacity:'0.28'}),
+      toSvg('circle',{class:'echo-map-thief',r:5.2,fill:'#ef4444',stroke:'#fffdf8','stroke-width':'1.6'})
+    );
+    plane.append(land,lineBack,line,stories,dots,thiefDot,target,pointer,mark);map.append(plane);
     host.prepend(map);
-    const view={map,land,lineBack,line,target,pointer,mark,overview,stories};
+    const view={map,land,lineBack,line,target,pointer,mark,overview,stories,dots,thiefDot};
     if(layers) paint(view);
     views.push(view);
     paintStories(view);
+    paintTeam(view);
+    paintThief(view);
     draw(view);
     return map;
   }
-  function paintStories(view) {
-    view.stories.replaceChildren(...storyPoints.map(({x,z})=>toSvg('path',{
-      d:'M0,-4 4,0 0,4 -4,0Z',fill:'#a76417',stroke:'#fff7df','stroke-width':1,
-      transform:`translate(${x} ${z}) scale(${view.overview?2.4:1})`,
-    })));
+  // 图标按「屏幕像素」定大小：小地图的 viewBox 是 260，全图的 viewBox 是整个校园，
+  // 同一个世界尺寸在两张图上差出十倍，写死世界单位时全图里只剩 3~5 px，看着就像没画。
+  function unitPerPx(view) {
+    const box=(view.map.getAttribute('viewBox')||'').split(/\s+/).map(Number);
+    const extent=Number.isFinite(box[2])&&box[2]>0?box[2]:(view.overview?(bounds?.[2]||1000):260);
+    const rect=view.map.getBoundingClientRect?.();
+    const px=(rect&&rect.width)||view.map.clientWidth||(view.overview?420:170);
+    return extent/Math.max(1,px||1);
   }
+  // 故事点图标按用户要求不再画在地图上（地图只留地形、路线、队友/好友）
+  function paintStories(view) {
+    view.stories.replaceChildren();
+  }
+  // 队友（绿）/ 好友（金）在全图上的位置，每 2 秒由服务端推一次
+  function paintTeam(view) {
+    const unit=unitPerPx(view);
+    const nodes=teamPoints.map(point=>{
+      return toSvg('circle',{
+        cx:point.x,cy:point.z,r:unit*(point.mate?4.6:4.0),
+        fill:point.mate?'#3ddc97':'#f2c14e',
+        stroke:'#fffdf8','stroke-width':unit*1.2,
+        opacity:point.mate?1:.92,
+      });
+    });
+    // 名字只写在全图上：小地图只有 110px 宽，写上去会盖住半张地图
+    const named=view.overview?teamPoints.filter(point=>point.name)
+      .sort((a,b)=>(b.mate?1:0)-(a.mate?1:0)).slice(0,12):[];
+    for(const point of named) {
+      const label=toSvg('text',{
+        class:'echo-map-peer-name',
+        x:point.x,y:point.z-(view.overview?14:11),
+        'text-anchor':'middle',
+      });
+      label.textContent=point.name;
+      nodes.push(label);
+    }
+    view.dots.replaceChildren(...nodes);
+  }
+  function paintThief(view) {
+    if(!view.thiefDot) return;
+    if(!thiefPoint) {
+      view.thiefDot.setAttribute('visibility','hidden');
+      return;
+    }
+    const unit=unitPerPx(view);
+    const [halo,dot]=view.thiefDot.children;
+    halo.setAttribute('r',String(unit*(thiefPoint.hidden?6.5:9.5)));
+    halo.setAttribute('opacity',thiefPoint.hidden?'0.16':'0.3');
+    dot.setAttribute('r',String(unit*(thiefPoint.hidden?3.8:5.2)));
+    dot.setAttribute('stroke-width',String(unit*1.4));
+    view.thiefDot.setAttribute('transform',`translate(${thiefPoint.x} ${thiefPoint.z})`);
+    view.thiefDot.setAttribute('visibility','visible');
+  }
+  function setThiefMarker(point) {
+    thiefPoint=point&&Number.isFinite(point.x)&&Number.isFinite(point.z)?point:null;
+    views.forEach(paintThief);
+  }
+  function setTeam(points) {
+    const signature=points.map(point=>`${point.uid}:${Math.round(point.x)}:${Math.round(point.z)}:${point.mate?1:0}`).join('|');
+    if(signature===teamSignature) return;
+    teamSignature=signature;
+    teamPoints=points;
+    for(const view of views) paintTeam(view);
+  }
+
   function setStoryPoints(points) {
     storyPoints=points;
     for(const view of views) paintStories(view);
@@ -83,6 +152,13 @@ export function createMinimap(onOpen, host) {
       const range=260;
       v.map.setAttribute('viewBox',[world.x-range/2,world.z-range/2,range,range].join(' '));
     }
+    const extentKey=v.overview?'full':'near';
+    if(v.extentKey!==extentKey||!v.unit) {
+      v.extentKey=extentKey;
+      v.unit=unitPerPx(v);
+      paintStories(v);
+      paintTeam(v);
+    }
     v.line.setAttribute('d',routeLine);v.lineBack.setAttribute('d',routeLine);
     v.pointer.setAttribute('visibility',pose?'visible':'hidden');
     v.pointer.setAttribute('transform',`translate(${world.x} ${world.z}) rotate(${world.bearing}) scale(${v.overview?2.9:1})`);
@@ -96,17 +172,21 @@ export function createMinimap(onOpen, host) {
       else draw(view);
     }
   }
+  window.addEventListener('resize',()=>{
+    for(const view of views) view.unit=null;
+    render();
+  },{passive:true});
   attach(button);
-  Promise.all([
-    fetch(new URL('../../assets/echo-campus-vector.svg?v=terrain-1',import.meta.url)).then(r=>{if(!r.ok)throw Error();return r.text();}),
-    fetch(new URL('../../assets/echo-navigation.json',import.meta.url)).then(r=>{if(!r.ok)throw Error();return r.json();}),
-  ]).then(([markup,data])=>{
+  fetch(new URL('../../assets/echo-campus-vector.svg?v=model-7d2b17d1',import.meta.url)).then(r=>{if(!r.ok)throw Error();return r.text();}).then(markup=>{
     const doc=new DOMParser().parseFromString(markup,'image/svg+xml');
     layers=[...doc.documentElement.children].filter(n=>n.localName==='path'||n.localName==='rect');
-    if(!layers.length||!data.grid) throw Error('Missing map layers');
+    if(!layers.length) throw Error('Missing map layers');
+    for(const view of views) paint(view);
+    render();
+  }).catch(()=>{render();});
+  fetch(new URL('../../assets/echo-map-grid.json?v=model-7d2b17d1',import.meta.url)).then(r=>{if(!r.ok)throw Error();return r.json();}).then(data=>{
     bounds=data.bounds;
     grid=decodeGrid(data);
-    for(const view of views) paint(view);
     worker=new Worker(new URL('./route-worker.js',import.meta.url),{type:'module'});
     worker.postMessage({type:'grid',config:data});
     worker.onmessage=({data})=>{
@@ -232,14 +312,21 @@ export function createMinimap(onOpen, host) {
       const matrix=upper.getScreenCTM();
       if (!matrix) return;
       const point=new DOMPoint(event.clientX,event.clientY).matrixTransform(matrix.inverse());
+      const building=pins.find(({place})=>{
+        const bounds=place.footprint;
+        return bounds&&point.x>=bounds.left&&point.x<=bounds.right&&point.y>=bounds.top&&point.y<=bounds.bottom;
+      });
+      if(building) {choose(building.place,building.pin);return;}
       choose({x:Math.round(point.x),z:Math.round(point.y),name:'自定义标点'});
     }
     upper.addEventListener('contextmenu',event=>{event.preventDefault();dropMark(event);});
     upper.addEventListener('click',dropMark);
-    return show=>{
+    const toggleLabels=show=>{
       host.toggleAttribute('data-labels',show);
       if (show) layoutCaptions();
     };
+    toggleLabels.pick=place=>choose(place);
+    return toggleLabels;
   }
-  return {element:section,update,turn,placePins,walkableNear,setStoryPoints,routeDistance:()=>route?.distance};
+  return {element:section,update,turn,placePins,walkableNear,setStoryPoints,setTeam,setThiefMarker,routeDistance:()=>route?.distance};
 }

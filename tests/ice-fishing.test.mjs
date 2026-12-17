@@ -75,7 +75,7 @@ test('one round button becomes the hold control, draws the fight horizontally, a
   }
 });
 
-test('a pointer lock loss without a key event exits, but a denied or initial release does not',t=>{
+test('a pointer lock loss without a key event exits, but a denied lock does not',t=>{
   const document=new EventTarget(),window=new EventTarget(),canvas=new EventTarget();
   Object.assign(globalThis,{document,window,cancelAnimationFrame:()=>{}});
   t.after(()=>{
@@ -83,11 +83,11 @@ test('a pointer lock loss without a key event exits, but a denied or initial rel
     delete globalThis.window;
     delete globalThis.cancelAnimationFrame;
   });
-  document.pointerLockElement=canvas;
+  document.pointerLockElement=null;
   let exits=0;
   const round=fishingRound({panel:{isConnected:true,dataset:{},toggleAttribute:()=>{}},
     action:new EventTarget(),hold:new EventTarget(),status:{},canvas,meter:{},score:{},
-    marker:{style:{}},band:{style:{}},lock:true,ignoreInitialUnlock:true,
+    marker:{style:{}},band:{style:{}},lock:true,
     exit:()=>{exits++;},castEffect:()=>{},motion:()=>{}});
   try {
     document.pointerLockElement=null;

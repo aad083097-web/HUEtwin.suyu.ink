@@ -15,13 +15,14 @@ function guestSave() {
   return {story:read(GUEST_KEYS.story),position:read(GUEST_KEYS.position),play:progress,photos};
 }
 
-export function createAccountProgress(request,onConflict) {
+export function createAccountProgress(request,onConflict,onReplaced) {
   let {photos,...save}=guestSave();
-  let uid='',revision=null,updatedAt=0,dirty=false,pending,timer,frozen=false,urgent=false;
+  let uid='',revision=null,updatedAt=0,dirty=false,pending,timer,frozen=false,urgent=false,offline=false;
   let message='正在使用本机游客存档';
   const owner=()=>read(GUEST_OWNER,'');
   const canImport=id=>!owner()||owner()===id;
   function mirror() {
+    if(offline) return true;
     if(uid) return write(accountKey(uid),{save,photos,updatedAt});
     const story=write(GUEST_KEYS.story,save.story);
     const play=write(GUEST_KEYS.play,{...save.play,photos});
@@ -34,19 +35,23 @@ export function createAccountProgress(request,onConflict) {
     save=current.save;
   }
   function schedule(delay=650) {
-    if(!uid||!dirty) return;
+    if(offline||!uid||!dirty) return;
     clearTimeout(timer);
     timer=setTimeout(()=>void flush(),delay);
   }
   async function send(keepalive) {
     if(revision===null) {
-      const {current}=await request();
+      const {current,replaced}=await request();
+      if(offline) return;
+      if(replaced) {onReplaced();return;}
       if(current) {dirty=false;frozen=true;accept(current);mirror();onConflict();return;}
       revision=0;
     }
     if(!dirty) return;
     dirty=false;
     const result=await request({revision,save},keepalive);
+    if(offline) return;
+    if(result.replaced) {onReplaced();return;}
     if(result.conflict) {
       if(result.current) {dirty=false;frozen=true;accept(result.current);mirror();onConflict();}
       else {revision=0;dirty=true;}
@@ -59,9 +64,10 @@ export function createAccountProgress(request,onConflict) {
   }
   function flush(keepalive=false) {
     clearTimeout(timer);
-    if(!uid||!dirty||frozen) return pending;
+    if(offline||!uid||!dirty||frozen) return pending;
     if(pending) {urgent ||= keepalive;return pending;}
     pending=send(keepalive).catch(()=>{
+      if(offline) return;
       dirty=true;
       message='云存档暂未同步，已保存到本机';
     }).finally(()=>{
@@ -73,12 +79,18 @@ export function createAccountProgress(request,onConflict) {
   }
 
   async function open(user,{inGame=false}={}) {
-    if(!user||user.uid===uid) return false;
+    if(offline||!user||user.uid===uid) return false;
     const id=user.uid;
     const cached=read(accountKey(id));
     let current;
-    try {({current}=await request());}
+    try {
+      const result=await request();
+      if(offline) return false;
+      if(result.replaced) {onReplaced();return false;}
+      current=result.current;
+    }
     catch {
+      if(offline) return false;
       if(inGame) throw Error('无法读取账号存档，稍后再试');
       uid=id;
       save=cached?.save||empty();
@@ -109,7 +121,24 @@ export function createAccountProgress(request,onConflict) {
 
   return {
     open,flush,
+    goOffline(cachedUid='') {
+      if(offline) return;
+      if(cachedUid&&!uid) {
+        const cached=read(accountKey(cachedUid));
+        save=cached?.save||empty();
+        photos=cached?.photos||[];
+      }
+      offline=true;
+      frozen=false;
+      dirty=urgent=false;
+      clearTimeout(timer);
+      message='离线模式 · 进度不会保存';
+    },
     resumeWrites(){frozen=false;},
+    guestWallet() {
+      if (!uid&&!offline) return read(GUEST_KEYS.play)?.life?.vitals;
+    },
+    get offline(){return offline;},
     get uid(){return uid;},
     get updatedAt(){return updatedAt;},
     get message(){return message;},
@@ -120,7 +149,7 @@ export function createAccountProgress(request,onConflict) {
       const encoded=JSON.stringify(value);
       if(JSON.stringify(save[key])===encoded) return true;
       save={...save,[key]:JSON.parse(encoded)};
-      if(uid) {dirty=true;schedule();}
+      if(uid&&!offline) {dirty=true;schedule();}
       return mirror();
     },
     setPhotos(value) {

@@ -19,7 +19,7 @@ test('each switch explains multiplayer visibility and the actual save account', 
   assert.equal(offline.progress,open.progress);
   const guest = worldSwitchCopy('public');
   assert.match(guest.progress,/首次登录.*已有.*云存档/);
-  assert.match(guest.next,/微信登录/);
+  assert.match(guest.next,/游客也可以进入.*以云端为准/);
   assert.match(worldSwitchCopy('personal').progress,/浏览器的游客存档/);
   assert.match(worldSwitchCopy('personal',{signingOut:true}).progress,/游客存档.*下次登录/);
 });

@@ -56,16 +56,18 @@ export function createCity({ mobile = false } = {}) {
       buildings.push({ x: c.x + (rand() - 0.5) * 18 + (i ? 22 : 0), z: c.z + (rand() - 0.5) * 18, w, d, h, rot: cityRot + (rand() < 0.15 ? rand() * 0.6 : 0) });
     }
   }
-  const cityMesh = new THREE.InstancedMesh(cityGeo, cityMat, buildings.length);
+  const cityMesh = buildings.length ? new THREE.InstancedMesh(cityGeo, cityMat, buildings.length) : null;
   buildings.forEach((b, i) => {
     q.setFromAxisAngle(yAxis, b.rot);
     m4.compose(pos.set(b.x, ground(b.x, b.z), b.z), q, scl.set(b.w, b.h, b.d));
     cityMesh.setMatrixAt(i, m4);
     cityMesh.setColorAt(i, CITY_COLORS[Math.floor(rand() * CITY_COLORS.length)]);
   });
-  cityMesh.name = 'city';
-  cityMesh.frustumCulled = false;
-  group.add(cityMesh);
+  if (cityMesh) {
+    cityMesh.name = 'city';
+    cityMesh.computeBoundingSphere();
+    group.add(cityMesh);
+  }
 
   // ---------- 村子：错落的小院子，砖红色坡顶 ----------
   const houses = [];
@@ -85,8 +87,8 @@ export function createCity({ mobile = false } = {}) {
   roofGeo.translate(0, 0.5, 0);
   const roofMat = new THREE.MeshStandardMaterial({ roughness: 0.9, metalness: 0 });
   patchMaterial(roofMat, 'base');
-  const wallMesh = new THREE.InstancedMesh(unitBox(), wallMat, houses.length);
-  const roofMesh = new THREE.InstancedMesh(roofGeo, roofMat, houses.length);
+  const wallMesh = houses.length ? new THREE.InstancedMesh(unitBox(), wallMat, houses.length) : null;
+  const roofMesh = houses.length ? new THREE.InstancedMesh(roofGeo, roofMat, houses.length) : null;
   houses.forEach((hs, i) => {
     q.setFromAxisAngle(yAxis, hs.rot);
     const y = ground(hs.x, hs.z);
@@ -97,7 +99,12 @@ export function createCity({ mobile = false } = {}) {
     roofMesh.setMatrixAt(i, m4);
     roofMesh.setColorAt(i, ROOF_COLORS[Math.floor(rand() * ROOF_COLORS.length)]);
   });
-  for (const mesh of [wallMesh, roofMesh]) { mesh.name = 'village'; mesh.frustumCulled = false; group.add(mesh); }
+  for (const mesh of [wallMesh, roofMesh]) {
+    if (!mesh) continue;
+    mesh.name = 'village';
+    mesh.computeBoundingSphere();
+    group.add(mesh);
+  }
 
   group.userData.stats = { city: buildings.length, houses: houses.length };
   return group;

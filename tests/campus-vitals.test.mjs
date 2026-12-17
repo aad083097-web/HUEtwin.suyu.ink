@@ -1,50 +1,48 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { createCampusVitals } from '../js/echo/campus-vitals.js';
+import { createCampusWallet } from '../js/echo/campus-vitals.js';
 
-test('hunger lasts longer and starvation costs one health per five seconds',()=>{
-  const vitals=createCampusVitals({vitals:{health:80,hunger:100}},()=>{});
-  vitals.tick(60,true,false);
-  assert.ok(vitals.data.hunger>97);
-  vitals.data.hunger=.034;
-  vitals.tick(5.99,true,false);
-  assert.equal(vitals.data.hunger,0);
-  assert.equal(vitals.data.health,80);
-  vitals.tick(.01,true,false);
-  assert.equal(vitals.data.health,79);
-  vitals.tick(11,true,false);
-  assert.equal(vitals.data.health,77);
-  vitals.tick(3.99,true,false);
-  assert.equal(vitals.data.health,77);
-  vitals.tick(.01,true,false);
-  assert.equal(vitals.data.health,76);
+test('an existing wallet retains its balance without a new automatic credit', () => {
+  let writes = 0;
+  const wallet = createCampusWallet({vitals:{coins:25,health:0,hunger:0,allowanceSeason:10}}, () => writes++);
+  assert.equal(wallet.data.coins, 25);
+  assert.equal(wallet.data.health, undefined);
+  assert.equal(wallet.data.hunger, undefined);
+  assert.equal(writes, 0);
+  assert.equal(createCampusWallet({}, () => {}).data.coins, 0);
 });
 
-test('eating stops starvation and a low-health player can recover while full',()=>{
-  const vitals=createCampusVitals({vitals:{health:14,hunger:0}},()=>{});
-  vitals.tick(4.9,false,false);
-  assert.ok(vitals.eat());
-  assert.equal(vitals.data.health,22);
-  vitals.data.hunger=0;
-  vitals.tick(.1,false,false);
-  assert.equal(vitals.data.health,22);
-  vitals.data.hunger=100;
-  assert.ok(vitals.eat());
-  assert.equal(vitals.data.health,30);
+test('check-in awards 100 once per Shanghai calendar day across saves', () => {
+  let now = new Date('2026-12-06T15:59:59Z');
+  const clock = () => now;
+  const life = {};
+  const wallet = createCampusWallet(life, () => {}, clock);
+  assert.equal(wallet.checkIn(), 'granted');
+  assert.deepEqual(wallet.data.history[0], {label:'每日签到',amount:100});
+  const reopened = createCampusWallet(JSON.parse(JSON.stringify(life)), () => {}, clock);
+  assert.equal(reopened.checkIn(), 'claimed');
+  now = new Date('2026-12-06T16:00:00Z');
+  assert.equal(reopened.checkIn(), 'granted');
+  assert.equal(reopened.data.coins, 200);
+  now = new Date('2026-12-06T15:59:59Z');
+  assert.equal(reopened.checkIn(), 'claimed');
 });
 
-test('seasonal allowance updates the wallet once per shared season and survives reload',()=>{
-  let writes=0;
-  const life={vitals:{coins:25}};
-  const vitals=createCampusVitals(life,()=>writes++);
-  assert.ok(vitals.grantAllowance(10));
-  assert.equal(vitals.data.coins,1025);
-  assert.deepEqual(vitals.data.history[0],{label:'生活费到账',amount:1000});
-  assert.equal(writes,1);
-  const reopened=createCampusVitals(JSON.parse(JSON.stringify(life)),()=>writes++);
-  assert.equal(reopened.grantAllowance(9),false);
-  assert.equal(reopened.grantAllowance(10),false);
-  assert.ok(reopened.grantAllowance(11));
-  assert.equal(reopened.data.coins,2025);
-  assert.equal(writes,2);
+test('a guest tab can reconcile a saved check-in without applying it twice', () => {
+  const clock = () => new Date('2026-12-06T15:59:59Z');
+  const first = createCampusWallet({}, () => {}, clock);
+  const second = createCampusWallet({}, () => {}, clock);
+  first.checkIn();
+  second.syncCheckIn(first.data);
+  second.syncCheckIn(first.data);
+  assert.equal(second.checkIn(), 'claimed');
+  assert.equal(second.data.coins, 100);
+});
+
+test('a failed save keeps the sign-in available and restores the balance', () => {
+  const wallet = createCampusWallet({}, () => false);
+  assert.equal(wallet.checkIn(), 'unsaved');
+  assert.equal(wallet.canCheckIn(), true);
+  assert.equal(wallet.data.coins, 0);
+  assert.deepEqual(wallet.data.history, []);
 });

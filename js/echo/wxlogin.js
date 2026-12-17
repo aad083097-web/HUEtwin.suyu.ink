@@ -117,10 +117,10 @@ async function recoverProfile(account) {
   return user;
 }
 
-export async function accountProgress(payload,keepalive=false) {
+export async function accountProgress(payload,keepalive=false,playInstance) {
   const response=await fetch(API+'progress',{
     cache:'no-store',keepalive,
-    headers:{authorization:'Bearer '+session,...(payload?{'content-type':'application/json'}:{})},
+    headers:{authorization:'Bearer '+session,'x-campus-play-instance':playInstance,...(payload?{'content-type':'application/json'}:{})},
     ...(payload?{method:'PUT',body:JSON.stringify(payload)}:{}),
     ...(!keepalive?{signal:AbortSignal.timeout(4500)}:{}),
   });
@@ -145,7 +145,24 @@ function mount(html, cls = '') {
 }
 
 // ---------- 扫码登录 ----------
-export function openLogin({online=false, resumePublic=false, panel, autoWechat=true}={}) {
+const WX_JUMP_KEY = 'campus-wx-jumps-v1';
+// 微信静默授权回跳很快，万一登录态没接住就会自己跳成死循环。这里限制次数。
+function allowWechatJump() {
+  const now = Date.now();
+  let list = [];
+  try {
+    const saved = JSON.parse(sessionStorage.getItem(WX_JUMP_KEY) || '[]');
+    if (Array.isArray(saved)) list = saved.filter(t => typeof t === 'number' && now - t < 60000);
+  } catch { /* 隐私模式 */ }
+  if (list.length >= 2) return false;
+  list.push(now);
+  try { sessionStorage.setItem(WX_JUMP_KEY, JSON.stringify(list)); } catch { /* 隐私模式 */ }
+  return true;
+}
+function clearWechatJumps() {
+  try { sessionStorage.removeItem(WX_JUMP_KEY); } catch { /* 隐私模式 */ }
+}
+export function openLogin({online=false, resumePublic=false, panel, autoWechat=false}={}) {
   if (pending) return pending;
   pending = new Promise(resolve => {
     let alive = true;
@@ -199,6 +216,7 @@ export function openLogin({online=false, resumePublic=false, panel, autoWechat=t
     const fail = text => { stateNode.textContent = text; stateNode.dataset.tone = 'bad'; };
     const done = async data => {
       if(!alive) return;
+      clearWechatJumps();
       session = data.session;
       user = data.user;
       write(SESSION_KEY, session);
@@ -262,10 +280,13 @@ export function openLogin({online=false, resumePublic=false, panel, autoWechat=t
       link.href=oauthUrl;
       // WeChat can present script-opened blank windows as an empty webview.
       // Enter its OAuth flow via the current top-level webview instead.
-      if(autoWechat) {
+      if(autoWechat&&allowWechatJump()) {
         try {window.top.location.assign(oauthUrl);}
         catch {link.focus();}
-      } else link.focus();
+      } else {
+        if(autoWechat) fail('微信授权没有完成，点下面“继续微信授权”再试一次。');
+        link.focus();
+      }
       return;
     }
     devButton.addEventListener('click', async () => {

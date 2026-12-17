@@ -1,6 +1,7 @@
-import { CAMPUS_DETAIL_RANGE, treeDetailBand } from './render-range.mjs';
+import { treeDetailBand } from './render-range.mjs';
 import * as THREE from 'three';
-import { TREES, GRASSES, GRASS_COLORS, DETAILS } from './pureNatureAssets.js';
+import { spaceCampusTrees } from './tree-spacing.mjs';
+import { TREES } from './pureNatureAssets.js?v=20261211-lakeside';
 import { patchMaterial } from './materialFx.js';
 
 const TAU = Math.PI * 2;
@@ -9,17 +10,17 @@ const TREE_CELL = 9;
 // 草只能长在“最上层就是这块草坪”的地方：广场石材压在草坪上面时（图书馆广场的草坪是一层垫在石砖下 1.6 厘米的
 // 低草坪），再往上长草就会从石板缝里钻出来。留 4 毫米容差只吸收网格之间的共面误差。
 const SURFACE_LIMIT = .004;
-const isMeadow = (x, z) => x > -225 && x < -104 && z > 210 && z < 413;
+// 以前这里写死一块矩形（图书馆西南）当"花海"，里面的花密度 ×1.7、还优先种花。
+// 一是这块矩形和模型里真正的花海网格（x -128..-60, z 130..246）完全对不上，
+// 二是草地就在矩形边上被切成"一边有花一边没有"的两块。现在取消这个特殊区域：
+// 全校园的草地按同一套规则长野花，没有"只在某一块开花"。
 // 情人坡与思政亭所在的北侧起伏区。高度限制把山脚道路和平地留给校园原有树种。
 const onConiferHill = (x, z, ground) => x >= -122 && x <= 145 && z >= -648 && z <= -436 && ground > 4;
 const GREENS = {
   Pine3: '#536b34',
   Fir1: '#467543', Fir3: '#41653c', Spruce1: '#466b40', Spruce3: '#3d6649',
 };
-const DECOR_COLORS = {
-  ...GRASS_COLORS,
-  GroundShrub: '#688545', Fern1: '#71974e', Fern2: '#648944', Lupin1: '#e8e1ed', Reeds: '#c0cb9c',
-};
+const DECOR_COLORS = { Boulder1: '#6f6b60', Stone2: '#7d786c', Pebble: '#8a8578' };
 
 function hash(i, j, seed = 0) {
   let h = Math.imul(i + seed, 0x9e3779b1) ^ Math.imul(j - seed, 0x85ebca77);
@@ -99,13 +100,14 @@ function upload(batches) {
   }
 }
 
-export function createPureNaturePlants(assets, data, groundAt, surfaceAt, waterAt, blockedAt, plazaLawn, meadowAt, meadowAssets) {
+export function createPureNaturePlants(assets, data, groundAt, surfaceAt, waterAt, blockedAt, plazaLawn) {
   const group = new THREE.Group();
   group.name = 'Pure Nature · 全校植被与自然景观';
   const treePoints = Object.fromEntries(TREES.map(name => [name, []]));
   const axis = new THREE.Vector3(0, 1, 0), rotation = new THREE.Quaternion();
   const scale = new THREE.Vector3(), position = new THREE.Vector3(), color = new THREE.Color();
   const winterTint = new THREE.Color('#62765a');
+  const autumnTint = new THREE.Color('#a18b53');
   const campusToLocal = new THREE.Matrix4(), matrix = new THREE.Matrix4();
   const campusTrees = { species: data.species, trees: [] };
   const hillTreeRows = [];
@@ -126,7 +128,8 @@ export function createPureNaturePlants(assets, data, groundAt, surfaceAt, waterA
   }
 
   function putTree(x, z, floor, width, height, name, r, value) {
-    hillTreeRows.push([x, z, floor, width, height, broadType]);
+    const row = [x, z, floor, width, height, broadType];
+    hillTreeRows.push(row);
     const fit = sizes[name];
     const spread = width / Math.max(fit.x, fit.z);
     scale.set(spread, height / fit.y, spread);
@@ -134,8 +137,9 @@ export function createPureNaturePlants(assets, data, groundAt, surfaceAt, waterA
     rotation.setFromAxisAngle(axis, r * TAU);
     treePoints[name].push({
       pos: position.clone(), transform: new THREE.Matrix4().compose(position, rotation, scale),
-      value,
+      value, row,
     });
+    return row;
   }
 
   for (const [index, row] of data.trees.entries()) {
@@ -171,7 +175,7 @@ export function createPureNaturePlants(assets, data, groundAt, surfaceAt, waterA
   }
 
   const treeStep = 6.5;
-  let infill = 0;
+  const infill = [];
   for (let i = Math.floor(extents.min.x / treeStep); i <= Math.ceil(extents.max.x / treeStep); i++) {
     for (let j = Math.floor(extents.min.y / treeStep); j <= Math.ceil(extents.max.y / treeStep); j++) {
       const r = hash(i, j, 181);
@@ -179,6 +183,7 @@ export function createPureNaturePlants(assets, data, groundAt, surfaceAt, waterA
       const x = (i + .15 + hash(i, j, 53) * .7) * treeStep;
       const z = (j + .15 + hash(i, j, 97) * .7) * treeStep;
       if (x > -210 && x < -120 && z > 231 && z < 393) continue;
+      if (x > -20 && x < 38 && z > 412 && z < 524) continue;
       if (!forestGap(x, z)) continue;
       const floor = safeSurface(x, z, 2.15);
       if (floor === undefined) continue;
@@ -187,17 +192,20 @@ export function createPureNaturePlants(assets, data, groundAt, surfaceAt, waterA
       const height = 5.8 + hash(i, j, 13) * 2.7;
       const width = height * (.57 + variety * .19);
       if (onConiferHill(x, z, floor)) {
-        putTree(x, z, floor, width, height, name, r, .88 + variety * .20);
+        infill.push(putTree(x, z, floor, width, height, name, r, .88 + variety * .20));
       } else {
-        campusTrees.trees.push([x, z, floor, width, height / 1.1, broadType, floor]);
+        const row = [x, z, floor, width, height / 1.1, broadType, floor];
+        campusTrees.trees.push(row);
+        infill.push(row);
       }
       registerTree(x, z, false);
-      infill++;
     }
   }
 
+  const retained = new Set(spaceCampusTrees([...campusTrees.trees, ...hillTreeRows], data.species.indexOf('bush')));
+  campusTrees.trees = campusTrees.trees.filter(row => retained.has(row));
   const trees = TREES.flatMap(name => {
-    const points = treePoints[name];
+    const points = treePoints[name].filter(point => retained.has(point.row));
     if (!points.length) return [];
     const asset = assets.meshes[name];
     return [{
@@ -208,56 +216,26 @@ export function createPureNaturePlants(assets, data, groundAt, surfaceAt, waterA
     }];
   });
 
-  const grassBands = [new THREE.Vector4(), new THREE.Vector4(), new THREE.Vector4()];
-  const decorationFade = new THREE.Vector4();
-  const wind={value:new THREE.Vector3()};
-  const reducedMotion=matchMedia('(prefers-reduced-motion: reduce)');
-  let lastWind=-Infinity, nearPlants=false;
-  const flowerGrowth={value:1}, coverGrowth={value:0};
-  const pebbleFade=new THREE.Vector4();
-  let flowersActive=true, coverActive=false;
-  const bloomNames=['DaisyNear','LupinNear','DaisyMiddle','LupinMiddle'];
-  const aliases={
-    GroundShrub:'Bush2', GrassHorizon:'GrassMountain1', Pebble:'Stone2',
-    DaisyNear:'Daisy', LupinNear:'Lupin1', DaisyMiddle:'Daisy', LupinMiddle:'Lupin1',
-  };
-  const coverNames=GRASSES.map(name=>name+'Cover');
-  const meadowFlowers=Object.keys(meadowAssets??{}).filter(name=>name.startsWith('Flower'));
-  const meadowGrasses=Object.keys(meadowAssets??{}).filter(name=>name.startsWith('Grass'));
-  const naturalGrass=GRASSES.slice(0,3).concat(meadowGrasses);
-  const small=[...GRASSES,...DETAILS,...Object.keys(aliases),...coverNames,...meadowFlowers,...meadowGrasses];
-  const decorations=Object.fromEntries(small.map(name=>{
-    const cover=coverNames.includes(name);
-    const alias=aliases[name]??(cover?name.slice(0,-5):name);
-    const additional=meadowAssets?.[name];
-    const asset=additional ? {middle:[additional]} : assets.meshes[alias];
-    const rock=/^(?:Pebble|Stone2|Boulder1)$/.test(name);
-    const flower=/^(?:Daisy|Lupin|Flower)/.test(name);
-    const grass=GRASSES.includes(alias)||meadowGrasses.includes(name);
-    const parts=alias===name&&!additional ? asset.middle : asset.middle.map(part=>{
+  const decorationFade = new THREE.Vector4(), pebbleFade = new THREE.Vector4();
+  const decorations = Object.fromEntries(Object.entries(DECOR_COLORS).map(([name, color])=>{
+    const asset = assets.meshes[name === 'Pebble' ? 'Stone2' : name];
+    const parts = asset.middle.map(part=>{
       const material=part.material.clone();
       delete material.userData.fxPatched;
-      patchMaterial(material,rock?'base':'foliage');
+      patchMaterial(material);
+      material.color.set(color);
+      fadeWithDistance(material,name==='Pebble'?pebbleFade:decorationFade);
       return {...part,material,tinted:false};
     });
-    const band=name==='GrassHorizon'?2 : alias==='GrassMountain1'||name.endsWith('Middle')?1 :
-      grass||additional||name.endsWith('Near')?0:-1;
-    const capacity=band>0?6800:band===0?4200:name==='Pebble'?1600:3000;
-    const batches=makeBatches(group,parts,capacity);
-    for (const {mesh} of batches) {
-      mesh.name='Pure Nature · '+name;
-      mesh.material.color.set(DECOR_COLORS[alias]||(grass?'#78934a':'#ffffff'));
-      fadeWithDistance(mesh.material,name==='Pebble'?pebbleFade:grassBands[band]??decorationFade,
-        grass||flower||name==='Reeds'?wind:null,flower?flowerGrowth:cover?coverGrowth:null,
-        !rock&&!flower);
-    }
+    const batches=makeBatches(group,parts,name==='Pebble'?1600:3000);
+    for (const {mesh} of batches) mesh.name='Pure Nature · '+name;
     return [name,batches];
   }));
   const groups = Object.values(decorations).flat();
   const p = new THREE.Vector3(), previous = new THREE.Vector3(Infinity, 0, 0);
   const hillTrees = trees.reduce((count, tree) => count + tree.points.length, 0);
   const stats = { trees: campusTrees.trees.length + hillTrees, campusTrees: campusTrees.trees.length,
-    hillTrees, newTrees: infill, grass: 0, flowers: 0, ferns: 0, shrubs: 0, reeds: 0, rocks: 0, pebbles: 0, bloomSlots: 0, plantingSlots: 0 };
+    hillTrees, newTrees: infill.filter(row => retained.has(row)).length, flowers: 0, ferns: 0, shrubs: 0, reeds: 0, rocks: 0, pebbles: 0, bloomSlots: 0, plantingSlots: 0 };
 
   function safeSurface(x, z, clearance) {
     const y = groundAt(x, z);
@@ -275,8 +253,8 @@ export function createPureNaturePlants(assets, data, groundAt, surfaceAt, waterA
   }
 
   function setTreeTransforms() {
-    const nearRadius=[13,20,28][quality]*CAMPUS_DETAIL_RANGE;
-    const midRadius=[32,57,80][quality]*CAMPUS_DETAIL_RANGE;
+    const nearRadius=[12,18,25][quality];
+    const midRadius=[34,52,78][quality];
     for (const { name, points, near, middle, far } of trees) {
       const batches = [...near, ...middle, ...far];
       for (const { mesh } of batches) mesh.count = 0;
@@ -286,6 +264,7 @@ export function createPureNaturePlants(assets, data, groundAt, surfaceAt, waterA
         point.level=treeDetailBand(range,nearRadius,midRadius,point.level);
         const target=point.level===0?near:point.level===1?middle:far;
         color.set(GREENS[name]);
+        if (season === 'autumn') color.lerp(autumnTint, .62);
         if (season === 'winter') color.lerp(winterTint, .42);
         color.multiplyScalar(value);
         addInstance(target, transform, color);
@@ -299,83 +278,24 @@ export function createPureNaturePlants(assets, data, groundAt, surfaceAt, waterA
     if (batches[0].mesh.count >= batches[0].mesh.instanceMatrix.count) return false;
     position.set(x, y - .014, z);
     const s = factor * (.72 + .56 * r);
-    const spread = name === 'GrassHorizon' ? 1.5 : name.startsWith('GrassMountain1') ? 1.3 : 1;
-    const heightScale = spread > 1 ? .84 : 1;
-    scale.set(s * spread, s * heightScale, s * spread);
+    scale.setScalar(s);
     rotation.setFromAxisAngle(axis, r * TAU);
     matrix.compose(position, rotation, scale);
     addInstance(batches, matrix, color);
     return true;
   }
 
-  const grassCache = new Map();
   const decorationCache = new Map();
-  const shoreOffsets = [[4.4, 0], [-4.4, 0], [0, 4.4], [0, -4.4], [3.1, 3.1], [-3.1, -3.1],
-    [7.6, 0], [-7.6, 0], [0, 7.6], [0, -7.6]];
   let modelScale = 1;
-
-  function canGrow(x, z, y) {
-    return y !== undefined && plazaLawn(x,z)===undefined && (surfaceAt(x, z) ?? y) - y <= SURFACE_LIMIT &&
-      !blockedAt(x, z, y) && waterAt(x, z) === undefined;
-  }
-
-  function grassAt(i, j, step, tier) {
-    const key = step + ':' + tier + ':' + i + ':' + j;
-    if (grassCache.has(key)) return grassCache.get(key);
-    const a = hash(i, j, 41 + tier), b = hash(i, j, 19 + tier), r = hash(i, j);
-    const x = (i + .1 + a * .8) * step, z = (j + .1 + b * .8) * step;
-    const y = groundAt(x, z);
-    let point = null;
-    if (canGrow(x, z, y)) {
-      const kind = tier === 2 ? 'GrassHorizon'
-        : tier === 1 ? 'GrassMountain1'
-        : naturalGrass[Math.floor(r*naturalGrass.length)];
-      const coverKind = meadowGrasses.includes(kind) ? 'Grass1' : kind;
-      const factor = [1.27, 1.42, 1.50][tier];
-      const bloom = tier<2 && meadowAt(x,z)===undefined && hash(i,j,165+tier)<.66;
-      const mixed = tier===0 && meadowFlowers.length && hash(i,j,193)<.46;
-      const flower = bloom ? mixed ? meadowFlowers[Math.floor(b*meadowFlowers.length)] : bloomNames[tier*2+Number(a>.58)] : null;
-      point = { x, y, z, kind, coverKind, factor, shade: b, flower, planting:tier<2 };
-    }
-    grassCache.set(key, point);
-    return point;
-  }
 
   function detailAt(i, j, step) {
     const key = step+':'+cellKey(i, j);
     if (decorationCache.has(key)) return decorationCache.get(key);
-    const a = hash(i, j, 73), b = hash(i, j, 9), r = hash(i, j, 110);
+    const a = hash(i, j, 73), b = hash(i, j, 9);
     const x = (i + a) * step, z = (j + b) * step;
-    const meadow = isMeadow(x, z);
-    const sea = meadowAt(x,z)!==undefined;
-    const water = waterAt(x, z);
-    let point = null;
-    if (water) {
-      if (water.bank < 2.45 && r > .42) point = { x, y: water.height - .13, z, kind: 'Reeds', factor: 1.62, stat: 'reeds', shade: b };
-    } else {
-      const shore = shoreOffsets.some(([dx, dz]) => waterAt(x + dx, z + dz) !== undefined);
-      const rock = r > .94, shrub = !meadow && r > .89 && !rock;
-      if (r >= (meadow ? .24 : .58) || (shore && r > .30)) {
-        const y = safeSurface(x, z, rock ? 1.0 : shrub ? .78 : .46);
-        if (y !== undefined) {
-          let kind, factor, stat;
-          if (rock) {
-            kind = a > .58 ? 'Boulder1' : 'Stone2';
-            factor = a > .58 ? .24 : .18;
-            stat = 'rocks';
-          } else if (shore) {
-            kind = 'Reeds'; factor = 1.25; stat = 'reeds';
-          } else if (shrub) {
-            kind = 'GroundShrub'; factor = .43; stat = 'shrubs';
-          } else if (meadow || r < .85) {
-            kind = a > .52 ? 'Daisy' : 'Lupin1'; factor = meadow ? 1.7 : 1.35; stat = 'flowers';
-          } else {
-            kind = a > .5 ? 'Fern1' : 'Fern2'; factor = 1.65; stat = 'ferns';
-          }
-          if (!sea || stat==='rocks') point = { x, y, z, kind, factor, stat, shade: b };
-        }
-      }
-    }
+    const y = hash(i,j,110) > .94 ? safeSurface(x,z,1) : undefined;
+    const point = y === undefined ? null :
+      { x, y, z, kind: a > .58 ? 'Boulder1' : 'Stone2', factor: a > .58 ? .24 : .18, shade:b, stat:'rocks' };
     decorationCache.set(key, point);
     return point;
   }
@@ -402,43 +322,25 @@ export function createPureNaturePlants(assets, data, groundAt, surfaceAt, waterA
         if (cellDistance > cellReach2) continue;
         const point = getPoint(i, j, step);
         if (!point) continue;
-        const { x, y, z, kind, coverKind, factor, shade, stat = 'grass', flower, planting } = point;
+        const { x, y, z, kind, factor, shade, stat } = point;
         const distance = (p.x - x) ** 2 + (p.y - y) ** 2 + (p.z - z) ** 2;
         if (distance < inner2 || distance > radius2) continue;
-        if (planting) {
-          stats.plantingSlots++;
-          if (flower) stats.bloomSlots++;
-        }
-        if (flower) {
-          if (flowersActive&&put(flower,x,y,z,(flower.startsWith('Flower')?.73:kind==='GrassMountain1'?1.28:1.10)*factor,shade)) stats.flowers++;
-          if (coverActive&&put(coverKind+'Cover',x,y,z,factor,shade)) stats.grass++;
-        } else if ((stat!=='flowers'||flowersActive)&&put(kind,x,y,z,factor,shade)) stats[stat]++;
+        if (put(kind,x,y,z,factor,shade)) stats[stat]++;
       }
     }
   }
 
   function setDecorations() {
     for (const { mesh } of groups) mesh.count = 0;
-    Object.assign(stats, { grass: 0, flowers: 0, ferns: 0, shrubs: 0, reeds: 0, rocks: 0, pebbles: 0, bloomSlots: 0, plantingSlots: 0 });
-    const bands=[[0,0,15,25],[14,24,43,61],[42,60,102,144]]
-      .map(band=>band.map(distance=>distance*CAMPUS_DETAIL_RANGE));
-    const steps=[[1.13,1.97,3.9],[.83,1.58,3.42],[.70,1.43,3.05]][quality]
-      .map((stride,index)=>stride*[1.17,1.65,2.12][index]);
+    Object.assign(stats, { flowers: 0, ferns: 0, shrubs: 0, reeds: 0, rocks: 0, pebbles: 0, bloomSlots: 0, plantingSlots: 0 });
+    const range = [1.05, 1.2, 1.4][quality];
     const altitude = p.y - (groundAt(p.x, p.z) ?? 2);
-    for (const [tier, band] of bands.entries()) {
-      grassBands[tier].fromArray(band).multiplyScalar(modelScale);
-      if (altitude < band[3] + 8) fill(band[3], band[0], steps[tier], (i, j, step) => grassAt(i, j, step, tier));
-    }
-    decorationFade.set(0,0,116*modelScale*CAMPUS_DETAIL_RANGE,150*modelScale*CAMPUS_DETAIL_RANGE);
-    if (altitude<158*CAMPUS_DETAIL_RANGE) fill(150*CAMPUS_DETAIL_RANGE,0,9.2,detailAt);
-    const pebbleRadius=[83,108,126][quality];
+    const decorationRadius = 92 * range;
+    decorationFade.set(0,0,.72*decorationRadius*modelScale,decorationRadius*modelScale);
+    if (altitude<decorationRadius+8) fill(decorationRadius,0,9.2,detailAt);
+    const pebbleRadius=[34,45,58][quality];
     pebbleFade.set(0,0,pebbleRadius*.70,pebbleRadius).multiplyScalar(modelScale);
     if (altitude<pebbleRadius) fill(pebbleRadius,0,4.4,pebbleAt);
-    nearPlants=altitude<34*CAMPUS_DETAIL_RANGE&&(stats.grass+stats.flowers+stats.reeds)>0;
-    if (grassCache.size > 240000) {
-      const oldest=grassCache.keys();
-      for (let i=0;i<18000;i++) grassCache.delete(oldest.next().value);
-    }
     upload(groups);
   }
 
@@ -452,20 +354,7 @@ export function createPureNaturePlants(assets, data, groundAt, surfaceAt, waterA
 
   return {
     group, stats, campusTrees, update,
-    wind,
-    woodlandTrees: [...campusTrees.trees, ...hillTreeRows],
-    tickWind(now, rain, extraPlants) {
-      const strength=reducedMotion.matches?0:.48+.24*(rain||0);
-      if(!strength) {
-        if(!wind.value.y) return false;
-        wind.value.y=0;
-        return true;
-      }
-      if((!nearPlants&&!extraPlants)||now-lastWind<1/24) return false;
-      lastWind=now;
-      wind.value.set(now,strength,1/modelScale);
-      return true;
-    },
+    woodlandTrees: [...retained],
     attach(model) {
       group.position.copy(model.position);
       group.scale.copy(model.scale);
@@ -475,12 +364,9 @@ export function createPureNaturePlants(assets, data, groundAt, surfaceAt, waterA
       previous.x = Infinity;
     },
     setQuality(level) { quality = level; previous.x = Infinity; },
-    setSeason(next, winter, moving, dt, bloom) {
-      flowerGrowth.value=bloom;
-      coverGrowth.value=1-bloom;
-      const flowers=bloom>.002, cover=bloom<.998;
-      const changed=next!==season || flowers!==flowersActive || cover!==coverActive;
-      season=next;flowersActive=flowers;coverActive=cover;
+    setSeason(next) {
+      const changed=next!==season;
+      season=next;
       if (changed) previous.x=Infinity;
       return changed;
     },

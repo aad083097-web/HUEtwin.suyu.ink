@@ -3,12 +3,11 @@ import { WINDOW_CLOSE_HINT } from './window-close.js';
 // 玩家在某处放一张照片和一段话，地上就长出一个会呼吸的金色菱形光点；
 // 别人走近能看见提示，点开读到这段故事。图片与文字走后端，AI 初审 + 管理端复核。
 import * as T from 'three';
-import { icon } from './interface.js';
+import { icon } from './interface.js?v=20261212-dorm17';
+import { compressPhoto, blobToDataUrl } from './image-compress.js';
 
 const API = new URL('./echo-api/story/', document.baseURI);
 const MEDIA_BASE = new URL('./', document.baseURI);
-const MAX_EDGE = 1280;
-const QUALITY = .82;
 
 const call = async (path, options = {}) => {
   const url = new URL(path, API);
@@ -24,20 +23,15 @@ const call = async (path, options = {}) => {
 };
 
 // 上传前在本地压一遍：手机原图动辄 4MB，压到 200KB 左右上传快、也省钱
+// 上传前压成 1080P、100 KB 以内：手机原图动辄 4 MB，压完再传省钱也快。
 async function shrink(file) {
   if (!file) throw Error('先选一张照片');
   if (!/^image\/(jpeg|png|webp)$/.test(file.type)) throw Error('只支持 JPG / PNG / WebP');
-  const bitmap = await createImageBitmap(file).catch(() => null);
-  if (!bitmap) throw Error('这张照片读不出来，换一张试试');
-  const scale = Math.min(1, MAX_EDGE / Math.max(bitmap.width, bitmap.height));
-  const width = Math.max(1, Math.round(bitmap.width * scale));
-  const height = Math.max(1, Math.round(bitmap.height * scale));
-  const canvas = document.createElement('canvas');
-  canvas.width = width; canvas.height = height;
-  const ctx = canvas.getContext('2d');
-  ctx.drawImage(bitmap, 0, 0, width, height);
-  bitmap.close?.();
-  return canvas.toDataURL('image/jpeg', QUALITY);
+  let blob;
+  // 服务端收的是 base64，72 KB 二进制编码后正好压在 100 KB 以内。
+  try { blob = await compressPhoto(file, { maxBytes: 72 * 1024 }); }
+  catch { throw Error('这张照片读不出来，换一张试试'); }
+  return { data: await blobToDataUrl(blob), bytes: blob.size };
 }
 
 const timeText = value => {
@@ -49,7 +43,7 @@ const timeText = value => {
   return new Date(value).toLocaleDateString('zh-CN', { month: 'numeric', day: 'numeric' });
 };
 
-export function createStoryPoints(twin, controls, setMapPoints) {
+export function createStoryPoints(twin, controls, setMapPoints, {offline=false}={}) {
   const { walk, scene, requestRender } = twin;
   const group = new T.Group();
   group.name = 'story-points';
@@ -94,6 +88,9 @@ export function createStoryPoints(twin, controls, setMapPoints) {
   let clock = 0;
   let ui = null;
   let busy = false;
+  let refreshTimer;
+  const connection=new AbortController();
+  const request=(path,options)=>call(path,{...options,signal:connection.signal});
 
   function node(point) {
     const holder = new T.Group();
@@ -162,7 +159,7 @@ export function createStoryPoints(twin, controls, setMapPoints) {
   }
 
   function nearby(pose = walk.pose()) {
-    if (!config.enabled || !group.visible || !points.length) return [];
+    if (offline || !config.enabled || !group.visible || !points.length) return [];
     const reach = config.reach || 6.5;
     const out = [];
     for (const point of points) {
@@ -181,9 +178,9 @@ export function createStoryPoints(twin, controls, setMapPoints) {
     root.hidden = true;
     root.innerHTML = `
       <div class="story-scrim" data-close></div>
-      <section class="story-sheet" role="dialog" aria-modal="true" aria-labelledby="story-heading">
+      <section class="story-sheet" role="dialog" aria-modal="true" aria-labelledby="story-sheet-heading">
         <header class="story-head">
-          <p class="story-kicker">校园故事点</p>
+          <p class="story-kicker" id="story-sheet-heading">校园故事点</p>
           <button type="button" class="story-x" data-close aria-label="关闭" aria-keyshortcuts="Space Escape">关闭 ${WINDOW_CLOSE_HINT}</button>
         </header>
         <div class="story-pane" data-pane="read"></div>
@@ -266,6 +263,7 @@ export function createStoryPoints(twin, controls, setMapPoints) {
   }
 
   async function open(point) {
+    if(offline) return;
     show('read');
     const { read } = ensureUi();
     read.innerHTML = `
@@ -275,23 +273,26 @@ export function createStoryPoints(twin, controls, setMapPoints) {
       <div class="story-text story-loading">正在取回这段故事…</div>`;
     fitStoryFigure(read);
     try {
-      const data = await call(`points/${point.id}`);
+      const data = await request(`points/${point.id}`);
       const detail = data.point;
+      const body = detail.body?.trim() || '';
+      const photoOnly = !detail.title?.trim() && !body;
       read.innerHTML = `
-        <figure class="story-figure"><img alt="" src="${detail.media}" data-shape></figure>
+        <figure class="story-figure${photoOnly ? ' story-figure--only' : ''}"><img alt="校园故事照片" src="${detail.media}" data-shape></figure>
         ${detail.title ? `<h2 class="story-title" id="story-heading">${detail.title}</h2>` : ''}
-        <p class="story-meta">${timeText(detail.created)} · 看过 ${detail.views} 次</p>
-        <div class="story-text">${detail.body ? detail.body.replace(/[<>&]/g, c => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;' }[c])) : '<span class="story-empty">这段故事没有正文，只留了一张照片。</span>'}</div>
+        ${photoOnly ? '' : `<p class="story-meta">${timeText(detail.created)} · 看过 ${detail.views} 次</p>`}
+        ${body ? '<div class="story-text"></div>' : ''}
         <footer class="story-foot">
           <button type="button" class="story-like" aria-keyshortcuts="F" data-like="${detail.id}">留个赞 <b>${detail.likes}</b> <kbd>F</kbd></button>
           <button type="button" class="story-flag" aria-keyshortcuts="H" data-flag="${detail.id}">举报 <kbd>H</kbd></button>
         </footer>`;
+      if (body) read.querySelector('.story-text').textContent = body;
       fitStoryFigure(read);
       read.querySelector('[data-like]')?.addEventListener('click', async event => {
         const button = event.currentTarget;
         button.disabled = true;
         try {
-          const res = await call(`points/${detail.id}/like`, { method: 'POST', body: '{}' });
+          const res = await request(`points/${detail.id}/like`, { method: 'POST', body: '{}' });
           button.querySelector('b').textContent = res.likes;
           button.dataset.done = '1';
         } catch { button.disabled = false; }
@@ -300,13 +301,14 @@ export function createStoryPoints(twin, controls, setMapPoints) {
         const button = event.currentTarget;
         button.disabled = true;
         try {
-          await call(`points/${detail.id}/flag`, { method: 'POST', body: JSON.stringify({ note: '读者举报' }) });
+          await request(`points/${detail.id}/flag`, { method: 'POST', body: JSON.stringify({ note: '读者举报' }) });
           button.textContent = '已报告，等管理员复核';
           refresh();
         } catch { button.disabled = false; }
       });
     } catch (error) {
-      read.querySelector('.story-text').textContent = error.message;
+      const message = read.querySelector('.story-loading');
+      if (message) message.textContent = error.message;
     }
   }
 
@@ -316,14 +318,15 @@ export function createStoryPoints(twin, controls, setMapPoints) {
       if (!shot.naturalWidth || !shot.naturalHeight) return;
       const ratio = shot.naturalWidth / shot.naturalHeight;
       shot.parentElement.dataset.shape = ratio < 1 / 1.15 ? 'tall' : 'wide';
-      shot.parentElement.style.setProperty('--story-photo-ratio', Math.max(.75, Math.min(2, ratio)));
+      // 画框跟着照片比例走，但比例必须夹住：超长图和超宽图都不能把画框拉成一条
+      shot.parentElement.style.setProperty('--story-photo-ratio', Math.max(.72, Math.min(1.9, ratio)));
     }
     shot.addEventListener('load', fit, {once:true});
     if (shot.complete) fit();
   }
 
   function compose() {
-    if (!config.enabled) return;
+    if (offline || !config.enabled) return;
     const { write } = ensureUi();
     const pose = walk.pose();
     show('write');
@@ -359,12 +362,13 @@ export function createStoryPoints(twin, controls, setMapPoints) {
       if (!file) return;
       try {
         hint.textContent = '正在压缩照片…';
-        image = await shrink(file);
+        const shot = await shrink(file);
+        image = shot.data;
         preview.src = image;
         preview.hidden = false;
         empty.hidden = true;
         fileInput.closest('.story-pick')?.setAttribute('data-filled', '1');
-        hint.textContent = '照片准备好了。';
+        hint.textContent = '照片准备好了 · 1080P · ' + Math.max(1, Math.round(shot.bytes / 1024)) + ' KB';
       } catch (error) {
         hint.textContent = error.message;
       }
@@ -377,7 +381,7 @@ export function createStoryPoints(twin, controls, setMapPoints) {
       send.disabled = true;
       hint.textContent = '正在交给审核…';
       try {
-        const res = await call('points', {
+        const res = await request('points', {
           method: 'POST',
           body: JSON.stringify({ body: bodyInput.value.trim(), image, x: pose.x, z: pose.z, bearing: pose.bearing }),
         });
@@ -405,8 +409,10 @@ export function createStoryPoints(twin, controls, setMapPoints) {
   }
 
   async function refresh() {
+    if(offline) return;
     try {
-      const data = await call('points');
+      const data = await request('points');
+      if(offline) return;
       points = Array.isArray(data.points) ? data.points : [];
       rebuild();
       setMapPoints(config.enabled && group.visible ? points : []);
@@ -414,20 +420,32 @@ export function createStoryPoints(twin, controls, setMapPoints) {
   }
 
   async function start() {
+    if(offline) return;
     try {
-      const conf = await call('config');
+      const conf = await request('config');
       config = { ...config, ...conf };
     } catch { /* 用默认参数 */ }
+    if(offline) return;
     ensureUi().tools.hidden = !config.enabled;
     await refresh();
     // 别人的故事隔一会儿刷新一次，避免一直停在旧列表
-    setInterval(refresh, 90000);
+    if(!offline) refreshTimer=setInterval(refresh, 90000);
   }
 
   start();
 
   return {
     tick, nearby, open, compose, refresh,
+    disableOnline() {
+      offline=true;
+      connection.abort();
+      clearInterval(refreshTimer);
+      if(ui&&!ui.root.hidden) close();
+      if(ui) ui.tools.hidden=true;
+      points=[];
+      rebuild();
+      setMapPoints([]);
+    },
     get points() { return points; },
     get config() { return config; },
     get enabled() { return config.enabled; },

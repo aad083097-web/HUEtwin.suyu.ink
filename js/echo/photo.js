@@ -3,67 +3,75 @@ import { Vector2 } from 'three';
 const PAPER = '#fff3dc';
 const FONT = '"PingFang SC","Microsoft YaHei","Noto Sans CJK SC",sans-serif';
 
-function markPhoto(ctx,w,h,place) {
-  const short=Math.min(w,h), edge=Math.round(short*.028), rail=Math.round(short*.085);
-  const base=h-edge-34;
-  const fade=ctx.createLinearGradient(0,h-rail*1.65,0,h);
-  fade.addColorStop(0,'rgba(16,21,28,0)');
-  fade.addColorStop(1,'rgba(16,21,28,.84)');
-  ctx.fillStyle=fade;
-  ctx.fillRect(0,h-rail*1.65,w,rail*1.65);
+// 拍立得相框：白边 + 底部留白，照片缩进内框。
+// 参考实拍：左右/上边距约短边的 4.5%，底部留白约为 15%（经典宝丽来比例），
+// 底边里写字，所以直接把照片画进内框，不再做满幅出血。
+function polaroidLayout(w,h) {
+  const short=Math.min(w,h);
+  const side=Math.round(short*.045), top=side, bottom=Math.round(short*.155);
+  return {side,top,bottom,innerX:side,innerY:top,innerW:w-side*2,innerH:h-top-bottom};
+}
 
-  // Four short frame marks keep the photograph full-bleed.
-  const arm=Math.round(short*.032);
+function markPolaroid(ctx,w,h,place) {
+  const short=Math.min(w,h);
+  const box=polaroidLayout(w,h);
+
+  // 相纸：暖白（纯白在手机上会显得发灰）
+  ctx.fillStyle='#f7f5f1';
+  ctx.fillRect(0,0,w,h);
+  // 圆角：JPEG 存不了透明角，所以用一圈极浅的圆角压边线把相纸的圆角「画」出来
+  const rOuter=Math.round(short*.016);
   ctx.beginPath();
-  for (const [x,y,dx,dy] of [[edge,edge,1,1],[w-edge,edge,-1,1],[edge,h-edge,1,-1],[w-edge,h-edge,-1,-1]]) {
-    ctx.moveTo(x,y+dy*arm);ctx.lineTo(x,y);ctx.lineTo(x+dx*arm,y);
+  ctx.roundRect(2,2,w-4,h-4,rOuter);
+  ctx.strokeStyle='rgba(198,190,175,.55)';
+  ctx.lineWidth=Math.max(2,Math.round(short*.0016));
+  ctx.stroke();
+  // 极轻的纸面颗粒，避免大片白看起来像没加载
+  ctx.globalAlpha=.035;
+  ctx.fillStyle='#8a8377';
+  for(let i=0;i<2600;i++) {
+    const x=Math.random()*w, y=Math.random()*h, r=Math.random()*2+1;
+    ctx.fillRect(x,y,r,r);
   }
-  ctx.lineWidth=10;
-  ctx.strokeStyle='rgba(17,22,30,.46)';
-  ctx.stroke();
-  ctx.lineWidth=4;
-  ctx.strokeStyle=PAPER;
-  ctx.stroke();
+  ctx.globalAlpha=1;
+}
 
-  const inset=edge+36, icon=25;
-  const ruleY=base-103;
-  ctx.strokeStyle='rgba(255,243,220,.62)';
-  ctx.lineWidth=2;
-  ctx.beginPath();ctx.moveTo(inset,ruleY);ctx.lineTo(w-inset,ruleY);ctx.stroke();
+function paintPolaroidText(ctx,w,h,place) {
+  const short=Math.min(w,h);
+  const box=polaroidLayout(w,h);
+  const ink='#3b3f47', inkSoft='#7a7d84';
+  const baseY=box.innerY+box.innerH+box.bottom*.46;
+  const inset=box.innerX+Math.round(short*.012);
+  ctx.textBaseline='middle';
+
+  ctx.fillStyle=ink;
+  ctx.font=`650 ${Math.round(short*.022)}px ${FONT}`;
+  ctx.textAlign='left';
+  ctx.fillText('校园回声',inset,baseY);
+
+  // 小爱心，替代原来的手绘标记
+  const heartSize=Math.round(short*.010);
+  const hx=inset+ctx.measureText('校园回声').width+heartSize*2.2;
   ctx.save();
-  ctx.translate(inset+icon,base-34);
-  ctx.rotate(Math.PI/4);
-  ctx.strokeStyle=PAPER;
-  ctx.lineWidth=3;
-  ctx.strokeRect(-17,-17,34,34);
-  ctx.fillStyle='#e6a5a2';
-  ctx.fillRect(-8,-8,16,16);
+  ctx.translate(hx,baseY-heartSize*.2);
+  ctx.fillStyle='#d98b93';
+  ctx.beginPath();
+  ctx.moveTo(0,heartSize*.75);
+  ctx.bezierCurveTo(-heartSize*1.3,-heartSize*.15,-heartSize*.65,-heartSize*.95,0,-heartSize*.35);
+  ctx.bezierCurveTo(heartSize*.65,-heartSize*.95,heartSize*1.3,-heartSize*.15,0,heartSize*.75);
+  ctx.fill();
   ctx.restore();
 
-  ctx.fillStyle=PAPER;
-  ctx.textBaseline='middle';
-  ctx.font=`650 58px ${FONT}`;
-  ctx.fillText('校园回声',inset+67,base-35);
-
-  ctx.font=`500 44px ${FONT}`;
-  const maxPlaceWidth=w/2-inset-67;
-  let label=place;
-  if (ctx.measureText(label).width>maxPlaceWidth) {
-    while (label&&ctx.measureText(label+'…').width>maxPlaceWidth) label=label.slice(0,-1);
-    label+='…';
-  }
-  const px=w-inset-ctx.measureText(label).width-48, py=base-38;
-  ctx.strokeStyle='#e6a5a2';
-  ctx.lineWidth=4;
-  ctx.beginPath();
-  ctx.moveTo(px,py+17);
-  ctx.bezierCurveTo(px-8,py+6,px-14,py,px-14,py-7);
-  ctx.arc(px,py-7,14,Math.PI,0);
-  ctx.bezierCurveTo(px+14,py,px+8,py+6,px,py+17);
-  ctx.stroke();
-  ctx.beginPath();ctx.arc(px,py-7,4,0,Math.PI*2);ctx.stroke();
+  // 地点靠右，超长就省略
+  ctx.font=`500 ${Math.round(short*.017)}px ${FONT}`;
+  ctx.fillStyle=inkSoft;
   ctx.textAlign='right';
-  ctx.fillText(label,w-inset,base-35);
+  const maxW=w-inset*2-ctx.measureText('校园回声').width-heartSize*6;
+  let label=place||'';
+  const ell=()=>ctx.measureText(label+'…').width;
+  while(label&&ctx.measureText(label).width>maxW&&ell()<=maxW) label=label.slice(0,-1);
+  if(label&&ctx.measureText(label).width>maxW) label+='…';
+  if(label) ctx.fillText(label,w-inset,baseY);
 }
 
 export function renderPhoto(renderer,scene,camera,preview,landscape,place) {
@@ -73,17 +81,33 @@ export function renderPhoto(renderer,scene,camera,preview,landscape,place) {
   const ctx=image.getContext('2d');
   const oldSize=renderer.getSize(new Vector2()),oldRatio=renderer.getPixelRatio();
   const gl=renderer.getContext();
+  const box=polaroidLayout(w,h);
   try {
     // Render a new 4K frame at the chosen aspect. CSS keeps the live viewfinder size.
     renderer.setDrawingBufferSize(w,h,1);
     if (gl.drawingBufferWidth!==w||gl.drawingBufferHeight!==h) throw Error('当前设备无法生成 4K 照片。');
     renderer.render(scene,camera);
-    ctx.drawImage(renderer.domElement,0,0);
+    // 先铺相纸，再把画面画进内框（不出血），这样相框和照片是同一张图
+    markPolaroid(ctx,w,h);
+    // 照片四角也做圆角，和相纸的圆角呼应
+    const rInner=Math.round(Math.min(w,h)*.012);
+    ctx.save();
+    ctx.beginPath();
+    ctx.roundRect(box.innerX,box.innerY,box.innerW,box.innerH,rInner);
+    ctx.clip();
+    ctx.drawImage(renderer.domElement,0,0,gl.drawingBufferWidth,gl.drawingBufferHeight,box.innerX,box.innerY,box.innerW,box.innerH);
+    ctx.restore();
+    // 照片内沿一道极细的压痕，像冲印出来的边
+    ctx.strokeStyle='rgba(120,110,96,.20)';
+    ctx.lineWidth=Math.max(2,Math.round(Math.min(w,h)*.0012));
+    ctx.beginPath();
+    ctx.roundRect(box.innerX,box.innerY,box.innerW,box.innerH,rInner);
+    ctx.stroke();
+    paintPolaroidText(ctx,w,h,place);
   } finally {
     renderer.setDrawingBufferSize(oldSize.x,oldSize.y,oldRatio);
     renderer.render(scene,preview);
   }
-  markPhoto(ctx,w,h,place);
   const thumb=document.createElement('canvas');
   thumb.width=w/4;thumb.height=h/4;
   thumb.getContext('2d').drawImage(image,0,0,thumb.width,thumb.height);
@@ -95,6 +119,26 @@ export function renderPhoto(renderer,scene,camera,preview,landscape,place) {
       else reject(Error('照片编码失败，请再拍一次。'));
     },'image/jpeg',.96)),
   };
+}
+
+export async function renderStoryPhoto(renderer,scene,camera,preview) {
+  const image=document.createElement('canvas');
+  const landscape=camera.aspect>=1;
+  image.width=landscape?640:360;
+  image.height=landscape?360:640;
+  const size=renderer.getSize(new Vector2()),ratio=renderer.getPixelRatio();
+  try {
+    renderer.setDrawingBufferSize(image.width,image.height,1);
+    renderer.render(scene,camera);
+    image.getContext('2d').drawImage(renderer.domElement,0,0);
+  } finally {
+    renderer.setDrawingBufferSize(size.x,size.y,ratio);
+    renderer.render(scene,preview);
+  }
+  return new Promise((resolve,reject)=>image.toBlob(blob=>{
+    if(blob) resolve(blob);
+    else reject(Error('照片编码失败，请再试一次。'));
+  },'image/jpeg',.85));
 }
 
 function photoStore(mode,operation) {

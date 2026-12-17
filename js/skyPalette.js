@@ -8,9 +8,9 @@ const c = (h) => new THREE.Color(h);
 
 // 天空关键帧：太阳高度角（度）从高到低。zenith 天顶、mid 半空、horizon 天边、glow 太阳附近的光晕色、k 光晕强度
 const SKY = [
-  { el: 55,  zenith: c('#1b5aac'), mid: c('#4d90d8'), horizon: c('#a6cdec'), glow: c('#fff4dc'), k: 0.30 },
-  { el: 28,  zenith: c('#235fb2'), mid: c('#5a98dc'), horizon: c('#b2d3ee'), glow: c('#ffefcf'), k: 0.38 },
-  { el: 13,  zenith: c('#2b66b3'), mid: c('#6ea0d6'), horizon: c('#d4dcea'), glow: c('#ffdfae'), k: 0.55 },
+  { el: 55,  zenith: c('#366fa9'), mid: c('#78add8'), horizon: c('#dce8f1'), glow: c('#fff4dc'), k: 0.30 },
+  { el: 28,  zenith: c('#3b77af'), mid: c('#84b1d9'), horizon: c('#e4edf0'), glow: c('#ffefcf'), k: 0.38 },
+  { el: 13,  zenith: c('#3d74ab'), mid: c('#8eafd0'), horizon: c('#ede6dd'), glow: c('#ffdfae'), k: 0.55 },
   { el: 6,   zenith: c('#2c5fa6'), mid: c('#7fa2cc'), horizon: c('#f0cfa6'), glow: c('#ffc27c'), k: 0.78 },
   { el: 1.5, zenith: c('#274f93'), mid: c('#8698c4'), horizon: c('#ffb27a'), glow: c('#ff9448'), k: 1.0 },
   { el: -2,  zenith: c('#1e3674'), mid: c('#6d6ca4'), horizon: c('#f4958a'), glow: c('#ff7b5c'), k: 0.95 },
@@ -22,7 +22,7 @@ const SKY = [
 
 // 阳光穿过大气后的颜色（hex）和亮度：太阳越低越红越暗。云被它照亮，雾朝日一侧也染上它
 const TINT = [
-  { el: 40,  color: c('#fffaf0'), s: 1.15 },
+  { el: 40,  color: c('#fff0d7'), s: 1.15 },
   { el: 20,  color: c('#fff1da'), s: 1.1 },
   { el: 10,  color: c('#ffe2b8'), s: 1.02 },
   { el: 5,   color: c('#ffc98c'), s: 0.95 },

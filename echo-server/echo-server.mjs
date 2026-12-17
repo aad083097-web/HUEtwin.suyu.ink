@@ -4,10 +4,11 @@ import { randomBytes, createHash } from 'node:crypto';
 import { createReadStream, mkdirSync, readFileSync, statSync, unlinkSync } from 'node:fs';
 import { dirname, extname, resolve, sep } from 'node:path';
 import { PLACE, PLACES, KINDS, NPC } from './world.mjs';
-import { attachLive } from './live.mjs';
+import { attachLive, isLiveSessionReplaced } from './live.mjs';
 import { handleWx } from './wx-login.mjs';
 import { createAccountSaves } from './account-save.mjs';
 import { createStoryPoints } from './story-points.mjs';
+import { createCampusContent } from './campus-content.mjs';
 
 const dbPath = process.env.ECHO_DB || './state/echo.sqlite';
 mkdirSync(dirname(dbPath), {recursive:true, mode:0o700});
@@ -33,6 +34,7 @@ const storyPoints=createStoryPoints({
   adminToken: process.env.ECHO_STORY_TOKEN || '',
   log: console,
 });
+const campusContent=createCampusContent(db,storyPoints.requireAdmin);
 const port = Number(process.env.ECHO_PORT || 9420);
 const providerFile=process.env.ECHO_AI_CONFIG;
 let providerData={};
@@ -49,7 +51,7 @@ if(providerFile&&(!aiBase||!aiKey||aiProvider!=='aliyun')) throw Error('Cloud pr
 
 const prefix = process.env.ECHO_PREFIX || '/model-v2/';
 const site = process.env.ECHO_WEB && resolve(process.env.ECHO_WEB);
-const types = {'.js':'text/javascript','.mjs':'text/javascript','.css':'text/css','.html':'text/html','.json':'application/json','.wasm':'application/wasm','.glb':'model/gltf-binary','.fbx':'application/octet-stream','.svg':'image/svg+xml','.webp':'image/webp','.png':'image/png','.jpg':'image/jpeg'};
+const types = {'.js':'text/javascript','.mjs':'text/javascript','.css':'text/css','.html':'text/html','.json':'application/json','.wasm':'application/wasm','.woff2':'font/woff2','.glb':'model/gltf-binary','.fbx':'application/octet-stream','.svg':'image/svg+xml','.webp':'image/webp','.png':'image/png','.jpg':'image/jpeg'};
 const live = new Map();
 let busy = 0;
 const waiters = [];
@@ -422,7 +424,9 @@ function staticFile(req,res,pathname) {
   catch {throw fail(404,'页面不存在');}
   const extension=extname(file);
   const animalMotion = /^\/assets\/campus-animals\/[a-z-]+\.json\.gz$/.test(relative);
-  const contentType = animalMotion ? 'application/gzip' : types[extension];
+  const buildingChunk = /^\/models\/campus-blocks\/building-[a-f0-9]{16}\.bin$/.test(relative);
+  const campusArchive = /^\/models\/campus-blocks\/campus-[a-f0-9]{16}\.glb\.gz$/.test(relative);
+  const contentType = animalMotion ? 'application/gzip' : (buildingChunk || campusArchive) ? 'application/octet-stream' : types[extension];
   if(!contentType) throw fail(404,'页面不存在');
   let stats;
   try {stats=statSync(file);} catch {throw fail(404,'页面不存在');}
@@ -467,6 +471,10 @@ const server=createServer(async(req,res)=>{
   try {
     const url=new URL(req.url,'http://local');
     const { pathname }=url;
+    if(site && (pathname==='/rotate-preview' || pathname==='/rotate-preview/')) {
+      res.writeHead(302, { Location: prefix + url.search, 'Cache-Control':'no-store' });
+      return res.end();
+    }
     if(site && (pathname==='/' || pathname===prefix.slice(0,-1))) {
       // 根路径只做一次跳转，落到落地页；进不进入游戏由用户点
       res.writeHead(302, { Location: prefix, 'Cache-Control':'no-store' });
@@ -478,6 +486,7 @@ const server=createServer(async(req,res)=>{
     if(req.headers['x-forwarded-proto']==='https') res.setHeader('strict-transport-security','max-age=31536000');
     if(site && !pathname.startsWith(prefix)) throw fail(404,'页面不存在');
     const local=pathname.startsWith(prefix)?'/'+pathname.slice(prefix.length):pathname;
+    if(local==='/echo-api/content'||local.startsWith('/echo-api/content/')) return await campusContent(req,res,local,url);
     if(local.startsWith('/echo-api/story/')) {
       res.setHeader('x-content-type-options','nosniff');
       res.setHeader('referrer-policy','strict-origin-when-cross-origin');
@@ -488,7 +497,7 @@ const server=createServer(async(req,res)=>{
         return jsonError(res,status,error.status?error.message:'故事点服务暂时不可用');
       }
     }
-    if(local.startsWith('/echo-api/wx/')) return await handleWx(req,res,url,accountSaves);
+    if(local.startsWith('/echo-api/wx/')) return await handleWx(req,res,url,accountSaves,isLiveSessionReplaced);
     if(local.startsWith('/echo-api/')) {
       res.setHeader('content-type','application/json; charset=utf-8');
       res.setHeader('cache-control','private, no-store');

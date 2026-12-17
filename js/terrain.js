@@ -16,10 +16,24 @@ export function campusDistance(box) {
   };
 }
 
-/** 地面高度（场景单位）：校园里面藏在底座下面，外面是缓坡平原 */
+// ---------- 东边的海：海岸线朝西凹出一个海湾 ----------
+export const SEA_LEVEL = 2.4;              // 海平面（场景单位）
+export const COAST_BASE = 1300;            // 海岸基准位置（校园东缘约 +500）
+/** 每个 z 上的海岸线 x：中间内凹成海湾，外加一点缓弯，避免一条死直线 */
+export function coastX(z) {
+  return COAST_BASE - 470 * Math.exp(-(((z - 250) / 780) ** 2)) + 130 * Math.sin(z / 1500 + 1.1);
+}
+/** 0 = 陆地，1 = 已经是海床 */
+export function seaMix(x, z) {
+  return smooth(x, coastX(z) - 20, coastX(z) + 300);
+}
+
+/** 地面高度（场景单位）：校园里面藏在底座下面，外面是缓坡平原；东边越靠近海越沉到海平面以下 */
 function terrainHeight(x, z, d) {
   if (d < 0) return THREE.MathUtils.lerp(-0.65, -0.07, smooth(d, -10, 0));
-  return plainHeight(x, z, d);
+  const plain = plainHeight(x, z, d);
+  const sea = seaMix(x, z);
+  return sea > 0.0005 ? THREE.MathUtils.lerp(plain, -16, sea) : plain;
 }
 
 export const PLAIN_RADIUS = 26000;
@@ -41,6 +55,7 @@ const FOREST = new THREE.Color('#2f5528'), FOREST2 = new THREE.Color('#436b30');
 const FIELD = ['#c8bb64', '#8fae4a', '#a58a52', '#6f9a3c', '#b7a85a', '#7ea443'].map((c) => new THREE.Color(c));
 const WHEAT = ['#7aa843', '#8bb64a', '#9bc055', '#6e9a3a', '#a5bb58', '#b9b45c'].map((c) => new THREE.Color(c));
 const VILLAGE_GROUND = new THREE.Color('#8a8272'), CITY_GROUND = new THREE.Color('#7b7b78');
+const SAND = new THREE.Color('#d9c9a4'), SEABED = new THREE.Color('#4a6b63');
 const ROCK = new THREE.Color('#5a5249'), ROCK2 = new THREE.Color('#7d7565'), ROCK3 = new THREE.Color('#3a332c');
 const PINE = new THREE.Color('#25402a'), SNOW = new THREE.Color('#eef3f8');
 const tmp = new THREE.Color(), forestTmp = new THREE.Color(), rockTmp = new THREE.Color();
@@ -72,6 +87,13 @@ function vertexColor(out, i, x, z, d, h, ny) {
     tmp.lerp(CITY_GROUND, plain * city * 0.9);
     tmp.multiplyScalar(0.94 + 0.12 * noise2(x / 14, z / 14));
   }
+  // 东边海岸：沙滩在海平面以上的那一条岸边，再往外是海床（被海面盖住，只留浅滩透色）
+  const shore = coastX(z);
+  if (x > shore - 220) {
+    const beach = smooth(x, shore - 190, shore - 20) * (1 - smooth(x, shore + 30, shore + 260));
+    if (beach > .002) tmp.lerp(SAND, beach * .92);
+    if (x > shore + 40) tmp.lerp(SEABED, smooth(x, shore + 40, shore + 420));
+  }
   // 太行山：山脚针叶林 → 岩石（带岩层条纹）→ 高处积雪
   const hm = h;
   if (hm > 25) {
@@ -89,8 +111,10 @@ function vertexColor(out, i, x, z, d, h, ny) {
 
 export function createTerrain(box, { mobile = false } = {}) {
   const distance = campusDistance(box);
-  const k = mobile ? 0.55 : 0.70;
-  const A = mobile ? 420 : 544;                        // 角度分段数
+  // This backdrop never carries collision. Reserve the dense sampling for the
+  // campus GLB and keep the distant fields and mountain silhouette coarse.
+  const k = mobile ? .26 : .34;
+  const A = mobile ? 96 : 144;
 
   const radii = [0];
   let prev = 0;

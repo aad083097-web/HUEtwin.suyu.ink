@@ -53,6 +53,22 @@ test('ten buses run both directions along the ring loop', () => {
   }
 });
 
+test('loop routes round the required turns and stay straight through south junctions', () => {
+  for (const route of [SHUTTLE_MAIN, SHUTTLE_ALT]) {
+    for (const [i, point] of route.entries()) {
+      const before = route[(i + route.length - 1) % route.length];
+      const after = route[(i + 1) % route.length];
+      const a = Math.atan2(point[1] - before[1], point[0] - before[0]);
+      const b = Math.atan2(after[1] - point[1], after[0] - point[0]);
+      const turn = Math.abs(Math.atan2(Math.sin(b - a), Math.cos(b - a)));
+      assert.ok(turn < Math.PI / 5, `sharp turn at ${point.join(', ')}`);
+      if (point[1] > 398 && point[1] < 412 && [-24, 43, 297].some(x => Math.abs(point[0] - x) < 5)) {
+        assert.ok(turn < .045, `side trip at the south junction near ${point[0]}`);
+      }
+    }
+  }
+});
+
 test('a bus calls at every loop stop in travel order', () => {
   const bus=createLoopTransit('main',{offset:0,direction:1});
   const seen=[];

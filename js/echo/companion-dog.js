@@ -1,9 +1,10 @@
 import * as T from 'three';
+import { idleSchedule } from './dog-idle-cycle.mjs';
 
 const TRICKS={wag:2.1,spin:1.65,bow:1.8,hop:1.15};
 const REST_ACTIONS=['restSniff','sit','lie','restWag'];
+// 玩家站定多久之后才开始待机动作；一次待机动作完整做 3 遍、再休息 3 秒（见 dog-idle-cycle.mjs）
 const REST_INTERVAL=3000;
-const REST_DURATION=1150;
 const FOLLOW_STOP_DISTANCE=1.9;
 const FOLLOW_START_DISTANCE=2.35;
 const distance=(a,b)=>Math.hypot(a.x-b.x,a.z-b.z);
@@ -79,7 +80,12 @@ export function createCompanionDog(dog,{walk,world,group,placeActor,audio,reques
     root.visible=true;
     const active=trick&&now<trick.until?trick:null;
     if(!active) trick=undefined;
-    const resting=!active&&now<restUntil;
+    let resting=!active&&now<restUntil;
+    // 一个待机动作要占住 3 遍片段，玩家一动必须立刻放弃，否则狗会原地定住好几秒跟不上
+    if(resting&&follow&&playerSpeed>.45) {
+      resting=false;
+      restUntil=0;
+    }
     if(follow&&!active&&!resting&&distance(p,spot)>23&&now>=nextCatchup) {
       nextCatchup=now+320;
       const camera=viewCamera();
@@ -127,9 +133,12 @@ export function createCompanionDog(dog,{walk,world,group,placeActor,audio,reques
     else if(!resting) {
       restAt??=now+REST_INTERVAL;
       if(now>=restAt) {
-        action=restAction=previousRest=chooseRest(now,p);
-        restUntil=now+REST_DURATION;
-        restAt=now+REST_INTERVAL;
+        const kind=restAction=previousRest=chooseRest(now,p);
+        // 一个动作完整做 3 遍再休息 3 秒；叫声只叫一遍，别连叫三声
+        const plan=idleSchedule(dog.actionDuration?.(kind),kind==='call'?{loops:1}:undefined);
+        restUntil=now+plan.actionMs;
+        restAt=restUntil+plan.restMs;
+        action=kind;
       }
     }
 

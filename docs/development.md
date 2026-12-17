@@ -5,12 +5,12 @@
 使用 Node.js 24，浏览器运行依赖已随仓库提供。从仓库根目录执行：
 
 ```sh
-node serve.mjs 8768
+node serve.mjs 8765
 ```
 
-- [游戏入口](http://127.0.0.1:8768/model-v2/?echo=1)
-- [校园地图](http://127.0.0.1:8768/model-v2/?view=overview)
-- [服务状态](http://127.0.0.1:8768/model-v2/echo-api/health)
+- [游戏入口](http://127.0.0.1:8765/model-v2/?echo=1)
+- [校园地图](http://127.0.0.1:8765/model-v2/?view=overview)
+- [服务状态](http://127.0.0.1:8765/model-v2/echo-api/health)
 
 `serve.mjs` 读取可选端口参数。日常验证可用 `?echo=1&debug=1` 在浏览器控制台访问 `window.twin`。关闭测试实例时在启动它的终端按 Ctrl+C。若端口被占用，选择另一个空闲端口。
 
@@ -18,7 +18,7 @@ node serve.mjs 8768
 
 ```sh
 test_state="$(mktemp -d)"
-ECHO_DB="$test_state/echo.sqlite" LIVE_STORE="$test_state/live.json" node serve.mjs 8768
+ECHO_DB="$test_state/echo.sqlite" LIVE_STORE="$test_state/live.json" node serve.mjs 8765
 ```
 
 应用可在没有 AI 和微信配置时启动。健康检查应返回 `ok: true`，微信状态页会报告登录是否已配置。默认 SQLite 在 `state/echo.sqlite`，默认在线存储在运行目录下的 `state/live.json`。
@@ -36,7 +36,7 @@ ECHO_DB="$test_state/echo.sqlite" LIVE_STORE="$test_state/live.json" node serve.
 
 | 工具 | 输入和输出 |
 | --- | --- |
-| `Blender分块工程/导出单块.command` | 按编号导出 GLB 并更新对应模型清单，操作见 [Blender 分块说明](../Blender分块工程/使用说明.md) |
+| `Blender分块工程/导出单块.command` | 旧地图的分块导出工具，随 Blender 工程归档，操作见 [Blender 分块说明](<../../twin.suyu.ink 备份版/20261205-建模源工程/Blender分块工程/使用说明.md>) |
 | `tools/convert-night.mjs` | 从 Unity 的 `Realism/Resources` 读取两份夜景 CSV，重写 `js/data/night.json` |
 | `tools/mobile-campus-textures.py` | 使用 ImageMagick 的 `magick` 重打包 J01 贴图及清单，运行前核对脚本目标 |
 | `tools/split-veg.mjs` | 历史植被处理脚本依赖原机器的 glTF Transform 路径，本地服务与发布流程无需运行 |

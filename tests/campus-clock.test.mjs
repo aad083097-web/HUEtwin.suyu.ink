@@ -1,9 +1,46 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { SECONDS_PER_GAME_MINUTE, WORLD_EPOCH, createCampusClock, dailyForecast } from '../js/campus-clock.mjs';
+import { SECONDS_PER_GAME_MINUTE, WORLD_EPOCH, createCampusClock, createStoryClock, dailyForecast } from '../js/campus-clock.mjs';
 import { createEnvironmentControls } from '../js/environment-controls.mjs';
 
 const atMinute = minute => WORLD_EPOCH + minute * 500;
+
+test('story time keeps the campus rate and resumes automatic weather after the opening cue', () => {
+  let now = atMinute(720);
+  const campus = createCampusClock({now:()=>now});
+  const story = createStoryClock({now:()=>now});
+  const cue = {date:'2027 年 9 月 1 日',hours:23.5,season:'autumn',weather:'foggy',startedAt:now};
+  assert.equal(story(cue).weather,'foggy');
+  now += 1000;
+  assert.equal(story(cue).hours,1412/60);
+  assert.equal(campus.sample().hours,722/60);
+  now += 30000;
+  assert.equal(story(cue).date,'2027 年 9 月 2 日');
+  assert.equal(story(cue).hours,32/60);
+  assert.notEqual(story(cue).weather,'foggy');
+  assert.equal(story({...cue,hours:7.25,fixed:true}).hours,7.25);
+});
+
+test('a local pause freezes ordinary and story time and resumes from the same moment', () => {
+  let now = atMinute(720);
+  const local = createCampusClock({now:()=>now});
+  const publicClock = createCampusClock({now:()=>now});
+  const story = createStoryClock({now:()=>now,elapsedSince:local.elapsedSince});
+  const cue = {date:'2027 年 9 月',season:'autumn',hours:6.5,weather:'foggy',startedAt:now};
+  now += 1000;
+  local.setPaused(true);
+  const frozen = local.sample(), scene = story(cue);
+  now += 40000;
+  assert.deepEqual(local.sample(),frozen);
+  assert.deepEqual(story(cue),scene);
+  assert.ok(publicClock.sample().hours>frozen.hours);
+  local.setPaused(false);
+  assert.deepEqual(local.sample(),frozen);
+  assert.deepEqual(story(cue),scene);
+  now += 1000;
+  assert.equal(local.sample().hours,724/60);
+  assert.equal(story(cue).hours,394/60);
+});
 
 test('public time advances two game minutes per real second without any game ticks', () => {
   let now = atMinute(720);
@@ -73,19 +110,27 @@ test('manual time stays local, and restore tracks the advancing public time', ()
 });
 
 
-test('each season has a full precipitation day and four scattered 3–5 hour events', () => {
+test('each season has three precipitation days, and only summer keeps one all-day event', () => {
   const seed = 0x48454245;
   const durations = new Set();
   const starts = new Set();
   for (let first = 1; first <= 400; first += 10) {
     const forecasts = Array.from({length: 10}, (_, index) => dailyForecast(seed, first + index));
+    const rainyDays = forecasts.filter(forecast => forecast.precipitation);
     const full = forecasts.filter(forecast => forecast.duration === 1440);
     const short = forecasts.filter(forecast => forecast.duration > 0 && forecast.duration < 1440);
-    assert.equal(full.length, 1);
-    assert.equal(short.length, 4);
-    assert.equal(full[0].startsAt, 0);
+    assert.equal(rainyDays.length, 3);
+    const season = forecasts[0].season;
+    if (season === 'summer') {
+      assert.equal(full.length, 1);
+      assert.equal(short.length, 2);
+      assert.equal(full[0].startsAt, 0);
+    } else {
+      assert.equal(full.length, 0);
+      assert.equal(short.length, 3);
+    }
     for (const forecast of short) {
-      assert.ok(forecast.duration >= 180 && forecast.duration <= 300);
+      assert.ok(forecast.duration >= 90 && forecast.duration <= 180);
       assert.ok(forecast.startsAt >= 0 && forecast.startsAt + forecast.duration <= 1440);
       durations.add(forecast.duration);
       starts.add(forecast.startsAt);
@@ -108,11 +153,11 @@ test('each season has a full precipitation day and four scattered 3–5 hour eve
   assert.ok(starts.size > 20);
 });
 
-test('one randomly placed morning mist day per eight days matches the shared clock', () => {
+test('one randomly placed morning mist day per four days matches the shared clock', () => {
   const seed = 0x48454245;
   const offsets = new Set();
-  for (let first = 1; first <= 400; first += 8) {
-    const fog = Array.from({length: 8}, (_, index) => dailyForecast(seed, first + index).morningFog);
+  for (let first = 1; first <= 400; first += 4) {
+    const fog = Array.from({length: 4}, (_, index) => dailyForecast(seed, first + index).morningFog);
     assert.equal(fog.filter(Boolean).length, 1);
     offsets.add(fog.indexOf(true));
     for (const [index, expected] of fog.entries()) {
@@ -120,10 +165,10 @@ test('one randomly placed morning mist day per eight days matches the shared clo
       assert.equal(createCampusClock({now: () => atMinute(morning)}).sample().morningFog, expected);
     }
   }
-  assert.ok(offsets.size > 4);
+  assert.ok(offsets.size >= 3);
 });
 
-test('roughly a third of rain events leave fog, including across midnight', () => {
+test('roughly two thirds of rain events leave fog, including across midnight', () => {
   const seed = 0x48454245;
   const weatherAt = minute => createCampusClock({now: () => atMinute(minute)}).sample().weather;
   let rains = 0, fogs = 0, fogsAcrossMidnight = 0;
@@ -154,7 +199,7 @@ test('roughly a third of rain events leave fog, including across midnight', () =
       }
     }
   }
-  assert.ok(fogs / rains > .25 && fogs / rains < .42);
+  assert.ok(fogs / rains > .55 && fogs / rains < .78);
   assert.ok(fogsAcrossMidnight > 0);
 });
 

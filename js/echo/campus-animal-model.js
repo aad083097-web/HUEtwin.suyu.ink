@@ -1,3 +1,4 @@
+import { makeContentModel } from './campus-content-model.js';
 import * as T from 'three';
 import { FBXLoader } from 'three/addons/loaders/FBXLoader.js';
 import { clone } from 'three/addons/utils/SkeletonUtils.js';
@@ -59,7 +60,7 @@ const motionLabels={
   Digging:'刨地', SharpensClaws:'磨爪', Shaking:'抖毛', Swim_F:'游泳',
 };
 
-export function makeCampusAnimal(kind,coat,{companion=false,requestRender=()=>{}}={}) {
+export function makeCampusAnimal(kind,coat,{companion=false,requestRender=()=>{},custom}={}) {
   const dog=kind==='dog';
   const dogActions={spin:'A_walk',hop:'A_jump_start'};
   const rig=!dog&&coat>=15?'low':'natural';
@@ -68,9 +69,24 @@ export function makeCampusAnimal(kind,coat,{companion=false,requestRender=()=>{}
     'cu_cat2_'+String.fromCharCode(97+coat)+'_low.webp';
   const root=new T.Group();let mixer, source, actor, loading, playing, last, demo, extra, loadingExtra, retryAt=0;
   const compiled=new Map();
+  let customActor, customFailed=false;
   async function prepare() {
     if(mixer||performance.now()<retryAt) return;
     if(loading) return loading;
+    if (custom&&!customFailed) {
+      loading=makeContentModel(custom).then(({root:model,animations})=>{
+        root.add(model);
+        mixer=new T.AnimationMixer(model);
+        customActor={model,animations,playing:null};
+        requestRender();
+      }).catch(error=>{
+        customFailed=true;
+        loading=undefined;
+        console.warn('自定义动物使用内置模型',error);
+        return prepare();
+      });
+      return loading;
+    }
     loading=Promise.all([
       cached(file,()=>loader.loadAsync(new URL(file,assets).href)),
       cached(texture,async()=>{
@@ -133,9 +149,28 @@ export function makeCampusAnimal(kind,coat,{companion=false,requestRender=()=>{}
     compiled.set(key,clip);
     return clip;
   }
+  // 待机循环需要知道每个动作原片的时长，才能保证「完整播完 N 遍」不被中途切走
+  function actionDuration(action) {
+    if(!source||!action) return 0;
+    const settled=companion&&(action==='call'?'restCall':action==='idle'?'restStand':action)||action;
+    const key=companionGestures[settled]?.clip||actions[rig][settled]||settled;
+    const data=source[key]||extra?.[key];
+    return data?.duration>0?data.duration*1000:0;
+  }
   function animate(now,_phase,speed,action) {
     if(!mixer) {void prepare();return;}
     const gait=speed>1.8?'run':speed>.12?'walk':'idle';
+    if(customActor) {
+      const current=(demo&&now<demo.until?demo.clip:null)??customActor.animations.find(clip=>clip.name.toLowerCase().includes(gait))??customActor.animations[0];
+      if(current&&customActor.playing!==current) {
+        mixer.stopAllAction();
+        mixer.clipAction(current).play();
+        customActor.playing=current;
+      }
+      if(last!==undefined) mixer.update(Math.min(.1,Math.max(0,(now-last)/1000)));
+      last=now;
+      return;
+    }
     const activeDemo=demo&&now<demo.until;
     const settledAction=companion&&speed<=.12&&(
       action==='call'?'restCall':action==='idle'?'restStand':action
@@ -171,6 +206,8 @@ export function makeCampusAnimal(kind,coat,{companion=false,requestRender=()=>{}
     last=now;
   }
   async function listActions() {
+    if(custom) await prepare();
+    if(customActor) return customActor.animations.map(clip=>({key:clip.name,name:clip.name}));
     const list=await cached('clips.json',async()=>(await fetchAsset('clips.json')).json());
     const keys=dog?['A_idle','A_walk','A_run','A_eat','A_smell','A_cry','B_idle','B_play','B_wash','C_idle','C_sleep','A_jump_start']:list[rig];
     return keys.map(key=>({key,name:motionLabels[key]||key}));
@@ -178,6 +215,14 @@ export function makeCampusAnimal(kind,coat,{companion=false,requestRender=()=>{}
   async function showAction(key,now) {
     await prepare();
     if(!mixer) return 0;
+    if(customActor) {
+      const clip=customActor.animations.find(item=>item.name===key);
+      if(!clip) return 0;
+      const duration=Math.max(1200,clip.duration*1000);
+      demo={clip,until:now()+duration};
+      requestRender();
+      return duration;
+    }
     const data=source[key]||(await motion(rig,'extra'))[key];
     if(!data) return 0;
     const duration=Math.max(2200,data.duration*1000+(data.duration<1.5?1800:350));
@@ -185,5 +230,5 @@ export function makeCampusAnimal(kind,coat,{companion=false,requestRender=()=>{}
     requestRender();
     return duration;
   }
-  return {root,prepare,animate,listActions,showAction,get ready(){return Boolean(mixer);},get clip(){return playing?.key;}};
+  return {root,prepare,animate,actionDuration,listActions,showAction,get ready(){return Boolean(mixer);},get clip(){return playing?.key;}};
 }

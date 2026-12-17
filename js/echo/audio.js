@@ -6,13 +6,13 @@ const DOG_AUDIO_FILES = ['bark','whine'];
 const VOICES = { interact:[480,710], reward:[523.25,659.25,783.99] };
 
 export function createGameAudio() {
-  let context, master, campusMix, transferMix, score, timer, ambience, filter, air, bikeNoise, nextTick=0, motor, cartMotor;
+  let context, master, campusMix, transferMix, score, timer, ambience, filter, air, bikeNoise, nextTick=0, nextScooter=0, motor, cartMotor;
   let muted = false, transferring=false, chord = 0, lastWeather, lastChat = -Infinity;
   let phase='opening', openingScore, hasStarted=false, arrivalUntil=0;
   let playbackState=()=>{};
   try { muted = localStorage.getItem('campus-echo-muted') === '1'; } catch { /* current session */ }
 
-  let wildlife, pendingClickUntil=0, lastClick=-Infinity, pendingFishing;
+  let wildlife, pendingClickUntil=0, lastClick=-Infinity, pendingFishing, waves=null;
   let lastReelSound=-Infinity;
   const animalBuffers=new Map();
   const lastCatVoice={meow:-Infinity,fight:-Infinity};
@@ -88,6 +88,54 @@ export function createGameAudio() {
     tone.connect(envelope).connect(parent);
     tone.start(at);tone.stop(at+duration+.006);
     tone.onended=()=>{tone.disconnect();envelope.disconnect();};
+  }
+
+  // 湖浪：一层低频噪声 + 两个滤波器，用 0.085 Hz 的慢摆做出"一波推上来再退下去"的起伏
+  function buildWaves() {
+    if (waves) return waves;
+    const length = Math.ceil(context.sampleRate * 4.6);
+    const buffer = context.createBuffer(1, length, context.sampleRate);
+    const samples = buffer.getChannelData(0);
+    const edge = context.sampleRate * .4;
+    let brown = 0, smooth = 0;
+    for (let i = 0; i < length; i++) {
+      brown = brown * .998 + (Math.random() * 2 - 1) * .0022;
+      smooth = smooth * .82 + brown * .18;
+      samples[i] = smooth * 26 * Math.min(1, i / edge, (length - i) / edge);
+    }
+    const source = context.createBufferSource();
+    source.buffer = buffer;
+    source.loop = true;
+    const high = context.createBiquadFilter(); high.type = 'highpass'; high.frequency.value = 120;
+    const low = context.createBiquadFilter(); low.type = 'lowpass'; low.frequency.value = 900; low.Q.value = .6;
+    const gain = context.createGain(); gain.gain.value = 0;
+    const depth = context.createGain(); depth.gain.value = 0;
+    const lfo = context.createOscillator(); lfo.type = 'sine'; lfo.frequency.value = .085;
+    lfo.connect(depth).connect(gain.gain);          // 调制增益参数本身，不用额外计时器
+    source.connect(high).connect(low).connect(gain).connect(campusMix);
+    source.start();
+    lfo.start();
+    waves = { gain, depth, level: 0 };
+    return waves;
+  }
+
+  /** level 0~1：离湖越近越大。0 以下会静音，不会保湿一个底噪。 */
+  function lakeWaves(level) {
+    if (phase !== 'campus' || !context || context.state !== 'running' || document.hidden) return;
+    if (!(level > .01)) {
+      if (waves && waves.level) {
+        waves.gain.gain.setTargetAtTime(0, context.currentTime, .6);
+        waves.depth.gain.setTargetAtTime(0, context.currentTime, .6);
+        waves.level = 0;
+      }
+      return;
+    }
+    const layer = buildWaves();
+    if (Math.abs(level - layer.level) > .01) {
+      layer.gain.gain.setTargetAtTime(level * .13, context.currentTime, .7);
+      layer.depth.gain.setTargetAtTime(level * .08, context.currentTime, .7);
+      layer.level = level;
+    }
   }
 
   function setNature(birds, crickets) {
@@ -204,6 +252,8 @@ export function createGameAudio() {
   }
 
   function onRunning() {
+    if(document.hidden) return;
+    master.gain.setTargetAtTime(muted?0:.58,context.currentTime,.025);
     if(context.state!=='running'||document.hidden) return;
     if(!muted&&!hasStarted) {hasStarted=true;phrase();}
     if(phase==='campus'&&!muted&&arrivalUntil) {
@@ -310,6 +360,13 @@ export function createGameAudio() {
     unlock();
     if (context?.state!=='running') return;
     const at=context.currentTime;
+    if(kind==='developing-listen') {
+      for(const time of [at,at+.31]) {
+        note(campusMix,622,time,.075,.12,'triangle',.006);
+        note(campusMix,1310,time,.042,.045,'sine',.004);
+      }
+      return;
+    }
     if(kind==='world-flight-start') {
       transferRush(at,340,2800,.35,.12,.77);
       transferImpact(at+.044,146,42,.55,.40);
@@ -413,6 +470,30 @@ export function createGameAudio() {
     source.onended=()=>{source.disconnect();band.disconnect();gain.disconnect();};
   }
 
+  // 电单车：链条/齿盘的细密哒声，节奏和音高都跟着速度走；拧油门时更密更实
+  function scooter(speed, throttling=false) {
+    if (!context||muted||context.state!=='running'||document.hidden) return;
+    const time=context.currentTime;
+    if (speed<.2&&!throttling) {nextScooter=time;return;}
+    if (nextScooter>time) return;
+    const strength=Math.min(1,speed/13);
+    const source=context.createBufferSource();
+    source.buffer=bikeNoise;
+    const band=context.createBiquadFilter(), gain=context.createGain();
+    band.type='bandpass';
+    band.frequency.value=1850+strength*1750;              // 车速越快，齿盘啮合的频率越高
+    band.Q.value=throttling?1.0:1.35;
+    const length=throttling?.048:.034;
+    gain.gain.setValueAtTime(.0001,time);
+    gain.gain.linearRampToValueAtTime((throttling?.085:.055)+strength*.10,time+.004);
+    gain.gain.exponentialRampToValueAtTime(.0001,time+length);
+    source.connect(band).connect(gain).connect(campusMix);
+    source.start(time);
+    source.stop(time+length);
+    source.onended=()=>{source.disconnect();band.disconnect();gain.disconnect();};
+    nextScooter=time+((throttling?.062:.084)-strength*(throttling?.030:.042));
+  }
+
   function swimSplash(strength) {
     if(!context||muted||context.state!=='running'||document.hidden) return;
     const time=context.currentTime;
@@ -434,7 +515,7 @@ export function createGameAudio() {
     source.onended=()=>{source.disconnect();water.disconnect();gain.disconnect();};
   }
 
-  function fishingNoise(at,duration,filterType,startHz,endHz,volume,q=.85,rate=1) {
+  function fishingNoise(at,duration,filterType,startHz,endHz,volume,q=.85,rate=1,dest=campusMix) {
     const noise=context.createBufferSource();
     const filter=context.createBiquadFilter(), gain=context.createGain();
     noise.buffer=bikeNoise;
@@ -447,37 +528,10 @@ export function createGameAudio() {
     gain.gain.setValueAtTime(.0001,at);
     gain.gain.linearRampToValueAtTime(volume,at+duration*.17);
     gain.gain.exponentialRampToValueAtTime(.0001,at+duration);
-    noise.connect(filter).connect(gain).connect(campusMix);
+    noise.connect(filter).connect(gain).connect(dest);
     noise.start(at);
     noise.stop(at+duration);
     noise.onended=()=>{noise.disconnect();filter.disconnect();gain.disconnect();};
-  }
-
-  function vitalsSound(kind) {
-    if(!context||muted||document.hidden||context.state!=='running') return;
-    const at=context.currentTime;
-    if(kind==='heartbeat') {
-      note(campusMix,56,at,.17,.18,'sine',.021);
-      note(campusMix,48,at+.19,.20,.115,'sine',.024);
-      fishingNoise(at,.11,'lowpass',180,100,.12);
-      return;
-    }
-    const tone=context.createOscillator(), envelope=context.createGain();
-    tone.type='sine';
-    tone.frequency.setValueAtTime(97,at);
-    tone.frequency.linearRampToValueAtTime(62,at+.36);
-    tone.frequency.linearRampToValueAtTime(76,at+.51);
-    tone.frequency.linearRampToValueAtTime(42,at+.76);
-    envelope.gain.setValueAtTime(.0001,at);
-    envelope.gain.linearRampToValueAtTime(.11,at+.16);
-    envelope.gain.linearRampToValueAtTime(.027,at+.36);
-    envelope.gain.linearRampToValueAtTime(.08,at+.49);
-    envelope.gain.exponentialRampToValueAtTime(.0001,at+.80);
-    tone.connect(envelope).connect(campusMix);
-    tone.start(at);
-    tone.stop(at+.82);
-    tone.onended=()=>{tone.disconnect();envelope.disconnect();};
-    fishingNoise(at+.09,.53,'bandpass',320,112,.10,1.1,.8);
   }
 
   function movementSound(kind,surface,strength=1) {
@@ -495,20 +549,116 @@ export function createGameAudio() {
     const landing=kind==='land';
     const power=strength*(landing?1.28:1);
     if(surface==='grass') {
-      fishingNoise(at,.086,'lowpass',950*variation,230,.24*power);
-      fishingNoise(at+.017,.135,'highpass',1800*variation,2950,.092*power);
+      fishingNoise(at,.076,'lowpass',820*variation,210,.22*power);
+      fishingNoise(at+.016,.118,'highpass',2100*variation,3100,.068*power);
     } else if(surface==='ice') {
       fishingNoise(at,.047,'bandpass',4350*variation,2650,.24*power,2.2);
       fishingNoise(at+.018,.11,'bandpass',2150*variation,960,.14*power,1.35);
       note(campusMix,780*variation,at,.10,.04*power,'sine',.007);
     } else if(surface==='asphalt') {
-      fishingNoise(at,.085,'bandpass',1550*variation,730,.23*power,1.1);
-      fishingNoise(at+.012,.11,'highpass',1180,2320,.07*power);
+      // 柏油路面：短促干脆的橡胶鞋底轻叩声（去除此前 110ms 高通沙沙尾音，避免听起来像踩草地）
+      fishingNoise(at,.038,'bandpass',1280*variation,520,.21*power,2.1);
+      fishingNoise(at+.010,.046,'lowpass',420*variation,150,.13*power);
     } else {
-      fishingNoise(at,.054,'bandpass',1950*variation,860,.22*power,1.6);
-      fishingNoise(at+.014,.075,'lowpass',740,250,.11*power);
+      // 石砖/水泥人行道：更清脆一点的硬质脚步声
+      fishingNoise(at,.034,'bandpass',2150*variation,960,.21*power,2.2);
+      fishingNoise(at+.010,.044,'lowpass',600*variation,210,.11*power);
     }
-    note(campusMix,(landing?66:surface==='grass'?81:103)*variation,at,.095,.096*power,'sine',.009);
+    note(campusMix,(landing?66:surface==='grass'?78:surface==='asphalt'?114:128)*variation,at,.085,.092*power,'sine',.008);
+  }
+
+  // ---------- 附近玩家：带距离衰减和左右声道的动作声 ----------
+  // 公共世界里别人的脚步、链条、发动机要听得见，但必须按距离衰减、按方位分左右，
+  // 否则满屏都是同样响的声音。脚步/链条按节拍一次性触发，发动机保留一个振荡器持续调音。
+  const remoteVoices = new Map();
+  const REMOTE_RANGE = 30;
+
+  function remoteVoice(kind) {
+    const gain = context.createGain();
+    // 脚步 / 车链 / 水声是「一次性发声」，音量已经按距离算在每一次触发里（volume*level），
+    // 这条总线必须开着（原来写死 .0001，等于把别人的脚步全静音了）。只有发动机是持续振荡器，
+    // 需要靠总线电平来控制远近，所以留 .0001 让下面 setTargetAtTime 慢慢推上去。
+    gain.gain.value = kind === 'car' ? .0001 : 1;
+    const panner = context.createStereoPanner ? context.createStereoPanner() : null;
+    if (panner) gain.connect(panner).connect(campusMix);
+    else gain.connect(campusMix);
+    const voice = { kind, gain, panner, next: 0, osc: null, filter: null };
+    if (kind === 'car') {
+      const osc = context.createOscillator(), filter = context.createBiquadFilter();
+      osc.type = 'sawtooth';
+      osc.frequency.value = 54;
+      filter.type = 'lowpass';
+      filter.frequency.value = 280;
+      filter.Q.value = .9;
+      osc.connect(filter).connect(gain);
+      osc.start();
+      voice.osc = osc;
+      voice.filter = filter;
+    }
+    return voice;
+  }
+
+  function dropVoice(voice) {
+    try {
+      voice.gain.gain.cancelScheduledValues(context.currentTime);
+      voice.gain.gain.setTargetAtTime(.0001, context.currentTime, .05);
+    } catch { /* ignore */ }
+    setTimeout(() => {
+      try { voice.osc?.stop(); } catch { /* already stopped */ }
+      voice.osc?.disconnect();
+      voice.filter?.disconnect();
+      voice.gain.disconnect();
+      voice.panner?.disconnect();
+    }, 260);
+  }
+
+  function remoteMoves(list) {
+    if (!context || !campusMix) return;
+    const now = context.currentTime;
+    const audible = !muted && context.state === 'running' && !document.hidden;
+    const seen = new Set();
+    for (const move of list || []) {
+      if (!move || !move.key) continue;
+      const distance = Number(move.distance);
+      if (!(distance <= REMOTE_RANGE)) continue;
+      seen.add(move.key);
+      let voice = remoteVoices.get(move.key);
+      if (voice && voice.kind !== move.kind) { dropVoice(voice); remoteVoices.delete(move.key); voice = null; }
+      if (!voice) { voice = remoteVoice(move.kind); remoteVoices.set(move.key, voice); }
+      const near = Math.max(0, 1 - distance / REMOTE_RANGE);
+      const level = audible ? near * near : 0;
+      if (voice.panner) voice.panner.pan.setTargetAtTime(Math.max(-1, Math.min(1, move.pan || 0)), now, .08);
+      const fast = Math.max(0, Math.min(7, move.speed || 0));
+      if (voice.osc) {
+        // 发动机：近处低沉的持续声，音高随车速变
+        voice.gain.gain.setTargetAtTime(level * .10, now, .15);
+        voice.osc.frequency.setTargetAtTime(48 + fast * 6.5, now, .3);
+        voice.filter.frequency.setTargetAtTime(240 + fast * 42, now, .3);
+        continue;
+      }
+      if (level < .004 || now < voice.next) continue;
+      const variation = .9 + Math.random() * .2;
+      if (move.kind === 'bike') {
+        // 车链 + 齿盘：细碎的金属摩擦
+        fishingNoise(now, .05, 'bandpass', 2500 * variation, 1250, .085 * level, 1.8, 1, voice.gain);
+        note(voice.gain, 210 * variation, now + .012, .05, .028 * level, 'triangle', .006);
+        voice.next = now + Math.max(.085, .16 - fast * .01);
+      } else if (move.kind === 'water') {
+        fishingNoise(now, .22, 'lowpass', 1750 * variation, 380, .11 * level, 1, 1, voice.gain);
+        voice.next = now + .55 + Math.random() * .35;
+      } else {
+        // 脚步：跑步比走路快一倍、也更脆
+        const run = fast > 4.4;
+        fishingNoise(now, run ? .085 : .07, 'bandpass', (run ? 1750 : 1450) * variation, 720, (run ? .10 : .072) * level, 1.5, 1, voice.gain);
+        note(voice.gain, (run ? 92 : 78) * variation, now, .08, .042 * level, 'sine', .008);
+        voice.next = now + Math.max(.24, (run ? .33 : .52) - fast * .02);
+      }
+    }
+    for (const [key, voice] of remoteVoices) {
+      if (seen.has(key)) continue;
+      dropVoice(voice);
+      remoteVoices.delete(key);
+    }
   }
 
   function fishingSound(kind) {
@@ -591,6 +741,14 @@ export function createGameAudio() {
     cartMotor.gain.gain.setTargetAtTime(driving?.023+motion*.046:0,now,.09);
   }
 
+  function bikeCrash() {
+    if(!context||muted||document.hidden||context.state!=='running') return;
+    const at=context.currentTime;
+    note(campusMix,92,at,.19,.23,'triangle',.009);
+    fishingNoise(at,.18,'lowpass',620,180,.22);
+    fishingNoise(at+.085,.15,'bandpass',1700,540,.095,1.4);
+  }
+
   function unlockFromInput(event) {
     if(!event.isTrusted||muted||document.hidden||event.target.closest?.('#opening-sound')) return;
     const directButton=event.target.closest?.('#echo-touch-jump:not([hidden]):not([disabled]),#echo-touch-boost:not([hidden]):not([disabled])');
@@ -606,12 +764,63 @@ export function createGameAudio() {
     if (document.hidden && context) {
       pendingClickUntil=0;
       pendingFishing=undefined;
-      context.suspend().catch(() => {});
+      master.gain.setTargetAtTime(0,context.currentTime,.006);
     } else if (context && !muted) unlock();
   });
+  let rainSheltered=false;
   window.addEventListener('pagehide', event => {
+    if(context&&master) master.gain.setTargetAtTime(0,context.currentTime,.004);
     if (!event.persisted && timer) clearInterval(timer);
   });
+  let lastBoatStroke=-Infinity;
+  function boatStroke(strength=1) {
+    if (muted||document.hidden||context?.state!=='running') return;
+    const now=performance.now();
+    if (now-lastBoatStroke<360) return;
+    lastBoatStroke=now;
+    const at=context.currentTime;
+    const vol=Math.min(1,Math.max(.25,strength));
+    // 桨叶入水拨水声：带通滤波噪声扫频 + 轻微低频水泡声
+    const dur=.44;
+    const len=Math.ceil(context.sampleRate*dur);
+    const buf=context.createBuffer(1,len,context.sampleRate);
+    const data=buf.getChannelData(0);
+    let lp=0;
+    for (let i=0;i<len;i++) {
+      lp=lp*.72+(Math.random()*2-1)*.28;
+      const t=i/len;
+      const env=Math.sin(Math.min(1,t*3.2)*Math.PI*.5)*Math.pow(1-t,1.35);
+      data[i]=lp*env*2.4;
+    }
+    const src=context.createBufferSource();
+    src.buffer=buf;
+    const bp=context.createBiquadFilter();
+    bp.type='bandpass';
+    bp.Q.value=1.1;
+    bp.frequency.setValueAtTime(240,at);
+    bp.frequency.exponentialRampToValueAtTime(660,at+.12);
+    bp.frequency.exponentialRampToValueAtTime(220,at+dur);
+    const g=context.createGain();
+    g.gain.setValueAtTime(.0001,at);
+    g.gain.exponentialRampToValueAtTime(.28*vol,at+.07);
+    g.gain.exponentialRampToValueAtTime(.0001,at+dur);
+    src.connect(bp).connect(g).connect(campusMix);
+    src.start(at);
+    src.stop(at+dur+.02);
+    src.onended=()=>{src.disconnect();bp.disconnect();g.disconnect();};
+    // 轻柔入水波咚声
+    const osc=context.createOscillator(), og=context.createGain();
+    osc.type='sine';
+    osc.frequency.setValueAtTime(148+Math.random()*22,at);
+    osc.frequency.exponentialRampToValueAtTime(68,at+.16);
+    og.gain.setValueAtTime(.0001,at);
+    og.gain.exponentialRampToValueAtTime(.075*vol,at+.025);
+    og.gain.exponentialRampToValueAtTime(.0001,at+.18);
+    osc.connect(og).connect(campusMix);
+    osc.start(at);
+    osc.stop(at+.19);
+    osc.onended=()=>{osc.disconnect();og.disconnect();};
+  }
   return {
     cue,
     notifyChat,
@@ -620,24 +829,29 @@ export function createGameAudio() {
     iceCrack,
     fishingSound,
     movementSound,
-    vitalsSound,
+    remoteMoves,
     bicycle,
     bicycleBrake,
+    scooter,
+    bikeCrash,
     swimSplash,
+    boatStroke,
     shuttle,
     cartDrive,
     setNature,
+    lakeWaves,
     setTransferActive,
     unlock,
     enterCampus,
     stopOpening,
     onPlaybackState(listener) {playbackState=listener;},
-    setWeather(weather) {
-      if (phase!=='campus' || !context || weather === lastWeather) return;
+    setWeather(weather,sheltered=rainSheltered) {
+      if (phase!=='campus' || !context || (weather === lastWeather&&sheltered===rainSheltered)) return;
       lastWeather = weather;
+      rainSheltered=sheltered;
       const rain = weather === 'rainy' || weather === 'snowy';
-      filter.frequency.setTargetAtTime(rain ? 1800 : 620, context.currentTime, .35);
-      air.gain.setTargetAtTime(rain ? .23 : .10, context.currentTime, .35);
+      filter.frequency.setTargetAtTime(rain&&!sheltered ? 1800 : 820, context.currentTime, .35);
+      air.gain.setTargetAtTime(rain ? (sheltered?.13:.23) : .10, context.currentTime, .35);
     },
     toggle() {
       muted = !muted;

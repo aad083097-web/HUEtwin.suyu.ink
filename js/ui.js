@@ -79,13 +79,20 @@ export class UI {
     });
   }
 
-  worldTime(label, season, weather, drill, day) {
+  worldTime(label, season, weather, drill, day, storyDate) {
     const clock = $('echo-clock');
     if (!clock) return;
-    const snapshot = `${label}|${season}|${weather}|${drill}|${day}`;
+    const snapshot = `${label}|${season}|${weather}|${drill}|${day}|${storyDate}`;
     if (snapshot === this.lastClock) return;
     this.lastClock = snapshot;
     clock.textContent = label;
+    $('echo-season').hidden=Boolean(storyDate);
+    if(storyDate) {
+      $('echo-date').textContent=`${storyDate} · ${weather}`;
+      $('echo-clock-mode').hidden=true;
+      this.lastCalendarLabel=null;
+      return;
+    }
     const calendarLabel = `${day}|${season}|${weather}`;
     if (this.lastCalendarLabel !== calendarLabel) {
       const year = yearFormat.format(WORLD_EPOCH+(day-1)*86400000);

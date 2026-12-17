@@ -3,11 +3,13 @@
 import { readFileSync, writeFileSync, mkdirSync, renameSync, existsSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { createHash } from 'node:crypto';
+import { pickRandomNickname } from '../js/echo/random-names.mjs';
 
 const FILE = process.env.LIVE_STORE || './state/live.json';
 const MAX_BOARD = 200;
 const MAX_DM = 200;
 const MAX_CHAT = 100;
+export const CHAT_TTL_MS = 24 * 3600 * 1000; // 世界频道仅保留 24 小时内消息
 
 const blank = () => ({ seq: 10000, users: {}, friends: {}, dms: {}, board: [], notices: [], chat: [], updated: Date.now() });
 let db = null;
@@ -69,16 +71,17 @@ export function createUser(token) {
   if (found) return found;
   db.seq += 1;
   const uid = `u${db.seq}`;
+  const usedNames = new Set(Object.values(db.users).map(u => u?.name).filter(Boolean));
   const user = {
     uid,
     no: String(db.seq),
     token: hash,
-    name: '路过的',
+    name: pickRandomNickname(usedNames),
     model: 'man-casual',
     college: '水利水电学院',
     major: '智慧水利',
     quote: '今天也要加油',
-    title: '',
+    title: '新生',
     at: Date.now()
   };
   db.users[uid] = user;
@@ -140,11 +143,20 @@ export function saveUser(user) {
 
 export function chatLog() {
   loadStore();
+  const cutoff = Date.now() - CHAT_TTL_MS;
+  const fresh = db.chat.filter(item => (item?.at || 0) >= cutoff);
+  if (fresh.length !== db.chat.length) {
+    db.chat = fresh;
+    saveStore();
+  }
   return db.chat;
 }
 
 export function pushChat(entry) {
   loadStore();
+  const cutoff = Date.now() - CHAT_TTL_MS;
+  db.chat = db.chat.filter(item => (item?.at || 0) >= cutoff);
+  if (!entry.id) entry.id = `c${entry.at || Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
   db.chat.push(entry);
   if (db.chat.length > MAX_CHAT) db.chat.splice(0, db.chat.length - MAX_CHAT);
   saveStore();

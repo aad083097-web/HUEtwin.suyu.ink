@@ -188,7 +188,8 @@ export function createLoopTransit(route='main',{offset=0,direction=1}={}) {
   let progress=((offset%total)+total)%total;
   let speed=0,steering=0,dwell=0,armed=true,lastStop=0;
   const first=sampleAt(track,progress);
-  const position={x:first[0],z:first[1],bearing:heading(first,sampleAt(track,progress+dir*6))};
+  const shift=laneShift(track,progress,dir);
+  const position={x:first[0]+shift[0],z:first[1]+shift[1],bearing:heading(first,sampleAt(track,progress+dir*6))};
 
   const mileOf=stop=>route==='alt'?(stop.altMile??stop.mile):stop.mile;
   function gapTo(stop,from) {
@@ -199,7 +200,7 @@ export function createLoopTransit(route='main',{offset=0,direction=1}={}) {
     let best,bestGap=Infinity;
     SHUTTLE_STOPS.forEach((stop,index)=>{
       const gap=gapTo(stop,from);
-      if(gap>4&&gap<bestGap) {bestGap=gap;best={index,gap,stop};}
+      if(gap>(armed ? 1e-6 : 4)&&gap<bestGap) {bestGap=gap;best={index,gap,stop};}
     });
     return best;
   }

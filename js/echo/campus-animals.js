@@ -1,5 +1,6 @@
 import * as T from 'three';
 import { nameTag } from './scene.js';
+import { releaseWorldLabel } from './screen-labels.js';
 import { ANIMAL_SIZE_MULTIPLIER, makeCampusAnimal } from './campus-animal-model.js';
 import { createCatEncounters } from './cat-encounters.mjs';
 import { CAMPUS_CATS, CAMPUS_DOGS, CAT_COATS, CAT_LEVELS, CAT_FEEDS, cleanCatSave, catLevel,
@@ -13,18 +14,28 @@ const never=-Infinity;
 const pointAround=(x,z,angle,radius)=>({x:x+Math.cos(angle)*radius,z:z+Math.sin(angle)*radius});
 const habitatLimits={cat:8,dog:13};
 
-export function createCampusAnimals({scene,walk,time,weather,audio,requestRender},minimap,{life,vitals,persist,dormAt,reward}) {
+export function createCampusAnimals({scene,walk,time,weather,audio,requestRender,content},minimap,{life,vitals,persist,dormAt,reward}) {
   const group=new T.Group();
   group.name='校园动物';
   group.position.copy(walk.model.position);
   group.scale.copy(walk.model.scale);
   scene.add(group);
   const units=new Map();
-  const population=[...CAMPUS_CATS,...CAMPUS_DOGS];
+  const profiles=new Map((content?.animals??[]).map(item=>[item.id,item]));
+  const placements=new Map((content?.placements??[]).filter(point=>['cat','dog'].includes(point.kind)).map(point=>[point.id,point]));
+  const types=new Map((content?.types??[]).map(type=>[type.id,type]));
+  const population=[...CAMPUS_CATS,...CAMPUS_DOGS].map(item=>{
+    const point=placements.get(item.id);
+    placements.delete(item.id);
+    return point ? {...item,...point,coat:point.variant,placed:true} : item;
+  });
+  for(const point of placements.values()) population.push({...point,coat:point.variant,area:'校园投放',radius:8,placed:true});
+  const cats=population.filter(spec=>spec.kind==='cat');
+  const catalogue=new Map(population.map(spec=>[spec.id,spec]));
   const scanEncounters=createCatEncounters();
   let save, spawned=0, nextEncounterScan=0;
   function restore() {
-    save=cleanCatSave(life.cats);
+    save=cleanCatSave(life.cats,cats);
     life.cats=save;
     for (const animal of units.values()) {
       updateName(animal);
@@ -47,11 +58,13 @@ export function createCampusAnimals({scene,walk,time,weather,audio,requestRender
     const localIndex=spec.kind==='cat'?index:index-CAMPUS_CATS.length;
     const anchor=pointAround(spec.x,spec.z,localIndex*2.399963,spec.radius*.43);
     const free=p=>[...units.values()].every(other=>distance(p,other.home)>4.5);
-    const point=standAt(anchor,spec.radius,free)||standAt(spec,spec.radius+30,free)||standAt(spec,spec.radius+80,free);
+    const floor=spec.placed?floorAt(spec.x,spec.z):undefined;
+    const point=floor!==undefined?{x:spec.x,z:spec.z,floor}:standAt(spec.placed?spec:anchor,spec.radius,free)||standAt(spec,spec.radius+30,free)||standAt(spec,spec.radius+80,free);
     if(!point) return false;
-    const animal={...spec,...point,home:point,model:makeCampusAnimal(spec.kind,spec.coat,{requestRender}),
+    const animal={...spec,...point,home:point,model:makeCampusAnimal(spec.kind,spec.coat,{requestRender,custom:types.get(spec.type)}),
       next:1200+Math.random()*5000,fedAt:never};
     animal.model.root.position.set(point.x,point.floor,point.z);
+    animal.model.root.rotation.y=-T.MathUtils.degToRad(spec.bearing??0);
     animal.model.root.visible=false;
     group.add(animal.model.root);
     units.set(animal.id,animal);
@@ -60,13 +73,12 @@ export function createCampusAnimals({scene,walk,time,weather,audio,requestRender
     return true;
   }
   function updateName(animal) {
-    const spec=population.find(item=>item.id===animal.id);
-    animal.name=save.records[animal.id]?.nick||spec.name;
+    const spec=catalogue.get(animal.id);
+    animal.name=save.records[animal.id]?.nick||profiles.get(animal.id)?.name||spec.name;
     animal.model.root.name=animal.name;
     if(animal.label) {
-      animal.label.material.map.dispose();
-      animal.label.material.dispose();
       animal.label.removeFromParent();
+      releaseWorldLabel(animal.label);
       animal.label=null;
     }
   }
@@ -85,7 +97,7 @@ export function createCampusAnimals({scene,walk,time,weather,audio,requestRender
     const dorm=dormAt();
     if(!dorm) return null;
     if(animal.dormHome?.dorm===dorm.name) return animal.dormHome;
-    const index=Number(animal.id.slice(-2));
+    const index=animal.placed&&animal.id.startsWith('placement-')?parseInt(animal.id.slice(-2),16):Number(animal.id.slice(-2));
     const courtyard=pointAround(dorm.x,dorm.z,index*2.399963,12+(index%3)*4);
     const keepOut=p=>!dorm.footprint||p.x<dorm.footprint.left-3||p.x>dorm.footprint.right+3||
       p.z<dorm.footprint.top-3||p.z>dorm.footprint.bottom+3;
@@ -113,7 +125,9 @@ export function createCampusAnimals({scene,walk,time,weather,audio,requestRender
   function moveTerritory(animal,now) {
     const home=homeOf(animal);
     animal.territoryAt=now+14000+Math.random()*22000;
-    const radius=save.records[animal.id]?.adopted?9:15;
+    // 活动半径：后台给每只猫设的范围，领回宿舍后收窄
+    const declared=Number.isFinite(animal.radius)?animal.radius:15;
+    const radius=save.records[animal.id]?.adopted?9:Math.min(40,Math.max(6,declared));
     for(let attempt=0;attempt<8;attempt++) {
       const point=pointAround(home.x,home.z,Math.random()*Math.PI*2,3+Math.random()*(radius-3));
       if(distance(point,animal.territory)<4||floorAt(point.x,point.z)===undefined) continue;
@@ -207,7 +221,8 @@ export function createCampusAnimals({scene,walk,time,weather,audio,requestRender
   function tick(now,dt,pose,paused) {
     if(spawned<population.length&&minimap.walkableNear({x:0,z:550},30).length) {
       for(let i=0;i<5&&spawned<population.length;i++) {
-        if(!seedOne(population[spawned],spawned)) break;
+        const spec=population[spawned];
+        if(!seedOne(spec,spawned)&&!spec.placed) break;
         spawned++;
       }
     }
@@ -317,7 +332,7 @@ export function createCampusAnimals({scene,walk,time,weather,audio,requestRender
     const record=save.records[animal.id];
     const points=record?.points||0;
     const level=catLevel(points);
-    return {points,level,nick:record?.nick||'',following:save.following===animal.id,
+    return {points,level,profile:profiles.get(animal.id),nick:record?.nick||'',following:save.following===animal.id,
       adopted:record?.adopted===true,coat:CAT_COATS[animal.coat],
       current:CAT_LEVELS[level],next:CAT_LEVELS[level+1],
       favorite:level>=2?fishNames[favoriteFish[animal.coat%4]]:'',max:CAT_MAX_POINTS};
@@ -421,6 +436,14 @@ export function createCampusAnimals({scene,walk,time,weather,audio,requestRender
   restore();
   return {tick,nearby,pick,interact,info,setCompanion,restore,
     get units(){return [...units.values()];},
+    // 图鉴用：全部猫狗名录（含后台改过的名字与活动范围），不管有没有生成到场景里
+    roster:()=>[...catalogue.values()].map(spec=>({
+      id:spec.id, kind:spec.kind, coat:spec.coat, area:spec.area,
+      x:spec.x, z:spec.z, radius:spec.radius, placed:Boolean(spec.placed),
+      name:save.records[spec.id]?.nick||profiles.get(spec.id)?.name||spec.name,
+    })),
+    profile:id=>profiles.get(id)||null,
+    met:()=>new Set(Object.keys(save.records)),
     records:()=>[...units.values()].filter(animal=>save.records[animal.id]).map(animal=>({animal,...info(animal)})),
     title:()=>catTitles(save).find(title=>title.id===save.title&&title.earned),
     titles:()=>catTitles(save),

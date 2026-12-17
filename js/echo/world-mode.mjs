@@ -21,7 +21,7 @@ export function worldSwitchCopy(target, { signedIn = false, firstPublic = false,
       ? '联机开启：其他玩家可以看到你的角色、昵称和位置，可以聊天和互动。'
       : '联机关闭：不会看到其他玩家，其他玩家也看不到你。公屏、私聊等联机功能暂停。',
     progress: load,
-    next: publicWorld && !signedIn ? '进入公共世界需要微信登录。'
+    next: publicWorld && !signedIn ? '游客也可以进入，进度只存在这台设备；登录后同步，账号已有云存档时以云端为准。'
       : publicWorld && firstPublic ? '首次手动进入时会前往图书馆广场。' : '',
     confirm: signingOut ? '退出并进入个人世界' : '进入'+world,
   };

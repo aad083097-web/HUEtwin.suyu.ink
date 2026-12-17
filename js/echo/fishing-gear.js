@@ -102,5 +102,5 @@ export function createFishingGear(scene,scale) {
       (tip.z+hook.z)/2,hook.x,hook.y,hook.z]);
     lineGeometry.attributes.position.needsUpdate=true;
   }
-  return {update};
+  return {update, gear};
 }

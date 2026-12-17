@@ -9,6 +9,8 @@ const WALK_LEAF_SIZE = 0.22;    // 约 38 cm，落叶比雪花更大、也更有
 // 单位速度是按轨道大体积调的；漫游体积小得多，同样的单位速度会变成暴风。按体积比例放慢。
 const WALK_MOTION = 0.42;
 const CAMERA_VOLUME_OFFSET = new THREE.Vector3();
+// 屋顶覆盖图分辨率，必须和 main.js 里的 SHELTER_GRID 一致
+const SHELTER_GRID = 16;
 
 function spriteTexture(draw) {
   const c = document.createElement('canvas');
@@ -41,8 +43,25 @@ const MOTION_GLSL = `
   uniform vec3 uParticleWind, uParticleOffset;
 `;
 
+const SHELTER_UNIFORM_GLSL = `
+  uniform sampler2D uShelter;
+  uniform vec4 uShelterRect;   // minX, minZ, spanX, spanZ
+  uniform float uShelterOn;
+`;
+
+// 头顶有屋顶的那片雨点不画，窗外的雨照常落：用玩家周围的"屋顶覆盖图"在顶点里采样。
+// 判定用雨滴自身的 position（不含头尾偏移），保证一条雨线的两个端点结果一致，不会被拉成斜线。
+const SHELTER_GLSL = `
+  vec3 shelterBase = fract(position + velocity + uParticleOffset);
+  vec3 shelterWorld = (modelMatrix * vec4(shelterBase, 1.0)).xyz;
+  vec2 shelterUv = (shelterWorld.xz - uShelterRect.xy) / uShelterRect.zw;
+  vec2 shelterInside = step(vec2(0.0), shelterUv) * step(shelterUv, vec2(1.0));
+  float shelterCover = texture2D(uShelter, clamp(shelterUv, vec2(0.0), vec2(1.0))).r;
+  float shelterHide = uShelterOn * shelterInside.x * shelterInside.y * step(0.5, shelterCover);
+`;
+
 class Pool {
-  constructor({ capacity, kind, motion }) {
+  constructor({ capacity, kind, motion, shelter }) {
     this.capacity = capacity;
     this.kind = kind;
     this.intensity = 0;
@@ -85,17 +104,19 @@ class Pool {
     const sway = kind === 'leaf' ? .036 : .017;
     this.material.onBeforeCompile = shader => {
       Object.assign(shader.uniforms, motion);
+      if (rain) Object.assign(shader.uniforms, shelter);
       const drift = rain ? '' : `
         velocity.x += sin(uParticleTime * 1.3 + aMotion.y) * ${sway};
         velocity.z += cos(uParticleTime * 1.1 + aMotion.y * 1.7) * ${sway};
       `;
       shader.vertexShader = shader.vertexShader
-        .replace('#include <common>', '#include <common>\n' + MOTION_GLSL)
+        .replace('#include <common>', '#include <common>\n' + MOTION_GLSL + (rain ? SHELTER_UNIFORM_GLSL : ''))
         .replace('#include <begin_vertex>', `
           vec3 velocity = vec3(uParticleWind.x * uParticleTime, -aMotion.x * uParticleTime, uParticleWind.z * uParticleTime);
           ${drift}
           vec3 transformed = fract(position + velocity + uParticleOffset);
           ${rain ? 'transformed += aMotion.z * .025 * vec3(-uParticleWind.x, 1.0, -uParticleWind.z);' : ''}
+          ${rain ? SHELTER_GLSL + 'transformed.y -= shelterHide * 1000.0;' : ''}
         `);
     };
     this.material.customProgramCacheKey = () => 'weather-' + kind;
@@ -123,13 +144,41 @@ export class Particles {
       uParticleWind: { value: new THREE.Vector3(.08, 0, .03) },
       uParticleOffset: { value: new THREE.Vector3() },
     };
-    this.rain = new Pool({ capacity: 9000, kind: 'rain', motion: this.motion });
+    // 屋顶覆盖图：主循环把"头顶有遮挡"的网格传进来，雨只在没遮挡的地方落
+    this.shelterSize = SHELTER_GRID;
+    this.shelterData = new Uint8Array(SHELTER_GRID * SHELTER_GRID * 4);
+    const shelterTexture = new THREE.DataTexture(this.shelterData, SHELTER_GRID, SHELTER_GRID, THREE.RGBAFormat);
+    shelterTexture.magFilter = THREE.NearestFilter;
+    shelterTexture.minFilter = THREE.NearestFilter;
+    shelterTexture.needsUpdate = true;
+    this.shelter = {
+      uShelter: { value: shelterTexture },
+      uShelterRect: { value: new THREE.Vector4(0, 0, 1, 1) },
+      uShelterOn: { value: 0 },
+    };
+    this.rain = new Pool({ capacity: 9000, kind: 'rain', motion: this.motion, shelter: this.shelter });
     this.snow = new Pool({ capacity: 7000, kind: 'snow', motion: this.motion });
     this.leaf = new Pool({ capacity: 900, kind: 'leaf', motion: this.motion });
     this.group.add(this.rain.object, this.snow.object, this.leaf.object);
     scene.add(this.group);
     this.anchor = new THREE.Vector3();
     this.anchored = false;
+  }
+
+  /**
+   * 屋顶覆盖图：GRID×GRID 的网格，每格 1 表示头顶有遮挡（那格不下雨）。
+   * 传 active:false 就恢复成全场下雨。
+   */
+  setShelter({ data, minX, minZ, span, active = true } = {}) {
+    if (active && data) {
+      this.shelterData.set(data.subarray(0, this.shelterData.length));
+      const texture = this.shelter.uShelter.value;
+      texture.needsUpdate = true;
+      this.shelter.uShelterRect.value.set(minX, minZ, span, span);
+      this.shelter.uShelterOn.value = 1;
+    } else {
+      this.shelter.uShelterOn.value = 0;
+    }
   }
 
   /** 强度 0~1，由过渡系统平滑地给出 */

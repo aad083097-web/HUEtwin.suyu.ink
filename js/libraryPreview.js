@@ -2,13 +2,10 @@ import { patchMaterial } from './materialFx.js';
 
 export const LIBRARY_PREVIEW_POSE = { x: 111, z: 418, height: 91, bearing: 332, pitch: -15.5 };
 
-const BRICK = 'brick';
 const GLASS = 'glass';
 const ROOF = 'roof';
 const STONE = 'stone';
 const FINISHES = {
-  '图书馆__明亮橙砖墙': [BRICK, '#ffdec5', .83, 0],
-  '图书馆__图书馆陶板接缝': [BRICK, '#cfad98', .85, 0],
   '图书馆__图书馆蓝灰幕墙': [GLASS, '#223e50', .21, .37],
   '图书馆__图书馆窗框': ['', '#42474c', .43, .35],
   '图书馆__图书馆屋顶压缝': ['', '#54535a', .87, 0],
@@ -38,24 +35,6 @@ const COMMON = /* glsl */ `
 `;
 
 const SURFACES = {
-  [BRICK]: /* glsl */ `
-    vec3 face = inverseTransformDirection(normal, viewMatrix);
-    vec2 wall = abs(face.x) > abs(face.z) ? vWorldPosFx.zy : vWorldPosFx.xy;
-    if (abs(face.y) > .75) wall = vWorldPosFx.xz;
-    vec2 p = wall / vec2(.23, .075);
-    p.x += mod(floor(p.y), 2.0) * .5;
-    float seam = finishSeam(p, .052);
-    float detail = 1.0 - smoothstep(14.0, 43.0, distance(cameraPosition, vWorldPosFx));
-    float brickShade = mix(.87, 1.13, fxHash(floor(p)));
-    float mottling = mix(.82, 1.15, fxNoise(wall * .66)) * mix(.88, 1.1, fxNoise(wall * 3.5));
-    float damp = .79 + .21 * smoothstep(.1, 3.6, vWorldPosFx.y - uGround);
-    float grain = fxNoise(wall * 66.0);
-    float ceramic = dot(diffuseColor.rgb, vec3(.2126, .7152, .0722));
-    diffuseColor.rgb = mix(diffuseColor.rgb, ceramic * vec3(1.23, .96, .84), .24);
-    diffuseColor.rgb *= mottling * damp * mix(1.0, brickShade * (1.0 - .30 * seam) * mix(.90, 1.10, grain), detail);
-    float brickHeight = detail * (.0030 * (1.0 - seam) + .0015 * grain);
-    normal = finishBump(normal, -vViewPosition, brickHeight);
-  `,
   [ROOF]: /* glsl */ `
     vec2 world = vWorldPosFx.xz;
     vec2 panel = world / vec2(2.25, 1.62);
@@ -127,7 +106,6 @@ export function applyLibraryPreview(model) {
       material.color.set(color);
       material.roughness = roughness;
       material.metalness = metalness;
-      if (surface === BRICK) material.bumpScale = .022;
       if (surface === ROOF) material.map = null;
       if (surface === GLASS) material.envMapIntensity = 1.6;
       patchMaterial(material, surface === GLASS ? 'libraryGlass' : 'base');

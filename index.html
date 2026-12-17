@@ -4,7 +4,7 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, maximum-scale=1, user-scalable=no" />
   <title>校园回声 · 河北工程大学</title>
-  <meta name="description" content="在河北工程大学的 3D 校园里，循着旧磁带找线索。可以骑车穿过教学区、到精工湖钓鱼，也能和路边的猫狗打招呼。" />
+  <meta name="description" content="以河北工程大学为原型的 3D 校园冒险。报到日从南门出发，认识同学，骑车穿过教学区，到精工湖钓鱼，沿着旧广播留下的线索，决定校园的下一段回声。" />
   <meta name="theme-color" content="#f7f3ea" />
   <meta name="color-scheme" content="light" />
   <!-- 加到主屏幕后以独立应用启动：iOS 才肯把 Safari 的顶栏/地址栏整条收掉，横屏才是满屏的游戏画面 -->
@@ -18,18 +18,18 @@
   <meta property="og:type" content="website" />
   <meta property="og:site_name" content="校园回声" />
   <meta property="og:title" content="校园回声 · 河北工程大学" />
-  <meta property="og:description" content="在河北工程大学的 3D 校园里，循着旧磁带找线索。可以骑车穿过教学区、到精工湖钓鱼，也能和路边的猫狗打招呼。" />
+  <meta property="og:description" content="以河北工程大学为原型的 3D 校园冒险。报到日从南门出发，认识同学，骑车穿过教学区，到精工湖钓鱼，沿着旧广播留下的线索，决定校园的下一段回声。" />
   <meta property="og:url" content="https://twin.suyu.ink/model-v2/" />
-  <meta property="og:image" content="https://twin.suyu.ink/model-v2/assets/campus-echo-cover-v2.jpg" />
+  <meta property="og:image" content="https://twin.suyu.ink/model-v2/assets/campus-echo-share-autumn.jpg" />
   <meta property="og:image:width" content="1200" />
   <meta property="og:image:height" content="630" />
-  <meta property="og:image:alt" content="校园回声游戏中的白天图书馆广场" />
+  <meta property="og:image:alt" content="晴天秋日阳光下的图书馆" />
   <meta name="twitter:card" content="summary_large_image" />
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 16 16%22%3E%3Ccircle cx=%228%22 cy=%228%22 r=%226%22 fill=%22%234fc3ff%22/%3E%3C/svg%3E" />
   <link rel="preload" as="image" href="./assets/campus-echo-cover-v2.jpg" fetchpriority="high" />
   <link rel="stylesheet" href="./css/style.css?v=20261202r" />
-  <link rel="stylesheet" href="./css/echo.css?v=20261202t" />
-  <link rel="stylesheet" href="./css/opening.css?v=20261203c" />
+  <link rel="stylesheet" href="./css/echo.css?v=20261209-ui8" />
+  <link rel="stylesheet" href="./css/opening.css?v=20261206-scene-fixes" />
   <script>
     const mobileControls = /Android|iPhone|iPad|iPod/i.test(navigator.userAgent) ||
       (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1) ||
@@ -46,6 +46,9 @@
       }, { capture: true, passive: false });
     }
     const params = new URLSearchParams(location.search);
+    const hasEntryParams = ['board','trail','place','pose','pick','view','echo'].some(key => params.has(key));
+    const entryMode = params.get('echo') === '1' ||
+      (!params.has('echo') && (!hasEntryParams || params.has('board') || params.has('trail'))) ? 'play' : 'browse';
     if (params.has('debug')) document.documentElement.classList.add('debug');
     if (mobileControls && window.parent === window) {
       document.documentElement.dataset.mobileEntry = '';
@@ -64,24 +67,6 @@
 <body>
   <canvas id="scene"></canvas>
 
-  <main class="landing" id="landing" hidden>
-    <img class="landing-cover" src="./assets/campus-echo-cover-v2.jpg" alt="" fetchpriority="high" />
-    <div class="titlebar">
-      <span class="campus-sigil" aria-hidden="true"></span><span>河北工程大学</span>
-      <a href="./privacy.html">隐私说明</a>
-    </div>
-    <div class="landing-body">
-      <p class="landing-kicker">校园探索 / CAMPUS ECHO</p>
-      <h1 class="landing-title">校园<span>回声</span></h1>
-      <p class="landing-lead">循着一盘旧磁带，重访河北工程大学。<br>骑车穿过教学区，到精工湖钓鱼，和路边的猫狗打个招呼。</p>
-      <div class="landing-actions">
-        <button type="button" class="title-start" id="landing-play">进入游戏 <span aria-hidden="true">→</span></button>
-        <button type="button" id="landing-browse">只看地图 <span aria-hidden="true">↗</span></button>
-      </div>
-    </div>
-    <div class="landing-place">图书馆 · 河北工程大学</div>
-  </main>
-
   <section class="gallery" id="gallery" aria-label="校园模型浏览" hidden>
     <header class="gallery-head">
       <div class="gallery-title"><span class="campus-sigil" aria-hidden="true"></span><div><p>HEBEI UNIVERSITY OF ENGINEERING</p><h1>校园地图</h1></div></div>
@@ -98,7 +83,7 @@
     <header><h2 id="view-settings-title">视角与画质</h2><button type="button" id="gallery-settings-close">关闭</button></header>
     <div><label for="gallery-preset">镜头位置</label><select id="gallery-preset"></select>
       <label for="quality-mode">画质</label><select id="quality-mode">
-        <option value="auto">自动</option><option value="low">流畅</option><option value="balanced">均衡</option><option value="high">高画质</option>
+        <option value="auto">自动</option><option value="low">流畅</option><option value="balanced">均衡</option><option value="high">高画质</option><option value="cinematic">电影画质</option>
       </select></div>
   </dialog>
 
@@ -166,16 +151,12 @@
       const announce=message=>{if(window.parent!==window) window.parent.postMessage(message,location.origin);};
       const portrait=matchMedia('(orientation: portrait)');
       const landscape=mobileControls&&portrait.matches;
-      const play=params.get('echo')==='1'||(!params.has('echo')&&(params.has('board')||params.has('trail')));
-      const entry=['board','trail','place','pose','pick','view','echo'].some(key=>params.has(key));
-      if(entry||landscape) {
-        document.getElementById('loading').hidden=false;
-        startOpeningTips();
-      }
+      document.getElementById('loading').hidden=false;
+      startOpeningTips();
       document.getElementById('opening-rotate').hidden=!landscape;
-      if(play) openingAudio();
+      if(entryMode==='play') openingAudio();
       announce(landscape?'campus-rotation-guide-visible':'campus-entry-visible');
-      import('./js/main.js?v=20261203b').catch(error=>{
+      import('./js/main.js?v=20261215-snow6').catch(error=>{
         console.error('[校园入口]',error);
         if(!document.querySelector('.fatal')) showOpeningError();
       });

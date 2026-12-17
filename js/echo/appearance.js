@@ -3,6 +3,7 @@ import { WINDOW_CLOSE_HINT } from './window-close.js';
 // 首次进入时选一次，之后随时能换。存在本机，不上传。
 import * as T from 'three';
 import { makePackCharacter } from './packCharacter.js';
+import { pickRandomNickname } from './random-names.mjs';
 
 export const PRESETS = [
   { id: 'man-casual', label: '男生 · 休闲', color: 0x7d8f83 },
@@ -23,8 +24,7 @@ const COLLEGES = ['建筑与艺术学院','土木工程学院','能源与环境�
   '信息与电气工程学院','矿业与测绘工程学院','地球科学与工程学院','材料科学与工程学院',
   '管理工程与商学院','文法学院','数理科学与工程学院','水利水电学院','医学院',
   '园林与生态工程学院','生命科学与食品工程学院','体育与健康工程学院','马克思主义学院','科信学院'];
-const randomName = () => ['银杏','麦芽','晚风','小满','湖畔','纸飞机'][Math.floor(Math.random()*6)] +
-  String(Math.floor(Math.random()*90)+10);
+const randomName = () => pickRandomNickname();
 
 export function isPreset(id) {
   return PRESETS.some(p => p.id === id);
@@ -33,7 +33,11 @@ export function isPreset(id) {
 export function loadProfile() {
   let saved = null;
   try { saved = JSON.parse(localStorage.getItem(KEY) || 'null'); } catch { /* 隐私模式 */ }
-  const name = typeof saved?.name === 'string' ? saved.name.trim().slice(0, 10) : '';
+  let name = typeof saved?.name === 'string' ? saved.name.trim().slice(0, 12) : '';
+  if (!name || name === '路过的') {
+    name = randomName();
+    try { localStorage.setItem(KEY, JSON.stringify({ ...(saved || {}), name })); } catch { /* 隐私模式 */ }
+  }
   const model = isPreset(saved?.model) ? saved.model : DEFAULT_MODEL;
   return {
     name, model, owner: saved?.owner||'',
@@ -48,7 +52,7 @@ export function saveProfile(profile) {
   const prev = loadProfile();
   const clean = {
     owner: profile.owner ?? prev.owner,
-    name: String(profile.name || '').trim().slice(0, 10) || prev.name,
+    name: String(profile.name || '').trim().slice(0, 12) || prev.name,
     model: isPreset(profile.model) ? profile.model : prev.model,
     college: String(profile.college ?? prev.college).slice(0, 12),
     major: String(profile.major ?? prev.major).slice(0, 14),

@@ -25,7 +25,7 @@ export const SEASONS = {
     groundSnow: 0, leaves: 0, snowFall: 0, ice: 0,
   },
   autumn: {
-    dormancy: 0, grassCure: .68, bloom: 0, fireflies: 0, crickets: 0,
+    dormancy: 0, grassCure: .84, bloom: 0, fireflies: 0, crickets: 0,
     label: '秋', hint: '金黄橙红 · 暖金斜射光 · 落叶飘落',
     declination: -4,                            // 秋分后（10 月中）
     sunIntensity: 2.9,
@@ -47,13 +47,13 @@ export const SEASONS = {
 export const WEATHERS = {
   sunny: {
     label: '晴', sunMul: 1.0, hemiMul: 1.0, envMul: 1.0, shadow: 1.0,
-    exposure: 0.9, fogColor: '#b4c8dc', fogDensity: 0.000062, fogSunK: 0.5,
-    cloud: 0.2, cloudHigh: 0.08, towerClouds: 0, cloudDensity: 0.45, overcast: 0, burn: 0.7, deep: 0, flash: 0,
+    exposure: 0.9, fogColor: '#d8e5ed', fogDensity: 0.00066, fogSunK: 0.5,
+    cloud: 0.465, cloudHigh: 0.31, towerClouds: 0, cloudDensity: 0.77, overcast: 0, burn: 0.7, deep: 0, flash: 0,
     wet: 0, snowCover: 0, rain: 0, snow: 0, desat: 0, emissive: 1.0, coolTint: false,
   },
   clear: {
     label: '大晴天', sunMul: 1.08, hemiMul: 0.95, envMul: 1.0, shadow: 1.05,
-    exposure: 0.84, fogColor: '#aec6e0', fogDensity: 0.000045, fogSunK: 0.45,
+    exposure: 0.84, fogColor: '#aec6e0', fogDensity: 0.00049, fogSunK: 0.45,
     cloud: 0.05, cloudHigh: 0.03, towerClouds: 0, cloudDensity: 0.4, overcast: 0, burn: 0.55, deep: 0.85, flash: 0,
     wet: 0, snowCover: 0, rain: 0, snow: 0, desat: 0, emissive: 1.0, coolTint: false,
   },

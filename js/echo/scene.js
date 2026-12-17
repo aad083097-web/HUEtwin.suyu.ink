@@ -1,173 +1,93 @@
+import { makeContentModel } from './campus-content-model.js';
 import * as T from 'three';
 import { PLACES, STORY_SITES } from './world.mjs';
-import { mergeGeometries, mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { decodeGrid } from './route-worker.js';
+import { loadNavigation } from './navigation-data.js';
 import {
-  BICYCLE_WHEEL_RADIUS, BICYCLE_STEP_HEIGHT, BIKE_WHEELBASE, FRONT_AXLE_Z, REAR_AXLE_Z, BIKE_SEAT_Z, BIKE_SEAT_Y, BIKE_SEAT_HEIGHT,
-  CRANK_Y, CRANK_Z, PEDAL_RADIUS, PEDAL_SIDE, PEDAL_THICKNESS,
-  STEER_PIVOT_Z, GRIP_SIDE, GRIP_Y, GRIP_Z,
+  BICYCLE_RIG, BICYCLE_STEP_HEIGHT,
 } from '../ride-tuning.mjs';
 import { createFishingGear } from './fishing-gear.js';
+import { trackWorldLabel, attachScreenLabels, releaseWorldLabel } from './screen-labels.js';
+import { makeElectricScooter } from './electric-scooter.js';
+import { fx } from '../materialFx.js';
+import { bikeModel, distantBikeModel } from './bicycle-model.js';
 import { findShoreCast, SHORE_FISHING_REACH } from './shore-cast.mjs';
 import { addContactShadow, addContactShadows, SHADOW_LIFT } from './contact-shadow.js';
 
 const wood = new T.MeshStandardMaterial({color:0x845034,roughness:.86});
 const paper = new T.MeshStandardMaterial({color:0xe9dbad,roughness:.78});
 const ink = new T.MeshStandardMaterial({color:0x182e29,roughness:.66});
-const steel = new T.MeshStandardMaterial({color:0xb9ceca,metalness:.48,roughness:.45});
-const yellow = new T.MeshStandardMaterial({color:0xffcc28,metalness:.20,roughness:.62});
-const red = yellow.clone();
-red.color.setHex(0xd84a4a);
-const rubber = new T.MeshStandardMaterial({color:0x24312e,roughness:.95});
 const signal = new T.MeshStandardMaterial({color:0xeebc67,emissive:0xa2722d,emissiveIntensity:.46});
 const muted = new T.MeshStandardMaterial({color:0x9ba97c,transparent:true,opacity:.62,depthWrite:false});
-const up=new T.Vector3(0,1,0);
 
 function box(parent,material,x,y,z,sx,sy,sz) {
   const mesh=new T.Mesh(new T.BoxGeometry(sx,sy,sz),material);
   mesh.position.set(x,y,z); parent.add(mesh); return mesh;
 }
-function bar(parent,material,a,b,radius=.034) {
-  const start=new T.Vector3(...a),end=new T.Vector3(...b),axis=end.clone().sub(start);
-  const mesh=new T.Mesh(new T.CylinderGeometry(radius,radius,axis.length(),8),material);
-  mesh.position.copy(start).lerp(end,.5);mesh.quaternion.setFromUnitVectors(up,axis.normalize());
-  parent.add(mesh);
-}
-const saddleShape = new T.Shape();
-saddleShape.moveTo(0, .057);
-saddleShape.bezierCurveTo(.024,.057,.025,.036,.034,.021);
-saddleShape.bezierCurveTo(.052,-.018,.098,-.046,.098,-.093);
-saddleShape.bezierCurveTo(.098,-.126,.039,-.128,0,-.128);
-saddleShape.bezierCurveTo(-.039,-.128,-.098,-.126,-.098,-.093);
-saddleShape.bezierCurveTo(-.098,-.046,-.052,-.018,-.034,.021);
-saddleShape.bezierCurveTo(-.025,.036,-.024,.057,0,.057);
-const saddleSolid = new T.ExtrudeGeometry(saddleShape, {
-  depth: BIKE_SEAT_HEIGHT - .012, bevelEnabled: true, bevelThickness: .006,
-  bevelSize: .006, bevelSegments: 1, curveSegments: 4,
-});
-saddleSolid.rotateX(-Math.PI / 2);
-saddleSolid.translate(0, -(BIKE_SEAT_HEIGHT - .012) / 2, 0);
-const saddleGeometry = mergeVertices(saddleSolid);
-saddleSolid.dispose();
-
-function bikeModel() {
-  const g=new T.Group();
-  g.rotation.order='YXZ';
-  const steering=new T.Group();
-  steering.position.z=STEER_PIVOT_Z;
-  g.add(steering);
-  g.userData.steering=steering;
-  const wheels=[];
-  g.userData.wheels=wheels;
-  for (const [axle,parent] of [[FRONT_AXLE_Z,steering],[REAR_AXLE_Z,g]]) {
-    const wheel=new T.Group();
-    wheel.position.set(0,BICYCLE_WHEEL_RADIUS,axle-parent.position.z);
-    parent.add(wheel);
-    wheels.push(wheel);
-    const tyre=new T.Mesh(new T.TorusGeometry(.29,.031,7,24),rubber);
-    tyre.rotation.y=Math.PI/2;
-    wheel.add(tyre);
-    for (let j=0;j<8;j++) {
-      const a=j*Math.PI/4;
-      bar(wheel,steel,[0,0,0],[0,.274*Math.cos(a),.274*Math.sin(a)],.008);
-    }
-  }
-  const rear=[0,.33,REAR_AXLE_Z],crankCenter=[0,CRANK_Y,CRANK_Z];
-  const seatTube=[0,BIKE_SEAT_Y-.11,BIKE_SEAT_Z],headTube=[0,.79,STEER_PIVOT_Z];
-  for (const [start,end] of [[rear,crankCenter],[rear,seatTube],[crankCenter,seatTube],[crankCenter,headTube],[seatTube,headTube]]) {
-    bar(g,yellow,start,end,.035);
-  }
-  for (const side of [-1,1]) bar(steering,steel,[side*.043,.82,0],[side*.043,.32,FRONT_AXLE_Z-STEER_PIVOT_Z],.024);
-  bar(steering,steel,[0,.79,0],[0,GRIP_Y,GRIP_Z-STEER_PIVOT_Z]);
-  bar(steering,steel,[-GRIP_SIDE,GRIP_Y,GRIP_Z-STEER_PIVOT_Z],[GRIP_SIDE,GRIP_Y,GRIP_Z-STEER_PIVOT_Z]);
-  for (const side of [-1,1]) {
-    bar(steering,rubber,[side*(GRIP_SIDE-.055),GRIP_Y,GRIP_Z-STEER_PIVOT_Z],
-      [side*(GRIP_SIDE+.026),GRIP_Y,GRIP_Z-STEER_PIVOT_Z],.025);
-  }
-  bar(g,steel,seatTube,[0,BIKE_SEAT_Y,BIKE_SEAT_Z],.021);
-  const saddle = new T.Mesh(saddleGeometry, rubber);
-  saddle.name = '自行车座垫';
-  saddle.position.set(0, BIKE_SEAT_Y, BIKE_SEAT_Z);
-  g.add(saddle);
-  box(g,signal,0,.84,-.53,.14,.10,.10);
-
-  const crank=new T.Group();
-  crank.position.set(0,CRANK_Y,CRANK_Z);
-  g.add(crank);
-  g.userData.crank=crank;
-  g.userData.pedals=[];
-  for (const side of [-1,1]) {
-    const y=side*PEDAL_RADIUS;
-    bar(crank,steel,[side*.135,0,0],[side*.135,y,0],.018);
-    const pedal=new T.Group();
-    pedal.position.set(side*PEDAL_SIDE,y,0);
-    box(pedal,rubber,0,0,0,.135,PEDAL_THICKNESS,.17);
-    crank.add(pedal);
-    g.userData.pedals.push(pedal);
-  }
-  return g;
-}
-const TIRE_SAMPLES=[-.24,-.12,0,.12,.24];
+const TIRE_SAMPLES=[-.75,-.375,0,.375,.75];
 const wheelAxis=new T.Vector3();
 const upAxis=new T.Vector3(0,1,0);
 const wheelSpot=new T.Vector3();
 const wheelQ=new T.Quaternion();
 
-function wheelSurface(walk,x,z,yaw,floor) {
+function wheelSurface(walk,x,z,yaw,floor,radius,rise) {
   const {scale:s,model,baseY,physics}=walk;
-  const top=baseY+(floor+BICYCLE_STEP_HEIGHT+.10)*s;
+  const top=baseY+(floor+rise)*s;
   let h=-Infinity;
   const a=Math.sin(yaw),b=Math.cos(yaw);
-  for (const along of TIRE_SAMPLES) {
+  for (const sample of TIRE_SAMPLES) {
+    const along=sample*radius;
     const wx=model.position.x+(x+a*along)*s;
     const wz=model.position.z+(z+b*along)*s;
-    const circle=Math.sqrt(BICYCLE_WHEEL_RADIUS**2-along**2);
-    const floorY=physics.support(wx,wz,top,(BICYCLE_STEP_HEIGHT+1.08)*s);
-    if (floorY!==undefined) h=Math.max(h,(floorY-baseY)/s+circle-BICYCLE_WHEEL_RADIUS);
+    const circle=Math.sqrt(radius**2-along**2);
+    const floorY=physics.support(wx,wz,top,(rise+1.08)*s);
+    if (floorY!==undefined) h=Math.max(h,(floorY-baseY)/s+circle-radius);
   }
   for (const side of [-.029,.029]) {
     const edge=physics.support(model.position.x+(x+b*side)*s,model.position.z+(z-a*side)*s,
-      top,(BICYCLE_STEP_HEIGHT+1.08)*s);
+      top,(rise+1.08)*s);
     if (edge!==undefined) h=Math.max(h,(edge-baseY)/s-.02);
   }
   return Number.isFinite(h)?h:undefined;
 }
 
-function wheelProfile(walk,x,z,yaw,steer,floor) {
+function wheelProfile(walk,x,z,yaw,steer,floor,rig=BICYCLE_RIG,rise=BICYCLE_STEP_HEIGHT+.10) {
+  const {front:frontAxle,rear:rearAxle,steer:pivot,radius}=rig;
   const a=Math.sin(yaw),b=Math.cos(yaw);
-  const frontZ=STEER_PIVOT_Z+Math.cos(steer)*(FRONT_AXLE_Z-STEER_PIVOT_Z);
-  const frontX=Math.sin(steer)*(FRONT_AXLE_Z-STEER_PIVOT_Z);
-  const front=wheelSurface(walk,x+b*frontX+a*frontZ,z-a*frontX+b*frontZ,yaw+steer,floor)??floor;
-  const rear=wheelSurface(walk,x+a*REAR_AXLE_Z,z+b*REAR_AXLE_Z,yaw,floor)??floor;
-  const pitch=T.MathUtils.clamp(Math.atan2(front-rear,BIKE_WHEELBASE),-.58,.58);
-  const center=(front*REAR_AXLE_Z-rear*FRONT_AXLE_Z)/BIKE_WHEELBASE;
+  const frontZ=pivot+Math.cos(steer)*(frontAxle-pivot);
+  const frontX=Math.sin(steer)*(frontAxle-pivot);
+  const front=wheelSurface(walk,x+b*frontX+a*frontZ,z-a*frontX+b*frontZ,yaw+steer,floor,radius,rise)??floor;
+  const rear=wheelSurface(walk,x+a*rearAxle,z+b*rearAxle,yaw,floor,radius,rise)??floor;
+  const pitch=T.MathUtils.clamp(Math.atan2(front-rear,rearAxle-frontAxle),-.58,.58);
+  const center=(front*rearAxle-rear*frontAxle)/(rearAxle-frontAxle);
   return {pitch,center};
 }
 
-function keepTiresAboveRoad(walk,bike,group,floor) {
-  bike.updateWorldMatrix(true,true);
+const wheelScale=new T.Vector3();
+
+function keepTiresAboveRoad(walk,bike,group,floor,rise=BICYCLE_STEP_HEIGHT+.10) {
   let correction=0;
+  const radius=(bike.userData.rig??BICYCLE_RIG).radius;
   for (const wheel of bike.userData.wheels) {
-    wheel.getWorldPosition(wheelSpot);
-    wheel.getWorldQuaternion(wheelQ);
+    wheel.updateWorldMatrix(true,false);
+    wheel.matrixWorld.decompose(wheelSpot,wheelQ,wheelScale);
     const x=(wheelSpot.x-group.position.x)/walk.scale;
     const z=(wheelSpot.z-group.position.z)/walk.scale;
     // Spin does not change the axle across the wheel.
     wheelAxis.set(1,0,0).applyQuaternion(wheelQ);
     const yaw=Math.atan2(-wheelAxis.z,wheelAxis.x);
-    const road=wheelSurface(walk,x,z,yaw,floor);
+    const road=wheelSurface(walk,x,z,yaw,floor,radius,rise);
     if (road===undefined) continue;
     const hubHeight=(wheelSpot.y-group.position.y)/walk.scale;
-    const clearance=BICYCLE_WHEEL_RADIUS*Math.sqrt(Math.max(0,1-wheelAxis.dot(upAxis)**2));
+    const clearance=radius*Math.sqrt(Math.max(0,1-wheelAxis.dot(upAxis)**2));
     correction=Math.max(correction,road+clearance+.006-hubHeight);
   }
   bike.position.y+=correction;
 }
 
-async function addRoadsideBikes(group,walk,requestRender) {
-  const response=await fetch(new URL('../../assets/echo-navigation.json',import.meta.url));
-  if (!response.ok) return;
-  const {cells,width,height,x,z,step}=decodeGrid(await response.json());
+async function addRoadsideBikes(group,walk,requestRender,visibility) {
+  const {cells,width,height,x,z,step}=decodeGrid(await loadNavigation());
   const candidates=[];
   const sample=(col,row)=>cells[row*width+col];
   for (let row=3;row<height-3;row++) {
@@ -189,71 +109,106 @@ async function addRoadsideBikes(group,walk,requestRender) {
   }
   const stations=PLACES.flatMap(place=>[place.spot,place.bike].filter(Boolean));
   const points=[];
+  // Keep the established roadside spawn density and IDs on each device.
+  const touch=document.documentElement.classList.contains('touch-campus-page');
+  const bikeLimit=touch?72:180;
+  const bikeStride=touch?3:1;
+  let accepted=0;
+  let sliceAt=performance.now();
   for (const p of candidates) {
+    if (performance.now()-sliceAt>=4) {
+      await new Promise(resolve=>setTimeout(resolve,0));
+      sliceAt=performance.now();
+    }
     if (stations.some(([a,b])=>Math.hypot(a-p.x,b-p.z)<8) ||
         points.some(q=>Math.hypot(q.x-p.x,q.z-p.z)<12) || !walk.canLandAt(p)) continue;
     const floor=walk.surfaceAt(group.position.x+p.x*walk.scale,group.position.z+p.z*walk.scale);
     if (floor===undefined) continue;
     const level=(floor-group.position.y)/walk.scale;
     const fit=wheelProfile(walk,p.x,p.z,p.yaw,0,level);
+    // 抽样只影响「摆几辆」，最近的车站附近仍会补齐：先按步长取，再由后面的补充逻辑兜底。
+    if (accepted++%bikeStride) continue;
     const index=points.length;
     const home={...p,y:fit.center+.018,pitch:fit.pitch};
-    points.push({...home,home,id:`roadside:${index}`,index,red:index%5===4});
-    if (points.length===180) break;
+    points.push({...home,home,id:`roadside:${index}`,index});
+    if (points.length>=bikeLimit) break;
   }
-  const template=bikeModel();
-  template.updateMatrixWorld(true);
-  const batches=new Map();
-  template.traverse(mesh=>{
-    if (!mesh.isMesh) return;
-    const geometry=mesh.geometry.clone().applyMatrix4(mesh.matrixWorld);
-    if (!batches.has(mesh.material)) batches.set(mesh.material,[]);
-    batches.get(mesh.material).push(geometry);
-    if (mesh.geometry !== saddleGeometry) mesh.geometry.dispose();
-  });
   const rack=new T.Group();
   rack.name='路边共享自行车';
   rack.userData.count=points.length;
   const transform=new T.Object3D();
-  for (const [material,parts] of batches) {
-    const frame=material===yellow;
-    const paint=frame?yellow.clone():material;
-    if (frame) paint.color.setHex(0xffffff);
-    const mesh=new T.InstancedMesh(mergeGeometries(parts),paint,points.length);
-    parts.forEach(part=>part.dispose());
-    points.forEach((point,index)=>{
-      transform.position.set(point.x,point.y,point.z);
-      transform.rotation.set(point.pitch,point.yaw,0,'YXZ');
-      transform.updateMatrix();
-      mesh.setMatrixAt(index,transform.matrix);
-      if (frame) mesh.setColorAt(index,point.red?red.color:yellow.color);
+  function makeBatches(template) {
+    template.updateMatrixWorld(true);
+    const materials=new Map();
+    template.traverse(mesh=>{
+      if (!mesh.isMesh) return;
+      const geometry=mesh.geometry.clone().applyMatrix4(mesh.matrixWorld);
+      if (!materials.has(mesh.material)) materials.set(mesh.material,[]);
+      materials.get(mesh.material).push(geometry);
     });
-    mesh.instanceMatrix.needsUpdate=true;
-    rack.add(mesh);
+    return Array.from(materials,([material,parts])=>{
+      const mesh=new T.InstancedMesh(mergeGeometries(parts),material,points.length);
+      parts.forEach(part=>part.dispose());
+      mesh.count=0;
+      mesh.frustumCulled=false; // Each instance is already tested against this frame's camera.
+      mesh.instanceMatrix.setUsage(T.DynamicDrawUsage);
+      rack.add(mesh);
+      return mesh;
+    });
   }
+  const near=makeBatches(bikeModel());
+  const far=makeBatches(distantBikeModel());
   const shadows=addContactShadows(rack,points,.85,2.15);
-  function writeBike(point, visible, moved=false) {
-    transform.position.set(point.x,point.y,point.z);
-    transform.rotation.set(point.pitch,point.yaw,point.roll||0,'YXZ');
-    transform.scale.setScalar(Number(visible));
-    transform.updateMatrix();
-    for (const batch of rack.children) {
-      if (batch===shadows) continue;
-      batch.setMatrixAt(point.index,transform.matrix);
-      batch.instanceMatrix.needsUpdate=true;
-      if (moved) batch.computeBoundingSphere();
+  shadows.frustumCulled=false;
+  shadows.instanceMatrix.setUsage(T.DynamicDrawUsage);
+  shadows.count=0;
+  const drawMeshes=[...near,...far,shadows];
+  const center=new T.Vector3();
+  const bounds=new T.Box3();
+  const padding=new T.Vector3(1.12,1.12,1.12).multiplyScalar(walk.scale);
+  let revision=0, previousRevision=-1, previousView=-1;
+  visibility.addInstances(view=>{
+    if (previousView===view.version&&previousRevision===revision) return;
+    previousView=view.version;
+    previousRevision=revision;
+    for (const mesh of drawMeshes) mesh.count=0;
+    for (const point of points) {
+      if (point.hidden) continue;
+      center.set(point.x,point.y+.46,point.z).applyMatrix4(rack.matrixWorld);
+      const distance=center.distanceToSquared(view.eye)/(walk.scale**2);
+      const nearLimit=touch?19:27, farLimit=touch?61:90;
+      if (distance>farLimit**2) continue;
+      bounds.min.copy(center).sub(padding);
+      bounds.max.copy(center).add(padding);
+      if (!view.frustum.intersectsBox(bounds)||view.occluded(bounds)) continue;
+      const detailed=distance<nearLimit**2;
+      transform.position.set(point.x,point.y,point.z);
+      transform.rotation.set(point.pitch,point.yaw,point.roll||0,'YXZ');
+      transform.scale.setScalar(1);
+      transform.updateMatrix();
+      for (const mesh of detailed?near:far) mesh.setMatrixAt(mesh.count++,transform.matrix);
+      if (detailed) {
+        transform.position.y+=(point.roll?-.25:0)+SHADOW_LIFT;
+        transform.rotation.z=0;
+        transform.scale.set(.85,1,2.15);
+        transform.updateMatrix();
+        shadows.setMatrixAt(shadows.count++,transform.matrix);
+      }
     }
-    transform.position.y+=(point.roll?-.25:0)+SHADOW_LIFT;
-    transform.rotation.z=0;
-    transform.scale.set(visible?.85:0,Number(visible),visible?2.15:0);
-    transform.updateMatrix();
-    shadows.setMatrixAt(point.index,transform.matrix);
-    shadows.instanceMatrix.needsUpdate=true;
-    if (moved) shadows.computeBoundingSphere();
+    for (const mesh of drawMeshes) {
+      if (!mesh.count) continue;
+      mesh.instanceMatrix.clearUpdateRanges();
+      mesh.instanceMatrix.addUpdateRange(0,mesh.count*16);
+      mesh.instanceMatrix.needsUpdate=true;
+    }
+  });
+  function writeBike(point,visible) {
+    point.hidden=!visible;
+    revision++;
   }
   group.add(rack);
   requestRender();
-  return {points,writeBike};
+  return {points,writeBike,group:rack};
 }
 
 function smallObject(kind, ghost=false) {
@@ -279,43 +234,26 @@ function smallObject(kind, ghost=false) {
 }
 export const WORLD_HUD_LAYER=2;
 
-export function nameTag(value,{compact=false,textOnly=false}={}) {
-  const surface=document.createElement('canvas');
-  const ctx=surface.getContext('2d');
-  const text=value.slice(0,16),font=`bold ${compact?58:37}px system-ui, sans-serif`;
-  ctx.font=font;
-  surface.width=compact?Math.max(92,Math.ceil(ctx.measureText(text).width)+32):512;
-  surface.height=92;
-  const w=surface.width;
-  ctx.font=font;ctx.textAlign='center';ctx.textBaseline='middle';
-  if(textOnly) {
-    ctx.strokeStyle='#182333';ctx.lineWidth=7;ctx.lineJoin='round';
-    ctx.strokeText(text,w/2,47,w-28);
-    ctx.fillStyle='#fffdf8';
-  } else {
-    ctx.fillStyle='#fffdf8';ctx.beginPath();ctx.roundRect(4,5,w-8,82,compact?18:26);ctx.fill();
-    ctx.strokeStyle='#ba7d89';ctx.lineWidth=5;ctx.stroke();
-    ctx.fillStyle='#28374c';
-  }
-  ctx.fillText(text,w/2,47,w-28);
-  const texture=new T.CanvasTexture(surface);
-  texture.colorSpace=T.SRGBColorSpace;
-  if (compact) {
-    texture.generateMipmaps=false;
-    texture.minFilter=T.LinearFilter;
-  }
-  const s=new T.Sprite(new T.SpriteMaterial({map:texture,toneMapped:false}));
-  s.layers.set(WORLD_HUD_LAYER);
-  s.scale.set(3.85*surface.width/512,.69,1);s.position.y=2.04;
-  return s;
+// color：文字颜色（好友/队友的名牌要换色，默认保持原样）
+// 世界里的名字/牌子：不再画进 canvas 贴图（走近必糊、缩放再糊一次），
+// 改成屏幕空间的 DOM 文字 —— 浏览器直接渲染矢量字，字号按距离自适应。
+export function nameTag(value,{compact=false,textOnly=false,color='',sub='',className='',sizeScale=1,lines=false}={}) {
+  const text=String(value ?? '').slice(0,24);
+  const node=new T.Object3D();
+  node.name='screen-label:'+text;
+  node.position.y=2.04;
+  node.userData.nameTag=true;
+  trackWorldLabel(node,{text,sub,compact,textOnly,color,className,sizeScale,lines});
+  return node;
 }
 
-export function createWorld({scene, camera, walk, requestRender}) {
+export function createWorld({scene, camera, walk, requestRender, content, obstacles, visibility}) {
   const group=new T.Group();
   group.position.copy(walk.model.position);group.scale.copy(walk.model.scale);
   scene.add(group);
   scene.add(camera);
   camera.layers.enable(WORLD_HUD_LAYER);
+  attachScreenLabels(camera, walk.canvas, walk.physics.lineBlocked);
   const rack=new Map();
   const all=new Map();
   const warp=(g,x,z,yaw=0)=>{
@@ -328,11 +266,29 @@ export function createWorld({scene, camera, walk, requestRender}) {
     bike.rotation.z=0;
     warp(bike,x,z,yaw);
     const floor=bike.position.y;
-    const fit=wheelProfile(walk,x,z,bike.rotation.y,0,floor);
+    const fit=wheelProfile(walk,x,z,bike.rotation.y,0,floor,bike.userData.rig);
     bike.position.y=fit.center;
     bike.rotation.x=fit.pitch;
     keepTiresAboveRoad(walk,bike,group,floor);
   }
+
+  // ---- 停着的车也要挡人 ----
+  const vehicleBox=new T.Box3(), vehicleSize=new T.Vector3(), vehicleCenter=new T.Vector3();
+  function syncVehicleCollider(key, mesh, on) {
+    if (!obstacles) return;
+    if (!on) { obstacles.remove(key); return; }
+    mesh.updateWorldMatrix(true, false);
+    vehicleBox.setFromObject(mesh);
+    vehicleBox.getSize(vehicleSize);
+    vehicleBox.getCenter(vehicleCenter);
+    if (vehicleSize.x < .05 || vehicleSize.y < .05 || vehicleSize.z < .05) return;
+    const s=walk.scale, m=walk.model;
+    obstacles.box(key, {
+      x:(vehicleCenter.x-m.position.x)/s, y:(vehicleCenter.y-m.position.y)/s, z:(vehicleCenter.z-m.position.z)/s,
+      hx:vehicleSize.x/2/s*.9, hy:vehicleSize.y/2/s, hz:vehicleSize.z/2/s*.9,
+    });
+  }
+  const storyProps=[];
   for (const [site,kind,bearing] of [
     ['gateStorage','chest',180], ['j01Supplies','chest',180],
     ['lakeBench','bench',0], ['stadiumEquipment','chest',90]
@@ -343,28 +299,129 @@ export function createWorld({scene, camera, walk, requestRender}) {
     prop.name=site;
     warp(prop,x,z,bearing);
     group.add(prop);
+    storyProps.push(prop);
   }
   for(const place of PLACES.filter(p=>p.bike)) {
     const g=bikeModel();g.name=place.name+'借车点';addContactShadow(g,.85,2.15);const label=nameTag('借还自行车',{compact:true});label.position.y=1.55;label.scale.multiplyScalar(.70);g.add(label);
     const [x,z]=place.bike;group.add(g);parkBike(g,x,z,20);rack.set(place.id,g);
+    syncVehicleCollider('bike:rack:'+place.id, g, true);
+  }
+  const scooterParking = [
+    ['南门', 24, 538.5, 180, 3],
+    ['图书馆', 50, 288, 20, 3],
+    ['J01 教学楼', -168, 142, 34, 2],
+    ['精工湖', -42, -40, 0, 2],
+  ];
+  const scooters = new T.Group();
+  scooters.name = '校园电单车';
+  const scooterPoints=[];
+  group.add(scooters);
+  for (const [name, x, z, bearing, count] of scooterParking) {
+    const yaw = T.MathUtils.degToRad(bearing);
+    for (let i = 0; i < count; i++) {
+      const scooter = makeElectricScooter();
+      const offset = i * 1.03;
+      scooter.name = name + '电单车 ' + (i + 1);
+      const px=x+offset*Math.cos(yaw), pz=z-offset*Math.sin(yaw);
+      scooters.add(scooter);
+      parkBike(scooter,px,pz,bearing+180);
+      const home={x:px,z:pz,y:scooter.position.y,yaw:scooter.rotation.y,pitch:scooter.rotation.x,roll:0};
+      scooterPoints.push({...home,home,id:`scooter:${scooterPoints.length}`,scooter:true,mesh:scooter});
+      addContactShadow(scooter, .74, 1.92);
+      syncVehicleCollider('bike:'+`scooter:${scooterPoints.length-1}`, scooter, true);
+    }
+  }
+  const customTypes=new Map((content?.types??[]).map(type=>[type.id,type]));
+  for(const point of content?.placements??[]) {
+    if(point.kind!=='scooter'&&point.kind!=='bicycle') continue;
+    const scooter=point.kind==='scooter';
+    const vehicle=scooter?makeElectricScooter():bikeModel();
+    vehicle.name=point.name;
+    scooters.add(vehicle);
+    parkBike(vehicle,point.x,point.z,-point.bearing);
+    const home={x:point.x,z:point.z,y:vehicle.position.y,yaw:vehicle.rotation.y,pitch:vehicle.rotation.x,roll:0};
+    const type=customTypes.get(point.type);
+    const item={...home,home,id:point.id,scooter,mesh:vehicle,type};
+    scooterPoints.push(item);
+    if (type) {
+      const visibleParts=vehicle.children.slice();
+      void makeContentModel(type).then(({root})=>{
+        for (const child of visibleParts) child.visible=false;
+        vehicle.add(root);
+        requestRender();
+      }).catch(error=>console.warn('投放车辆使用内置模型',error));
+    }
+    addContactShadow(vehicle,.8,2);
   }
   const parked=bikeModel();parked.name='停放的自行车';const parkedShadow=addContactShadow(parked,.85,2.15);parked.visible=false;group.add(parked);
-  const movingBike=bikeModel();movingBike.name='玩家自行车';movingBike.visible=false;group.add(movingBike);
-  const movingFrame=[];
-  movingBike.traverse(node=>{if(node.material===yellow) movingFrame.push(node);});
+  const stockVehicles=[...rack.values(),...scooterPoints.filter(point=>!point.type).map(point=>point.mesh),parked];
+  const vehicleSphere=new T.Sphere();
+  const viewBox=new T.Box3(), vehiclePadding=new T.Vector3();
+  const vehicleRange=90*walk.scale;
+  vehicleSphere.radius=1.4*walk.scale;
+  vehiclePadding.setScalar(vehicleSphere.radius);
+  visibility.addInstances(view=>{
+    for (const vehicle of stockVehicles) {
+      if (!vehicle.visible) continue;
+      vehicleSphere.center.set(0,.48,0).applyMatrix4(vehicle.matrixWorld);
+      if (vehicleSphere.center.distanceToSquared(view.eye)>vehicleRange**2 ||
+          !view.frustum.intersectsSphere(vehicleSphere)) {
+        view.hide(vehicle);
+        continue;
+      }
+      viewBox.min.copy(vehicleSphere.center).sub(vehiclePadding);
+      viewBox.max.copy(vehicleSphere.center).add(vehiclePadding);
+      if (view.occluded(viewBox)) view.hide(vehicle);
+    }
+  });
+  const movingBicycle=bikeModel({parked:false});
+  const movingScooter=makeElectricScooter({parked:false});
+  movingBicycle.name='玩家自行车';movingScooter.name='玩家电单车';
+  movingBicycle.visible=movingScooter.visible=false;
+  group.add(movingBicycle,movingScooter);
+  const scooterSteering=movingScooter.userData.steering;
+  const headlightIntensity=130*walk.scale**2;
+  const scooterHeadlight=new T.SpotLight(0xffeed5,0,22*walk.scale,.36,.65,2);
+  scooterHeadlight.name='电单车前灯';
+  const lightOrigin=new T.Vector3(0,1.18,-.09);
+  const lightAim=new T.Vector3(0,.22,-10);
+  // Keep the light in the render list even when the scooter mesh is hidden.
+  group.add(scooterHeadlight,scooterHeadlight.target);
+  const lens=scooterSteering.children.find(mesh=>mesh.material?.name==='电单车灯罩');
+  if (lens) lens.material=lens.material.clone();
+  function setHeadlight(enabled) {
+    const intensity=enabled?headlightIntensity:0;
+    if (scooterHeadlight.intensity===intensity) return;
+    scooterHeadlight.intensity=intensity;
+    if (lens) lens.material.emissiveIntensity=enabled?1.2:.24;
+    requestRender();
+  }
+  let movingBike=movingBicycle;
+  let rideSkin, rideSkinParts;
+  function resetRideSkin() {
+    rideSkin?.removeFromParent();
+    if(rideSkinParts) for(const [node,visible] of rideSkinParts) node.visible=visible;
+    rideSkin=rideSkinParts=undefined;
+  }
   const ridingShadow=addContactShadow(group,.88,2.17);
   ridingShadow.visible=false;
-  let pedalPhase=0, wheelPhase=0, frontWheelPhase=0, rideFloor, ridePitch=0, supportLean=0, contactKey='';
-  let roadside, ridingRoadside;
+  let pedalPhase=0, wheelPhase=0, frontWheelPhase=0, rideFloor, ridePitch=0, supportLean=0, groundKey='', contactLean, contactFit;
+  let roadside, ridingShared;
   const submergedBikes=new Map();
   const iceBikes=new Map();
   const droppedBikes=new Map();
-  addRoadsideBikes(group,walk,requestRender)
-    .then(result=>{roadside=result;})
+  let boardsVisible=true, vehiclesVisible=true;
+  addRoadsideBikes(group,walk,requestRender,visibility)
+    .then(result=>{
+      roadside=result;
+      if (!vehiclesVisible && roadside?.group) roadside.group.visible=false;
+    })
     .catch(error=>console.warn('路边自行车未能加载',error));
 
   function nearbyRoadside(p) {
-    return roadside?.points.filter(bike=>bike!==ridingRoadside&&bicycleReady(bike.id)&&Math.hypot(bike.x-p.x,bike.z-p.z)<=4.5) ?? [];
+    if (!vehiclesVisible) return [];
+    const nearby=bike=>bike!==ridingShared&&bicycleReady(bike.id)&&Math.hypot(bike.x-p.x,bike.z-p.z)<=4.5;
+    return [...(roadside?.points.filter(nearby)??[]),...scooterPoints.filter(nearby)];
   }
 
   const bikeCenter=new T.Vector3();
@@ -380,14 +437,34 @@ export function createWorld({scene, camera, walk, requestRender}) {
     return hit;
   }
 
+  function writeShared(point,visible,moved=false) {
+    if (!point.mesh) {
+      roadside.writeBike(point,visible);
+      return;
+    }
+    const {mesh}=point;
+    mesh.visible=visible;
+    // 骑走了就把车位的碰撞体撤掉，还回来再放上
+    syncVehicleCollider('bike:'+point.id, mesh, visible);
+    if (moved) {
+      mesh.position.set(point.x,point.y,point.z);
+      mesh.rotation.set(point.pitch,point.yaw,point.roll,'YXZ');
+      mesh.userData.steering.rotation.y=0;
+      const shadow=mesh.children.find(child=>child.name==='接地阴影');
+      if(shadow) shadow.visible=!point.roll;
+      if(mesh.userData.stand) mesh.userData.stand.visible=!point.roll;
+    }
+  }
+
   function parkRoadside(p, bearing) {
-    if (!ridingRoadside||!walk.canLandAt(p)) return;
+    if (!ridingShared||!walk.canLandAt(p)) return;
     const yaw=T.MathUtils.degToRad(-bearing);
-    const floor=walk.rideFloor;
-    const fit=wheelProfile(walk,p.x,p.z,yaw,0,floor);
-    Object.assign(ridingRoadside,{x:p.x,z:p.z,y:fit.center+.018,yaw,pitch:fit.pitch,roll:0});
-    rememberIceBike(ridingRoadside.id,ridingRoadside,ridingRoadside);
-    roadside.writeBike(ridingRoadside,true,true);
+    const floor=parkingSupport(p.x,p.z,walk.rideFloor);
+    if (floor===undefined) return;
+    const fit=wheelProfile(walk,p.x,p.z,yaw,0,floor,movingBike.userData.rig,.16);
+    Object.assign(ridingShared,{x:p.x,z:p.z,y:fit.center+.018,yaw,pitch:fit.pitch,roll:0});
+    rememberIceBike(ridingShared.id,ridingShared,ridingShared);
+    writeShared(ridingShared,true,true);
   }
   const waypoint=new T.Group();
   waypoint.name='任务地标';
@@ -520,14 +597,14 @@ export function createWorld({scene, camera, walk, requestRender}) {
     for(const [id,{mesh}] of all) {
       if(incoming.has(id)) continue;
       mesh.removeFromParent();
-      mesh.traverse(o=>{if(o.isMesh) o.geometry.dispose();if(o.isSprite){o.material.map.dispose();o.material.dispose();}});
+      mesh.traverse(o=>{if(o.isMesh) o.geometry.dispose();if(o.userData?.worldLabel) releaseWorldLabel(o);if(o.isSprite){o.material.map.dispose();o.material.dispose();}});
       all.delete(id);
     }
     for(const item of items) {
       const prior=all.get(item.id);
       if(prior && (prior.item.kind!==item.kind || prior.item.title!==item.title)) {
         prior.mesh.removeFromParent();
-        prior.mesh.traverse(o=>{if(o.isMesh) o.geometry.dispose();if(o.isSprite){o.material.map.dispose();o.material.dispose();}});
+        prior.mesh.traverse(o=>{if(o.isMesh) o.geometry.dispose();if(o.userData?.worldLabel) releaseWorldLabel(o);if(o.isSprite){o.material.map.dispose();o.material.dispose();}});
         all.delete(item.id);
       }
       if(!all.has(item.id)) {
@@ -535,8 +612,34 @@ export function createWorld({scene, camera, walk, requestRender}) {
         all.set(item.id,{mesh,item});
       }
       const record=all.get(item.id);record.item=item;
+      record.mesh.visible=boardsVisible;
       warp(record.mesh,item.x,item.z,item.angle);
     }
+    requestRender();
+  }
+  function setBoardsVisible(visible) {
+    boardsVisible = visible !== false;
+    for (const {mesh} of all.values()) mesh.visible = boardsVisible;
+    for (const prop of storyProps) prop.visible = boardsVisible;
+    requestRender();
+  }
+  function setVehiclesVisible(visible) {
+    vehiclesVisible = visible !== false;
+    scooters.visible = vehiclesVisible;
+    if (roadside?.group) roadside.group.visible = vehiclesVisible;
+    for (const [id, bike] of rack) {
+      bike.visible = vehiclesVisible;
+      syncVehicleCollider('bike:rack:' + id, bike, vehiclesVisible);
+    }
+    for (const item of scooterPoints) {
+      const show = vehiclesVisible && item !== ridingShared;
+      if (item.mesh) {
+        item.mesh.visible = show;
+        syncVehicleCollider('bike:' + item.id, item.mesh, show);
+      }
+    }
+    if (!vehiclesVisible) parked.visible = false;
+    for (const bike of droppedBikes.values()) bike.mesh.visible = vehiclesVisible;
     requestRender();
   }
   function preview(item) {
@@ -545,16 +648,38 @@ export function createWorld({scene, camera, walk, requestRender}) {
     requestRender();
   }
   function rider(active,station,parking) {
+    resetRideSkin();
     if (active) iceBikes.delete(station);
-    if (movingBike.visible!==active) {rideFloor=undefined;ridePitch=0;supportLean=0;contactKey='';}
-    if (ridingRoadside) roadside.writeBike(ridingRoadside,bicycleReady(ridingRoadside.id));
-    ridingRoadside=roadside?.points.find(bike=>bike.id===station);
-    if (ridingRoadside) roadside.writeBike(ridingRoadside,false);
-    for (const part of movingFrame) part.material=ridingRoadside?.red?red:yellow;
+    if (movingBike.visible!==active) {rideFloor=undefined;ridePitch=0;supportLean=0;groundKey='';}
+    if (ridingShared) writeShared(ridingShared,bicycleReady(ridingShared.id));
+    ridingShared=scooterPoints.find(bike=>bike.id===station)??roadside?.points.find(bike=>bike.id===station);
+    if (ridingShared) writeShared(ridingShared,false);
+    movingBike.visible=false;
+    movingBike=ridingShared?.scooter?movingScooter:movingBicycle;
     movingBike.visible=active;
+    if(active&&ridingShared?.type) {
+      const selected=ridingShared, rig=movingBike;
+      void makeContentModel(selected.type).then(({root})=>{
+        if(ridingShared!==selected||!rig.visible||movingBike!==rig) return;
+        rideSkinParts=[];
+        rig.traverse(node=>{
+          if(!node.isMesh) return;
+          rideSkinParts.push([node,node.visible]);
+          node.visible=false;
+        });
+        rideSkin=root;
+        rig.add(root);
+        requestRender();
+      }).catch(error=>console.warn('骑行时使用内置车型',error));
+    }
+    if (movingBike!==movingScooter||!active) setHeadlight(false);
     ridingShadow.visible=active;
-    for(const [id,g] of rack) g.visible=bicycleReady(id)&&(station||parking?.phase)!==id;
-    parked.visible=Boolean(parking&&bicycleReady(parking.phase));
+    for(const [id,g] of rack) { g.visible=vehiclesVisible&&bicycleReady(id)&&(station||parking?.phase)!==id; syncVehicleCollider('bike:rack:'+id, g, g.visible); }
+    showParkedBike(parking);
+    requestRender();
+  }
+  function showParkedBike(parking) {
+    parked.visible=Boolean(vehiclesVisible&&parking&&bicycleReady(parking.phase));
     if(parked.visible) {
       parkBike(parked,parking.x,parking.z,-parking.bearing);
       parkedShadow.visible=!parking.roll;
@@ -570,33 +695,41 @@ export function createWorld({scene, camera, walk, requestRender}) {
   function bicycleReady(id) {
     return !submergedBikes.has(id)&&!droppedBikes.has(id);
   }
-  function detachedBike(source,point) {
-    const mesh=bikeModel();
+  function detachedBike(source) {
+    const mesh=source.userData.rig?makeElectricScooter({parked:false}):bikeModel({parked:false});
     mesh.position.copy(source.position);
     mesh.rotation.copy(source.rotation);
-    if(point?.red) mesh.traverse(part=>{if(part.material===yellow) part.material=red;});
     group.add(mesh);
     return mesh;
   }
-  function removeBikeMesh(mesh) {
-    group.remove(mesh);
-    mesh.traverse(part=>{if(part.isMesh&&part.geometry!==saddleGeometry) part.geometry.dispose();});
-  }
-  function dropBike(parking,speed) {
-    const mesh=detachedBike(movingBike,ridingRoadside);
-    mesh.name='滑行的自行车';
+  function dropBike(parking,speed,crashSide) {
+    const mesh=detachedBike(movingBike);
+    mesh.name=crashSide?'撞倒的两轮车':'滑行的自行车';
     mesh.position.x=parking.x;
     mesh.position.z=parking.z;
+    mesh.position.y=walk.rideFloor;
     mesh.rotation.y=T.MathUtils.degToRad(-parking.bearing);
     mesh.userData.steering.rotation.y=movingBike.userData.steering.rotation.y;
     mesh.userData.wheels.forEach((wheel,i)=>{wheel.rotation.x=movingBike.userData.wheels[i].rotation.x;});
-    droppedBikes.set(parking.phase,{mesh,parking,speed,roadside:ridingRoadside,tip:0,
-      initialLean:mesh.rotation.z,onIce:bicycleIceAt(parking.x,parking.z,mesh.position.y)});
+    droppedBikes.set(parking.phase,{mesh,parking,speed,roadside:ridingShared,tip:0,crashSide,baseY:walk.rideFloor,fallSpeed:0,
+      initialLean:mesh.rotation.z});
+  }
+  // 摔在地上/滑出去的车：现在能扶起来再骑。原来它们永久占着 droppedBikes，
+  // bicycleReady() 一票否决，于是「有些车就是骑不了」。
+  function droppedNear(p, radius=3.6) {
+    if (!vehiclesVisible) return [];
+    const out=[];
+    for (const [id,bike] of droppedBikes) {
+      const {mesh,parking}=bike;
+      if (Math.hypot(mesh.position.x-p.x, mesh.position.z-p.z) > radius) continue;
+      out.push({ id, phase: parking?.phase || id, x: mesh.position.x, z: mesh.position.z, y: mesh.position.y, scooter: Boolean(mesh.userData.rig), dropped: true });
+    }
+    return out;
   }
   function cancelBikeDrop(id) {
     const bike=droppedBikes.get(id);
     if(!bike) return;
-    removeBikeMesh(bike.mesh);
+    group.remove(bike.mesh);
     droppedBikes.delete(id);
   }
   function bicycleIceAt(x,z,y) {
@@ -624,73 +757,81 @@ export function createWorld({scene, camera, walk, requestRender}) {
       parking.sunk=true;
       let copy;
       if (mesh) {
-        copy=detachedBike(mesh,point);
+        copy=detachedBike(mesh);
         mesh.visible=false;
       } else {
-        copy=bikeModel();
+        copy=point?.scooter?makeElectricScooter():bikeModel();
         copy.position.set(parking.x,parking.y,parking.z);
         copy.rotation.set(parking.pitch??0,parking.yaw??0,parking.roll??0,'YXZ');
-        if (point?.red) copy.traverse(part=>{if(part.material===yellow) part.material=red;});
         group.add(copy);
-        roadside.writeBike(point,false);
+        writeShared(point,false);
       }
       sinkBike(id,water,now,copy,point);
     }
+  }
+  function parkingSupport(x,z,y,water) {
+    const s=walk.scale;
+    const top=group.position.y+(y+.12)*s;
+    const support=walk.physics.support(group.position.x+x*s,group.position.z+z*s,top,90*s,water);
+    return support===undefined?undefined:(support-group.position.y)/s;
   }
   function updateDroppedBikes(now,dt) {
     if(dt<=0) return;
     for(const [id,bike] of droppedBikes) {
       const {mesh,parking}=bike;
-      const thaw=bike.onIce?openLakeUnder(parking.x,parking.z,mesh.position.y):undefined;
-      if(thaw!==undefined) {
-        droppedBikes.delete(id);
-        parking.sunk=true;
-        sinkBike(id,thaw,now,mesh,bike.roadside);
-        continue;
-      }
-      const yaw=mesh.rotation.y, a=Math.sin(yaw), b=Math.cos(yaw);
-      const scale=walk.scale;
-      let floor=(walk.walkableGround(group.position.x+parking.x*scale,group.position.z+parking.z*scale)-group.position.y)/scale;
-      if(!Number.isFinite(floor)) floor=mesh.position.y;
+      const rig=mesh.userData.rig??BICYCLE_RIG;
+      const yaw=mesh.rotation.y, a=Math.sin(yaw), b=Math.cos(yaw), s=walk.scale;
       if(bike.speed) {
         const direction=Math.sign(bike.speed);
         const speed=Math.max(0,Math.abs(bike.speed)-7.2*dt);
         const travel=(Math.abs(bike.speed)+speed)*.5*Math.min(dt,Math.abs(bike.speed)/7.2)*direction;
         const x=parking.x-a*travel,z=parking.z-b*travel;
-        const wx=group.position.x+x*scale,wz=group.position.z+z*scale;
-        const frontX=wx-a*.65*direction*scale,frontZ=wz-b*.65*direction*scale;
-        const ground=walk.walkableGround(wx,wz);
-        const water=walk.physics.water(wx,wz,group.position.y+(floor+.75)*scale,5*scale);
-        if(water!==undefined&&(ground===undefined||ground<water-.24*scale)) {
-          mesh.position.x=x;
-          mesh.position.z=z;
-          droppedBikes.delete(id);
-          parking.sunk=true;
-          sinkBike(id,water,now,mesh,bike.roadside);
-          continue;
-        }
-        const nextFloor=(ground-group.position.y)/scale;
-        if(Math.abs(nextFloor-floor)<=.35&&walk.physics.clearAt(frontX,ground,frontZ)) {
+        const ground=group.position.y+bike.baseY*s;
+        if(walk.physics.clearAt(group.position.x+(x-a*.65*direction)*s,ground,group.position.z+(z-b*.65*direction)*s)) {
           mesh.position.x=parking.x=x;
           mesh.position.z=parking.z=z;
-          floor=nextFloor;
-          for(const wheel of mesh.userData.wheels) wheel.rotation.x-=travel/BICYCLE_WHEEL_RADIUS;
+          for(const wheel of mesh.userData.wheels) wheel.rotation.x-=travel/rig.radius;
           bike.speed=speed*direction;
         } else bike.speed=0;
       }
+      const wx=group.position.x+parking.x*s,wz=group.position.z+parking.z*s;
+      const water=walk.physics.water(wx,wz,group.position.y+(bike.baseY+.15)*s,90*s);
+      const floor=parkingSupport(parking.x,parking.z,bike.baseY,water);
+      const waterY=water===undefined?undefined:(water-group.position.y)/s;
+      bike.fallSpeed+=9.81*dt;
+      const nextY=bike.baseY-bike.fallSpeed*dt;
+      if (waterY!==undefined&&(floor===undefined||waterY-floor>.08)&&nextY<=waterY) {
+        droppedBikes.delete(id);
+        parking.sunk=true;
+        sinkBike(id,water,now,mesh,bike.roadside);
+        continue;
+      }
+      const grounded=floor!==undefined&&nextY<=floor;
+      bike.baseY=grounded?floor:nextY;
+      if (bike.baseY< -45) {
+        droppedBikes.delete(id);
+        parking.sunk=true;
+        sinkBike(id,group.position.y-46*s,now,mesh,bike.roadside);
+        continue;
+      }
+      mesh.position.y=bike.baseY;
+      if (!grounded) {
+        requestRender();
+        continue;
+      }
+      bike.fallSpeed=0;
       mesh.userData.steering.rotation.y=T.MathUtils.damp(mesh.userData.steering.rotation.y,0,10,dt);
-      const fit=wheelProfile(walk,parking.x,parking.z,yaw,mesh.userData.steering.rotation.y,floor);
+      const fit=wheelProfile(walk,parking.x,parking.z,yaw,mesh.userData.steering.rotation.y,floor,rig,.16);
       mesh.position.y=fit.center;
       mesh.rotation.x=fit.pitch;
       if(!bike.speed) {
         bike.tip=Math.min(1,bike.tip+dt/.48);
-        const side=bike.initialLean>0?1:-1;
+        const side=bike.crashSide||(bike.initialLean>0?1:-1);
         mesh.rotation.z=T.MathUtils.lerp(bike.initialLean,side*1.53,bike.tip*bike.tip);
-        const gripClearance=(GRIP_SIDE+.048)*Math.sin(Math.abs(mesh.rotation.z))-GRIP_Y*Math.cos(mesh.rotation.z);
+        const gripClearance=(rig.gripX+.048)*Math.sin(Math.abs(mesh.rotation.z))-rig.gripY*Math.cos(mesh.rotation.z);
         mesh.position.y+=Math.max(0,gripClearance);
       }
-      keepTiresAboveRoad(walk,mesh,group,floor);
-      bike.onIce=bicycleIceAt(parking.x,parking.z,mesh.position.y);
+      keepTiresAboveRoad(walk,mesh,group,floor,.16);
       if(bike.tip===1) {
         const pose={x:parking.x,z:parking.z,y:mesh.position.y,yaw,pitch:mesh.rotation.x,roll:mesh.rotation.z};
         Object.assign(parking,pose);
@@ -698,17 +839,17 @@ export function createWorld({scene, camera, walk, requestRender}) {
         if(bike.roadside) {
           Object.assign(bike.roadside,pose);
           rememberIceBike(id,bike.roadside,bike.roadside);
-          roadside.writeBike(bike.roadside,true,true);
-        } else rider(false,null,parking);
+          writeShared(bike.roadside,true,true);
+        } else if (!movingBike.visible) showParkedBike(parking);
       }
       requestRender();
     }
   }
-  function sinkBike(id,water,now,mesh=detachedBike(movingBike,ridingRoadside),point=ridingRoadside) {
-    mesh.name='落水的自行车';
+  function sinkBike(id,water,now,mesh=detachedBike(movingBike),point=ridingShared) {
+    mesh.name=mesh.userData.rig?'落水的电单车':'落水的自行车';
     const s=walk.scale;
     const bottom=walk.physics.support(group.position.x+mesh.position.x*s,
-      group.position.z+mesh.position.z*s,water-.06*s,12*s);
+      group.position.z+mesh.position.z*s,water-.06*s,12*s,water);
     submergedBikes.set(id,{mesh,started:now,height:mesh.position.y,tilt:mesh.rotation.z,
       bottom:((bottom??water-1.6*s)-group.position.y)/s,roadside:point});
   }
@@ -723,11 +864,11 @@ export function createWorld({scene, camera, walk, requestRender}) {
         requestRender();
       }
       if(elapsed<30) continue;
-      removeBikeMesh(bike.mesh);
+      group.remove(bike.mesh);
       submergedBikes.delete(id);
       if(bike.roadside) {
         Object.assign(bike.roadside,bike.roadside.home,{roll:0});
-        roadside.writeBike(bike.roadside,true,true);
+        writeShared(bike.roadside,true,true);
       }
       const station=rack.get(id);
       if(station) station.visible=true;
@@ -735,16 +876,27 @@ export function createWorld({scene, camera, walk, requestRender}) {
     }
   }
   function updateRide(p,dt) {
+    const headlight=movingScooter.visible&&fx.uNight.value>.44;
+    const headlightNeedsPose=headlight&&scooterHeadlight.intensity===0;
+    setHeadlight(headlight);
     if(!movingBike.visible) return;
+    const rig=movingBike.userData.rig??BICYCLE_RIG;
     const floor=walk.rideFloor, yaw=T.MathUtils.degToRad(-walk.bicycleBearing);
     const steer=walk.bikeSteer||0;
     const stand=walk.grounded && ((walk.bikeSpeed||0)<.24||walk.bikeReversing);
-    supportLean=T.MathUtils.damp(supportLean,stand?-.24:0,10,dt);
+    supportLean=T.MathUtils.damp(supportLean,stand&&!movingBike.userData.rig?-.24:0,10,dt);
     const lean=(walk.bikeLean||0)+supportLean;
-    const nextKey=[p.x,p.z,floor,yaw,steer,lean].map(value=>Math.round(value*1000)).join(':');
-    if (nextKey!==contactKey) {
-      const supported=walk.grounded||walk.lift<.45;
-      const fit=supported?wheelProfile(walk,p.x,p.z,yaw,steer,floor):{center:floor,pitch:0};
+    const supported=walk.grounded||walk.lift<.45;
+    const nextKey=[p.x,p.z,floor,yaw,steer].map(value=>Math.round(value*1000)).join(':')+':'+Number(supported);
+    const groundChanged=nextKey!==groundKey;
+    const leanKey=Math.round(lean*1000);
+    const poseChanged=groundChanged||leanKey!==contactLean;
+    if (poseChanged) {
+      if (groundChanged) {
+        contactFit=supported?wheelProfile(walk,p.x,p.z,yaw,steer,floor,rig):{center:floor,pitch:0};
+        groundKey=nextKey;
+      }
+      const fit=contactFit;
       // Both the bicycle frame and rider use this pitch; the clearance pass catches the lip of steps.
       movingBike.position.set(p.x,fit.center,p.z);
       movingBike.rotation.set(fit.pitch,yaw,lean,'YXZ');
@@ -754,35 +906,46 @@ export function createWorld({scene, camera, walk, requestRender}) {
       ridingShadow.rotation.set(fit.pitch,yaw,0,'YXZ');
       rideFloor=movingBike.position.y;
       ridePitch=fit.pitch;
-      contactKey=nextKey;
+      contactLean=leanKey;
+    }
+    if (headlight&&(poseChanged||headlightNeedsPose)) {
+      scooterHeadlight.position.copy(lightOrigin);
+      scooterHeadlight.target.position.copy(lightAim);
+      group.worldToLocal(scooterSteering.localToWorld(scooterHeadlight.position));
+      group.worldToLocal(scooterSteering.localToWorld(scooterHeadlight.target.position));
     }
     const speed=walk.bikeSpeed||0;
-    const roll=Math.sign(walk.driveSpeed||0)*speed*dt/BICYCLE_WHEEL_RADIUS;
+    const roll=Math.sign(walk.driveSpeed||0)*speed*dt/rig.radius;
     wheelPhase=(wheelPhase-roll)%(2*Math.PI);
     frontWheelPhase=(frontWheelPhase-roll/Math.cos(walk.bikeSteer||0))%(2*Math.PI);
-    if (speed>.12&&walk.axes().f>0&&!walk.keys.has('Space')&&!walk.bikeReversing) pedalPhase=(pedalPhase-Math.min(11,speed*1.18)*dt)%(2*Math.PI);
+    const pedalling=dt>0&&movingBike.userData.crank&&speed>.12&&walk.axes().f>0&&!walk.keys.has('Space')&&!walk.bikeReversing;
+    if (movingBike.userData.crank) {
+      if (pedalling) pedalPhase=(pedalPhase-Math.min(11,speed*1.18)*dt)%(2*Math.PI);
+      movingBike.userData.crank.rotation.x=pedalPhase;
+      for (const pedal of movingBike.userData.pedals) pedal.rotation.x=-pedalPhase;
+    }
     const [frontWheel,rearWheel]=movingBike.userData.wheels;
     frontWheel.rotation.x=frontWheelPhase;
     rearWheel.rotation.x=wheelPhase;
-    movingBike.userData.crank.rotation.x=pedalPhase;
-    for (const pedal of movingBike.userData.pedals) pedal.rotation.x=-pedalPhase;
-    if (dt>0) requestRender();
+    if (poseChanged||roll||pedalling) requestRender();
   }
   function target(p) {
     waypoint.visible=!!p;
     if(p) warp(waypoint,p.x,p.z);
     requestRender();
   }
+  // 名牌现在是屏幕空间的 Object3D（不再是 Sprite），这里两种都认
+  const labelOf = node => node.children.find(child => child.isSprite || child.userData?.nameTag);
   function detail(p) {
     for (const bike of rack.values()) {
-      const label=bike.children.find(child=>child.isSprite);
+      const label=labelOf(bike);
       const show=Math.hypot(p.x-bike.position.x,p.z-bike.position.z)<19;
-      if(label.visible!==show) { label.visible=show;requestRender(); }
+      if(label&&label.visible!==show) { label.visible=show;requestRender(); }
     }
     for(const {mesh,item} of all.values()) {
       const distance=Math.hypot(p.x-item.x,p.z-item.z);
-      const label=mesh.children.find(child=>child.isSprite);
-      if(label.visible!==(distance<36)) {label.visible=distance<36;requestRender();}
+      const label=labelOf(mesh);
+      if(label&&label.visible!==(distance<36)) {label.visible=distance<36;requestRender();}
     }
   }
   function canPlace(x,z) {
@@ -790,5 +953,5 @@ export function createWorld({scene, camera, walk, requestRender}) {
     const floor=walk.surfaceAt(worldX,worldZ);
     return floor!==undefined && !walk.waterAt(worldX,worldZ,floor) && walk.physics.clearAt(worldX,floor,worldZ);
   }
-  return {updateBoards, preview, rider, nearbyRoadside, pickRoadside, parkRoadside, dropBike, cancelBikeDrop, updateDroppedBikes, updateRide, sinkBike, updateIceBikes, updateSubmergedBikes, bicycleReady, pedalAngle:()=>movingBike.visible?pedalPhase:undefined, bikeFloor:()=>rideFloor, bikePitch:()=>ridePitch, bikeLean:()=>movingBike.rotation.z, target, detail, canPlace, fishingCast, fishingPoint, fishingTarget, fishingIceNearby, onFishingIce, setFishingTarget, fishingMotion, fishingPose, tickFishing};
+  return {updateBoards, setBoardsVisible, setVehiclesVisible, preview, rider, nearbyRoadside, droppedNear, cancelBikeDrop, pickRoadside, parkRoadside, dropBike, cancelBikeDrop, updateDroppedBikes, updateRide, sinkBike, updateIceBikes, updateSubmergedBikes, bicycleReady:id=>vehiclesVisible&&bicycleReady(id), pedalAngle:()=>movingBike.visible?(movingBike.userData.rig?0:pedalPhase):undefined, bikeFloor:()=>rideFloor, bikePitch:()=>ridePitch, bikeLean:()=>movingBike.rotation.z, target, detail, canPlace, fishingCast, fishingPoint, fishingTarget, fishingIceNearby, onFishingIce, setFishingTarget, fishingMotion, fishingPose, tickFishing};
 }

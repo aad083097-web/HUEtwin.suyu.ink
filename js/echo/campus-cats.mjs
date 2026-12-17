@@ -63,9 +63,9 @@ export function catLevel(points) {
   return CAT_LEVELS.findLastIndex(level=>points>=level.points);
 }
 
-export function cleanCatSave(raw) {
+export function cleanCatSave(raw, cats=CAMPUS_CATS) {
   const records={};
-  for (const {id} of CAMPUS_CATS) {
+  for (const {id} of cats) {
     const entry=raw?.records?.[id];
     if (!entry || !Number.isFinite(entry.points) || entry.points<=0) continue;
     const points=Math.min(CAT_MAX_POINTS,Math.floor(entry.points));

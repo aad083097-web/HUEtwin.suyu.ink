@@ -10,7 +10,8 @@ export const GRASSES = ['Grass1', 'Grass2', 'Grass3', 'GrassMountain1'];
 export const GRASS_COLORS = {
   Grass1:'#6d8947', Grass2:'#718f48', Grass3:'#77944a', GrassMountain1:'#698645',
 };
-export const DETAILS = ['Fern1', 'Fern2', 'Daisy', 'Lupin1', 'Reeds', 'Boulder1', 'Stone2'];
+// 白雏菊（Daisy）与羽扇豆（Lupin1）不再加载：这两种花（白色大花团 / 一根茎上串好几朵淡紫粉花）用户要去掉。
+export const DETAILS = ['Boulder1', 'Stone2'];
 const AERIAL_TREES = TREES.filter(name => !name.startsWith('Bush'));
 
 const MAPS = [
@@ -123,7 +124,7 @@ function readModel(name, root, maps, mobileGrass = false) {
 }
 
 export async function loadPureNature() {
-  const names = [...TREES, ...GRASSES, ...DETAILS];
+  const names = [...TREES, ...DETAILS];
   const maps = {};
   const textures = new THREE.TextureLoader();
   const loader = new GLTFLoader();
@@ -143,6 +144,25 @@ export async function loadPureNature() {
     return [name, readModel(name, scene, maps)];
   }));
   return { maps, meshes };
+}
+
+// 地表着色只需要这几张：草皮、泥地、石头、水纹。
+// 手机端不加载整套纯自然植被（太重），但草皮贴图缺了整片草地就是一块纯色，所以单独补一份。
+const GROUND_MAPS = [
+  'Grass01_a', 'Grass01_n', 'Mud01_a', 'Boulders_a',
+  'Stones_a', 'Stones_n', 'Water01_n', 'Water01_foam_mask',
+];
+export async function loadGroundMaps() {
+  const maps = {};
+  const textures = new THREE.TextureLoader();
+  await Promise.all(GROUND_MAPS.map(async name => {
+    const map = await textures.loadAsync(new URL(name + '.webp', ROOT).href);
+    map.colorSpace = name.endsWith('_n') || name.endsWith('_mask') ? THREE.NoColorSpace : THREE.SRGBColorSpace;
+    map.wrapS = map.wrapT = THREE.RepeatWrapping;
+    map.anisotropy = 4;
+    maps[name] = map;
+  }));
+  return maps;
 }
 
 export async function loadMobileGrass() {

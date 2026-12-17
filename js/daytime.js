@@ -6,6 +6,14 @@ const LAT = THREE.MathUtils.degToRad(36.6);   // 河北工程大学（邯郸）�
 const LON = 114.5;                            // 东经，用来把北京时间换算成当地太阳时
 const SOLAR_OFFSET = (LON - 120) / 15;        // 太阳时 = 北京时间 - 约 22 分钟
 
+/** 日出时刻（北京时间，小时）：太阳高度角为 0 的早晨。与 sunPosition 用同一套纬度、经度和太阳赤纬，
+ *  所以各季日出约为：春 06:22、夏 05:07、秋 06:34、冬 07:37。晨雾在日出后一小时内散尽，以它为准。 */
+export function sunriseHours(declDeg) {
+  const d = THREE.MathUtils.degToRad(declDeg);
+  const cosH = THREE.MathUtils.clamp(-Math.tan(LAT) * Math.tan(d), -1, 1);
+  return 12 - SOLAR_OFFSET - THREE.MathUtils.radToDeg(Math.acos(cosH)) / 15;
+}
+
 /** 太阳方位：hours 为北京时间（0~24），declDeg 为太阳赤纬（夏至 +23.44，冬至 -23.44）*/
 export function sunPosition(hours, declDeg, out = new THREE.Vector3()) {
   const H = THREE.MathUtils.degToRad((hours + SOLAR_OFFSET - 12) * 15);   // 时角，正午为 0

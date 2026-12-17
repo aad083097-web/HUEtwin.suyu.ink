@@ -5,6 +5,7 @@ const paths = {
   flag: '<path d="M5 22V3m0 2c5-6 9 4 15-1v10c-6 5-10-5-15 1"/>',
   build: '<path d="m12 3 9 5v8l-9 5-9-5V8zM3 8l9 5 9-5m-9 5v8"/>',
   journal: '<path d="M5 4h13a2 2 0 0 1 2 2v14H6a2 2 0 0 1-2-2V6a2 2 0 0 1 1-2Zm2 12h13M8 8h7m-7 4h4"/>',
+  atlas: '<path d="M4 4h6a2 2 0 0 1 2 2v14a2 2 0 0 0-2-2H4zM20 4h-6a2 2 0 0 0-2 2v14a2 2 0 0 1 2-2h6z"/>',
   chat: '<path d="M4 5h16v11h-9l-5 4v-4H4zM8 9h8m-8 3h5"/>',
   avatar: '<circle cx="12" cy="8" r="3.2"/><path d="M5 20v-1.5a7 5 0 0 1 14 0V20"/>',
   menu: '<path d="M4 6h16M4 12h16M4 18h16"/>',
@@ -27,6 +28,7 @@ const paths = {
   phone: '<rect x="6" y="2" width="12" height="20" rx="2"/><path d="M10 18h4"/>',
   fishShape: '<path d="M3 12s4-5 9-5c3 0 5 3 5 5s-2 5-5 5c-5 0-9-5-9-5Zm14 0 4-4v8zM7 11h.1"/>',
   mouse: '<rect x="6" y="3" width="12" height="18" rx="6"/><path d="M12 3v7M6 10h12"/><path d="M8.5 6.5h1" stroke-width="2.5"/>',
+  sparkle: '<path d="m12 3 2.2 5.8L20 11l-5.8 2.2L12 19l-2.2-5.8L4 11l5.8-2.2z"/>',
 };
 
 export function icon(name) {
@@ -35,23 +37,39 @@ export function icon(name) {
 
 export const pages = [
   ['explore', '地图', 'map', 'M'],
-  ['story', '任务', 'log', 'J'],
-  ['survival', '挑战', 'flag', 'N'],
-  ['create', '工坊', 'build', '4'],
-  ['journal', '手记', 'journal', '5'],
-  ['partner', 'AI 搭档', 'chat', '6'],
+  ['activities', '活动', 'sparkle', 'Y'],
+  ['plaza', '公告', 'log', 'H'],
+  ['codex', '图鉴', 'atlas', '7'],
   ['bag', '背包', 'bag', 'K'],
-  ['status', '状态', 'status', 'O'],
+  ['status', '钱包', 'status', 'O'],
+  ['pause', '设置', 'settings', 'Esc'],
 ];
 
-export const menuShortcuts = [
-  ...pages.slice(0,4),
-  pages[6],
-  ['phone','手机','phone','P'],
-  pages[5],
-  pages[7],
-  ['hide','隐藏 UI','eye','U'],
+const page = id => pages.find(item => item[0] === id);
+
+// 菜单顺序：手机和电脑共用这一套（手机端额外多出「时间环境 / 切换视角 / 我的校园 / 分享」四项）。
+// 排法按使用频率：拍照 → 地图 → 任务 → 图鉴 → 挑战 → 工坊 → 背包 → 钱包 → AI 搭档，
+// 环境与视角类放后面，隐藏 UI 和设置收尾。原来「手机」夹在中间、相机反而难找，顺手改名「拍照」。
+export const menuOrder = [
+  ['phone', '拍照', 'camera', 'P'],
+  page('explore'),
+  page('activities'),
+  ['plaza-notice', '公告板', 'log', null],
+  ['plaza-rank', '排行榜', 'flag', null],
+  ['plaza-flea', '跳蚤市场', 'bag', null],
+  page('codex'),
+  page('bag'),
+  page('status'),
+  ['time', '时间环境', 'clock', null, 'touch'],
+  ['view', '切换视角', 'eye', null, 'touch'],
+  ['profile', '我的校园', 'avatar', null, 'touch'],
+  ['share', '分享', 'share', null, 'touch'],
+  ['hide', '隐藏 UI', 'eye', 'U'],
+  ['pause', '设置', 'settings', null],
 ];
+
+// 兼容旧名字：其它地方还在引用 menuShortcuts
+export const menuShortcuts = menuOrder;
 
 export function mountInterface(touchMode) {
   bindWindowClose();
@@ -74,17 +92,27 @@ export function mountInterface(touchMode) {
         <button id="echo-mobile-menu" class="echo-icon-button" type="button" aria-expanded="false" aria-controls="echo-menu" aria-label="菜单">${icon('menu')}${touchMode?'':'<span>菜单</span>'}</button>
         <button id="echo-share" class="echo-icon-button" type="button" title="分享" aria-label="分享">${icon('share')}<span>分享</span></button>
         <nav class="echo-menu" id="echo-menu" aria-label="游戏菜单" hidden>
-          ${menuShortcuts.map(([id,label,symbol,key])=>`<button type="button" data-tab="${id}"${touchMode?'':' aria-keyshortcuts="'+key+'"'}>${icon(symbol)}<span>${label}</span>${touchMode?'':'<kbd>'+key+'</kbd>'}</button>`).join('')}
-          <button id="echo-pause" type="button" data-tab="pause">${icon('settings')}<span>设置</span></button>
-          ${touchMode?`<button type="button" data-tab="time">${icon('clock')}<span>时间环境</span></button>`:''}
+          <button type="button" id="echo-menu-login" data-tab="login">微信登录</button>
+          ${(() => {
+            // 切换视角 / 我的校园 / 分享 本来是顶栏按钮，手机端把它们搬到菜单里的固定位置；
+            // 其余项直接生成按钮（时间环境只在手机端出现，桌面上走日历那颗按钮）
+            const moved = ['view', 'profile', 'share'];
+            return menuOrder
+              .filter(([, , , , only]) => !only || (only === 'touch') === touchMode)
+              .map(([id, label, symbol, key]) => {
+                if (touchMode && moved.includes(id)) return `<span data-menu-slot="${id}"></span>`;
+                return `<button type="button"${id === 'pause' ? ' id="echo-pause"' : ''} data-tab="${id}"${!touchMode && key ? ' aria-keyshortcuts="' + key + '"' : ''}>${icon(symbol)}<span>${label}</span>${!touchMode && key ? '<kbd>' + key + '</kbd>' : ''}</button>`;
+              })
+              .join('\n          ');
+          })()}
         </nav>
       </div>
     </header>
     ${touchMode?'<div id="echo-mobile-left">':''}
     <aside id="echo-mission" class="echo-mission" aria-label="当前任务" hidden>
       <div class="echo-tracker-head">${icon('target')}<span id="echo-current-mode">主线追踪</span></div>
-      <h2 id="echo-mission-title"></h2><p id="echo-objective"></p>
-      <button type="button" id="echo-task-jump" hidden>快速跳转</button>
+      <div class="echo-mission-heading"><h2 id="echo-mission-title"></h2><button type="button" id="echo-task-exit" class="echo-exit" hidden>退出任务</button></div><p id="echo-objective"></p>
+      <button type="button" id="echo-task-jump" aria-keyshortcuts="T" hidden><span>快速跳转</span><kbd aria-hidden="true">T</kbd></button>
       <button type="button" id="echo-task-action" hidden><kbd>J</kbd><span>任务详情</span></button>
       ${touchMode?'<button type="button" id="echo-mobile-task" aria-label="打开任务"></button>':''}
       <div class="echo-progress"><span id="echo-track"></span><output id="echo-resources"></output></div>
@@ -109,9 +137,13 @@ export function mountInterface(touchMode) {
       <button type="button" id="echo-bell" aria-label="响车铃" hidden><kbd>B</kbd> 车铃</button>
     </div>
     ${touchMode?'':`<nav class="echo-dock" aria-label="游戏快捷入口">
-      <button type="button" id="echo-photo-shortcut">${icon('camera')}<span>拍照</span><kbd>P</kbd></button>
-      <button type="button" id="echo-film-shortcut">${icon('eye')}<span>自由运镜</span><kbd>I</kbd></button>
+      <button type="button" id="echo-photo-shortcut">${icon('camera')}<span>拍照</span></button>
+      <button type="button" id="echo-film-shortcut">${icon('eye')}<span>自由运镜</span></button>
     </nav>`}
+      <div class="echo-performance" aria-label="渲染状态">
+        <span id="echo-resolution" title="当前内部渲染分辨率">分辨率 —</span>
+        <span id="echo-fps" title="静止时按需绘制">帧率 —</span>
+      </div>
     <button type="button" class="echo-icon-button" id="echo-hud-restore" hidden>恢复界面 <kbd>U</kbd></button>
     <section class="echo-camera-hud" id="echo-camera-hud" aria-label="自由视角" hidden>
       <p role="status"></p>
@@ -127,41 +159,64 @@ export function mountInterface(touchMode) {
       <strong>自由视角</strong>
       <p class="echo-film-keyboard">W / S 沿准心飞行 · A / D 平移</p>
       <p class="echo-film-keyboard">空格上升 · C 下降 · Shift 双倍速 · 滚轮变焦</p>
-      <p class="echo-film-keyboard">右键锁定 / 释放 · 1–4 运镜 · I 退出</p>
+      <p class="echo-film-keyboard">右键锁定 / 释放 · 1–4 运镜 · M 巡游 · I 退出</p>
       <div class="echo-row">
+        <button type="button" data-film="tour">电影巡游 <kbd>M</kbd></button>
+        <button type="button" data-film="record">录制短片 <kbd>R</kbd></button>
         <button type="button" data-film="target">选目标 <kbd>T</kbd></button>
         <button type="button" data-film="manual">手动飞行 <kbd>G</kbd></button>
         <button type="button" data-film="photo">拍照 <kbd>P</kbd></button>
         <button type="button" data-film="hide">隐藏界面 <kbd>H</kbd></button>
+        <button type="button" data-film="reel" aria-expanded="false">运镜出片</button>
         <button type="button" data-film="close">退出自由视角</button>
       </div>
+      <section data-reel hidden aria-label="运镜出片">
+        <p>点画面或从列表添加目标，按列表顺序录制。</p>
+        <select aria-label="选择录制目标"></select>
+        <div class="echo-row">
+          <button type="button" data-film="addReel">添加目标</button>
+          <button type="button" data-film="libraryReel">图书馆长镜头</button>
+        </div>
+        <div class="echo-row">
+          <select data-reel-mode aria-label="剪辑方式">
+            <option value="continuous">一镜到底</option>
+            <option value="cuts">分镜转切</option>
+          </select>
+          <select data-reel-style aria-label="运镜手法">
+            <option value="dolly">推拉变焦</option>
+            <option value="push">推进</option>
+            <option value="orbit">环绕</option>
+            <option value="slide">平移</option>
+          </select>
+        </div>
+        <ol aria-label="经过顺序"></ol>
+        <div class="echo-row">
+          <button type="button" data-film="exportReel">一键出片</button>
+          <button type="button" data-film="clearReel">清空</button>
+        </div>
+      </section>
     </aside>
     <section class="echo-phone" id="echo-phone" aria-label="校园相机" hidden>
       <div class="echo-phone-layout">
         <header class="echo-phone-head"><strong>校园相机</strong><button type="button" data-phone="close" aria-label="关闭相机" aria-keyshortcuts="Space Escape">×${WINDOW_CLOSE_HINT}</button></header>
-        <div class="echo-phone-view" tabindex="0" aria-label="照片取景范围，拖动调整视角，方向键移动人物">
+        <div class="echo-phone-view" tabindex="0" aria-label="照片取景范围，拖动屏幕调整视角，左摇杆移动人物，右摇杆升降相机">
           <i aria-hidden="true"></i><span class="echo-photo-corners" aria-hidden="true"></span>
-          <div class="echo-photo-movement" role="group" aria-label="移动人物">
-            <button type="button" data-photo-move="ArrowUp" aria-label="向前移动">↑</button>
-            <button type="button" data-photo-move="ArrowLeft" aria-label="向左移动">←</button>
-            <button type="button" data-photo-move="ArrowDown" aria-label="向后移动">↓</button>
-            <button type="button" data-photo-move="ArrowRight" aria-label="向右移动">→</button>
-          </div>
-        </div>
-        <div class="echo-photo-toolbar">
-          <div class="echo-photo-group" role="group" aria-label="相机视角">
+          <div class="echo-photo-modes" role="group" aria-label="相机视角">
             <button type="button" data-phone="first" aria-pressed="false">第一人称</button>
             <button type="button" data-phone="third" aria-pressed="false">第三人称</button>
             <button type="button" data-phone="free" aria-pressed="false" hidden>自由机位</button>
           </div>
-          <div class="echo-photo-group" role="group" aria-label="照片方向">
-            <button type="button" data-phone="portrait" aria-pressed="true">竖屏</button>
-            <button type="button" data-phone="landscape" aria-pressed="false">横屏</button>
-          </div>
+          <div class="echo-photo-stick echo-photo-stick--move" data-photo-stick="move" role="group" aria-label="移动人物"><i aria-hidden="true"></i></div>
+          <div class="echo-photo-stick echo-photo-stick--lift" data-photo-stick="lift" role="group" aria-label="升降相机"><i aria-hidden="true"></i></div>
           <label class="echo-photo-zoom">变焦 <input aria-label="变焦" type="range" min="0.7" max="3" step="0.1" value="1"><span>1×</span></label>
-          <button type="button" class="echo-shutter" data-phone="shutter" aria-label="按下快门" title="Enter 拍照"></button>
         </div>
-        <output role="status">WASD / 方向键移动 · 拖动转动视角 · Enter 拍照</output>
+        <div class="echo-photo-rail">
+          <button type="button" class="echo-shutter" data-phone="shutter" aria-label="按下快门" title="Enter 拍照"></button>
+          <div class="echo-photo-group" role="group" aria-label="照片方向">
+            <button type="button" data-phone="format" aria-label="切换横竖屏比例">横屏</button>
+          </div>
+        </div>
+        <output role="status">拖动屏幕转视角 · 左摇杆移动 · 右摇杆升降 · 快门拍照</output>
       </div>
     </section>
     <p class="echo-control-tip" id="echo-control-tip"></p>
@@ -186,7 +241,13 @@ export function mountInterface(touchMode) {
     view.title='切换视角';
     view.insertAdjacentHTML('beforeend','<span>切换视角</span>');
     profile.insertAdjacentHTML('beforeend','<span>我的校园</span>');
-    shortcuts.append(view,profile,document.getElementById('echo-share'));
+    // 菜单里给「切换视角 / 我的校园 / 分享」留了固定位置，把顶栏那两个按钮和分享键按顺序搬进去
+    for (const slot of shortcuts.querySelectorAll('[data-menu-slot]')) {
+      const node={view,profile,share:document.getElementById('echo-share')}[slot.dataset.menuSlot];
+      if (!node) { slot.remove(); continue; }
+      node.classList.add('echo-menu-entry');
+      slot.replaceWith(node);
+    }
     toggle.parentElement.prepend(document.getElementById('echo-speed'));
   }
   function setMenu(open,focus=false) {
@@ -199,7 +260,7 @@ export function mountInterface(touchMode) {
       toggle.removeAttribute('aria-keyshortcuts');
       toggle.title='';
     }
-    if(focus) (open?shortcuts.querySelector('button'):toggle).focus();
+    if(focus&&!touchMode) (open?shortcuts.querySelector('button'):toggle).focus();
   }
   toggle.addEventListener('click',()=>setMenu(shortcuts.hidden,true));
   document.addEventListener('click',event=>{

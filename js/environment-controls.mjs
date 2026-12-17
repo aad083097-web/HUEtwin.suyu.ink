@@ -1,10 +1,20 @@
 const wrap = hours => ((hours % 24) + 24) % 24;
 
+export const shortestHourDelta = (from, to) => wrap(to - from + 12) - 12;
+
+export function createTimeTransition(from, delta) {
+  const duration = Math.min(10, 1.4 + Math.abs(delta) * .40);
+  let elapsed = 0;
+  return (dt, drift = 0) => {
+    elapsed += dt;
+    const t = Math.min(1, elapsed / duration);
+    const easing = t * t * (3 - 2 * t);
+    return { hours: wrap(from + (delta + drift) * easing), done: t === 1 };
+  };
+}
+
 export function createEnvironmentControls() {
   let season = '', weather = '', target = null, offset = null, transition = null;
-  function move(from, delta) {
-    transition = { from, delta, elapsed: 0, duration: Math.min(10, 1.4 + Math.abs(delta) * .40) };
-  }
   function reset() {
     season = weather = '';
     target = offset = transition = null;
@@ -18,26 +28,31 @@ export function createEnvironmentControls() {
     setTime(hours, displayed) {
       if (!Number.isFinite(hours) || hours < 0 || hours >= 24) return;
       target = hours;
-      move(displayed, hours - displayed);
+      transition = { advance: createTimeTransition(displayed, hours - displayed) };
+    },
+    // 只偏移本地显示时间，保留世界时钟、暂停状态和演练的优先级。
+    summer(hours, automatic) {
+      reset();
+      season = 'summer';
+      weather = 'sunny';
+      offset = hours - automatic;
     },
     reset,
     restore(displayed, automatic) {
       reset();
       if (Math.abs(automatic - displayed) > 1 / 240) {
-        move(displayed, wrap(automatic - displayed + 12) - 12);
-        transition.automatic = automatic;
+        transition = { advance: createTimeTransition(displayed, shortestHourDelta(displayed, automatic)), automatic };
       }
     },
     update(calendar, dt) {
       if (calendar.drill) return calendar;
       let hours = wrap(calendar.hours + (offset ?? 0));
       if (transition) {
-        const { from, delta, duration, automatic } = transition;
-        transition.elapsed += dt;
-        const t = Math.min(1, transition.elapsed / duration);
-        const drift = automatic === undefined ? 0 : wrap(calendar.hours - automatic + 12) - 12;
-        hours = wrap(from + (delta + drift) * t * t * (3 - 2 * t));
-        if (t === 1) {
+        const { advance, automatic } = transition;
+        const drift = automatic === undefined ? 0 : shortestHourDelta(automatic, calendar.hours);
+        const frame = advance(dt, drift);
+        hours = frame.hours;
+        if (frame.done) {
           if (target !== null) {
             offset = target - calendar.hours;
             target = null;

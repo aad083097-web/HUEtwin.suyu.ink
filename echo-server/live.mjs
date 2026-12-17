@@ -6,28 +6,43 @@ import { createHash } from 'node:crypto';
 import { pathToFileURL } from 'node:url';
 import { verifySession, publicUser } from './wx-login.mjs';
 import {
-  createUser, userByToken, userByNo, getUser, rel, saveUser, saveStore,
+  loadStore, createUser, userByToken, userByNo, getUser, rel, saveUser, saveStore,
   chatLog, pushChat, boardList, pushBoard, noticeList, pushNotice,
   dmList, pushDm, stats
 } from './live-store.mjs';
+import { checkSensitiveText } from '../js/echo/sensitive-words.mjs';
+import { startModerationScheduler } from './moderation.mjs';
 
 const PORT = Number(process.env.LIVE_PORT || 9421);
 const MAX = Number(process.env.LIVE_MAX || 24);      // 一个房间最多几个人
 const RANGE = Number(process.env.LIVE_RANGE || 140); // 只同步这个半径内的人（米）
-const TICK = 125;                                    // 8Hz
+const TICK = 66;                                     // 15Hz：动作（跳跃/骑行）在对方那边更跟手
 const IDLE = 45000;                                  // 45 秒没有任何消息就断
 const GUID = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11';
 const EMOTES = new Set(['wave', 'bow', 'sit', 'point', 'clap', 'jump']);
 const MODELS = new Set(['man-casual','man-basketball-player','man-cyclist','man-lumberjack','man-skate',
   'woman-casual','woman-business','woman-cyclist','woman-skate']);
 const PHRASES = new Set(['一起走？', '这边', '谢谢', '等一下', '看上面', '再见', '你也是', '坐下来', '别急', '天黑前回来']);
+// 客户端能声明的载具码（新增载具时两边一起加）
+const VEHICLES = new Set(['bike', 'ebike', 'car', 'boat', 'swim', 'fish', 'sit']);
 const NEAR_RANGE = 60;              // 附近频道：60 米
+const FRIEND_RANGE = Number(process.env.LIVE_FRIEND_RANGE || 600); // 好友/队友的同步半径（米）
+const TEAM_MAX = 4;                  // 队伍最多几个人
+const TEAM_PUSH = 2000;              // 队友 / 好友位置 2 秒推一次（全图可见，不受 140 米半径限制）
 const CHAT_GAP = 900;               // 公屏两条之间至少 0.9 秒
 const DM_GAP = 3000;                // 私聊 3 秒一条（外加每分钟 20 条）
 const BOARD_GAP = 60000;
 
 const clients = new Map();
+const teams = new Map();             // teamId → { id, owner, members: [uid] }
+const recentSessions = new Map();
+const displacedSessions = new Map();
+const SESSION_MEMORY = 60 * 60 * 1000;
 let nextId = 1;
+
+export function isLiveSessionReplaced(uid, id) {
+  return typeof id === 'string' && (displacedSessions.get(uid+'|'+id) ?? 0) > Date.now();
+}
 
 // ---------- 帧编解码 ----------
 function encode(text) {
@@ -48,6 +63,12 @@ function encode(text) {
 
 function encodeControl(opcode, payload = Buffer.alloc(0)) {
   return Buffer.concat([Buffer.from([0x80 | opcode, payload.length]), payload]);
+}
+
+function replaced(socket) {
+  const code = Buffer.alloc(2);
+  code.writeUInt16BE(4001);
+  socket.end(Buffer.concat([encode(JSON.stringify({t:'session-replaced'})), encodeControl(8, code)]));
 }
 
 function decode(buf) {
@@ -88,6 +109,8 @@ const cleanText = (v, limit) => String(v || '')
 const cleanCollege = v => cleanText(v, 12) || '未填写';
 const cleanMajor = v => cleanText(v, 14) || '未填写';
 const cleanQuote = v => cleanText(v, 24);
+// 称号：客户端选了哪枚称号就把它带在身上，别人头顶才看得到「昵称 · 称号」
+const cleanTitle = v => cleanText(v, 12);
 
 function send(c, obj) {
   if (c.socket.destroyed || !c.socket.writable) return;
@@ -108,7 +131,7 @@ function profile(c) {
   return {
     id: c.id, uid: u.uid || '', no: u.no || '', name: c.name, color: c.color, model: c.model, wx: !!u.openid,
     college: u.college || '', major: u.major || '', quote: u.quote || '', title: u.title || '',
-    x: round(c.x), z: round(c.z), b: round(c.b), s: round(c.s), e: c.e
+    x: round(c.x), z: round(c.z), b: round(c.b), s: round(c.s), e: c.e, v: c.v || ''
   };
 }
 
@@ -120,13 +143,17 @@ function self(c) {
   };
 }
 
-// 好友列表（带在线状态）
+// 好友列表（带在线状态与最近在线时间）
 function friendView(uid) {
   const r = rel(uid);
   const onlineUids = new Set([...clients.values()].map(c => c.uid));
   const brief = other => {
     const u = getUser(other) || {};
-    return { uid: other, no: u.no || '', name: u.name || '路过的', model: u.model || '', online: onlineUids.has(other), title: u.title || '' };
+    const online = onlineUids.has(other);
+    return {
+      uid: other, no: u.no || '', name: u.name || '路过的', model: u.model || '',
+      online, lastSeen: online ? Date.now() : (u.lastSeen || u.at || 0), title: u.title || ''
+    };
   };
   return {
     list: r.list.map(brief),
@@ -134,6 +161,45 @@ function friendView(uid) {
     out: r.out.map(brief),
     bl: r.bl.map(brief)
   };
+}
+
+// ---------- 组队 ----------
+// 队伍只在内存里：退队 / 解散 / 掉线都不落盘，校园里临时结伴而已
+function teamOf(c) { return c.team ? teams.get(c.team) || null : null; }
+
+function teamView(t) {
+  return {
+    id: t.id, owner: t.owner,
+    members: t.members.map(uid => {
+      const oc = findClient(uid);
+      const u = getUser(uid) || {};
+      return { uid, name: (oc && oc.name) || u.name || '路过的', no: u.no || '', online: Boolean(oc) };
+    }),
+  };
+}
+
+function sendTeam(c) {
+  const t = teamOf(c);
+  send(c, t ? { t: 'team', ...teamView(t) } : { t: 'team', id: '', owner: '', members: [] });
+}
+
+function pushTeam(t) {
+  for (const uid of t.members) { const oc = findClient(uid); if (oc) sendTeam(oc); }
+}
+
+function leaveTeam(c, quiet = false) {
+  const t = teamOf(c);
+  c.team = '';
+  if (!t) return;
+  t.members = t.members.filter(uid => uid !== c.uid);
+  if (!t.members.length) { teams.delete(t.id); return; }
+  if (t.owner === c.uid) t.owner = t.members[0];
+  pushTeam(t);
+  if (quiet) return;
+  for (const uid of t.members) {
+    const oc = findClient(uid);
+    if (oc) send(oc, { t: 'social', ok: true, msg: `${c.name} 离开了队伍` });
+  }
 }
 
 function sendFriends(uid) {
@@ -151,6 +217,15 @@ function broadcastAll(obj) {
   for (const c of clients.values()) {
     if (c.socket.destroyed || !c.socket.writable) continue;
     try { c.socket.write(encode(text)); } catch { c.socket.destroy(); }
+  }
+}
+
+function broadcastTeam(t, obj) {
+  const text = JSON.stringify(obj);
+  for (const uid of t.members) {
+    const oc = findClient(uid);
+    if (!oc || oc.socket.destroyed || !oc.socket.writable) continue;
+    try { oc.socket.write(encode(text)); } catch { oc.socket.destroy(); }
   }
 }
 
@@ -172,9 +247,24 @@ export function attachLive(server) {
 server.on('upgrade', (req, socket) => {
   const key = req.headers['sec-websocket-key'];
   if (!key || req.headers.upgrade?.toLowerCase() !== 'websocket') { socket.destroy(); return; }
-  if (clients.size >= MAX) {
-    socket.write('HTTP/1.1 503 Service Unavailable\r\nConnection: close\r\n\r\n');
-    socket.destroy();
+  const url = new URL(req.url, 'http://localhost');
+  const instance = cleanId(url.searchParams.get('id'));
+  let id = instance;
+
+  // 身份：优先微信登录的 session；没登录时退回浏览器本地 token（老模式）
+  const session = String(url.searchParams.get('session') || '').slice(0, 200);
+  let user = session ? verifySession(session) : null;
+  if (!user) {
+    const token = String(url.searchParams.get('token') || '').slice(0, 80);
+    user = userByToken(token) || createUser(token || `guest-${id}-${Math.random().toString(36).slice(2)}`);
+  }
+
+  const previous = findClient(user.uid);
+  const known = recentSessions.get(user.uid);
+  const stale = isLiveSessionReplaced(user.uid, instance) ||
+    (url.searchParams.get('retry')==='1' && known?.id && known.id!==instance);
+  if (!stale && !previous && clients.size >= MAX) {
+    socket.end('HTTP/1.1 503 Service Unavailable\r\nConnection: close\r\n\r\n');
     return;
   }
   const accept = createHash('sha1').update(key + GUID).digest('base64');
@@ -187,30 +277,19 @@ server.on('upgrade', (req, socket) => {
   socket.setNoDelay(true);
   socket.setTimeout(0);
 
-  const url = new URL(req.url, 'http://localhost');
-  let id = cleanId(url.searchParams.get('id'));
-  // 同一个 id 重连：把旧的踢掉，避免自己看见两个自己
-  const old = clients.get(id);
-  if (old) {
-    // 同一个 id 在两个窗口：告诉旧的那个"你被接管了"，别让它一直重连打架
-    const code = Buffer.alloc(2); code.writeUInt16BE(4001);
-    try { old.socket.write(Buffer.concat([Buffer.from([0x88, 2 + Buffer.byteLength('其他窗口已接管')]), code, Buffer.from('其他窗口已接管')])); } catch { /* ignore */ }
-    setTimeout(() => old.socket.destroy(), 60);
-    clients.delete(id);
-  }
-
-  // 身份：优先微信登录的 session；没登录时退回浏览器本地 token（老模式）
-  const session = String(url.searchParams.get('session') || '').slice(0, 200);
-  let user = session ? verifySession(session) : null;
-  if (!user && process.env.LIVE_REQUIRE_LOGIN === '1') {
-    socket.write('HTTP/1.1 401 Unauthorized\r\nConnection: close\r\n\r\n');
-    socket.destroy();
+  if (stale) {
+    replaced(socket);
     return;
   }
-  if (!user) {
-    const token = String(url.searchParams.get('token') || '').slice(0, 80);
-    user = userByToken(token) || createUser(token || `guest-${id}-${Math.random().toString(36).slice(2)}`);
+  if (known?.id && known.id!==instance) {
+    displacedSessions.set(user.uid+'|'+known.id, Date.now()+SESSION_MEMORY);
   }
+  if (previous) {
+    drop(previous);
+    replaced(previous.socket);
+  }
+  while(clients.has(id)) id=`g${nextId++}`;
+  recentSessions.set(user.uid,{id:instance,until:Date.now()+SESSION_MEMORY});
 
   const c = {
     id, uid: user.uid,
@@ -227,6 +306,7 @@ server.on('upgrade', (req, socket) => {
   saveUser(c.user);
   clients.set(id, c);
   socket.on('data', chunk => {
+    if (clients.get(id)!==c) return;
     c.buf = Buffer.concat([c.buf, chunk]);
     let frame;
     while ((frame = decode(c.buf))) {
@@ -244,23 +324,28 @@ server.on('upgrade', (req, socket) => {
       handle(c, msg);
     }
   });
-  socket.on('close', () => { drop(id); });
-  socket.on('error', () => { drop(id); });
+  socket.on('close', () => { drop(c); });
+  socket.on('error', () => { drop(c); });
 
+  if (c.user) { c.user.lastSeen = Date.now(); saveUser(c.user); }
   send(c, {
     t: 'w', you: self(c), peers: snapshot().filter(p => p.id !== id), max: MAX,
     online: clients.size, chat: chatLog(), notices: noticeList().slice(-10), stats: stats()
   });
   send(c, { t: 'friends', ...friendView(c.uid) });
+  sendTeam(c);
   for (const friend of rel(c.uid).list) sendFriends(friend);
   broadcast({ t: 'j', p: profile(c) }, id);
 });
 
-function drop(id) {
-  const gone = clients.get(id);
-  if (!gone) return;
-  clients.delete(id);
-  broadcast({ t: 'l', id });
+function drop(gone) {
+  if (clients.get(gone.id)!==gone) return;
+  clients.delete(gone.id);
+  if (gone.user) { gone.user.lastSeen = Date.now(); saveUser(gone.user); }
+  const known=recentSessions.get(gone.uid);
+  if (known) known.until=Date.now()+SESSION_MEMORY;
+  leaveTeam(gone, true);
+  broadcast({ t: 'l', id:gone.id });
   if (gone.uid) for (const friend of rel(gone.uid).list) sendFriends(friend);
 }
 
@@ -271,6 +356,19 @@ function handle(c, msg) {
       c.z = clamp(msg.z, -3000, 3000);
       c.b = clamp(msg.b, 0, 360);
       c.s = clamp(msg.s, 0, 30);
+      // 载具：骑车/坐车/划船/游泳/钓鱼。只认白名单
+      if (msg.v !== undefined) c.v = VEHICLES.has(String(msg.v)) ? String(msg.v) : '';
+      if (msg.h !== undefined) c.h = Math.max(0, Math.min(3, Number(msg.h) || 0));
+      if (msg.k !== undefined) c.k = Number(msg.k) ? 1 : 0;
+      // 动作状态：y=身体朝向(度) w=游泳混合 f=在钓鱼 u=入水深度(米)
+      // 前端靠这几个字段把对方的动作按同一套骨骼姿态还原，不用再逐项打补丁
+      if (msg.y !== undefined) c.y = clamp(Number(msg.y) || 0, 0, 360);
+      if (msg.w !== undefined) c.w = clamp(Number(msg.w) || 0, 0, 1);
+      // f = 钓鱼阶段码：0 没钓 / 1 ready / 2 cast / 3 wait / 4 reel / 5 catch / 6 retrieve
+      if (msg.f !== undefined) c.f = Math.max(0, Math.min(6, Math.round(Number(msg.f) || 0)));
+      if (msg.u !== undefined) c.u = clamp(Number(msg.u) || 0, 0, 2);
+      // c = 蹲下 0/1（按 C 切换）
+      if (msg.c !== undefined) c.c = Number(msg.c) ? 1 : 0;
       break;
     }
     case 'e': {
@@ -297,7 +395,8 @@ function handle(c, msg) {
         model: cleanModel(msg.model || user.model),
         college: cleanCollege(msg.college ?? user.college),
         major: cleanMajor(msg.major ?? user.major),
-        quote: cleanQuote(msg.quote ?? user.quote)
+        quote: cleanQuote(msg.quote ?? user.quote),
+        title: cleanTitle(msg.title ?? user.title)
       };
       c.model = c.user.model;
       saveUser(c.user);
@@ -312,13 +411,21 @@ function handle(c, msg) {
       const who = c.name;
       const text = cleanText(msg.text, 80);
       if (!text) return;
+      const mod = checkSensitiveText(text);
+      if (!mod.ok) { send(c, { t: 'social', ok: false, msg: mod.reason }); return; }
       if (now - c.chatAt < CHAT_GAP) { send(c, { t: 'slow', what: 'chat' }); return; }
       c.chatAt = now;
-      const ch = msg.ch === 'near' ? 'near' : 'world';
-      const entry = { ch, from: { uid: c.uid, no: c.user.no, name: who }, text, at: now };
+      // 频道：世界 / 附近 / 队伍（私聊走 dm 消息，不进这里，也不落盘）
+      const ch = msg.ch === 'near' ? 'near' : msg.ch === 'team' ? 'team' : 'world';
+      const id = `c${now}_${Math.random().toString(36).slice(2, 6)}`;
+      const entry = { id, ch, from: { uid: c.uid, no: c.user.no, name: who }, text, at: now };
       if (ch === 'world') {
-        pushChat({ name: who, text, at: now });
+        pushChat({ id, name: who, text, at: now });
         broadcastAll({ t: 'chat', ...entry });
+      } else if (ch === 'team') {
+        const t = teamOf(c);
+        if (!t) { send(c, { t: 'social', ok: false, msg: '先组队才能用队伍频道' }); return; }
+        broadcastTeam(t, { t: 'chat', ...entry });
       } else {
         broadcastNear(c, { t: 'chat', ...entry });
       }
@@ -406,23 +513,60 @@ function handle(c, msg) {
       }
       return;
     }
+    case 'team': {
+      const op = String(msg.op || '');
+      if (op === 'get') { sendTeam(c); return; }
+      if (op === 'leave') {
+        if (!teamOf(c)) { send(c, { t: 'social', ok: false, msg: '你还没组队' }); return; }
+        leaveTeam(c);
+        sendTeam(c);            // 退队的人自己也得收到「队伍已空」，否则界面还停在队里
+        send(c, { t: 'social', ok: true, msg: '已退出队伍' });
+        return;
+      }
+      if (op !== 'invite') return;
+      if (!c.uid) { send(c, { t: 'social', ok: false, msg: '登录后才能组队' }); return; }
+      const other = msg.uid ? getUser(String(msg.uid)) : (msg.no ? userByNo(String(msg.no)) : null);
+      if (!other) { send(c, { t: 'social', ok: false, msg: '没找到这位同学' }); return; }
+      if (other.uid === c.uid) { send(c, { t: 'social', ok: false, msg: '那是你自己' }); return; }
+      // 只能拉好友：和「好友列表点组队」一致，也挡住陌生人乱拉
+      if (!rel(c.uid).list.includes(other.uid)) { send(c, { t: 'social', ok: false, msg: '只能邀请好友组队' }); return; }
+      const oc = findClient(other.uid);
+      if (!oc) { send(c, { t: 'social', ok: false, msg: `${other.name || '对方'} 现在不在线` }); return; }
+      if (oc.team) { send(c, { t: 'social', ok: false, msg: `${oc.name} 已经在队伍里` }); return; }
+      let t = teamOf(c);
+      if (!t) {
+        t = { id: `t${Date.now().toString(36)}${Math.random().toString(36).slice(2, 5)}`, owner: c.uid, members: [c.uid] };
+        teams.set(t.id, t);
+        c.team = t.id;
+      }
+      if (t.members.length >= TEAM_MAX) { send(c, { t: 'social', ok: false, msg: `队伍最多 ${TEAM_MAX} 人` }); return; }
+      t.members.push(oc.uid);
+      oc.team = t.id;
+      pushTeam(t);
+      send(oc, { t: 'social', ok: true, msg: `${c.name} 把你拉进了队伍` });
+      send(c, { t: 'social', ok: true, msg: `${oc.name} 已加入队伍` });
+      return;
+    }
     case 'dm': {
       const u = c.user;
       const to = msg.to ? getUser(String(msg.to)) : null;
       const text = cleanText(msg.text, 300);
       if (!to || !text) return;
+      const mod = checkSensitiveText(text);
+      if (!mod.ok) { send(c, { t: 'social', ok: false, msg: mod.reason }); return; }
       if (!rel(c.uid).list.includes(to.uid)) { send(c, { t: 'social', ok: false, msg: '私聊只对好友开放' }); return; }
       const now = Date.now();
       if (now - c.dmAt < DM_GAP) { send(c, { t: 'slow', what: 'dm' }); return; }
       c.dmAt = now;
       if (now - c.dmWindow > 60000) { c.dmWindow = now; c.dmCount = 0; }
       if (++c.dmCount > 20) { send(c, { t: 'social', ok: false, msg: '说得太快了，歇一会儿' }); return; }
-      const entry = { f: c.uid, t: to.uid, text, at: now };
+      const id = `d${now}_${Math.random().toString(36).slice(2, 6)}`;
+      const entry = { id, f: c.uid, t: to.uid, text, at: now };
       pushDm(c.uid, to.uid, entry);
       const from = { uid: c.uid, no: u.no, name: c.name };
-      send(c, { t: 'dm', with: to.uid, from, text, at: now, self: true });
+      send(c, { t: 'dm', id, with: to.uid, from, text, at: now, self: true });
       const oc = findClient(to.uid);
-      if (oc) send(oc, { t: 'dm', with: c.uid, from, text, at: now, self: false });
+      if (oc) send(oc, { t: 'dm', id, with: c.uid, from, text, at: now, self: false });
       break;
     }
     case 'dm_hist': {
@@ -435,6 +579,8 @@ function handle(c, msg) {
       if (msg.op === 'post') {
         const text = cleanText(msg.text, 100);
         if (!text) return;
+        const mod = checkSensitiveText(text);
+        if (!mod.ok) { send(c, { t: 'social', ok: false, msg: mod.reason }); return; }
         if (Date.now() - c.boardAt < BOARD_GAP) { send(c, { t: 'slow', what: 'board' }); return; }
         c.boardAt = Date.now();
         pushBoard({ id: `b${Date.now()}`, uid: c.uid, name: c.name, text, at: Date.now() });
@@ -453,20 +599,45 @@ function handle(c, msg) {
 }
 
 // ---------- 广播循环 ----------
+let lastTeamPush = 0;
 const ticker = setInterval(() => {
   const now = Date.now();
   const list = [...clients.values()];
+  // 队友 / 好友位置：2 秒一次，不受 140 米半径限制（小地图要看到全图的他们）
+  if (now - lastTeamPush >= TEAM_PUSH) {
+    lastTeamPush = now;
+    for (const c of list) {
+      if (!c.uid) continue;
+      const t = teamOf(c);
+      const mates = new Set(t ? t.members : []);
+      const friends = new Set(rel(c.uid).list);
+      if (!mates.size && !friends.size) continue;
+      const rows = [];
+      for (const p of list) {
+        if (p === c || !p.uid) continue;
+        const mate = Boolean(c.team) && c.team === p.team && mates.has(p.uid);
+        if (!mate && !friends.has(p.uid)) continue;
+        rows.push([p.uid, round(p.x), round(p.z), mate ? 1 : 0, String(p.name || '').slice(0, 10)]);
+        if (rows.length >= 30) break;
+      }
+      if (rows.length) send(c, { t: 'tp', l: rows });
+    }
+  }
   for (const c of list) {
-    if (now - c.last > IDLE) { c.socket.destroy(); drop(c.id); continue; }
-    // 附近的人，按距离取最近的 12 个
+    if (now - c.last > IDLE) { c.socket.destroy(); drop(c); continue; }
+    // 附近的人，按距离取最近的 12 个；好友和队友放宽到 FRIEND_RANGE
     const near = [];
+    const friendSet = c.uid ? new Set(rel(c.uid).list) : null;
+    const mateSet = c.team ? new Set((teams.get(c.team) || {}).members || []) : null;
     for (const p of list) {
       if (p === c) continue;
       const d = Math.hypot(p.x - c.x, p.z - c.z);
-      if (d <= RANGE) near.push([d, p]);
+      if (d <= RANGE) { near.push([d, p]); continue; }
+      if (d > FRIEND_RANGE || !p.uid) continue;
+      if (friendSet?.has(p.uid) || mateSet?.has(p.uid)) near.push([d, p]);
     }
     near.sort((a, b) => a[0] - b[0]);
-    const slice = near.slice(0, 12).map(([, p]) => [p.id, round(p.x), round(p.z), round(p.b), round(p.s), p.e]);
+    const slice = near.slice(0, 12).map(([, p]) => [p.id, round(p.x), round(p.z), round(p.b), round(p.s), p.e, p.v || '', round(p.h || 0), p.k ? 1 : 0, round(p.y ?? p.b), Math.round((p.w || 0) * 100), Math.round(p.f || 0), Math.round((p.u || 0) * 100), p.c ? 1 : 0]);
     // 没人的时候一秒发一次心跳，有人就 8Hz
     if (slice.length || now - c.sent > 1000) {
       send(c, { t: 'p', l: slice });
@@ -478,12 +649,29 @@ const ticker = setInterval(() => {
 // 20 秒没动静的发个 ping，看看还活着没
 const keeper = setInterval(() => {
   const now = Date.now();
+  for (const [key,until] of displacedSessions) if (until<=now) displacedSessions.delete(key);
+  for (const [uid,entry] of recentSessions) {
+    if (entry.until<=now && !findClient(uid)) recentSessions.delete(uid);
+  }
   for (const c of clients.values()) {
     if (now - c.last > 20000) { try { c.socket.write(encodeControl(9)); } catch { c.socket.destroy(); } }
   }
 }, 10000);
 
-  return { clients, close() { clearInterval(ticker); clearInterval(keeper); } };
+  const moderator = startModerationScheduler({
+    getStore: loadStore,
+    saveStore,
+    onDeleted(summary) {
+      if (summary.deletedChatIds.length) {
+        broadcastAll({ t: 'chat_delete', ids: summary.deletedChatIds });
+      }
+      if (summary.deletedBoardIds.length) {
+        broadcastAll({ t: 'board', list: boardList().slice(-60) });
+      }
+    },
+  });
+
+  return { clients, close() { clearInterval(ticker); clearInterval(keeper); moderator.stop(); } };
 }
 
 // 单独跑：node echo-server/live.mjs

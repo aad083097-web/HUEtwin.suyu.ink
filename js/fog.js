@@ -4,6 +4,15 @@
 // 必须在任何材质编译之前执行（main.js 第一行引入）。
 import { ShaderChunk } from 'three';
 
+// 手电、车灯、舞台灯保持挂载，避免开关时重新编译全部材质。
+// 灯色是 uniform，整批像素可一起跳过零强度灯的衰减、阴影和 BRDF。
+// 仅匹配当前 Three 的完整直射光代码段，升级后结构变化则保留默认实现。
+ShaderChunk.lights_fragment_begin = ShaderChunk.lights_fragment_begin.replace(
+  /((spotLight|pointLight) = \2s\[ i \];)([^{}]*?RE_Direct\([^;]+;)/g,
+  (_, assignment, light, shading) =>
+    `${assignment}\n\t\tif (any(notEqual(${light}.color, vec3(0.0)))) {${shading}\n\t\t}`
+);
+
 ShaderChunk.fog_pars_vertex = /* glsl */ `
 #ifdef USE_FOG
   varying float vFogDepth;

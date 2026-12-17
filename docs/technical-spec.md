@@ -2,7 +2,7 @@
 
 ## 运行结构
 
-浏览器从 `/model-v2/` 获取游戏页面、ES 模块和 3D 资源。Three.js 负责渲染，Rapier 负责场景物理。浏览器通过同源 `/model-v2/echo-api/` 调用 Node.js 服务，其中 `/echo-api/live` 使用 WebSocket。生产由 nginx 提供静态文件和反代，本地由 `serve.mjs` 启动同一后端并提供静态文件。
+浏览器从 `/model-v2/` 获取游戏页面、ES 模块和 3D 资源。手机进入同一地址时自动打开 `landscape.html`，复用游戏入口并按手机方向调整画面，桌面直接显示。Three.js 负责渲染，Rapier 负责场景物理。浏览器通过同源 `/model-v2/echo-api/` 调用 Node.js 服务，其中 `/echo-api/live` 使用 WebSocket。生产由 nginx 提供静态文件和反代，本地由 `serve.mjs` 启动同一后端并提供静态文件。
 
 ## 目录和职责
 
@@ -13,8 +13,8 @@
 | `js/echo/` | 玩法与界面。`game.js` 组装玩法，`interface.js` 搭建 HUD，`story*` 维护主线，`service-routes.mjs` 与 `shuttle-loop.mjs` 维护交通线路，`live.js`、`social.js` 和 `wxlogin.js` 管理在线交互 |
 | `js/data/`、`js/echo/world.mjs`、`echo-server/world.mjs` | 场景数据与客户端、服务端各自的地点或时间定义。变更地点和坐标时核对静态数据、导航、任务与后端校验 |
 | `css/`、`libs/` | 游戏样式和仓库内浏览器依赖。游戏组件样式主要位于 `css/echo.css` |
-| `assets/`、`models/campus-blocks/` | 网页运行资源与 34 个分块模型。`models/campus-blocks/manifest.json` 负责分块文件及版本 |
-| `Blender分块工程/`、`tools/` | 可编辑模型、导出和资源处理，仅用于制作 |
+| `assets/`、`models/campus-blocks/` | 网页运行资源、砖红人行道 GLB 和四个地形分块。生效的模型清单由 `js/model.js` 指定 |
+| `tools/` | 素材处理工具。可编辑 Blender 分块工程已存入网站源码的备份目录 |
 | `echo-server/`、`state/` | 服务端源码与本地运行数据。`state/` 已由 Git 忽略 |
 | `tests/`、`docs/`、`deploy/` | 自动化用例、项目文档、运维手册及配置示例 |
 

@@ -226,7 +226,7 @@ function setSessionCookie(res,session) {
   res.setHeader('set-cookie',SESSION_COOKIE+'='+session+'; Path='+routesPrefix()+'; HttpOnly; SameSite=Lax; Max-Age='+Math.floor(SESSION_TTL/1000)+secure);
 }
 
-export async function handleWx(req, res, url, accountSaves) {
+export async function handleWx(req, res, url, accountSaves, isLiveSessionReplaced) {
   const path = url.pathname.slice(routesPrefix().length) || '/';
   const json = (code, body) => {
     res.writeHead(code, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' });
@@ -326,6 +326,8 @@ export async function handleWx(req, res, url, accountSaves) {
     if(path==='/progress'&&['GET','PUT'].includes(req.method)) {
       if(!account?.openid) return json(401,{error:'请先登录微信账号'});
       const input=req.method==='PUT'?JSON.parse((await readBody(req,ACCOUNT_SAVE_LIMIT+1024))||'{}'):null;
+      if(isLiveSessionReplaced(account.uid, req.headers['x-campus-play-instance']))
+        return json(409,{replaced:true,error:'账号已在另一窗口进入公共世界'});
       if(!input) return json(200,{current:accountSaves.read(account.uid)});
       const {status,...result}=accountSaves.write(account.uid,input.revision,input.save);
       return json(status,result);

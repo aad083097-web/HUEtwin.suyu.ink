@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, maximum-scale=1, user-scalable=no">
 <meta name="robots" content="noindex, nofollow">
 <meta name="theme-color" content="#f5f1e8">
-<title>故事点管理 · 校园回声</title>
+<title>内容管理 · 校园回声</title>
 <style>
   :root {
     --paper: #f5f1e8;
@@ -154,13 +154,22 @@
 </style>
   <style>html {touch-action:pan-x pan-y}</style>
   <script src="./js/disable-zoom.js"></script>
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "./libs/three/build/three.module.js",
+        "three/addons/": "./libs/three/examples/jsm/"
+      }
+    }
+  </script>
+  <link rel="stylesheet" href="./css/campus-content.css">
 </head>
 <body>
 <div class="wrap">
   <header class="top">
     <div>
-      <h1 class="brand">校园回声 · <span>故事点管理</span></h1>
-      <p class="sub">审核同学放在地图上的照片与文字，调参数，看数据。</p>
+      <h1 class="brand">校园回声 · <span>内容管理</span></h1>
+      <p class="sub">管理校园投放、动物资料、剧情文案和玩家故事点。</p>
     </div>
     <div class="top-actions">
       <button class="btn ghost small" id="logout" hidden>退出</button>
@@ -180,6 +189,7 @@
       <button role="tab" aria-selected="true" data-tab="overview">概览</button>
       <button role="tab" aria-selected="false" data-tab="review">审核<span class="badge" id="pendingBadge" hidden>0</span></button>
       <button role="tab" aria-selected="false" data-tab="config">参数</button>
+      <button role="tab" aria-selected="false" data-tab="campus">校园内容</button>
     </nav>
 
     <section data-panel="overview">
@@ -205,6 +215,9 @@
       <div class="list" id="list"></div>
     </section>
 
+    <section data-panel="campus" hidden>
+      <div class="panel" id="campus-content"></div>
+    </section>
     <section data-panel="config" hidden>
       <div class="panel">
         <h3>开关</h3>
@@ -296,6 +309,7 @@
   }
   function logout() {
     state.token = '';
+    $('#campus-content').replaceChildren();
     localStorage.removeItem('echo-story-token');
     $('#gate').hidden = false;
     $('#main').hidden = true;
@@ -318,6 +332,13 @@
       document.querySelectorAll('[data-panel]').forEach(panel => { panel.hidden = panel.dataset.panel !== state.tab; });
       if (state.tab === 'review') loadList();
       if (state.tab === 'config') loadConfig();
+      if (state.tab === 'campus'&&!$('#campus-content').childElementCount) {
+        import('./js/campus-content-ui.js').then(({mountCampusContent})=>{
+          if(!state.token||$('#campus-content').childElementCount) return;
+          mountCampusContent($('#campus-content'),{api:'./echo-api/content/admin',images:'./echo-api/content/images',
+            map:'./assets/echo-campus-vector.svg?v=model-7d2b17d1',token:()=>state.token});
+        }).catch(error=>toast(error.message));
+      }
     });
   });
 

@@ -12,6 +12,8 @@
 
 可发布的运行文件包括根目录的公开 HTML、PWA 清单和 `assets/`、`css/`、`js/`、`libs/`、`models/` 下的相应发布文件。入口与相关静态依赖按同一版本发布。部署时只拷发布文件，保持 `state/`、`echo-server/`、`docs/`、`tools/` 和 Blender 源工程在 web root 之外。
 
+**模型目录只发布压缩文件**：`models/campus-blocks/` 上传 `.glb.gz`、Draco 压缩的 `building-*.bin`，以及确实没有 gzip 版本的 `turf-*.glb`；清单里 `model.file` 指向的裸 `.glb` 只是本地构建产物，**不要上传**（前端在 `DecompressionStream` 可用时走 `.glb.gzip`，裸文件仅作老浏览器回退，线上不留）。同理，历史版本的 `campus-*.glb`、`campus-*.glb.gz`、多余的 `building-*.bin` 一律不进 release。当前三套模型（original / cg / mg）都按建筑区块拆过，`models/campus-blocks/` 应有：3 个 `campus-*.glb.gz`（主包）+ 3 份 `manifest-campus-stream-*.json` + 77 个 `building-*.bin`（三套区块，部分同名共用，实际约 72 个文件），外加 `map.html` 用的 `campus-270296ab4652af4b.glb`（它没有 gz）与 `manifest-f07a2286…-brick-sidewalks.json`，合计约 **58MB**。裸 `.glb` 上传后要删掉，历史 `building-*.bin` 也要删。同步后用清单白名单核对一遍（`model.file` 的兄弟 gz、每份清单的 `buildingZones[].file`），再切软链。
+
 入口发布单独确认首页和维护行为。维护提示页属于界面行为，直接进入 `index-game.html` 仍能加载游戏。若需要访问限制，需落实到服务器路由或访问策略。
 
 ## 后端

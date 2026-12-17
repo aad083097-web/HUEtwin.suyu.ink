@@ -446,6 +446,7 @@ export function createStoryPoints({ db, session, infer, aiReady, mediaDir, admin
 
   return {
     handle,
+    requireAdmin,
     adminToken: token,
     config,
     /** 供安装脚本/首次部署预置参数 */
