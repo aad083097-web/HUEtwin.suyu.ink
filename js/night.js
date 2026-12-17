@@ -4,17 +4,13 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
-import { patchMaterial } from './materialFx.js';
+import { patchMaterial } from './materialFx.js?v=20261217-jlu7';
 
 const DUAL_LAMP_URL = './assets/lamps/inner-ring-dual-arm.glb?v=20261208-3';
 const GLOBE_LAMP_URL = './assets/lamps/south-gate-globe-lamp.glb?v=20261208-3';
 const AVENUE_LAMP_URL = './assets/lamps/avenue-single-arm.glb?v=20261208-3';
 const DECO_LAMP_URL = './assets/lamps/decorative-dual-arm.glb?v=20261208-3';
 
-const SPOT_COUNT = 5;            // 同时点亮的真实灯光数量（固定个数，着色器不用反复重编译）
-const SPOT_INTENSITY = 11.5;       // 单盏灯强度（适配 13m 高低双臂路灯，夜晚清晰照亮路面与人物）
-const SPOT_RANGE = 48;           // 米
-const SPOT_NEAR = 85;            // 只在玩家 85 米内的路灯里挑
 
 const srgb = (r, g, b) => new THREE.Color().setRGB(r, g, b, THREE.SRGBColorSpace);
 
@@ -497,7 +493,7 @@ export function createNight(data, surfaceAt, { mobile = false, lampGround = surf
   // 原来是 34×28 米，比灯间距还大，十几盏灯的光斑叠成一片、草地和树冠全被照亮，
   // 路缘处又因为顶点被跳过而切出直边 —— 看着就是"地面上一块块硬边亮斑"。
   const poolTiles = new Map();
-  const GRID = renderView ? 5 : 8;
+  const GRID = renderView ? 7 : 11;
   const POOL_WIDTH = 28, POOL_LENGTH = 24;
   for (const l of lamps) {
     const [beamX, beamZ] = l.flood ?? [l.dx,l.dz];
@@ -533,7 +529,7 @@ export function createNight(data, surfaceAt, { mobile = false, lampGround = surf
       // 光斑只按半径衰减。草坪与地砖齐平，不用高度差切掉整片光。
       const y = surfaceAt(px, pz);
       const ground = y !== undefined && Math.abs(y - l.y) <= .9 ? y : l.y;
-      idx[gz * grid + gx] = pools.vertex(px, ground + .055, pz, u, v);
+      idx[gz * grid + gx] = pools.vertex(px, ground + .085, pz, u, v);
     }
     for (let gz = 0; gz < grid - 1; gz++) for (let gx = 0; gx < grid - 1; gx++) {
       const a = idx[gz * grid + gx], b = idx[gz * grid + gx + 1], c = idx[(gz + 1) * grid + gx + 1], d = idx[(gz + 1) * grid + gx];
@@ -548,7 +544,7 @@ export function createNight(data, surfaceAt, { mobile = false, lampGround = surf
     transparent: true, depthWrite: false, side: THREE.DoubleSide, fog: true,
   });
   const poolMat = new THREE.ShaderMaterial({
-    uniforms: Object.assign(fogUniforms(), { uColor: { value: srgb(0.74, 0.55, 0.31) }, uNight: nightU, uGain: { value: 0.80 } }),
+    uniforms: Object.assign(fogUniforms(), { uColor: { value: srgb(0.74, 0.55, 0.31) }, uNight: nightU, uGain: { value: .5 } }),
     vertexShader: POOL_VERT, fragmentShader: POOL_FRAG,
     transparent: true, depthWrite: false, side: THREE.DoubleSide, fog: true,
     blending: THREE.AdditiveBlending, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -12,
@@ -591,35 +587,18 @@ export function createNight(data, surfaceAt, { mobile = false, lampGround = surf
   halo.renderOrder = 4;
   glow.add(halo);
 
-  // ---------- 离玩家最近的几盏灯真的照亮周围 ----------
-  const spots = [];
-  for (let i = 0; i < SPOT_COUNT; i++) {
-    const s = new THREE.SpotLight(srgb(1, 0.80, 0.54), 0, 0, THREE.MathUtils.degToRad(68), 0.45, 1.55);
-    s.castShadow = false;
-    glow.add(s, s.target);
-    spots.push(s);
-  }
-  let scale = 1;                       // 模型缩放（attach 时才知道）
-  let weight = 0, lit = 0, nextUpdate = 0, spotCount = SPOT_COUNT;
-  const local = new THREE.Vector3();
-  const nearest = [];
-
-  function refreshLights() {
-    for (let i = 0; i < spots.length; i++) spots[i].intensity = i < lit ? weight * SPOT_INTENSITY : 0;
-  }
-
+  // 光照固定在灯杆对应的地表网格上，不随相机切换聚光灯。
   /** 夜晚强度 0~1（白天 0，整个发光层不画） */
   const warmLens = srgb(1.25, 1.03, .72);
   function setWeight(w) {
-    if (w > 0.009 && weight <= 0.009) nextUpdate = 0;
-    weight = w;
+
     nightU.value = w;
     haloMat.opacity = 0.85 * w;
     for (const lamp of lamps) for (const lens of lamp.lenses ?? []) {
       lens.material.emissive.copy(lens.base).lerp(warmLens, w);
     }
     glow.visible = w > 0.009;
-    refreshLights();
+
   }
 
   function setScenery(profile) {
@@ -629,52 +608,16 @@ export function createNight(data, surfaceAt, { mobile = false, lampGround = surf
     revision++;
   }
 
-  function setQuality(level) {
-    spotCount = [0, 2, SPOT_COUNT][level];
-    spots.forEach((spot, i) => { spot.visible = i < spotCount; });
-    nextUpdate = 0;
-  }
-
-  /** 每帧调用：每 0.35 秒按相机位置重新挑最近的路灯 */
-  function update(camPos, now) {
-    if (weight <= 0.009 || !spotCount || now < nextUpdate) return;
-    nextUpdate = now + 350;
-    local.copy(camPos);
-    group.worldToLocal(local);
-    nearest.length = 0;
-    const limit = SPOT_NEAR * SPOT_NEAR;
-    for (let i = 0; i < lamps.length; i++) {
-      const l = lamps[i];
-      if (l.lenses && !l.lenses.length) continue;
-      const d2 = (l.head[0] - local.x) ** 2 + (l.head[1] - local.y) ** 2 + (l.head[2] - local.z) ** 2;
-      if (d2 > limit) continue;
-      let k = nearest.length;
-      if (k >= spotCount && d2 >= nearest[k - 1].d2) continue;
-      if (k >= spotCount) { nearest.pop(); k--; }
-      while (k > 0 && nearest[k - 1].d2 > d2) k--;
-      nearest.splice(k, 0, { i, d2 });
-    }
-    lit = nearest.length;
-    nearest.forEach(({ i }, k) => {
-      const l = lamps[i], s = spots[k];
-      s.position.set(l.head[0], l.head[1] - 0.1, l.head[2]);
-      // 朝灯臂外侧偏下照，和 Unity 版一致
-      const [dx,dz] = l.flood ?? [l.dx,l.dz];
-      const reach = l.flood ? 30 : 6.8;
-      s.target.position.set(l.head[0] + dx * reach, l.y, l.head[2] + dz * reach);
-      s.angle = THREE.MathUtils.degToRad(l.flood ? 48 : 68);
-      s.distance = (l.flood ? 78 : SPOT_RANGE) * scale;
-    });
-    refreshLights();
-  }
+  function setQuality(level) { poolMat.uniforms.uGain.value = level===0 ? .42 : .5; }
+  function update() {}
 
   /** 让图层跟着模型一起缩放、平移 */
   function attach(model) {
     group.position.copy(model.position);
     group.scale.copy(model.scale);
-    scale = model.scale.x;
+
     group.updateMatrixWorld(true);
-    nextUpdate = 0;
+
   }
 
   glow.visible = false;

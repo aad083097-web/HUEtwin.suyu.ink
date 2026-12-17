@@ -163,6 +163,12 @@ export class Particles {
     scene.add(this.group);
     this.anchor = new THREE.Vector3();
     this.anchored = false;
+    this.particleScale = 1;   // 粒子数量系数：流畅 25% / 均衡 50% / 高画质与电影 100%
+  }
+
+  /** 画质档切档：只改数量系数，下一次 setIntensity 生效 */
+  setTier(tier) {
+    this.particleScale = tier?.particles ?? 1;
   }
 
   /**
@@ -187,9 +193,10 @@ export class Particles {
     this.rain.material.color.set('#b4c3d4').multiplyScalar(particleLight);
     this.snow.material.color.setScalar(particleLight);
     this.leaf.material.color.setScalar(particleLight);
-    this.rain.setIntensity(rain);
-    this.snow.setIntensity(snow);
-    this.leaf.setIntensity(leaves);
+    const scale = this.particleScale ?? 1;
+    this.rain.setIntensity(rain * scale);
+    this.snow.setIntensity(snow * scale);
+    this.leaf.setIntensity(leaves * scale);
   }
 
   get active() { return this.rain.intensity + this.snow.intensity + this.leaf.intensity > 0.001; }

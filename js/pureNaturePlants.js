@@ -2,7 +2,7 @@ import { treeDetailBand } from './render-range.mjs';
 import * as THREE from 'three';
 import { spaceCampusTrees } from './tree-spacing.mjs';
 import { TREES } from './pureNatureAssets.js?v=20261211-lakeside';
-import { patchMaterial } from './materialFx.js';
+import { patchMaterial } from './materialFx.js?v=20261217-jlu7';
 
 const TAU = Math.PI * 2;
 const HILL_TREES = ['Pine3', 'Fir1', 'Spruce1', 'Fir3', 'Spruce3', 'Pine3'];
@@ -143,17 +143,9 @@ export function createPureNaturePlants(assets, data, groundAt, surfaceAt, waterA
   }
 
   for (const [index, row] of data.trees.entries()) {
-    const [x, z, y, w, h, type, referenceGround = 1.8] = row;
-    const ground = groundAt(x, z);
-    if (type === broadType && onConiferHill(x, z, ground)) {
-      const r = hash(index, 517, 29);
-      const name = HILL_TREES[Math.floor(r * HILL_TREES.length)];
-      const height = THREE.MathUtils.clamp((y + h - referenceGround) * 1.1, 6, 9.8);
-      const width = THREE.MathUtils.clamp(w * .85, height * .40, height);
-      putTree(x, z, ground, width, height, name, r, .88 + hash(index, 11, 17) * .18);
-    } else {
-      campusTrees.trees.push(row);
-    }
+    const [x, z, y, w, h, type] = row;
+    // 情人坡统一采用校园常规生成树木，不再替换或额外生成尖顶松柏（Pure Nature 针叶树）
+    campusTrees.trees.push(row);
     if (data.species[type] === 'bush') continue;
     registerTree(x, z, type === broadType);
     extents.expandByPoint(location.set(x, z));
@@ -192,7 +184,8 @@ export function createPureNaturePlants(assets, data, groundAt, surfaceAt, waterA
       const height = 5.8 + hash(i, j, 13) * 2.7;
       const width = height * (.57 + variety * .19);
       if (onConiferHill(x, z, floor)) {
-        infill.push(putTree(x, z, floor, width, height, name, r, .88 + variety * .20));
+        // 情人坡不再额外补种尖顶松柏模型
+        continue;
       } else {
         const row = [x, z, floor, width, height / 1.1, broadType, floor];
         campusTrees.trees.push(row);
@@ -232,6 +225,8 @@ export function createPureNaturePlants(assets, data, groundAt, surfaceAt, waterA
     return [name,batches];
   }));
   const groups = Object.values(decorations).flat();
+  // 草地上的小石头 / 黑色石头（Boulder1、Stone2、Pebble）全部去掉：不再布点也不参与渲染
+  for (const { mesh } of groups) mesh.visible = false;
   const p = new THREE.Vector3(), previous = new THREE.Vector3(Infinity, 0, 0);
   const hillTrees = trees.reduce((count, tree) => count + tree.points.length, 0);
   const stats = { trees: campusTrees.trees.length + hillTrees, campusTrees: campusTrees.trees.length,
@@ -333,14 +328,7 @@ export function createPureNaturePlants(assets, data, groundAt, surfaceAt, waterA
   function setDecorations() {
     for (const { mesh } of groups) mesh.count = 0;
     Object.assign(stats, { flowers: 0, ferns: 0, shrubs: 0, reeds: 0, rocks: 0, pebbles: 0, bloomSlots: 0, plantingSlots: 0 });
-    const range = [1.05, 1.2, 1.4][quality];
-    const altitude = p.y - (groundAt(p.x, p.z) ?? 2);
-    const decorationRadius = 92 * range;
-    decorationFade.set(0,0,.72*decorationRadius*modelScale,decorationRadius*modelScale);
-    if (altitude<decorationRadius+8) fill(decorationRadius,0,9.2,detailAt);
-    const pebbleRadius=[34,45,58][quality];
-    pebbleFade.set(0,0,pebbleRadius*.70,pebbleRadius).multiplyScalar(modelScale);
-    if (altitude<pebbleRadius) fill(pebbleRadius,0,4.4,pebbleAt);
+    // 草地上的小石头（Boulder1 / Stone2 / Pebble）已全部移除，不生成任何实例
     upload(groups);
   }
 

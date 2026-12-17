@@ -1,10 +1,10 @@
-import { createBuildingStream, registerBuildingTargets } from './campus-building-stream.js?v=20261215-snow6';
+import { createBuildingStream, registerBuildingTargets } from './campus-building-stream.js?v=20261217-jlu7';
 // 模型加载：GLTFLoader + Draco 解码 → 修复常见问题 → 居中/缩放/接地 → 建立拾取映射表
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { DRACOLoader } from 'three/addons/loaders/DRACOLoader.js';
-import { patchMaterial } from './materialFx.js';
-import { isWindowGlass, addWindowCharts } from './windowGlass.js';
+import { patchMaterial } from './materialFx.js?v=20261217-jlu7';
+import { isWindowGlass, addWindowCharts } from './windowGlass.js?v=20261217-jlu7';
 import { BUILDINGS } from './data/buildings.js';
 
 // 校园模型变体：同一份几何、四套材质。切换走 URL 参数 + localStorage，改完刷新页面重载。
@@ -48,12 +48,12 @@ const NOT_PICKABLE_CATEGORY = new Set(['道路广场', '绿化景观', '正射�
 // 水面 mesh（精工湖、湿地湖、荷花池）
 // 2026-12 整校模型把湖面改名为「QGIS 水面 · 精工湖 / 水面 01…」，旧的 /湖水$/ 匹配不到，
 // 结果湖面不结冰、不挂水面材质，还会被当成普通铺装。
-const WATER = /湖水$|湿地水$|^QGIS 水面 · |^湖水(?:\s+\d+)?$/;
+const WATER = /湖水$|湿地水$|^QGIS 水面 · |^校园水面 · |^校外河水 · |^湖水(?:\s+\d+)?$/;
 const LAWN_MATERIALS = new Set([
   '精工湖自然岸坡', '湖心岛自然土岸', 'J01景观 · 混合草地', 'J01景观 · 庭院草坪',
-  '内环 · 绿化带草面', '内环 · 绿化带草面.001', '积雪 11', '校园材质 45',
+  '内环 · 绿化带草面', '内环 · 绿化带草面.001', '积雪 11', '校园材质 45', '航拍表面 · grass',
 ]);
-const NO_CAST_SHADOW_MATERIAL = /^(?:积雪|校园材质 45|校园材质 32|校园材质 65|校园材质 53|校园材质 54|校园材质 55|住宅玻璃|道路|铺装|标线|湖水|精工湖土质步道|校园地表 · 上层封缝底板|第一操场|红色跑道|蓝色跑道|球场绿色|操场草坪)(?:\s+\d+)?/;
+const NO_CAST_SHADOW_MATERIAL = /^(?:积雪|校园材质 45|校园材质 32|校园材质 65|校园材质 53|校园材质 54|校园材质 55|住宅玻璃|道路|铺装|标线|湖水|精工湖土质步道|湿地栈道深红褐木|校园地表 · 上层封缝底板|石子路铺装|灰色人行道|航拍表面 · grass|图书馆北路 · 中性灰水泥石子|内环 · (?:浅砖红铺砖|黄色条形盲道|浅灰路缘)|图书馆广场浅灰石砖|停车区 · 混凝土|第一操场|红色跑道|蓝色跑道|球场绿色|操场草坪|球场砖红塑胶|篮球场灰绿塑胶|网球及乒乓球蓝面|排球场深青绿铺装|草球场|蓝色硬地球场)(?:\s+\d+)?/;
 const FLOOR_GLASS_OWNERS = [
   [/图书馆/, 'libraryGlass'],
   [/会议服务中心/, 'conferenceGlass'],
@@ -123,8 +123,15 @@ function materialKind(mesh, m) {
   if (FLOOR_GLASS.has(name)) return FLOOR_GLASS.get(name);
   if (LIBRARY_PLAZA_STONE.test(name)) return 'plaza';
   if (CIVIC_NIGHT_GLASS.test(name)) return 'civicGlass';
-  if (isWindowGlass(m)) return ownerGlassKind(mesh) || 'glass';
+  if (isWindowGlass(m)) {
+    if (m.name === '住宅玻璃 59' || m.name === '校园材质 63') return 'residentialGlass';
+    // 精修内嵌窗使用同一套日内视差 + 夜间亮灯
+    if (/^内嵌窗(?:\s*·\s*\d+)?$/.test(m.name)) return 'glass';
+    return ownerGlassKind(mesh) || 'glass';
+  }
   if (WATER.test(mesh.name) || WATER.test(m.name)) return 'water';
+  if (m.name === '石子路铺装') return 'cobblestone';
+  if (m.name === '灰色人行道') return 'graySidewalk';
   if (name === '道路改版 · 内环1米绿化带') return m.userData.paperLawn ? 'verge' : 'matteCurb';
   if (m.userData.paperLawn) return 'lawn';
   if (LAWN_MATERIALS.has(m.name)) return 'lawn';
@@ -437,7 +444,9 @@ export async function loadCampus(onProgress, { mobile = false } = {}) {
   if (version === 2 && terrain.length) reuseTerrain(model, fragments.slice(0, terrain.length + 1), blocks, applyPalette);
   if (version === 2 && facades) reuseFacadeDetails(model, fragments[blocks.length - 1].scene, facades.materials, applyPalette);
   model.userData.paperAppearance = paper;
+  separateLibraryWindows(model);
   const stats = { ...fixModel(model, brickSidewalks), blocks: blocks.length };
+  restoreNorthRoad(model);
   if (fittedTurf) applyFittedTurf(model, supplementScene(fittedTurf));
   const buildingTargets = buildingZones?.length ? registerBuildingTargets(model) : null;
   const { box, scale } = normalize(model, referenceBounds);
@@ -445,6 +454,7 @@ export async function loadCampus(onProgress, { mobile = false } = {}) {
     for (const {mesh,empty} of buildingTargets.values()) if (empty) mesh.visible = false;
   }
   const pick = buildPickMap(model);
+  addStoneInscription(model);
   const deferredList = Array.isArray(deferred) ? deferred.filter(block => validAsset(block) && typeof block.file === 'string') : [];
   let deferredPromise = null;
   function streamDeferred(onZone) {
@@ -566,6 +576,9 @@ function modelPalette(model) {
 function fixModel(model, brickSidewalks) {
   const stats = { meshes: 0, removedEmpty: 0, fixedNormals: 0, fixedScale: 0 };
   const paperLawn = new Map();
+  const louverMaterial = new THREE.MeshStandardMaterial({
+    name: '社区百叶 · 深灰哑光铝', color: 0x3b424a, roughness: 0.58, metalness: 0.16, side: THREE.DoubleSide,
+  });
 
   const hidden = [];
   model.traverse(o => {
@@ -615,7 +628,7 @@ function fixModel(model, brickSidewalks) {
     const name = o.userData.name || o.name;
     const matsForCheck = Array.isArray(o.material) ? o.material : [o.material];
     const hasOwnerFloorGlass = matsForCheck.some(m => m && isWindowGlass(m)) && Boolean(ownerGlassKind(o));
-    if (hasOwnerFloorGlass || CIVIC_NIGHT_GLASS.test(name) || FLOOR_GLASS.has(name) || name === LIBRARY_MULLIONS || name === LIBRARY_HEDGE_BED || CURRENT_LIBRARY_PLAZA.test(name) || LIBRARY_PLAZA_STONE.test(name)) {
+    if (hasOwnerFloorGlass || CIVIC_NIGHT_GLASS.test(name) || FLOOR_GLASS.has(name) || name === LIBRARY_MULLIONS || name === '图书馆 · 北立面窗框' || name === LIBRARY_HEDGE_BED || CURRENT_LIBRARY_PLAZA.test(name) || LIBRARY_PLAZA_STONE.test(name)) {
       const isolate = material => {
         const copy = material.clone();
         // Three 克隆 userData，但不克隆 onBeforeCompile。
@@ -652,6 +665,12 @@ function fixModel(model, brickSidewalks) {
       o.material=Array.isArray(o.material)?o.material.map(restoreGrass):restoreGrass(o.material);
     }
 
+    // 一~四社区百叶横片导出时复用了「玻璃 2」，还原为深灰哑光铝百叶，不按玻璃幕墙反光/亮灯
+    if (/百叶横片/.test(name)) {
+      const swapLouver = m => (m && m.name === '玻璃 2' ? louverMaterial : m);
+      o.material = Array.isArray(o.material) ? o.material.map(swapLouver) : swapLouver(o.material);
+    }
+
     const mats = Array.isArray(o.material) ? o.material : [o.material];
     if (mats.some(isWindowGlass)) addWindowCharts(g);
     for (const m of mats) {
@@ -660,15 +679,39 @@ function fixModel(model, brickSidewalks) {
         m.metalness = 0;
         m.envMapIntensity = 1.25;
         m.side = THREE.DoubleSide;
-        // 玻璃轻度前推以压过共面深色背板，同时避免吃掉凸出窗面的细金属窗框线条
+        const isLib = ownerGlassKind(o) === 'libraryGlass';
+        const isAuthoredInset = /^内嵌窗|学院楼 · .*玻璃|低反射中空玻璃|餐厅 · 天光玻璃|二餐 · 夹层玻璃|暗色楼梯玻璃|^天窗$|弧面采光板/.test(m.name);
+        // 图书馆/内嵌窗轻推 (-1/-2)，避免穿透前方 3D 窗框；普通玻璃保持更深的偏移压过共面背板。
+        m.polygonOffset = true;
+        m.polygonOffsetFactor = (isLib || isAuthoredInset) ? -1 : -3;
+        m.polygonOffsetUnits = (isLib || isAuthoredInset) ? -2 : -9;
+        if (isAuthoredInset) m.defines = { ...m.defines, IS_AUTHORED_GLASS: '' };
+      }
+      if (m.name === '深灰氧化铝' || m.name === '学院楼 · 炭灰窗框') {
         m.polygonOffset = true;
         m.polygonOffsetFactor = -2;
-        m.polygonOffsetUnits = -4;
+        m.polygonOffsetUnits = -5;
+      }
+      if (m.name === '金属 1' && name === '图书馆 · 北立面窗框') {
+        m.polygonOffset = true;
+        m.polygonOffsetFactor = -1;
+        m.polygonOffsetUnits = -5;
+      } else if (m.name === '金属 1' && name !== LIBRARY_MULLIONS && ownerGlassKind(o) !== 'libraryGlass') {
+        m.polygonOffset = true;
+        m.polygonOffsetFactor = 1;
+        m.polygonOffsetUnits = 2;
       }
       if (m.name === '校园材质 12' || m.name === '校园材质 21') {
         m.polygonOffset = true;
         m.polygonOffsetFactor = -3;
         m.polygonOffsetUnits = -9;
+      }
+      if (m.name === '校园材质 47') {
+        // 校外公路（校园材质 47）与下方旧沥青（道路 7）同处平地，必须给同等或更强的 polygonOffset，
+        // 否则道路 7 的 -1/-3 在大角度远距会把地下 14cm 的旧锯齿三角顶穿到主路表面。
+        m.polygonOffset = true;
+        m.polygonOffsetFactor = -1;
+        m.polygonOffsetUnits = -5;
       }
       if (m.name === '校园地表 · 上层封缝底板') {
         m.polygonOffset = true;
@@ -680,15 +723,15 @@ function fixModel(model, brickSidewalks) {
       if (m.map) m.map.anisotropy = 4;
       const pavilionColor = model.userData.paperAppearance && PAVILION_BASE_COLORS[m.name];
       if (pavilionColor) m.color.setRGB(...pavilionColor);
-      // 几层几乎重合的地面（底座 1.80 / 校园草地 1.84 / 草坪 1.85 / 铺装 1.85）：越靠下的层往后推得越多，避免远看闪烁
-      if (!model.userData.paperAppearance && (m.name === '裸地 · 土色' || LAWN_MATERIALS.has(m.name))) m.color.setRGB(0.185, 0.285, 0.044);
-      if (!model.userData.paperAppearance && DESNOW_COLORS[m.name]) m.color.setRGB(...DESNOW_COLORS[m.name]);
+      // 仅对无贴图纯色雪版材质套用去雪底色；已烘焙实拍贴图（如 terracotta7 / grass-daylight）保持原色
+      if (!model.userData.paperAppearance && !m.map && (m.name === '裸地 · 土色' || LAWN_MATERIALS.has(m.name))) m.color.setRGB(0.185, 0.285, 0.044);
+      if (!model.userData.paperAppearance && !m.map && DESNOW_COLORS[m.name]) m.color.setRGB(...DESNOW_COLORS[m.name]);
       const offset = /^site_base/.test(o.name) ? 4 : /^landscape__/.test(o.userData.name || o.name) ? 2 : /· campus · veg$/.test(m.name) ? 2 : /· grass · veg$/.test(m.name) ? 1 : 0;
       if (offset) Object.assign(m, { polygonOffset: true, polygonOffsetFactor: offset, polygonOffsetUnits: offset * 2 });
       // Keep the glazing and its frames ahead of the backing surface when
       // the campus-scale depth buffer can't resolve their separation.
-      if (m.name === '精工湖土质步道' || /^(?:第一操场|红色跑道|蓝色跑道|球场绿色|操场草坪)/.test(m.name)) Object.assign(m, {
-        polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -5,
+      if (m.name === '精工湖土质步道' || m.name === '湿地栈道深红褐木' || /^(?:第一操场|红色跑道|蓝色跑道|球场绿色|操场草坪|球场砖红塑胶|篮球场灰绿塑胶|网球及乒乓球蓝面|排球场深青绿铺装|草球场|蓝色硬地球场)/.test(m.name)) Object.assign(m, {
+        polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -8,
       });
       if (name === LIBRARY_GLAZING || name === LIBRARY_MULLIONS) Object.assign(m, {
         polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: name === LIBRARY_GLAZING ? -10 : -12,
@@ -699,7 +742,21 @@ function fixModel(model, brickSidewalks) {
       if (name === LIBRARY_PLAZA_INLAY) Object.assign(m, {
         polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -13,
       });
-      patchMaterial(m, materialKind(o, m));
+      const kind=materialKind(o,m);
+      patchMaterial(m,kind);
+      if (kind==='libraryGlass') {
+        o.userData.skipBatch=true;
+        const compile=m.onBeforeCompile;
+        m.onBeforeCompile=shader=>{
+          compile(shader);
+          shader.fragmentShader=shader.fragmentShader.replace('lampColor * level * lighting * upright;', `lampColor * level * lighting * upright * .93;
+            float bay=(abs(face.x)>abs(face.z)?p.z:p.x)/1.55;
+            float bar=1.-smoothstep(.025,.045+min(.13,fwidth(bay)*.55),abs(fract(bay)-.5));
+            float room=fract(sin(floor(bay/3.)*41.23+floor(p.y/4.)*13.17)*43758.5);
+            outgoingLight*=1.-lighting*upright*(.72*bar+.15*(1.-room));`);
+        };
+        m.customProgramCacheKey=()=> 'library-lakefix';
+      }
     }
   });
 
@@ -854,4 +911,86 @@ export function nodePath(obj, stopAt) {
   const parts = [];
   for (let o = obj; o && o !== stopAt; o = o.parent) parts.unshift((o.userData.name || o.name || '').split(' | ')[0]);
   return parts.filter(Boolean).join(' / ');
+}
+
+
+// 本版 GLB 将北路与广场合并。沿骑行颠簸中心线分离车行道，保持原顶点与标高。
+function restoreNorthRoad(model) {
+  const path=[[-254,192],[-148,115],[-125,112],[152,113],[172,119],[248,177],[292,180.5]];
+  const onRoad=(x,z)=>path.slice(1).some(([b,d],i)=>{
+    const [a,c]=path[i], dx=b-a,dz=d-c;
+    const t=THREE.MathUtils.clamp(((x-a)*dx+(z-c)*dz)/(dx*dx+dz*dz),0,1);
+    return Math.hypot(x-a-t*dx,z-c-t*dz)<6.4;
+  });
+  const stone=new THREE.MeshStandardMaterial({name:'石子路铺装',roughness:.94});
+  patchMaterial(stone,'cobblestone');
+  const parts=[];
+  model.traverse(o=>{
+    if(!o.isMesh||o.material.name!=='图书馆广场浅灰石砖'||!o.geometry.index) return;
+    const g=o.geometry,p=g.attributes.position,road=[],rest=[],idx=g.index.array;
+    for(let i=0;i<idx.length;i+=3) {
+      const a=idx[i],b=idx[i+1],c=idx[i+2];
+      const z=(p.getZ(a)+p.getZ(b)+p.getZ(c))/3;
+      const x=(p.getX(a)+p.getX(b)+p.getX(c))/3;
+      (z>104&&z<200&&p.getY(a)<.12&&onRoad(x,z)?road:rest).push(a,b,c);
+    }
+    if(!road.length) return;
+    const geo=g.clone(); geo.setIndex(road);
+    const part=new THREE.Mesh(geo,stone);
+    part.name='图书馆北路鹅卵石';
+    part.receiveShadow=true;
+    part.userData.skipBatch=true;
+    parts.push([o,part]);
+    g.setIndex(rest);
+  });
+  for(const [o,part] of parts) o.add(part);
+}
+
+// 只在原石背面加透明题字，原网格、正面碑文及底座保持不变。
+function addStoneInscription(model) {
+  if (!model.getObjectByName('校区_06-05_5') || !model.getObjectByName('校区_06-05_13')) return;
+  const canvas=document.createElement('canvas');
+  canvas.width=256; canvas.height=2048;
+  const ctx=canvas.getContext('2d');
+  ctx.font='bold 202px "Kaiti SC","STKaiti","KaiTi","Songti SC",serif';
+  ctx.textAlign='center'; ctx.textBaseline='middle';
+  for(const [i,ch] of [...'崇德尚善精工铸新'].entries()) {
+    const y=116+i*252+(i>=4?32:0);
+    for(const [d,color] of [[5,'#cdad8e'],[-5,'#3a1613'],[0,'#ac3024']]) {
+      ctx.fillStyle=color;
+      ctx.fillText(ch,128+d*.6,y+d);
+    }
+  }
+  const map=new THREE.CanvasTexture(canvas);
+  map.colorSpace=THREE.SRGBColorSpace; map.anisotropy=4;
+  const material=new THREE.MeshStandardMaterial({map,transparent:true,depthWrite:false,
+    roughness:1,emissiveMap:map,emissive:0xab9797,polygonOffset:true,polygonOffsetFactor:-1,polygonOffsetUnits:-2});
+  const inscription=new THREE.Mesh(new THREE.PlaneGeometry(.72,5.65),material);
+  inscription.name='精工湖题字石背面刻字';
+  inscription.position.set(21,4.05,-43.548);
+  inscription.userData.skipBatch=true;
+  inscription.raycast=()=>{};
+  model.add(inscription);
+}
+
+// 北立面外层玻璃合并在两个校区分块中，需在材质分类前划归图书馆。
+function separateLibraryWindows(model) {
+  for(const name of ['校区_05-06_3','校区_06-06_3']) {
+    const mesh=model.getObjectByName(name);
+    if(!mesh?.geometry.index || !isWindowGlass(mesh.material)) continue;
+    const g=mesh.geometry, p=g.attributes.position, idx=g.index.array;
+    const front=[],rest=[];
+    for(let i=0;i<idx.length;i+=3) {
+      const a=idx[i],b=idx[i+1],c=idx[i+2];
+      const x=(p.getX(a)+p.getX(b)+p.getX(c))/3;
+      const z=(p.getZ(a)+p.getZ(b)+p.getZ(c))/3;
+      (x>=-72&&x<=95&&z>125&&z<199?front:rest).push(a,b,c);
+    }
+    if(!front.length) continue;
+    const geo=g.clone();geo.setIndex(front);
+    const windows=new THREE.Mesh(geo,mesh.material);
+    windows.name='图书馆北立面窗带_'+name;
+    mesh.add(windows);
+    g.setIndex(rest);
+  }
 }

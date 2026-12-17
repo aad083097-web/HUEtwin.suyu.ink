@@ -74,20 +74,19 @@ function paintPolaroidText(ctx,w,h,place) {
   if(label) ctx.fillText(label,w-inset,baseY);
 }
 
-export function renderPhoto(renderer,scene,camera,preview,landscape,place) {
+export async function renderPhoto(renderer,scene,camera,preview,landscape,place,options={}) {
   const w=landscape?3840:2160,h=landscape?2160:3840;
   const image=document.createElement('canvas');
   image.width=w;image.height=h;
   const ctx=image.getContext('2d');
   const oldSize=renderer.getSize(new Vector2()),oldRatio=renderer.getPixelRatio();
   const gl=renderer.getContext();
-  const box=polaroidLayout(w,h);
-  try {
-    // Render a new 4K frame at the chosen aspect. CSS keeps the live viewfinder size.
-    renderer.setDrawingBufferSize(w,h,1);
-    if (gl.drawingBufferWidth!==w||gl.drawingBufferHeight!==h) throw Error('当前设备无法生成 4K 照片。');
-    renderer.render(scene,camera);
-    // 先铺相纸，再把画面画进内框（不出血），这样相框和照片是同一张图
+  const slow=Math.max(0,Number(options.slow)||0);
+  // 胶片色调/曝光：合成照片时用同一串 CSS 滤镜烧进最终画面
+  const filter=typeof options.filter==='string'?options.filter.trim():'';
+  // 先铺相纸，再把画面画进内框（不出血），这样相框和照片是同一张图
+  const paint=(source,sw,sh)=>{
+    const box=polaroidLayout(w,h);
     markPolaroid(ctx,w,h);
     // 照片四角也做圆角，和相纸的圆角呼应
     const rInner=Math.round(Math.min(w,h)*.012);
@@ -95,7 +94,8 @@ export function renderPhoto(renderer,scene,camera,preview,landscape,place) {
     ctx.beginPath();
     ctx.roundRect(box.innerX,box.innerY,box.innerW,box.innerH,rInner);
     ctx.clip();
-    ctx.drawImage(renderer.domElement,0,0,gl.drawingBufferWidth,gl.drawingBufferHeight,box.innerX,box.innerY,box.innerW,box.innerH);
+    if (filter) ctx.filter=filter;
+    ctx.drawImage(source,0,0,sw,sh,box.innerX,box.innerY,box.innerW,box.innerH);
     ctx.restore();
     // 照片内沿一道极细的压痕，像冲印出来的边
     ctx.strokeStyle='rgba(120,110,96,.20)';
@@ -104,6 +104,31 @@ export function renderPhoto(renderer,scene,camera,preview,landscape,place) {
     ctx.roundRect(box.innerX,box.innerY,box.innerW,box.innerH,rInner);
     ctx.stroke();
     paintPolaroidText(ctx,w,h,place);
+  };
+  try {
+    // Render a new 4K frame at the chosen aspect. CSS keeps the live viewfinder size.
+    renderer.setDrawingBufferSize(w,h,1);
+    if (gl.drawingBufferWidth!==w||gl.drawingBufferHeight!==h) throw Error('当前设备无法生成 4K 照片。');
+    if (slow>0) {
+      // 慢门：多帧叠加取平均，移动的灯光、人影和水面会拖出柔和拖影
+      const acc=document.createElement('canvas');
+      acc.width=w;acc.height=h;
+      const actx=acc.getContext('2d');
+      const samples=Math.max(3,Math.min(12,Math.round(slow*2.5)));
+      const gap=slow*1000/samples;
+      for (let i=0;i<samples;i++) {
+        if (i>0) await new Promise(resolve=>setTimeout(resolve,Math.max(120,gap)));
+        if (options.shouldCancel?.()) return null;
+        renderer.render(scene,camera);
+        actx.globalAlpha=1/(i+1);
+        actx.drawImage(renderer.domElement,0,0,w,h);
+      }
+      actx.globalAlpha=1;
+      paint(acc,w,h);
+    } else {
+      renderer.render(scene,camera);
+      paint(renderer.domElement,gl.drawingBufferWidth,gl.drawingBufferHeight);
+    }
   } finally {
     renderer.setDrawingBufferSize(oldSize.x,oldSize.y,oldRatio);
     renderer.render(scene,preview);

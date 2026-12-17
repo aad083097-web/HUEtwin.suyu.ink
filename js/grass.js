@@ -2,7 +2,8 @@ import { CAMPUS_DETAIL_RANGE } from './render-range.mjs';
 // 草坪细节和远景草簇共用原有校园地表查询。
 import * as THREE from 'three';
 import { bladeTuft } from './campus-art.js';
-import { patchMaterial } from './materialFx.js';
+import { patchMaterial } from './materialFx.js?v=20261217-jlu7';
+import { tierOf } from './quality-tiers.mjs';
 
 /** 一丛草：6 片低矮的草叶，共 6 个三角面 */
 function tuftGeometry() {
@@ -86,7 +87,8 @@ export function createGrass(heightAt, surfaceAt, meadowAt, waterAt, { mobile = f
     + (Math.ceil(NEAR_MAX*CAMPUS_DETAIL_RANGE / STEP) + 2) ** 2
     + (Math.ceil(2 * FAR_MAX / (STEP * COARSE)) + 2) ** 2;
   // 传了 grass（Synty 的 SM_Env_Grass_01）就用真草网格；没传退回程序生成的草簇
-  const mat = grass?.material ?? new THREE.MeshStandardMaterial({ color: '#6c983b', roughness: .97, side: THREE.DoubleSide });
+  const mat = grass?.material ?? new THREE.MeshStandardMaterial({ color: '#6c983b', roughness: 1, metalness: 0, envMapIntensity: 0, side: THREE.DoubleSide });
+  if (mat.isMeshStandardMaterial) { mat.roughness = 1; mat.metalness = 0; mat.envMapIntensity = 0; }
   if (!grass) patchMaterial(mat, 'grass');
   // 手机上把裁切阈值抬一点：草叶边缘多切掉一圈像素，双面 alpha 卡片的 overdraw 直接少一截
   if (mobile) mat.alphaTest = Math.max(mat.alphaTest ?? 0, .45);
@@ -133,7 +135,7 @@ export function createGrass(heightAt, surfaceAt, meadowAt, waterAt, { mobile = f
   const flowering={value:0};
   const flowerColors=['#fff8e9','#f1b6ce','#d4cbff','#ffe7a6'].map(color=>new THREE.Color(color));
   if (mobile && flowersEnabled) {
-    const petals=new THREE.MeshStandardMaterial({vertexColors:true,roughness:.94,side:THREE.DoubleSide});
+    const petals=new THREE.MeshStandardMaterial({vertexColors:true,roughness:1,metalness:0,envMapIntensity:0,side:THREE.DoubleSide});
     patchMaterial(petals);
     addPlantSway(petals,wind);
     const compile=petals.onBeforeCompile;
@@ -162,6 +164,7 @@ export function createGrass(heightAt, surfaceAt, meadowAt, waterAt, { mobile = f
   const matrix = new THREE.Matrix4();
   let lastX = Infinity, lastZ = Infinity;
   let nearRadius = mobile?20:NEAR_MAX, farRadius = mobile?62:FAR_MAX, nearDetail = 0, lastWind = -Infinity;
+  let density = 1;   // 草密度：流畅 40% / 均衡 70% / 高画质与电影 100%
   // 重建距离：手机挪 8 米才重算一遍，桌面 6 米；再加最小间隔，避免走路时每帧都在铺草
   const REBUILD = mobile ? 8 : 6;
   const MIN_INTERVAL = mobile ? 220 : 0;
@@ -183,7 +186,8 @@ export function createGrass(heightAt, surfaceAt, meadowAt, waterAt, { mobile = f
     lastX=Infinity;
   }
 
-  function setQuality(level) {
+  function setQuality(level, mode) {
+    density = mode ? tierOf(mode).grassDensity ?? 1 : 1;
     if (mobile) {
       nearRadius = [16,20,25][level];
       farRadius = [46,62,80][level];
@@ -248,6 +252,7 @@ export function createGrass(heightAt, surfaceAt, meadowAt, waterAt, { mobile = f
       for (let i = Math.floor((p.x - radius) / grid); i <= Math.ceil((p.x + radius) / grid); i++) {
         for (let j = Math.floor((p.z - radius) / grid); j <= Math.ceil((p.z + radius) / grid); j++) {
           const hash = (Math.imul(i * stride, 73856093) ^ Math.imul(j * stride, 19349663)) >>> 0;
+          if (density < 1 && ((hash >>> 21) & 255) / 255 >= density) continue;
           const x = (i * stride + ((hash & 255) / 255 - .5) * .8) * STEP;
           const z = (j * stride + (((hash >>> 8) & 255) / 255 - .5) * .8) * STEP;
           const distance = (p.x - x) ** 2 + (p.z - z) ** 2;

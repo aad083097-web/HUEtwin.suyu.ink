@@ -10,12 +10,15 @@ import {
   drawScaleFor,
   fullHDScale,
   maxScaleForBuffer,
+  maxLongForShortSide,
+  longSideScale,
   MODE_SHORT_SIDE,
+  MODE_MAX_LONG,
   DESKTOP_RATIO_CAP,
-} from './render-scale.mjs?v=20261215-snow';
-import { createPerformance, MODE_NAMES, QUALITY_MODES, DEFAULT_MODE } from './quality-adaptive.mjs?v=20261215-snow';
+} from './render-scale.mjs?v=20261217-jlu7';
+import { createPerformance, MODE_NAMES, QUALITY_MODES, DEFAULT_MODE } from './quality-adaptive.mjs?v=20261217-jlu7';
 
-export { createPerformance, MODE_NAMES, MODE_SHORT_SIDE, QUALITY_MODES, DEFAULT_MODE };
+export { createPerformance, MODE_NAMES, MODE_SHORT_SIDE, MODE_MAX_LONG, QUALITY_MODES, DEFAULT_MODE };
 
 /** 最近一次因 GPU 上限被夹住的比例，供调试/回报；未被夹则为 null。 */
 export let lastScaleClamp = null;
@@ -41,7 +44,9 @@ export function resizeRenderer(
   }
   const maxScale = maxScaleForBuffer(maxBuf, innerWidth, innerHeight);
 
-  let scale = drawScaleFor({
+  // 各档长边预算（866/1040/1248/1560）：宽屏上只按短边算会把长边撑爆，这里再夹一道。
+  const longCap = mobile ? Infinity : longSideScale(maxLongForShortSide(targetShortSide), innerWidth, innerHeight);
+  let scale = Math.min(longCap, drawScaleFor({
     shortSide: Math.min(innerWidth, innerHeight),
     dpr: devicePixelRatio || 1,
     mobile,
@@ -52,7 +57,7 @@ export function resizeRenderer(
     ratioCap,
     allowExceedDpr,
     maxScale,
-  });
+  }));
   const wanted = drawScaleFor({
     shortSide: Math.min(innerWidth, innerHeight),
     dpr: devicePixelRatio || 1,
@@ -73,7 +78,7 @@ export function resizeRenderer(
   // 那会让「站着不动」变成全场最卡的时刻，正好和待机降帧的初衷相反。
   if (idle) {
     const idleCap = allowExceedDpr ? ratioCap : Math.min(devicePixelRatio || 1, mobile ? 1.65 : ratioCap);
-    scale = Math.min(scale * 1.15, idleCap, maxScale);
+    scale = Math.min(scale * 1.15, idleCap, maxScale, longCap);
   }
   scale = Math.min(scale, fullHDScale(innerWidth, innerHeight));
   const current = renderer.getSize(new Vector2());

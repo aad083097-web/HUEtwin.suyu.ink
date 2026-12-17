@@ -4,16 +4,16 @@
 // 坐标约定：模型不做任何缩放/平移，场景坐标与库里的 x/z 完全一致（米制，x 东西、z 南北、y 高度）。
 // 投放物是「真的」：树木走游戏同款 ez-tree，路灯走游戏同款灯杆，自定义模型走 GLB，
 // 落一次点场景里就多一棵树/一盏灯，所见即所得。
-import './fog.js?v=20261212-lights';
+import './fog.js?v=20261216-snow9';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
-import { loadCampus, LIBRARY_PLAZA_LAWN } from './model.js?v=20261215-snow6';
-import { applyRoadSurfaces } from './road-surfaces.js';
+import { loadCampus, LIBRARY_PLAZA_LAWN } from './model.js?v=20261217-jlu7';
+import { applyRoadSurfaces } from './road-surfaces.js?v=20261216-midsummer4';
 import { loadGroundMaps } from './pureNatureAssets.js?v=20261211-lakeside';
-import { applyPureSurfaces, PURE_WATER, shapeCampusLake } from './pureNatureSurfaces.js?v=20261215-snow';
+import { applyPureSurfaces, PURE_WATER, shapeCampusLake } from './pureNatureSurfaces.js?v=20261216-midsummer3';
 import { createPlantGround } from './plantGround.js?v=20261215-snow2';
 import { looksLawn } from './lawn-surface.mjs?v=20261215-snow';
-import { fx } from './materialFx.js';
+import { fx } from './materialFx.js?v=20261217-jlu7';
 import { createTrees } from './trees.js';
 import { spaceCampusTrees } from './tree-spacing.mjs';
 import { addCampusHedges, isHedgePlaceholder } from './campusHedges.js?v=20261215-snow';

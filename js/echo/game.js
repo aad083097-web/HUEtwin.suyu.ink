@@ -6,9 +6,14 @@ import * as THREE from 'three';
 import { PLACES, PLACE, KINDS, CHALLENGE, STORY_SITES } from './world.mjs';
 import { createWorld } from './scene.js';
 import { createLakeBoats } from './lake-boats.js';
-import { createActors } from './actors.js?v=20261212-dorm17';
+import { createActors } from './actors.js?v=20261217-jlu7';
+import { registerExtraLight } from '../quality-lights.js?v=20261217-jlu7';
+import { createJluSwans } from './jlu-swans.js?v=20261217-jlu7';
+import { createJluCrowd } from './jlu-crowd.js?v=20261217-jlu7';
+import { createJluFolio } from './jlu-folio.js?v=20261217-jlu7';
+import { createJluRideUI } from './jlu-ride-ui.js?v=20261217-jlu7';
 import { createMinimap } from './minimap.js?v=model-7d2b17d1';
-import { createMenus } from './menus.js?v=20261215-snow5';
+import { createMenus } from './menus.js?v=20261216-midsummer1';
 import { createLife, lakeBank } from './life.js';
 import { createCampusWallet } from './campus-vitals.js';
 import { createCampusAnimals } from './campus-animals.js';
@@ -17,16 +22,16 @@ import { createDeveloping } from './developing.mjs';
 import { DEVELOPING_CAST } from './developing-data.mjs';
 import { createDevelopingSet } from './developing-set.js';
 import { SPEAKERS } from './story-data.js';
-import { mountInterface, menuShortcuts, pages } from './interface.js?v=20261212-dorm17';
-import { renderPhoto, renderStoryPhoto, writePhoto, readPhoto, removePhoto, downloadPhoto } from './photo.js';
+import { mountInterface, menuShortcuts, pages } from './interface.js?v=20261216-drone1';
+import { renderPhoto, renderStoryPhoto, writePhoto, readPhoto, removePhoto, downloadPhoto } from './photo.js?v=20261216-drone1';
 import { compressPhoto, compressToDataUrl } from './image-compress.js';
 import { createCodex } from './codex-store.js';
 import { createStoryPoints } from './story-points.js';
 import { POINTER_LOCK_FAILURE } from './wechat.js';
-import { createFreeCamera } from './free-camera.js';
+import { createFreeCamera } from './free-camera.js?v=20261216-drone1';
 import { bindTouchControls } from './touch-controls.js';
 import { createServices } from './services.js';
-import { createLive } from './live.js';
+import { createLive } from './live.js?v=20261216-lakefix1';
 import { confirmWorldSwitch, entryWorldMode } from './world-mode.mjs';
 import { saveProfile, loadProfile } from './appearance.js';
 import { createSocial } from './social.js';
@@ -147,6 +152,7 @@ export async function startEcho(twin, { beginStory: startOnEntry = true } = {}) 
     }).catch(error=>{say(error.message);return false;}).finally(()=>{adopting=undefined;});
     return adopting;
   }
+  let folio=null, rideUI=null;
   const state={visitor:null,boards:[seed],routes:[],journal:[],quest:null,route:null,ai:false,
     bike:null,closest:PLACE.gate,resources:{wood:0,parts:0},collected:new Set(),visited:new Set(),
     best:0,challengeRecords:{},photos:[],routeDraft:null,conversation:[],life:{},fieldwork:{},utility:false};
@@ -239,7 +245,7 @@ export async function startEcho(twin, { beginStory: startOnEntry = true } = {}) 
     onBike(ray,player) {
       if (paused()||inMission()||state.bike||state.utility||boats.active) return false;
       const bike=world.pickRoadside(ray,player);
-      return bike ? mount(bike) : false;
+      return bike ? scanAndMount(bike) : false;
     },
     onPeer(ray) {return social.interactWithPeer(ray);},
     onAnimal(ray) {
@@ -258,6 +264,19 @@ export async function startEcho(twin, { beginStory: startOnEntry = true } = {}) 
     },
     onPet() {if(!paused()&&!inMission()&&!state.bike&&!state.utility){codex.track({interactions:1});menus.pet();}},
   });
+
+  // JLU Campus 风格黑天鹅：在精工湖里游水、定时上岸、靠近并面向时回应招呼
+  const swans = createJluSwans({
+    scene, model: walk.model, walk, requestRender, camera: twin.camera,
+    audioUrl: new URL('../../assets/jlu/swan.mp3', import.meta.url).href,
+  });
+  twin.jluSwans = swans;
+  // JLU 校园人流：步行上学 / 骑车 / 看手机 / 长椅读书 / 食堂人流 / 操场跑步
+  const jluCrowd = createJluCrowd({
+    scene, model: walk.model, walk, requestRender, seats: twin.seats, content: twin.content, time,
+    mode: twin.performance?.mode,
+  });
+  twin.jluCrowd = jluCrowd;
   const minimap=createMinimap(()=>menus.open('explore'),byId('echo-mobile-left'));
   minimap.element.insertAdjacentHTML('beforeend',`
     <div class="echo-wallet-hud">
@@ -277,7 +296,15 @@ export async function startEcho(twin, { beginStory: startOnEntry = true } = {}) 
       walk.inputPaused=previousPause;
     }
   }
-  const live=createLive({scene,walk,world,requestRender,worldHost,playInstance,offline:progress.offline,onReplaced:enterOffline,
+  function announceBike(key,position) {
+    audio.bikeAlert(key,()=>{
+      const p=position(), listener=walk.pose();
+      const dx=p.x-listener.x, dz=p.z-listener.z;
+      const distance=Math.hypot(dx,dz), angle=THREE.MathUtils.degToRad(listener.bearing);
+      return {distance,side:(dx*Math.cos(angle)+dz*Math.sin(angle))/Math.max(2,distance)};
+    });
+  }
+  const live=createLive({announceBike,scene,walk,world,requestRender,worldHost,playInstance,offline:progress.offline,onReplaced:enterOffline,
     onAppearance:model=>actors.setAppearance(model),
     // 公共世界握手被拒（多数是没登录）：直接给出登录入口，登录完成后自动重连
     onNeedLogin:async()=>{
@@ -424,7 +451,7 @@ export async function startEcho(twin, { beginStory: startOnEntry = true } = {}) 
   async function readGamePhoto(id) {
     return offlinePhotos.get(id) || readPhoto(id);
   }
-  async function capturePhoto(camera,preview,landscape,subject) {
+  async function capturePhoto(camera,preview,landscape,subject,options) {
     const step=developing.photoStep(walk.pose());
     if(step) {
       const points=developingPhotoSubjects(step);
@@ -465,7 +492,8 @@ export async function startEcho(twin, { beginStory: startOnEntry = true } = {}) 
     const pose=walk.pose();
     const filename='校园回声 · '+place+' · '+new Date().toISOString().replace(/[:.]/g,'-')+'.jpg';
     const id=crypto.randomUUID?.()??Date.now().toString(36);
-    const result=renderPhoto(twin.renderer,twin.scene,camera,preview,landscape,place);
+    const result=await renderPhoto(twin.renderer,twin.scene,camera,preview,landscape,place,options);
+    if(!result) return undefined;
     // 4K 原图只在本机内存里存在一下：先压成 1080P、100 KB 以内再落地。
     const blob=await compressPhoto(await result.original);
     const thumb=await compressToDataUrl(result.preview,{longEdge:1280,shortEdge:720,maxBytes:60*1024}).catch(()=>result.preview);
@@ -487,13 +515,23 @@ export async function startEcho(twin, { beginStory: startOnEntry = true } = {}) 
       return twin.touchMode?mobileReview('本机相册空间不足，请在此页分享或保存。'):'1080P 照片已下载，校园相册空间不足。';
     }
     for (const shot of original.slice(7)) if (shot.id) removeGamePhoto(shot.id);
+    try {
+      folio?.recordPhoto({
+        id, place, placeId, pose, thumb, filename,
+        meta:`${season}季 · ${weatherLabel} · ${timeLabel}`,
+        season:calendar.season ?? folioEnv().season,
+        weather:calendar.weather ?? folioEnv().weather,
+        hours:Number.isFinite(calendar.hours)?calendar.hours:folioEnv().hours,
+        day:calendar.day,
+      });
+    } catch(error) { console.warn('[手册] 记录照片失败',error); }
     // 图鉴只认「自己举相机拍到的楼」，剧情任务的取景不算收集。
     if(!subject&&placeId) codex.recordShot({id:placeId,name:place},
       {season:calendar.season,weather:calendar.weather,hours:calendar.hours,day:calendar.day},blob);
     return twin.touchMode?mobileReview(progress.offline?'照片暂存在本页，可分享或保存到设备。':'已保存到校园相册。'):null;
   }
   const filming=createFreeCamera(twin,byId('echo-camera-hud'),capturePhoto,actors);
-  const movementPaused=()=>entryProfilePending||walk.inputPaused||filming.active||filming.photoActive||document.hidden||twin.orientationBlocked();
+  const movementPaused=()=>entryProfilePending||walk.inputPaused||filming.active||filming.photoActive||document.hidden||twin.orientationBlocked()||Boolean(folio?.isOpen?.())||Boolean(rideUI?.scanning?.());
   const paused=()=>dialog.open||movementPaused();
   function toggleFilm() {
     if(filming.active) {filming.close();return;}
@@ -502,6 +540,15 @@ export async function startEcho(twin, { beginStory: startOnEntry = true } = {}) 
     if(paused()) return;
     touch?.reset();
     filming.open(actors.viewCamera());
+  }
+  // N 键：从走路状态直接放无人机（自由视角里由 free-camera 自己处理 N）
+  function toggleDrone() {
+    if(filming.active||filming.photoActive) return;
+    if(worldFlight||walk.actorFishing||social.state.sheet||entryProfilePending||twin.orientationBlocked()) return;
+    if(dialog.open) dialog.close();
+    if(paused()) return;
+    touch?.reset();
+    filming.toggleDrone();
   }
   const touch=twin.touchMode?bindTouchControls(walk,filming,()=>say(actors.cycleView()),actors.inspectTap):null;
   const clickTone=event=>{
@@ -516,6 +563,32 @@ export async function startEcho(twin, { beginStory: startOnEntry = true } = {}) 
     clearTimeout(noticeTimer);noticeTimer=setTimeout(()=>{el.hidden=true;},duration);
   };
   const reportError=error=>say(error?.message||'操作暂未完成');
+  // JLU 风格漫游手册：照片寻迹 / 地标集章 / 相册与记忆地图
+  const folioEnv=()=>{
+    const sample=twin.clock?.sample?.()??{};
+    const season=twin.season?.key??sample.season??'';
+    return {
+      season,
+      seasonLabel:twin.season?.label??season,
+      weather:twin.weather?.key??sample.weather??weather.key,
+      hours:Number.isFinite(sample.hours)?sample.hours:time.hours,
+    };
+  };
+  folio=createJluFolio({
+    getPose:()=>walk.pose(),
+    getEnv:folioEnv,
+    getExistingPhotos:()=>state.photos??[],
+    onNotice:text=>say(text,3600),
+    onTeleport(pose){
+      if(!pose||!Number.isFinite(pose.x)||!Number.isFinite(pose.z)) return false;
+      walk.keys.clear();
+      try{ walk.landAt({x:pose.x,z:pose.z,bearing:pose.bearing??0,pitch:0}); }catch(error){ console.warn('[手册] 回到机位失败',error); return false; }
+      requestRender(); return true;
+    },
+  });
+  twin.jluFolio=folio;
+  rideUI=createJluRideUI({onNotice:text=>say(text)});
+  twin.jluRideUI=rideUI;
   let syncing=null, syncedAt=0;
   const merge=(list,incoming)=>{
     const map=new Map(list.filter(Boolean).map(item=>[item.id,item]));
@@ -649,6 +722,7 @@ export async function startEcho(twin, { beginStory: startOnEntry = true } = {}) 
     walk.bikeBrakeSpeed=0;
     if (place.yaw!==undefined) walk.bikeYaw=place.yaw;
     world.rider(true,place.id);
+    announceBike('self',()=>walk.pose());
     document.body.classList.add('echo-riding');
     byId('echo-speed').hidden=true;
     byId('echo-bell').hidden=false;
@@ -657,7 +731,23 @@ export async function startEcho(twin, { beginStory: startOnEntry = true } = {}) 
       : (twin.touchMode?'摇杆向前踩踏，向后刹停后倒车。也可以按住刹车按钮。':'W / ↑ 踏车 · 空格刹车 · S / ↓ 刹停后倒车 · F 下车 · B 车铃'));
     return true;
   };
+  const scanAndMount=(place,parking=null,{onMounted=null}={})=>{
+    if(!place) return false;
+    if(rideUI?.scanning?.()) return false;
+    const finish=()=>{
+      const ok=mount(place,parking);
+      if(ok) { rideUI?.board(); onMounted?.(); }
+      return ok;
+    };
+    // 每次都走扫码动作：角色掏手机对准车身扫码约 1.25 秒，完成后自动上车
+    rideUI?.scan({
+      hint:place.scooter?'掏出手机，对准车身二维码扫码开锁…':'掏出手机，对准车锁二维码扫码开锁…',
+      onDone:finish,
+    });
+    return true;
+  };
   const dismount=(returnBike=false,silent=false,crashSide=0)=>{
+    if(state.bike) rideUI?.alight();
     if(!state.bike) {
       if(returnBike&&unmounted) {
         world.cancelBikeDrop(unmounted.phase);
@@ -666,7 +756,7 @@ export async function startEcho(twin, { beginStory: startOnEntry = true } = {}) 
       }
       return;
     }
-    let stepOff=null;
+    let stepOff=null, speaker=walk.pose();
     if(!returnBike) {
       const p=walk.pose();
       const bearing=walk.bicycleBearing;
@@ -675,6 +765,7 @@ export async function startEcho(twin, { beginStory: startOnEntry = true } = {}) 
         ? (findClearBikeSpot(p, {x:p.x-Math.sin(direction)*1.6, z:p.z+Math.cos(direction)*1.6}) || p)
         : p;
       const parking={phase:state.bike,x:safePark.x,z:safePark.z,bearing};
+      speaker=parking;
       const roadside=walk.electricBike||state.bike.startsWith('roadside:')||state.bike.startsWith('placement-');
       const speed=coastSpeed();
       if(speed||crashSide||!walk.grounded) world.dropBike(parking,crashSide?0:speed,crashSide);
@@ -691,6 +782,7 @@ export async function startEcho(twin, { beginStory: startOnEntry = true } = {}) 
         }
       }
     } else unmounted=null;
+    announceBike('self',()=>speaker);
     state.bike=null;walk.riding=false;walk.electricBike=false;walk.bikeCrash=null;walk.bikeReversing=false;walk.driveSpeed=walk.bikeSpeed=0;
     brakeSoundActive=false;
     walk.keys.clear();
@@ -1509,6 +1601,8 @@ export async function startEcho(twin, { beginStory: startOnEntry = true } = {}) 
   const nightFill=new THREE.HemisphereLight(0xbed0f3,0x655646,0);
   // Update intensities without changing the scene's shader light counts.
   scene.add(camera,nightFill);
+  // 黄昏补光属于氛围灯：只随电影档点亮，其余档位靠发光材质与路灯光晕
+  registerExtraLight(nightFill);
   flashlight.position.set(0,-.12,-.10);
   flashlight.target.position.set(0,-.18,-5);
   camera.add(flashlight,flashlight.target);
@@ -1526,25 +1620,60 @@ export async function startEcho(twin, { beginStory: startOnEntry = true } = {}) 
     event.preventDefault();
     dialog.close();
   });
-  /** 坐到一个能坐的摆件上：坐在离玩家最近的那一侧，脸朝桌心 */
+  /** 坐到一个能坐的摆件上：对齐模型自身朝向，落在长椅座面中央、避开靠背与扶手，正对桌心 */
   function sitDown(seat) {
     if (walk.sitting) return;
     if (walk.flying) walk.setFlight(false);
     const pose = walk.pose();
     let dx = pose.x - seat.centerX, dz = pose.z - seat.centerZ;
     let len = Math.hypot(dx, dz);
-    if (len < .15) { dx = 0; dz = 1; len = 1; }        // 站在正中时默认坐到南侧
-    const ux = dx / len, uz = dz / len;
-    const edgeX = Math.abs(ux) > 1e-4 ? seat.halfX / Math.abs(ux) : Infinity;
-    const edgeZ = Math.abs(uz) > 1e-4 ? seat.halfZ / Math.abs(uz) : Infinity;
-    const edge = Math.min(edgeX, edgeZ);
-    // 坐在外框边上，不要坐到模型正中（正中会顶在桌肚子里，什么都看不见）
-    const seatX = seat.centerX + ux * Math.max(.16, edge * .96);
-    const seatZ = seat.centerZ + uz * Math.max(.16, edge * .96);
-    // 座面高度按模型总高的 42% 估，夹在 0.35～0.55 米之间；眼睛再抬高 0.55 米
-    const seatY = seat.floorY + Math.min(.55, Math.max(.35, seat.height * .42));
-    const bearing = Math.atan2(-ux, uz) * 180 / Math.PI;
-    walk.sitAt({ x: seatX, z: seatZ, height: seatY + .55, bearing });
+    if (len < .15) { dx = 0; dz = 1; len = 1; }
+    const yaw = -THREE.MathUtils.degToRad(Number.isFinite(seat.bearing) ? seat.bearing : 0);
+    const cy = Math.cos(yaw), sy = Math.sin(yaw);
+    // 把玩家相对位置旋回摆件未旋转时的局部坐标 (lx, lz)
+    const lx = dx * cy - dz * sy;
+    const lz = dx * sy + dz * cy;
+    const hx = Math.max(.2, seat.halfX || .5), hz = Math.max(.2, seat.halfZ || .5);
+    const minH = Math.min(hx, hz), maxH = Math.max(hx, hz);
+    let localSeatX = 0, localSeatZ = 0, faceLocalX = 0, faceLocalZ = -1;
+    if (minH >= .55 && maxH >= 1.0) {
+      // 桌椅组合（中间桌子 + 两侧对坐长椅）：宽轴为两椅间距，窄轴为长椅长度
+      if (hx >= hz) {
+        const side = lx >= 0 ? 1 : -1;
+        localSeatX = side * hx * .74;                             // 精准落在木凳座板中线（桌面 0~0.33、腿部空隙 0.33~0.62、座板 0.65~0.88、靠背 0.88~1.0）
+        localSeatZ = THREE.MathUtils.clamp(lz, -hz * .45, hz * .45); // 避开两端木扶手
+        faceLocalX = -side; faceLocalZ = 0;
+      } else {
+        const side = lz >= 0 ? 1 : -1;
+        localSeatZ = side * hz * .74;
+        localSeatX = THREE.MathUtils.clamp(lx, -hx * .45, hx * .45);
+        faceLocalX = 0; faceLocalZ = -side;
+      }
+    } else {
+      // 单条独立长椅：窄轴为进深，宽轴为椅长，落在座板中心偏前、朝外就座
+      if (hx >= hz) {
+        const side = lz >= 0 ? 1 : -1;
+        localSeatZ = side * hz * .15;
+        localSeatX = THREE.MathUtils.clamp(lx, -hx * .55, hx * .55);
+        faceLocalX = 0; faceLocalZ = side;
+      } else {
+        const side = lx >= 0 ? 1 : -1;
+        localSeatX = side * hx * .15;
+        localSeatZ = THREE.MathUtils.clamp(lz, -hz * .55, hz * .55);
+        faceLocalX = side; faceLocalZ = 0;
+      }
+    }
+    // 旋回校园世界坐标（Three rotation.y = yaw: wx = lx*cos + lz*sin, wz = -lx*sin + lz*cos）
+    const seatX = seat.centerX + localSeatX * cy + localSeatZ * sy;
+    const seatZ = seat.centerZ - localSeatX * sy + localSeatZ * cy;
+    const faceX = faceLocalX * cy + faceLocalZ * sy;
+    const faceZ = -faceLocalX * sy + faceLocalZ * cy;
+    // 实测座板顶面，再给坐姿髋骨与腿部网格留出厚度。
+    const seatHeight = (seat.measureSeat?.(seatX,seatZ) ?? seat.height*.5) + .065;
+    const seatY = seat.floorY + seatHeight;
+    const bearing = Math.atan2(faceX, -faceZ) * 180 / Math.PI;
+    walk.sitAt({ x: seatX, z: seatZ, floorY: seat.floorY, seatHeight, height: seatY + .58, bearing, pitch: -10 });
+    rideUI?.sit();
     audio.cue('interact');
     requestRender();
     return true;
@@ -1553,6 +1682,7 @@ export async function startEcho(twin, { beginStory: startOnEntry = true } = {}) 
   function standUp() {
     if (!walk.sitting) return false;
     walk.standUp();
+    rideUI?.stand();
     requestRender();
     return true;
   }
@@ -1804,7 +1934,7 @@ export async function startEcho(twin, { beginStory: startOnEntry = true } = {}) 
     }
     const handlers={
       Escape:()=>{if(!walk.locked) byId('echo-mobile-menu').click();},
-      KeyI:toggleFilm,KeyV:()=>say(actors.cycleView()),
+      KeyI:toggleFilm,KeyV:()=>say(actors.cycleView()),KeyN:toggleDrone,
       KeyB:ringBell,
       KeyT:()=>{if(!event.shiftKey&&!paused()) quickJump();},
     };
@@ -2038,7 +2168,9 @@ export async function startEcho(twin, { beginStory: startOnEntry = true } = {}) 
   })().catch(reportError);
   if(auth.getHandoffMessage()) say(auth.getHandoffMessage());
   let nextPositionSave=0, lastAnimalTick, nextAchTrack=0, lastAchPos=null;
+  let tickStats={actors:0,activities:0,live:0,animals:0,services:0};
   function tick(now,dt) {
+    const parts={actors:0,activities:0,live:0,animals:0,services:0};
     if(now>=nextAchTrack&&!document.hidden&&!entryProfilePending) {
       const elapsed=nextAchTrack?Math.min(3,(now-(nextAchTrack-1000))/1000):0;
       nextAchTrack=now+1000;
@@ -2079,8 +2211,10 @@ export async function startEcho(twin, { beginStory: startOnEntry = true } = {}) 
     }
     filming.tick(dt);
     touch?.update();
+    let partStart=performance.now();
     services.tick(dt,movementPaused());
     boats.tick(dt,movementPaused());
+    parts.services+=performance.now()-partStart;
     world.updateDroppedBikes(now,dt);
     world.updateIceBikes(now);
     if(unmounted?.sunk) unmounted=null;
@@ -2113,11 +2247,20 @@ export async function startEcho(twin, { beginStory: startOnEntry = true } = {}) 
         }
       }
     }
+    partStart=performance.now();
     actors.tick(now,dt,{hours:time.hours,weather:weather.key},worldFlight?.camera||(filming.active||filming.photoActive?filming.camera:null));
+    // 无人机视角下人物留在原地：第一人称平时会把自己藏起来，这里要让人看见
+    if(filming.drone&&walk.active) actors.player.visible=true;
+    parts.actors+=performance.now()-partStart;
     if(STORY_ENABLED) developingSet.tick(dt);
+    partStart=performance.now();
     campusActivities.tick(now,dt);
+    parts.activities+=performance.now()-partStart;
     tickWorldFlight(now);
+    partStart=performance.now();
     live.tick(now,dt);
+    parts.live+=performance.now()-partStart;
+    audio.updateBikeAlerts();
     // 别人的脚步 / 车链 / 发动机 / 水声：按距离衰减、按方位分左右
     audio.remoteMoves(live.moves());
     // 别人的脚印 / 车辙：公共世界里也看得见（雪厚的时候才画，雪化了自动淡掉）
@@ -2134,10 +2277,17 @@ export async function startEcho(twin, { beginStory: startOnEntry = true } = {}) 
     const q=state.quest;
     const isPaused=paused();
     const pose=walk.pose();
-    if (!dialog.open||lastAnimalTick===undefined||now-lastAnimalTick>=100) {
+    swans.tick(now, dt);
+    jluCrowd.tick(now, dt);
+    folio?.tick(now);
+    const animalInterval = twin.performance?.tier?.animalTick ?? 100;   // 200/150/100/100ms
+    if (!dialog.open||lastAnimalTick===undefined||now-lastAnimalTick>=animalInterval) {
+      partStart=performance.now();
       animals.tick(now,dt,pose,isPaused);
+      parts.animals+=performance.now()-partStart;
       lastAnimalTick=now;
     }
+    tickStats=parts;
     const animal=menus.activeAnimal();
     const npc=menus.activeNpc();
     const npcPosition=npc&&actors.npcPosition(npc);
@@ -2247,11 +2397,11 @@ export async function startEcho(twin, { beginStory: startOnEntry = true } = {}) 
         if(returning) offer('return-cart','归还巡检车',()=>leaveCart({returning:true}),HUBS.workshop,7.5,'vehicle-service');
       } else if (unmounted&&world.bicycleReady(unmounted.phase)&&dist(current,unmounted)<6) {
         const parking=unmounted;
-        offer('parked','骑上自行车',()=>mount(PLACE[parking.phase],parking),parking,5.8,'board');
+        offer('parked','扫码骑上自行车',()=>scanAndMount(PLACE[parking.phase],parking),parking,5.8,'board');
       }
       if(inMission()) {
         if(q?.index===0&&station?.id==='gate'&&!state.bike&&world.bicycleReady(station.id)&&unmounted?.phase!==station.id) {
-          offer('departure','借车出发',()=>{if(mount(station))advance(station);},{x:station.bike[0],z:station.bike[1]},6.5,'board');
+          offer('departure','扫码借车出发',()=>scanAndMount(station,null,{onMounted:()=>advance(station)}),{x:station.bike[0],z:station.bike[1]},6.5,'board');
         } else if(goal&&dist(current,goal)<(q?.race?20:13)&&(!q||state.bike)) {
           const label=q?.race?'打卡':state.route?'找到线索':q.index===1?'读路标，选路线':
             q.index===3?'交付包裹':q.checkpoint?'拾取包裹':'通过检查点';
@@ -2266,18 +2416,18 @@ export async function startEcho(twin, { beginStory: startOnEntry = true } = {}) 
           (['talk','npc'].includes(goal?.step?.t)?goal.step.who||goal.step.npc:null));
         if(storyAction) offer('story',storyAction.label,storyAction.run,goal,Math.min(goal?.r??6,9),questSpeaker?'npc':'story');
         if(STORY_ENABLED&&canWaitForStars(current)) offer('wait','在坡上等到晴夜',waitForStars,story.goal(),9,'story');
-        if(station&&world.bicycleReady(station.id)&&unmounted?.phase!==station.id&&!state.bike&&!state.utility) offer('bike','借自行车',()=>mount(station),{x:station.bike[0],z:station.bike[1]},6.5,'board');
+        if(station&&world.bicycleReady(station.id)&&unmounted?.phase!==station.id&&!state.bike&&!state.utility) offer('bike','扫码借自行车',()=>scanAndMount(station),{x:station.bike[0],z:station.bike[1]},6.5,'board');
         if(!state.bike&&!state.utility) {
           boats.check(current,offer);
           for (const bike of world.nearbyRoadside(current)) {
-            offer(bike.id,bike.scooter?'骑上电单车':'骑上小黄车',()=>mount(bike),bike,4.5,'board');
+            offer(bike.id,bike.scooter?'扫码骑上电单车':'扫码骑上小黄车',()=>scanAndMount(bike),bike,4.5,'board');
           }
           // 倒地/滑出去的车也能扶起来骑（否则它们会一直卡在 droppedBikes 里，永远骑不了）
           for (const bike of world.droppedNear?.(current,3.6) || []) {
             if (world.nearbyRoadside(current).some(item=>item.id===bike.phase)) continue;
-            offer('lift-'+bike.id,'扶起自行车',()=>{
+            offer('lift-'+bike.id,'扶起并扫码骑上',()=>{
               world.cancelBikeDrop(bike.id);
-              mount(bike);
+              scanAndMount(bike);
             },bike,3.6,'board');
           }
           for(const {npc,pos} of actors.nearby(current)) {
@@ -2287,6 +2437,13 @@ export async function startEcho(twin, { beginStory: startOnEntry = true } = {}) 
             for(const animal of animals.nearby(current)) {
               if(animal.kind==='cat') offer('campus-'+animal.id,'与猫互动',()=>menus.animal(animal),animal,5,'cat');
               else offer('campus-'+animal.id,'互动 · '+animal.name,()=>menus.animal(animal),animal,5,'animal');
+            }
+            {
+              const swanCam = worldFlight?.camera || (filming.active || filming.photoActive ? filming.camera : null) || twin.camera;
+              if (swans.canGreet(current, swanCam)) {
+                const swanPos = swans.nearestPose(current);
+                offer('jlu-swan','和天鹅打个招呼',()=>swans.greet(walk.pose(), swanCam),swanPos,24,'swan');
+              }
             }
             for(const peer of social.nearbyInteractions(current)) {
               offer(peer.id,peer.label,peer.run,peer.position,7,'npc');
@@ -2320,5 +2477,5 @@ export async function startEcho(twin, { beginStory: startOnEntry = true } = {}) 
   // 调试/自动化用：直接打开设置面板（画质、模型、音量都在这里）
   twin._openPauseMenu=()=>menus.open('pause');
   missionDisplay();
-  return {tick,paused,state,viewCamera:()=>worldFlight?.camera||filming.camera||actors.viewCamera(),filming,actors,minimap,story,services,audio,storyPoints,animals,boats,setActivityPropsVisible,setVehiclesVisible};
+  return {tick,paused,state,tickStats:()=>tickStats,viewCamera:()=>worldFlight?.camera||filming.camera||actors.viewCamera(),filming,actors,minimap,story,services,audio,storyPoints,animals,boats,setActivityPropsVisible,setVehiclesVisible};
 }

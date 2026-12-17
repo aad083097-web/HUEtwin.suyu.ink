@@ -25,6 +25,8 @@ uniform float uGlowK, uCover, uHigh, uDensity, uTowers, uOvercast, uNight, uGain
 uniform float uDenseFog;
 uniform float showSunDisc, time, uDetail;
 uniform sampler2D uNoise;
+uniform sampler2D uSkyPano;
+uniform float uSkyPanoMix;
 
 // ---------- 噪声 ----------
 float vnoise(vec2 p) {
@@ -154,6 +156,15 @@ void main() {
     float h10 =  t3 - 2.0 * t2 + t;
     float h01 = -2.0 * t3 + 3.0 * t2;
     col = h00 * uMid + h10 * span * skyM + h01 * uZenith;
+  }
+
+  // JLU Campus 天空全景素材（sunset.hdr → sky-sunset.webp）：在晴/少云的白天叠进真实晚霞底色，
+  // 保留原有程序化云层、太阳光晕与昼夜/天气过渡；阴天和夜里自动让回程序化天空。
+  if (uSkyPanoMix > 0.001 && y > -0.03) {
+    vec2 panoUv = vec2(atan(dir.z, dir.x) / 6.2831853 + 0.5, asin(clamp(dir.y, -1.0, 1.0)) / 3.14159265 + 0.5);
+    vec3 pano = pow(max(texture2D(uSkyPano, panoUv).rgb, vec3(0.0)), vec3(2.2));
+    float panoMask = uSkyPanoMix * (1.0 - smoothstep(0.25, 0.78, uOvercast)) * (1.0 - uNight) * smoothstep(-0.03, 0.08, y);
+    col = mix(col, pano * vec3(1.06, 1.02, 1.0), panoMask);
   }
 
   // 太阳光晕：宽的一层铺开，窄的一层聚在太阳旁边；低太阳时贴着地平线更浓
@@ -286,9 +297,13 @@ export function createSky() {
   noise.wrapS = noise.wrapT = THREE.RepeatWrapping;
   noise.magFilter = noise.minFilter = THREE.LinearFilter;
   noise.needsUpdate = true;
+  // 先给一个 1×1 空贴图占位，异步加载 JLU 天空全景后再替换
+  const emptyPano = new THREE.DataTexture(new Uint8Array([60, 90, 130, 255]), 1, 1);
+  emptyPano.needsUpdate = true;
   const uniforms = {
     uCampusArt: artMode,
     uNoise: { value: noise }, uDetail: { value: 1 },
+    uSkyPano: { value: emptyPano }, uSkyPanoMix: { value: 0 },
     uSunDir: v3(), uMoonDir: { value: new THREE.Vector3(0, -1, 0) }, uSunColor: col(),
     uZenith: col(), uMid: col(), uHorizon: col(), uGlow: col(), uFogColor: col(),
     uCloudLit: col(), uCloudLitHigh: col(), uCloudShade: col(),
@@ -299,5 +314,20 @@ export function createSky() {
   const material = new THREE.ShaderMaterial({ uniforms, vertexShader: VERT, fragmentShader: FRAG, side: THREE.BackSide, depthWrite: false });
   const sky = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), material);
   sky.isSky = true;
+  // 全景素材（与黑天鹅/材质同一份 assets/jlu 素材包）
+  if (typeof window !== 'undefined') {
+    new THREE.TextureLoader().load(new URL('../assets/jlu/sky-sunset.webp', import.meta.url).href, tex => {
+      tex.colorSpace = THREE.NoColorSpace;
+      tex.wrapS = THREE.RepeatWrapping;
+      tex.wrapT = THREE.ClampToEdgeWrapping;
+      tex.minFilter = THREE.LinearFilter;
+      tex.magFilter = THREE.LinearFilter;
+      tex.generateMipmaps = false;
+      tex.needsUpdate = true;
+      uniforms.uSkyPano.value = tex;
+      uniforms.uSkyPanoMix.value = .68;
+      sky.userData.panoReady = true;
+    }, undefined, () => {});
+  }
   return sky;
 }

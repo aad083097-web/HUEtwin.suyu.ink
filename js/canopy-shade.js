@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { fx } from './materialFx.js';
+import { fx } from './materialFx.js?v=20261217-jlu7';
 
 // 生成一次树下漫射遮蔽图。远景树和手机流畅档不投实时阴影，仍能留住树根的接触阴影。
 // 数据来自当前存档筛选和移动后的树列，模型文件与碰撞体保持原样。

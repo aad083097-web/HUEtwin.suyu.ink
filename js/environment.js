@@ -3,11 +3,11 @@ import { CAMPUS_DETAIL_RANGE } from './render-range.mjs';
 // 雾（朝日一侧染色）、随天色变化的环境反射。
 // 坐标约定：+x = 东，-z = 北，+z = 南（见 daytime.js）
 import * as THREE from 'three';
-import { fx, vegFx, patchMaterial } from './materialFx.js';
+import { fx, vegFx, patchMaterial } from './materialFx.js?v=20261217-jlu7';
 import { createSky } from './sky.js';
-import { createTerrain, grassDetail } from './terrain.js';
+import { createTerrain, grassDetail } from './terrain.js?v=20261216-snow9';
 import { skyPalette } from './skyPalette.js';
-import { applyPureGround } from './pureNatureSurfaces.js?v=20261215-snow';
+import { applyPureGround } from './pureNatureSurfaces.js?v=20261216-midsummer1';
 
 const { smoothstep, clamp } = THREE.MathUtils;
 const DAY_GROUND_BOUNCE = new THREE.Color('#a39b8e');
@@ -21,8 +21,10 @@ export class Environment {
     this.box = box;
     this.radius = box.getSize(new THREE.Vector3()).length() / 2;
     this.time = 0;
-    this.envEnabled = true;     // 流畅档置 false：不采样环境反射，也不重建 PMREM
+    this.envEnabled = true;     // 流畅/均衡档置 false：不采样环境反射，也不重建 PMREM
     this.ground = ground;       // 校园地面的世界高度
+    this.fogMul = 1;            // 画质档的雾密度系数（流畅/均衡雾更浓、看得更近）
+    this.viewFar = null;        // 当前档位视距（天空球按视距缩放，避免远端被 far 裁掉）
 
     scene.fog = new THREE.FogExp2('#b4c8dc', 0.00012);
 
@@ -212,6 +214,17 @@ export class Environment {
     this.shadowFit.dirty = true;
   }
 
+  /** 画质档的视距与雾：低档看得近、雾更浓；far 变了天空球也要同步缩放 */
+  setViewTier(tier) {
+    this.fogMul = tier.fogMul ?? 1;
+    this.viewFar = tier.far;
+    this.sky.scale.setScalar(Math.max(1800, tier.far * 0.6));
+    if (this.baseFogDensity !== undefined) {
+      this.fogDensity = this.baseFogDensity * this.fogMul;
+      this.scene.fog.density = this.fogDensity;
+    }
+  }
+
   setQuality(level) {
     this.qualityLevel = level;
     // 高画质阴影贴图 3072² 太贵：覆盖半径只有 67m，一张 2048² 已经够一个texel≈6.5cm，
@@ -278,7 +291,9 @@ export class Environment {
     this.renderer.toneMappingExposure = p.exposure;
 
     this.scene.fog.color.copy(p.fogColor);
-    this.fogDensity = this.scene.fog.density = p.fogDensity;
+    this.baseFogDensity = p.fogDensity;
+    const fogDensity = p.fogDensity * this.fogMul;
+    this.fogDensity = this.scene.fog.density = fogDensity;
     fx.uFogSunDir.value.copy(p.sunDir);
     fx.uFogSunColor.value.copy(p.sunTint.color).multiplyScalar(Math.min(p.sunTint.scale, 1.3));
     fx.uFogSunK.value = p.fogSunK;
@@ -307,7 +322,7 @@ export class Environment {
     u.uBurn.value = sky.burn;
     this.flashBase = p.flash;                          // 实际闪烁强度在 tick() 里按时间算，这里只存“这个天气下有多少闪电”
     u.uFogColor.value.copy(p.fogColor);
-    u.uFog.value = clamp((p.fogDensity - 0.00075) / 0.0012, 0, 1);
+    u.uFog.value = clamp((fogDensity - 0.00075) / 0.0012, 0, 1);
     u.uDenseFog.value = p.denseFog;
     u.uNight.value = smoothstep(-p.sunElevation, -2, 10) * (1 - p.overcast * 0.85);
     u.uGain.value = 1;

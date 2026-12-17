@@ -9,6 +9,21 @@ const KEY = {
   rise:['Space'], sink:['KeyC'], fast:['ShiftLeft','ShiftRight'],
 };
 const MOVEMENT=new Set(Object.values(KEY).flat());
+// 无人机模式下额外的键：E/Q 升降，X 刹停；F 与鼠标中键切换定速巡航（单独处理，不放进 input 集合）
+const DRONE_KEYS=new Set(['KeyE','KeyQ','KeyX']);
+const DRONE_LIMIT={range:320,ceiling:140,floor:.22};
+const FOCAL_MIN=12, FOCAL_MAX=180;
+const focalToFov=mm=>T.MathUtils.radToDeg(2*Math.atan(18/T.MathUtils.clamp(mm,FOCAL_MIN,FOCAL_MAX)));
+const fovToFocal=fov=>T.MathUtils.clamp(Math.round(18/Math.tan(T.MathUtils.degToRad(T.MathUtils.clamp(fov,20,100))/2)),FOCAL_MIN,FOCAL_MAX);
+// 胶片色调：同一串 CSS 滤镜同时用于取景实时预览（canvas.style.filter）与照片合成（ctx.filter）
+const FILMS={
+  none:{label:'原片',filter:''},
+  warm:{label:'暖阳',filter:'saturate(1.08) sepia(.12) brightness(1.03)'},
+  cool:{label:'清冷',filter:'saturate(.92) hue-rotate(-8deg) brightness(1.03) contrast(1.04)'},
+  film:{label:'胶片',filter:'contrast(1.08) saturate(.9) sepia(.16)'},
+  mono:{label:'黑白',filter:'grayscale(1) contrast(1.12)'},
+  retro:{label:'复古',filter:'sepia(.5) saturate(.85) contrast(1.05)'},
+};
 const UP=new T.Vector3(0,1,0);
 const smooth=t=>t*t*(3-2*t);
 const MODES={
@@ -25,6 +40,9 @@ export function createFreeCamera(twin,hud,capturePhoto,actors) {
   const choices=hud.querySelector('[data-shots]');
   const toolbar=document.getElementById('echo-film-tools');
   const reelPanel=toolbar.querySelector('[data-reel]');
+  const envPanel=toolbar.querySelector('[data-film-env]');
+  const envTimeInput=envPanel?.querySelector('[data-film-time]');
+  const envTimeRead=envPanel?.querySelector('[data-film-time-read]');
   const reelSelect=reelPanel.querySelector('select');
   const reelMode=reelPanel.querySelector('[data-reel-mode]');
   const reelStyle=reelPanel.querySelector('[data-reel-style]');
@@ -44,6 +62,11 @@ export function createFreeCamera(twin,hud,capturePhoto,actors) {
   const photoPivot=new T.Vector3(), photoDirection=new T.Vector3();
   const exportCamera=new T.PerspectiveCamera();
   const shutterButton=phone.querySelector('[data-phone="shutter"]');
+  const proPanel=document.getElementById('echo-photo-pro');
+  // 专业摄影参数：焦距只改 photoCamera 的 FOV，曝光/胶片色调在合成照片时一起烧进画面
+  const pro={focal:33,exposure:0,film:'none',slow:0,timer:0};
+  // 无人机：drone 非空时 camera 就是无人机镜头，人物停在原地
+  let drone=null, droneCruise=false, droneRangeNoted=false, droneMarker=null, droneHudText='', droneHudClock=0;
   let priorFocus, photoDrag, photoMode, photoFov, photoArm, photoSession=0, saving=false;
   // 相机高度：右摇杆上下拉，范围 -0.6~+2.4 米（乘场景比例），第一人称和第三人称都能用
   const LIFT_MAX=2.4, LIFT_MIN=-.6;
@@ -97,8 +120,20 @@ export function createFreeCamera(twin,hud,capturePhoto,actors) {
   }
   function close() {
     if (!camera) return;
+    if (drone) {
+      drone=null;
+      droneCruise=false;
+      droneRangeNoted=false;
+      droneHudText='';
+      droneHudClock=0;
+      if (droneMarker) droneMarker.visible=false;
+      document.body.classList.remove('echo-drone');
+      toolbar.querySelector('[data-film="drone"]')?.setAttribute('aria-pressed','false');
+      toolbar.querySelector('[data-film="cruise"]')?.setAttribute('aria-pressed','false');
+    }
     tour.stop({silent:true});
     setReelOpen(false);
+    setEnvOpen(false);
     walk.releaseLock();
     camera=null;
     selected=shot=press=null;
@@ -190,6 +225,12 @@ export function createFreeCamera(twin,hud,capturePhoto,actors) {
   },true);
   canvas.addEventListener('contextmenu',e=>{if(camera)e.preventDefault();});
   canvas.addEventListener('pointerdown',e=>{
+    if (e.button!==1||!drone) return;
+    e.preventDefault();
+    toggleCruise();
+  });
+  canvas.addEventListener('auxclick',e=>{if(e.button===1&&drone)e.preventDefault();});
+  canvas.addEventListener('pointerdown',e=>{
     if (!camera) return;
     if (e.button===2) {
       e.preventDefault();
@@ -228,7 +269,8 @@ export function createFreeCamera(twin,hud,capturePhoto,actors) {
   function setPhotoMode(mode,source,starting=false) {
     const preserveAim=!starting&&photoMode!=='free'&&mode!=='free';
     photoMode=mode;
-    photoFov=mode==='free'?source.fov:57;
+    if (starting) pro.focal=fovToFocal(Number.isFinite(source.fov)?source.fov:57);
+    photoFov=focalToFov(pro.focal);
     photoCamera.far=source.far;
     photoCamera.near=.12;
     if (!preserveAim) photoAngle.setFromQuaternion(source.quaternion,'YXZ');
@@ -242,6 +284,7 @@ export function createFreeCamera(twin,hud,capturePhoto,actors) {
     for (const key of ['first','third','free']) {
       phone.querySelector(`[data-phone="${key}"]`).setAttribute('aria-pressed',String(key===mode));
     }
+    syncPro();
     requestRender();
   }
   function setFormat(format) {
@@ -315,12 +358,16 @@ export function createFreeCamera(twin,hud,capturePhoto,actors) {
     photoLift=0;
     for (const stick of phone.querySelectorAll('[data-photo-stick]')) stick.querySelector('i').style.transform='';
     document.body.classList.add('echo-camera-photo');
+    applyPhotoTone();
+    syncPro();
     viewfinder.focus();
   }
   function hidePhone() {
     if (phone.hidden) return;
+    setProOpen(false);
     phone.hidden=true;
     photoDrag=null;
+    canvas.style.filter='';
     if (locked()&&!camera) {
       walk.rotation.copy(photoAngle);
       walk.camera.rotation.copy(walk.rotation);
@@ -335,27 +382,34 @@ export function createFreeCamera(twin,hud,capturePhoto,actors) {
   }
   async function shutter() {
     if (saving||phone.hidden) return;
-    const frame=composePhoto();
-    if (!frame) {photoStatus.textContent='画面还没有准备好，请再拍一次。';return;}
     const session=photoSession;
-    const landscape=phone.dataset.format==='landscape';
-    exportCamera.copy(photoCamera);
-    exportCamera.clearViewOffset();
-    exportCamera.aspect=landscape?16/9:9/16;
-    exportCamera.zoom=Number(zoomControl.value);
-    exportCamera.updateProjectionMatrix();
-
     saving=shutterButton.disabled=true;
-    photoStatus.textContent='正在生成 1080P 照片…';
     photoStatus.setAttribute('aria-busy','true');
-    viewfinder.classList.remove('is-flashing');
-    void viewfinder.offsetWidth;
-    viewfinder.classList.add('is-flashing');
-    viewfinder.focus();
     try {
+      if (pro.timer>0) {
+        for (let left=pro.timer;left>0;left--) {
+          photoStatus.textContent=`定时 ${left} 秒 · 保持取景…`;
+          await new Promise(resolve=>setTimeout(resolve,1000));
+          if (phone.hidden||photoSession!==session) return;
+        }
+      }
+      const frame=composePhoto();
+      if (!frame) {photoStatus.textContent='画面还没有准备好，请再拍一次。';return;}
+      const landscape=phone.dataset.format==='landscape';
+      exportCamera.copy(photoCamera);
+      exportCamera.clearViewOffset();
+      exportCamera.aspect=landscape?16/9:9/16;
+      exportCamera.zoom=Number(zoomControl.value);
+      exportCamera.updateProjectionMatrix();
+      photoStatus.textContent=pro.slow>0?`慢门 ${pro.slow} 秒曝光中…`:'正在生成 1080P 照片…';
+      viewfinder.classList.remove('is-flashing');
+      void viewfinder.offsetWidth;
+      viewfinder.classList.add('is-flashing');
+      viewfinder.focus();
       await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
       if (phone.hidden||photoSession!==session) return;
-      const status=await capturePhoto(exportCamera,photoCamera,landscape,photoMode==='free'?selected?.name:undefined);
+      const status=await capturePhoto(exportCamera,photoCamera,landscape,photoMode==='free'?selected?.name:undefined,
+        {filter:photoFilter(),slow:pro.slow,shouldCancel:()=>phone.hidden||photoSession!==session});
       if (!phone.hidden&&photoSession===session) {
         if (status?.review) {
           hidePhone();
@@ -456,8 +510,217 @@ export function createFreeCamera(twin,hud,capturePhoto,actors) {
     else if (action==='first'||action==='third') setPhotoMode(action,walk.camera);
     else if (action==='free'&&camera) setPhotoMode(action,camera);
     else if (action==='format'||action==='portrait'||action==='landscape') toggleFormat();
-    if (action&&action!=='close'&&e.detail>0) viewfinder.focus();
+    else if (action==='pro') setProOpen(proPanel ? proPanel.hidden : false);
+    if (action&&action!=='close'&&action!=='pro'&&e.detail>0) viewfinder.focus();
   });
+  // ---------- 专业摄影：焦距 / 曝光 / 胶片色调 / 慢门 / 定时 ----------
+  function photoFilter() {
+    const parts=[];
+    const film=FILMS[pro.film]?.filter;
+    if (film) parts.push(film);
+    if (Math.abs(pro.exposure)>.01) parts.push(`brightness(${(2**pro.exposure).toFixed(3)})`);
+    return parts.join(' ');
+  }
+  function applyPhotoTone() {
+    canvas.style.filter=phone.hidden?'':photoFilter();
+  }
+  function setProOpen(open) {
+    if (!proPanel) return;
+    proPanel.hidden=!open;
+    const toggle=phone.querySelector('[data-phone="pro"]');
+    toggle?.setAttribute('aria-expanded',String(open));
+    if (open) syncPro();
+  }
+  function syncPro() {
+    if (!proPanel) return;
+    const f=proPanel.querySelector('[data-pro="focal"]');
+    const e=proPanel.querySelector('[data-pro="exposure"]');
+    if (f) f.value=String(pro.focal);
+    if (e) e.value=String(pro.exposure);
+    const fRead=proPanel.querySelector('[data-pro-read="focal"]');
+    const eRead=proPanel.querySelector('[data-pro-read="exposure"]');
+    if (fRead) fRead.textContent=pro.focal+' mm';
+    if (eRead) eRead.textContent=(pro.exposure>0?'+':'')+pro.exposure.toFixed(1)+' EV';
+    for (const chip of proPanel.querySelectorAll('[data-pro-film]')) {
+      chip.setAttribute('aria-pressed',String(chip.dataset.proFilm===pro.film));
+    }
+    for (const chip of proPanel.querySelectorAll('[data-pro-slow]')) {
+      chip.setAttribute('aria-pressed',String(Number(chip.dataset.proSlow)===pro.slow));
+    }
+    for (const chip of proPanel.querySelectorAll('[data-pro-timer]')) {
+      chip.setAttribute('aria-pressed',String(Number(chip.dataset.proTimer)===pro.timer));
+    }
+  }
+  if (proPanel) {
+    proPanel.addEventListener('pointerdown',e=>e.stopPropagation());
+    proPanel.addEventListener('click',e=>{
+      const film=e.target.closest('[data-pro-film]');
+      if (film) {pro.film=film.dataset.proFilm in FILMS?film.dataset.proFilm:'none';syncPro();applyPhotoTone();requestRender();return;}
+      const slow=e.target.closest('[data-pro-slow]');
+      if (slow) {pro.slow=Math.max(0,Number(slow.dataset.proSlow)||0);syncPro();return;}
+      const timer=e.target.closest('[data-pro-timer]');
+      if (timer) {pro.timer=Math.max(0,Number(timer.dataset.proTimer)||0);syncPro();return;}
+      if (e.target.closest('[data-pro="reset"]')) {
+        pro.focal=33;pro.exposure=0;pro.film='none';pro.slow=0;pro.timer=0;
+        photoFov=focalToFov(pro.focal);
+        syncPro();applyPhotoTone();requestRender();
+        return;
+      }
+      if (e.target.closest('[data-pro-close]')) setProOpen(false);
+    });
+    proPanel.addEventListener('input',e=>{
+      const control=e.target.closest('[data-pro]');
+      if (control?.dataset.pro==='focal') {
+        pro.focal=T.MathUtils.clamp(Math.round(Number(control.value)||33),FOCAL_MIN,FOCAL_MAX);
+        photoFov=focalToFov(pro.focal);
+        syncPro();requestRender();
+      } else if (control?.dataset.pro==='exposure') {
+        pro.exposure=T.MathUtils.clamp(Number(control.value)||0,-2,2);
+        syncPro();applyPhotoTone();requestRender();
+      }
+    });
+  }
+  // ---------- 无人机：N 键起飞 / 返航，WASD 平飞，E/Q（或空格/C）升降，F 或鼠标中键定速巡航 ----------
+  function ensureMarker() {
+    if (droneMarker) return droneMarker;
+    const ring=new T.Mesh(
+      new T.RingGeometry(.62*walk.scale,.86*walk.scale,48),
+      new T.MeshBasicMaterial({color:0xffc94d,transparent:true,opacity:.9,side:T.DoubleSide,depthWrite:false,fog:false}));
+    ring.rotation.x=-Math.PI/2;
+    ring.renderOrder=4;
+    ring.name='无人机起飞点';
+    ring.visible=false;
+    twin.scene.add(ring);
+    droneMarker=ring;
+    return ring;
+  }
+  function droneStatus() {
+    if (!drone||!camera) return '';
+    const home=drone.home;
+    const flat=Math.hypot(camera.position.x-home.x,camera.position.z-home.z)/walk.scale;
+    const high=(camera.position.y-walk.baseY)/walk.scale;
+    return `无人机 · 高度 ${Math.max(0,Math.round(high))} 米 · 距起飞点 ${Math.round(flat)} 米${droneCruise?' · 定速巡航 11 米/秒':''} · F/中键 巡航 · N 降落`;
+  }
+  function refreshDroneHud(force=false) {
+    toolbar.querySelector('[data-film="drone"]')?.setAttribute('aria-pressed',String(Boolean(drone)));
+    toolbar.querySelector('[data-film="cruise"]')?.setAttribute('aria-pressed',String(Boolean(drone&&droneCruise)));
+    const text=droneStatus();
+    if (!text||(!force&&text===droneHudText)) return;
+    droneHudText=text;
+    hint(text,{duration:force?5200:6000});
+  }
+  function startDrone() {
+    const fromWalk=!camera;
+    if (fromWalk) open(actors.viewCamera());
+    if (!camera) return;
+    stopShot();
+    if (tour.active) tour.stop({silent:true});
+    setReelOpen(false);
+    setEnvOpen(false);
+    clearPrompt();
+    walk.releaseLock();
+    input.clear();
+    drone={home:camera.position.clone(),quaternion:camera.quaternion.clone(),fromWalk};
+    droneCruise=false;
+    droneRangeNoted=false;
+    droneHudText='';
+    droneHudClock=0;
+    const feet=walk.camera.position;
+    const marker=ensureMarker();
+    marker.position.set(feet.x,feet.y-1.5*walk.scale,feet.z);
+    marker.visible=true;
+    document.body.classList.add('echo-drone');
+    refreshDroneHud(true);
+    requestRender();
+  }
+  function landDrone() {
+    if (!drone||!camera) return;
+    const {home,quaternion,fromWalk}=drone;
+    camera.position.copy(home);
+    camera.quaternion.copy(quaternion);
+    orientation.setFromQuaternion(camera.quaternion,'YXZ');
+    zoomGoal=camera.fov;
+    droneCruise=false;
+    droneRangeNoted=false;
+    drone=null;
+    droneHudText='';
+    if (droneMarker) droneMarker.visible=false;
+    document.body.classList.remove('echo-drone');
+    input.clear();
+    refreshDroneHud(true);
+    toolbar.querySelector('[data-film="cruise"]')?.setAttribute('aria-pressed','false');
+    if (fromWalk) {close();return;}
+    hint('无人机已降落 · 回到起飞机位',{duration:3200});
+    requestRender();
+  }
+  function toggleDrone() {
+    if (drone) landDrone();
+    else startDrone();
+  }
+  function toggleCruise() {
+    if (!drone||!camera) return;
+    droneCruise=!droneCruise;
+    droneHudText='';
+    refreshDroneHud(true);
+    requestRender();
+  }
+  function clampDrone() {
+    if (!drone||!camera) return;
+    const home=drone.home;
+    const dx=camera.position.x-home.x,dz=camera.position.z-home.z;
+    const flat=Math.hypot(dx,dz),reach=DRONE_LIMIT.range*walk.scale;
+    if (flat>reach) {
+      camera.position.x=home.x+dx/flat*reach;
+      camera.position.z=home.z+dz/flat*reach;
+      if (!droneRangeNoted) {
+        droneRangeNoted=true;
+        hint('已到无人机最远飞行距离，请往回飞或按 N 返航。',{duration:3600});
+      }
+    } else if (flat<reach*.9) droneRangeNoted=false;
+    const ceiling=walk.baseY+DRONE_LIMIT.ceiling*walk.scale;
+    const floor=walk.baseY+DRONE_LIMIT.floor*walk.scale;
+    camera.position.y=T.MathUtils.clamp(camera.position.y,floor,ceiling);
+  }
+  function droneTick(dt) {
+    const axis=(a,b)=>Number(KEY[a].some(key=>input.has(key)))-Number(KEY[b].some(key=>input.has(key)));
+    const brake=input.has('KeyX');
+    const x=axis('right','left')+walk.touchAxes.r;
+    const z=axis('forward','back')+walk.touchAxes.f;
+    const rise=axis('rise','sink')+Number(input.has('KeyE'))-Number(input.has('KeyQ'))+
+      Number(walk.keys.has('Space'))-Number(walk.keys.has('KeyC'));
+    const manual=!brake&&(Math.abs(x)+Math.abs(z)+Math.abs(rise)>.001);
+    if (brake||manual) droneCruise=false;
+    let moved=false;
+    if (manual) {
+      stopShot();
+      camera.getWorldDirection(forward);
+      right.crossVectors(forward,UP).normalize();
+      desired.set(0,0,0).addScaledVector(forward,z).addScaledVector(right,x);
+      desired.y+=rise;
+      if (desired.lengthSq()>1) desired.normalize();
+      const fast=KEY.fast.some(key=>input.has(key));
+      desired.multiplyScalar((fast?46:23)*walk.scale*dt).add(camera.position);
+      travel(desired);
+      moved=true;
+    } else if (droneCruise&&!brake) {
+      stopShot();
+      camera.getWorldDirection(forward);
+      desired.copy(forward).multiplyScalar(11*walk.scale*dt).add(camera.position);
+      travel(desired);
+      moved=true;
+    }
+    clampDrone();
+    droneHudClock+=dt;
+    if (droneHudClock>=.25) {
+      droneHudClock=0;
+      refreshDroneHud();
+    }
+    if (!shot&&!tour.active&&Math.abs(camera.fov-zoomGoal)>.02) {
+      updateProjection(T.MathUtils.damp(camera.fov,zoomGoal,14,dt));
+      moved=true;
+    }
+    if (moved) requestRender();
+  }
   function reelTargets() {
     const targets=new Map(interaction.pick.byId);
     const hill=twin.scene.getObjectByProperty('name','lovers_hill__情人坡')||
@@ -593,9 +856,100 @@ export function createFreeCamera(twin,hud,capturePhoto,actors) {
     }
     return [{id:'continuous-reel',cn:'',en:'',dur:time,pos,tgt,times,lenses,stops,fov:[34,34]}];
   }
+  function formatHour(h) {
+    const mins=(Math.round((((h%24)+24)%24)*12)*5)%1440;
+    return String(Math.floor(mins/60)).padStart(2,'0')+':'+String(mins%60).padStart(2,'0');
+  }
+  function syncEnvPanel() {
+    if (!envPanel) return;
+    const ec=twin.environmentControls;
+    const curSeason=ec?.season ?? '';
+    const curWeather=ec?.weather ?? '';
+    for (const btn of envPanel.querySelectorAll('[data-env-season]')) {
+      btn.setAttribute('aria-pressed',String(btn.dataset.envSeason===curSeason));
+    }
+    for (const btn of envPanel.querySelectorAll('[data-env-weather]')) {
+      btn.setAttribute('aria-pressed',String(btn.dataset.envWeather===curWeather));
+    }
+    const h=ec?.target ?? twin.time?.hours ?? 15;
+    if (envTimeInput) envTimeInput.value=String(Math.round((((h%24)+24)%24)*60));
+    if (envTimeRead) envTimeRead.textContent=formatHour(h);
+  }
+  function setEnvOpen(open) {
+    if (!envPanel) return;
+    envPanel.hidden=!open;
+    toolbar.querySelector('[data-film="env"]')?.setAttribute('aria-expanded',String(open));
+    if (!open) return;
+    setReelOpen(false);
+    walk.releaseLock();
+    syncEnvPanel();
+  }
+  if (envPanel) {
+    envPanel.addEventListener('click',e=>{
+      const sb=e.target.closest('[data-env-season]');
+      if (sb) {
+        twin.setStoryEnvironment?.(null);
+        twin.environmentControls.season=sb.dataset.envSeason;
+        twin.updateWorld?.(true);
+        twin.applyClimate?.();
+        syncEnvPanel();
+        requestRender(2);
+        return;
+      }
+      const wb=e.target.closest('[data-env-weather]');
+      if (wb) {
+        twin.setStoryEnvironment?.(null);
+        twin.environmentControls.weather=wb.dataset.envWeather;
+        twin.updateWorld?.(true);
+        twin.applyClimate?.();
+        syncEnvPanel();
+        requestRender(2);
+        return;
+      }
+      const tb=e.target.closest('[data-env-preset]');
+      if (tb) {
+        const val=tb.dataset.envPreset;
+        twin.setStoryEnvironment?.(null);
+        const autoH=twin.automaticEnvironment?.().hours ?? twin.clock?.sample?.().hours ?? 12;
+        if (val==='auto') {
+          twin.clock?.resumeWorld?.();
+          twin.environmentControls.restore(twin.time.hours,autoH);
+        } else {
+          const targetH=Number(val);
+          const prevSeason=twin.environmentControls.season;
+          const prevWeather=twin.environmentControls.weather;
+          twin.environmentControls.summer(targetH,autoH);
+          twin.environmentControls.season=prevSeason;
+          twin.environmentControls.weather=prevWeather;
+        }
+        twin.updateWorld?.(true);
+        twin.applyClimate?.();
+        syncEnvPanel();
+        requestRender(2);
+      }
+    });
+    envTimeInput?.addEventListener('input',()=>{
+      const mins=Number(envTimeInput.value);
+      const targetH=mins/60;
+      if (envTimeRead) envTimeRead.textContent=formatHour(targetH);
+      twin.setStoryEnvironment?.(null);
+      const autoH=twin.automaticEnvironment?.().hours ?? twin.clock?.sample?.().hours ?? 12;
+      const prevSeason=twin.environmentControls.season;
+      const prevWeather=twin.environmentControls.weather;
+      twin.environmentControls.summer(targetH,autoH);
+      twin.environmentControls.season=prevSeason;
+      twin.environmentControls.weather=prevWeather;
+      twin.updateWorld?.(true);
+      twin.applyClimate?.();
+      requestRender(2);
+    });
+  }
   const tools={
+    drone:toggleDrone,
+    cruise:toggleCruise,
     tour:()=>{shot=null;clearPrompt();tour.toggle(camera);canvas.focus();},
     record:()=>{shot=null;clearPrompt();tour.toggleRecord(camera);canvas.focus();},
+    env:()=>setEnvOpen(envPanel ? envPanel.hidden : false),
     reel:()=>setReelOpen(reelPanel.hidden),
     addReel:()=>addReel(reelTargets().get(reelSelect.value)),
     libraryReel:loadLibraryReel,
@@ -637,8 +991,11 @@ export function createFreeCamera(twin,hud,capturePhoto,actors) {
       tour.jumpShot(e.code==='BracketLeft'?-1:1,camera);
       return;
     }
-    const menuKey={KeyM:'tour',KeyR:'record',KeyT:'target',KeyG:'manual',KeyP:'photo',KeyH:'hide'}[e.code];
+    if (drone&&e.code==='KeyF'&&!e.repeat) {e.preventDefault();toggleCruise();return;}
+    const menuKey={KeyM:'tour',KeyR:'record',KeyT:'target',KeyG:'manual',KeyP:'photo',KeyH:'hide',KeyN:'drone'}[e.code];
+    if (drone&&menuKey&&!['photo','hide','drone'].includes(menuKey)) return;
     const shotKey=/^Digit[1-4]$/.test(e.code)?modeKeys[Number(e.code.at(-1))-1]:null;
+    if (drone&&shotKey) return;
     if (!e.repeat&&(menuKey||shotKey)) {
       e.preventDefault();
       if (menuKey) tools[menuKey]();
@@ -646,7 +1003,7 @@ export function createFreeCamera(twin,hud,capturePhoto,actors) {
       else startShot(shotKey);
       return;
     }
-    if (!MOVEMENT.has(e.code) || e.target.closest?.('button') && e.code==='Space') return;
+    if ((!MOVEMENT.has(e.code)&&!(drone&&DRONE_KEYS.has(e.code))) || e.target.closest?.('button') && e.code==='Space') return;
     e.preventDefault();
     input.add(e.code);
   });
@@ -654,9 +1011,8 @@ export function createFreeCamera(twin,hud,capturePhoto,actors) {
   window.addEventListener('blur',()=>{input.clear();press=null;});
 
   function travel(next) {
-    const floor=walk.heightAt(next.x,next.z)??walk.baseY;
-    next.y=T.MathUtils.clamp(next.y,floor+.84*walk.scale,walk.baseY+380*walk.scale);
-    walk.clipCamera(camera.position,next);
+    // 自由视角可穿墙、穿洞与进出连廊/室内，不受碰撞体或屋顶高度限制，仅保留大世界上下限避免飞出天空盒
+    next.y=T.MathUtils.clamp(next.y,walk.baseY-12*walk.scale,walk.baseY+420*walk.scale);
     camera.position.copy(next);
   }
   function shotFrame(plan,t,out) {
@@ -724,6 +1080,7 @@ export function createFreeCamera(twin,hud,capturePhoto,actors) {
     const freePhoto=!phone.hidden&&photoMode==='free';
     if (!camera||(!phone.hidden&&!freePhoto)||twin.orientationBlocked()) return;
     updateProjection();
+    if (drone&&phone.hidden) {droneTick(dt);return;}
     const axis=(a,b)=>Number(KEY[a].some(key=>input.has(key)))-Number(KEY[b].some(key=>input.has(key)));
     const x=axis('right','left')+walk.touchAxes.r,z=axis('forward','back')+walk.touchAxes.f;
     const y=axis('rise','sink')+Number(walk.keys.has('Space'))-Number(walk.keys.has('KeyC'));
@@ -736,6 +1093,7 @@ export function createFreeCamera(twin,hud,capturePhoto,actors) {
       const speed=KEY.fast.some(key=>input.has(key))?46:23;
       desired.normalize().multiplyScalar(speed*walk.scale*dt).add(camera.position);
       travel(desired);
+      if (drone) clampDrone();
       requestRender();
     } else if (tour.active) tour.tick(dt,camera);
     else if (shot) tickShot(dt);
@@ -744,7 +1102,7 @@ export function createFreeCamera(twin,hud,capturePhoto,actors) {
       requestRender();
     }
   }
-  return {open,close,tick,togglePhone,tour,get active(){return Boolean(camera);},get photoActive(){return !phone.hidden;},get camera(){
+  return {open,close,tick,togglePhone,toggleDrone,tour,get drone(){return Boolean(drone);},get active(){return Boolean(camera);},get photoActive(){return !phone.hidden;},get camera(){
     if (phone.hidden) return camera;
     composePhoto();
     return photoCamera;

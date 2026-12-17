@@ -1,3 +1,5 @@
+import {batchPlacements} from './placement-batches.js?v=20261216-mobile1';
+import {animateLake,separateUnderlay} from './lake-motion.js?v=20261216-shore15';
 import { getCampusContent } from './echo/campus-content-fetch.js?v=20261211-light';
 import { placementLampLenses } from './echo/campus-lamp-lenses.js';
 import { makeContentModel } from './echo/campus-content-model.js';
@@ -5,52 +7,59 @@ import { createObstacleField } from './echo/campus-obstacles.js';
 import { createTextDecalMesh } from './text-decal.js';
 // 入口：创建渲染器/相机 → 加载模型 → 搭环境 → 接天气/季节/交互/UI → 按需渲染循环
 import * as THREE from 'three';
-import {artMode, styleIndex, styleResolution} from './campus-art.js';
-import './fog.js?v=20261212-lights';                      // 必须最先执行：替换 three 内置的雾着色器（朝日染色），所有材质编译前生效
-import { loadCampus, createLibraryFlagWind, nodePath, LIBRARY_MEADOW, LIBRARY_PLAZA_LAWN, CAMPUS_VARIANTS, CAMPUS_VARIANT, CAMPUS_VARIANT_KEY } from './model.js?v=20261215-snow6';
-import { applyRoadSurfaces } from './road-surfaces.js';
+import {artMode, styleIndex} from './campus-art.js';
+import './fog.js?v=20261216-snow9';                      // 必须最先执行：替换 three 内置的雾着色器（朝日染色），所有材质编译前生效
+import { loadCampus, createLibraryFlagWind, nodePath, LIBRARY_MEADOW, LIBRARY_PLAZA_LAWN, CAMPUS_VARIANTS, CAMPUS_VARIANT, CAMPUS_VARIANT_KEY } from './model.js?v=20261217-jlu7';
+import { applyRoadSurfaces } from './road-surfaces.js?v=20261216-midsummer4';
 import { createEnvironmentControls, createTimeTransition, shortestHourDelta } from './environment-controls.mjs';
-import { createCampusBatches, splitFenceDetails } from './campusBatches.js?v=20261215-snow';
-import { createSceneVisibility } from './sceneVisibility.js?v=20261215-snow6';
-import { Environment } from './environment.js?v=20261215-snow6';
+import { createCampusBatches, splitFenceDetails } from './campusBatches.js?v=20261216-midsummer6';
+import { createSceneVisibility } from './sceneVisibility.js?v=20261217-jlu7';
+import { Environment } from './environment.js?v=20261217-jlu7';
 import { bakeCanopyShade } from './canopy-shade.js';
-import { setLowCostMaterials } from './materialFx.js';
+import { fx, setLowCostMaterials } from './materialFx.js?v=20261217-jlu7';
+import { applyMaterialTier, applyAnisotropy } from './quality-materials.js?v=20261217-jlu7';
+import { QUALITY, tierOf } from './quality-tiers.mjs';
+import { setExtraLights } from './quality-lights.js?v=20261217-jlu7';
+import { taihang } from './noise.js?v=20261216-snow9';
 import { WeatherSystem } from './weather.js?v=20261210-fog';
 import { SeasonSystem } from './season.js';
-import { composeClimate, morningMist } from './climate.js';
-import { setCivicNight } from './facadeFloors.js';
+import { composeClimate, morningMist } from './climate.js?v=20261216-snow9';
+import { setCivicNight } from './facadeFloors.js?v=20261217-jlu7';
 import { DayTime } from './daytime.js';
 import { Particles } from './particles.js';
 import { createSeasonInsects } from './season-insects.js';
 import { Interaction } from './interaction.js';
-import { Walk } from './walk.js?v=20261215-snow6';
+import { Walk } from './walk.js?v=20261216-midsummer5';
 import { attachLakeIce } from './lake-ice-render.js';
 import { createSea } from './sea.js';
 import { createSnowFootprints } from './snow-footprints.js';
-import { UI } from './ui.js';
+import { UI } from './ui.js?v=20261216-lakefix1';
 import { createCampusClock, createStoryClock } from './campus-clock.mjs';
-import { openingAudio, openingError } from './opening.js';
+import { openingAudio, openingError } from './opening.js?v=20261216-lakefix1';
 import { installTapFallback } from './echo/tap.js';
 import { installWeChatHint } from './echo/wechat.js';
 import { createForestAudibility, nearbyGrass, wildlifeLevels } from './forest-audio.js';
 import { spaceCampusTrees } from './tree-spacing.mjs';
-import { createCampusGrass } from './campus-grass.js?v=20261215-snow2';
-import { createGrass } from './grass.js';
+import { createCampusGrass } from './campus-grass.js?v=20261217-jlu7';
+import { createGrass } from './grass.js?v=20261217-jlu7';
+import { createJluMeadow } from './jlu-meadow.js?v=20261217-jlu7';
 import { loadSyntyGrass, bakeGrassAtlas } from './playground-grass.js?v=20261215-snow';
 import { SCENERY_PRESETS } from './render-range.mjs';
 import { isPlaygroundFieldName, isPlaygroundInfieldMesh } from './playground-surfaces.mjs';
 import { looksLawn } from './lawn-surface.mjs?v=20261215-snow';
-import { createPlantGround } from './plantGround.js?v=20261215-snow2';
+import { createPlantGround } from './plantGround.js?v=20261216-snow7';
 import { addCampusHedges, isHedgePlaceholder } from './campusHedges.js?v=20261215-snow';
-import { createNight, createSurfaceHeight } from './night.js?v=20261215-snow2';
+import { createNight, createSurfaceHeight } from './night.js?v=20261217-jlu7';
 import { createCity } from './city.js';
 import { applyLibraryPreview } from './libraryPreview.js';
 import { loadPureNature, loadGroundMaps } from './pureNatureAssets.js?v=20261211-lakeside';
-import { createPureNaturePlants } from './pureNaturePlants.js?v=20261211-lakeside';
-import { applyPureSurfaces, lightLakeReflection, PURE_WATER, shapeCampusLake } from './pureNatureSurfaces.js?v=20261215-snow';
-import { createPerformance, MODE_NAMES, MODE_SHORT_SIDE, resizeRenderer } from './performance.js?v=20261215-snow';
+import { createPureNaturePlants } from './pureNaturePlants.js?v=20261217-jlu7';
+import { applyPureSurfaces, lightLakeReflection, lightBankDistance, PURE_WATER } from './pureNatureSurfaces.js?v=20261217-jlu7';
+import { createPerformance, MODE_NAMES, MODE_SHORT_SIDE, resizeRenderer } from './performance.js?v=20261217-jlu7';
+import { normalizeMode } from './quality-adaptive.mjs?v=20261217-jlu7';
 import { DESKTOP_RATIO_CAP } from './render-scale.mjs?v=20261215-snow';
-import { PostFX } from './postfx.js?v=20261211-1080p';
+import { PostFX } from './postfx.js?v=20261217-jlu7';
+import { installJluFx } from './jlu-materials.js?v=20261217-jlu7';
 import { syncScreenLabels } from './echo/screen-labels.js';
 import { track, trackVisit } from './analytics.js';
 
@@ -65,6 +74,11 @@ const connection = navigator.connection || {};
 const saveData = connection.saveData === true || ['slow-2g', '2g', '3g'].includes(connection.effectiveType || '');
 const lowEnd = touchMode || (!isDebug && (saveData || (isMobile && (navigator.deviceMemory || 4) <= 2)));
 const libraryPreview = q.get('view') === 'library-preview' && q.get('library') !== 'original';
+// 画质档在模型加载前就要定下来：贴图最大边按档位（512/1024/1024/2048）在加载时一次压好
+const qualityKey='campus-render-quality-v2';
+let savedQuality;
+try { savedQuality=localStorage.getItem(qualityKey); } catch {}
+const initialMode = normalizeMode(q.get('quality') || savedQuality || undefined, isMobile);
 let echoMode = false;
 let gameAudio;
 // ---------- 3D 加载失败及画面恢复提示 ----------
@@ -256,6 +270,8 @@ function prepareCampus() {
 
 async function start() {
   const clock = createCampusClock();
+  // 并行装载 JLU Campus 贴图（路面/铺装/草地/玻璃天空反射）
+  const jluFxLoading = installJluFx(fx, renderer);
   const initialTime = echoMode ? synchronizeClock(clock) : null;
   const grassAssetLoading=loadSyntyGrass().catch(error=>({error}));
   const skipNature = touchMode || (lowEnd && !echoMode) || q.get('nature') === 'original';
@@ -269,10 +285,10 @@ async function start() {
     ? loadGroundMaps().catch(error => { console.warn('[地表草皮] 贴图加载失败', error); return null; })
     : null;
   const campusRequest = prepareCampus();
-  const gameModule = echoMode ? import('./echo/game.js?v=20261215-snow5').catch(error => ({error})) : null;
-  const treesModule = import('./trees.js?v=20261212-hd').catch(error => ({ error }));
+  const gameModule = echoMode ? import('./echo/game.js?v=20261217-jlu7').catch(error => ({error})) : null;
+  const treesModule = import('./trees.js?v=20261217-jlu7').catch(error => ({ error }));
   const physicsModule = echoMode
-    ? import('./campusPhysics.js?v=20261215-snow6').catch(error => ({ error }))
+    ? import('./campusPhysics.js?v=20261216-mobile1').catch(error => ({ error }))
     : null;
   let campus;
   try {
@@ -286,29 +302,14 @@ async function start() {
   ui.stage(2);
   const { model, animations, box, pick, stats } = campus;
   console.info('[model] 修复统计', stats);
+  await jluFxLoading;
 
   if (libraryPreview) applyLibraryPreview(model);
   if (!model.userData.paperAppearance) applyRoadSurfaces(model);
-  shapeCampusLake(model);
-  fitHillPath(model);
-  // 假山土坡和环岛沥青之间有断缝，原连续底面在地下 3.57 米。
-  // 在地表索引、物理和渲染合批前共用一张局部承托面。
-  let gateSlope;
-  model.traverse(mesh => {
-    if (mesh.isMesh && (mesh.userData.name || mesh.name) === '南门 · 假山绿地土坡') gateSlope = mesh;
-  });
-  if (gateSlope) {
-    const geometry = new THREE.PlaneGeometry(62, 54).rotateX(-Math.PI / 2);
-    geometry.translate(9, -.025, 509);
-    const patch = new THREE.Mesh(geometry, gateSlope.material);
-    patch.name = '南门 · 假山绿地承托面';
-    patch.receiveShadow = true;
-    model.add(patch);
-    patch.updateMatrixWorld(true);
-  }
+  // 湖泊形状、山坡/山路（fitHillPath）与南门假山补面均已整合进单一校园 GLB，不再运行旧版代码级几何补丁。
   // 手机上把校园贴图压到 1024 以内：校园那几张 2048 的图在 iPhone 上就吃掉几十 MB 显存，
   // 加上车、猫狗、人物的贴图，微信的 WebView 很容易被系统判定超限而整页重载。
-  if (isMobile) slimTextures(model, 1024);
+  slimTextures(model, QUALITY[initialMode].texMax);
   scene.add(model);
   const flagWind=createLibraryFlagWind(model);
   const renderViewUpdates=[];
@@ -319,6 +320,7 @@ async function start() {
   // 整套纯自然资源在的时候，水面/岸石也一起换；只有地表贴图时只铺草皮，水和岸保持原样
   const natureSurfaces = nature && surfaceMaps ? applyPureSurfaces(model, surfaceMaps) : null;
   if (!nature && surfaceMaps) applyPureSurfaces(model, surfaceMaps, { groundOnly: true });
+  const bankDistance=natureSurfaces?.shoreDistance ?? lightBankDistance(model);
   const lakeReflection = natureSurfaces?.reflection ?? lightLakeReflection(model);
   const underwaterFog=new THREE.FogExp2('#406d74',.16/campus.scale);
   const waterTint=new THREE.Color('#406d74');
@@ -513,7 +515,7 @@ async function start() {
     const bits = new Uint8Array(W * H);
     const cI = x => Math.floor(x / cell) - minX;
     const cJ = z => Math.floor(z / cell) - minZ;
-    const HARD = 1, PATH = 2;
+    const HARD = 1, PATH = 2, NO_GRASS = 4;
     const mark = (x, z, mask) => {
       const cx = cI(x), cz = cJ(z);
       if (cx >= 0 && cx < W && cz >= 0 && cz < H) bits[cz * W + cx] |= mask;
@@ -523,6 +525,7 @@ async function start() {
     const isHard = mesh => {
       const name = mesh.userData.name || mesh.name;
       if (isTerrainUnderlay(name)) return false;
+      if (/栈道|栈桥|木平台|亲水平台|boardwalk/i.test(name)) return true; // 湿地木栈道：永不长草（优先于 SOFT 的「湿地」）
       if (isPlaygroundFieldName(name)) return true;                       // 操场/球场/跑道：硬地
       if (isPlantableMesh(mesh)) return false;                            // 草坪、种植面
       if (SOFT.test(name)) return false;
@@ -538,7 +541,8 @@ async function start() {
       if (!mesh.isMesh || mesh.isInstancedMesh) return;
       const path = isRoadLike(mesh.userData.name || mesh.name);
       if (!path && (!mesh.visible || !isHard(mesh))) return;
-      const mask = path ? HARD | PATH : HARD;
+      const isBoardwalk = /栈道|栈桥|木平台|亲水平台|boardwalk/i.test(mesh.userData.name || mesh.name);
+      const mask = (path ? HARD | PATH : HARD) | (isBoardwalk ? NO_GRASS : 0);
       const position = mesh.geometry?.attributes?.position;
       if (!position) return;
       if (!mesh.geometry.boundingBox) mesh.geometry.computeBoundingBox();
@@ -595,7 +599,7 @@ async function start() {
       if (fieldBox.max.y - fieldBox.min.y > 4) return;      // 围网、看台、建筑这类纵向构件不参与
       const fi0 = Math.max(0, cI(fieldBox.min.x)), fi1 = Math.min(W - 1, cI(fieldBox.max.x));
       const fj0 = Math.max(0, cJ(fieldBox.min.z)), fj1 = Math.min(H - 1, cJ(fieldBox.max.z));
-      for (let ci = fi0; ci <= fi1; ci++) for (let cj = fj0; cj <= fj1; cj++) bits[cj * W + ci] |= HARD;
+      for (let ci = fi0; ci <= fi1; ci++) for (let cj = fj0; cj <= fj1; cj++) bits[cj * W + ci] |= HARD | NO_GRASS;
       fieldBoxes++;
     });
     if (new URLSearchParams(location.search).has('debug')) {
@@ -611,6 +615,10 @@ async function start() {
           if ((bits[k-1] | bits[k] | bits[k+1]) & PATH) return true;
         }
         return false;
+      },
+      onField(x, z) {
+        const cx = cI(x), cz = cJ(z);
+        return cx >= 0 && cx < W && cz >= 0 && cz < H && (bits[cz * W + cx] & NO_GRASS) !== 0;
       },
       at(x, z) {
         const cx = cI(x), cz = cJ(z);
@@ -696,14 +704,15 @@ async function start() {
       canSample:(x,z)=>lawnAt(x,z) !== undefined || !narrowGapAt(x,z),
       canPlant:(x,z,y)=>{
         // 先排路面和接缝，不能让地下草坪或旧布点覆盖禁种范围。
-        if (hardMask.onPath(x,z) || (waterAt(x,z) ?? -Infinity) >= y - .08 ||
+        if (hardMask.onPath(x,z) || hardMask.onField(x,z) || (waterAt(x,z) ?? -Infinity) >= y - .08 ||
             streetAt(x,z) !== undefined || playgroundInfieldAt(x,z) !== undefined) return false;
         if (plazaLawn(x,z) !== undefined) return true;
         return (pavedTopAt(x,z) ?? -Infinity) < y - .015;
       },
     };
     if (q.has('debug')) window.__grassHooks = { ...grassHooks, lawnAt, onPath:hardMask.onPath };
-    campusGrassLoading=createCampusGrass({
+    // 原 Synty 草坪已由 JLU 风动草簇接管（默认不创建；?grass=synty 可临时对照）
+    if (q.get('grass') === 'synty') campusGrassLoading=createCampusGrass({
       model,bounds:box,renderView,mobile:touchMode,asset:grassAsset,atlas:grassAtlas,
       plantingOverrides:q.has('gap') ? null : campus.grassLayout,
       ...grassHooks,
@@ -712,6 +721,17 @@ async function start() {
     // Preserve entry on older hosts that don't have the licensed meadow pack.
     console.warn('[原版草坪] 资源未能加载，使用内置草坪',error);
     addPlants(createGrass(plantHeight,surfaceAt,meadowAt,waterAt,{mobile:touchMode,blockedAt, flowersEnabled:false}));
+  }
+  // JLU Campus 风动草簇（独立于原版草坪，按画质档调密度；草地贴图已在 pureNatureAssets 换成 JLU 素材）
+  try {
+    // 草坪面高度优先（plazaLawn ?? lawnAt ?? plantHeight）：草种在草面上，
+    // blockedAt 的铺装压顶判定才有正确比较基准，否则广场草坪会被误判成被铺装压住。
+    const jluMeadowHeightAt = (x, z) => plazaLawn(x, z) ?? plantHeight.lawn?.(x, z) ?? plantHeight(x, z);
+    addPlants(createJluMeadow(jluMeadowHeightAt, surfaceAt, waterAt, {
+      mobile: touchMode, blockedAt, lawnAt: (x, z) => plantHeight.lawn?.(x, z),
+    }));
+  } catch (error) {
+    console.warn('[JLU 草地] 初始化失败', error);
   }
   const vergeAt = createSurfaceHeight(model, mesh =>
     /内环1米绿化带/.test(mesh.userData.name || mesh.name) && !/路缘/.test(mesh.material.name), .35);
@@ -795,6 +815,7 @@ async function start() {
   const obstacles = createObstacleField();
   const seats = [];
   const seatBox = new THREE.Box3(), seatSize = new THREE.Vector3(), seatCenter = new THREE.Vector3();
+  const placementJobs=[];
   function attachPlacement(point,y) {
     const type=customTypes.get(point.type);
     if (!type||y===undefined) return;
@@ -836,6 +857,17 @@ async function start() {
             centerX: localX, centerZ: localZ,
             halfX, halfZ,
             floorY: y, height: halfY * 2,
+            // 在目标座点垂直采样，避开靠背、扶手和桌面。
+            measureSeat(x,z) {
+              root.updateWorldMatrix(true,true);
+              const origin=new THREE.Vector3(model.position.x+x*s,model.position.y+(y+yOff+1.4*halfY)*s,model.position.z+z*s);
+              const ray=new THREE.Raycaster(origin,new THREE.Vector3(0,-1,0),0,1.4*halfY*s);
+              for(const hit of ray.intersectObject(root,true)) {
+                const h=(hit.point.y-model.position.y)/s-y;
+                if(h-yOff>.55*halfY && h-yOff<1.34*halfY) return h;
+              }
+              return yOff+halfY;
+            },
             bearing: point.bearing,
           });
         }
@@ -891,11 +923,11 @@ async function start() {
       purePlants = createPureNaturePlants(nature, data, plantHeight, surfaceAt, waterAt, blockedAt, plazaLawn);
       addPlants(purePlants);
       treeRows = purePlants.campusTrees.trees;
-      addPlants(createTrees(purePlants.campusTrees, treeGroundAt, {renderView}));
+      addPlants(createTrees(purePlants.campusTrees, treeGroundAt, {renderView,mobile:isMobile}));
       console.info('[Pure Nature]', purePlants.stats, '水域', natureSurfaces.waterCount);
     } else {
       treeRows = spaceCampusTrees(treeRows, data.species.indexOf('bush'));
-      addPlants(createTrees({ ...data, trees: treeRows }, treeGroundAt, {renderView}));
+      addPlants(createTrees({ ...data, trees: treeRows }, treeGroundAt, {renderView,mobile:isMobile}));
     }
     if (markedTrees.length) {
       const rows=markedTrees.map(point=>{
@@ -903,7 +935,7 @@ async function start() {
         return [point.x,point.z,ground,5,customTypes.get(point.type)?.size??8,data.species.indexOf(point.species),ground,point.bearing];
       });
       const builtIn=rows.filter((_,i)=>!markedTrees[i].type);
-      if(builtIn.length) addPlants(createTrees({species:data.species,trees:builtIn},groundForPlacement,{renderView}));
+      if(builtIn.length) addPlants(createTrees({species:data.species,trees:builtIn},groundForPlacement,{renderView,mobile:isMobile}));
       for(const point of markedTrees) attachPlacement(point,groundForPlacement(point.x,point.z));
       treeRows=[...treeRows,...rows];
     }
@@ -992,18 +1024,29 @@ async function start() {
   }
 
   // 摆件（管理端「其他投放」）：自定义 GLB 立在最近的地面上；贴字吸附在对应墙面/地面
+  // 过滤掉此前误重叠在图书馆北路 (97, 105) 的两条异常校园文化大牌（南门原位已由模型自带高清贴图大牌恢复）
+  const isStrayNorthStele = pt => {
+    if (pt.id === 'placement-ec1d3a07-6349-4451-9c23-a6975404b8d0' || pt.id === 'placement-4e9b9263-48ae-4e4b-b586-f659c3224141') return true;
+    const tName = customTypes.get(pt.type)?.name || pt.name || '';
+    return /校友大牌_校园文化|校园文化大牌/.test(tName) && Math.hypot((pt.x ?? 0) - 97, (pt.z ?? 0) - 105) < 3;
+  };
   for (const point of content.placements) {
     if (point.kind === 'prop') {
+      if (isStrayNorthStele(point)) continue;
       // Match the editor's datum when an authored prop sits over a gap or water.
       const y = groundForPlacement(point.x, point.z) ?? 0;
-      attachPlacement(point, y);
+      placementJobs.push(attachPlacement(point, y));
     } else if (point.kind === 'text') {
       staticContent.add(createTextDecalMesh(point));
     }
   }
 
   const env = new Environment(renderer, scene, box, { shadowMapSize: 1024, ground: model.position.y, natureMaps: nature?.maps, mobile: isMobile });
-  lakeReflection.prepare(model, purePlants?.woodlandTrees ?? treeRows, env.sky);
+  // 湖面倒影必须包含全部校园行道树与湖岸林木，树冠遮挡住的楼体灯光在倒影中同样被真实遮挡
+  const reflectionTrees = purePlants?.woodlandTrees
+    ? [...purePlants.woodlandTrees, ...treeRows]
+    : treeRows;
+  lakeReflection.prepare(model, reflectionTrees, env.sky, env.terrain);
   // 先让建筑和路面写入深度，最后绘制覆盖范围最大的草坪与校外地形。
   env.terrain.renderOrder = 60;
   model.traverse(mesh => {
@@ -1018,6 +1061,10 @@ async function start() {
   const visibility = createSceneVisibility(scene, {mobile: isMobile, shadow: env.sun});
   for (const update of renderViewUpdates) visibility.addInstances(update);
   visibility.attach(model, {extractWalls: true});
+  Promise.allSettled(placementJobs).then(()=>{
+    batchPlacements(staticContent,visibility,isMobile,model.scale.x);
+    requestRender(2);
+  });
   const outskirts = createCity({ mobile: isMobile });       // 校外远景：北边留了一个小村，市区和南边村子已撤
   scene.add(outskirts);
   scene.add(createSea({ mobile: isMobile }));                // 东边的海与海湾
@@ -1138,12 +1185,21 @@ async function start() {
 
   const qualitySelect = document.getElementById('quality-mode');
   let previousStyle = -1;
-  let currentQuality, currentCheap;
+  let currentQuality, currentCheap, currentMode = null;
   let shadowStride = 66;                          // 阴影刷新间隔（ms），自适应降级时放宽到 100
   // 继续使用 v2 的画质存档，已有用户保留原来的选择。
-  const qualityKey='campus-render-quality-v2';
-  let savedQuality;
-  try { savedQuality=localStorage.getItem(qualityKey); } catch {}
+  let climateApplier = null;   // 档位切换后重跑气候（雾密度/far 变了）用，定义在下方
+  let onTierChanged = null;    // 档位切换后通知粒子数量与分区流式上限
+  const applyShadowType = type => {
+    if (renderer.shadowMap.type === type) return;
+    renderer.shadowMap.type = type;
+    scene.traverse(object => {
+      const material = object.material;
+      if (!material) return;
+      for (const m of Array.isArray(material) ? material : [material]) if (m) m.needsUpdate = true;
+    });
+    renderer.shadowMap.needsUpdate = true;
+  };
   performanceSettings = createPerformance({
     mobile: isMobile, mode: q.get('quality') || savedQuality || undefined,   // 没存过就按设备默认：手机流畅 / 电脑均衡
     apply: (level, resolution, mode) => {
@@ -1155,54 +1211,66 @@ async function start() {
         env.sun.shadow.needsUpdate = true;
         visibility.invalidate();
       }
-      const balanced = mode === 'balanced';
-      const scenery = SCENERY_PRESETS[balanced ? 'balanced' : mode];
+      const tier = tierOf(mode);
+      const modeChanged = currentMode !== mode;
+      // 场景细节与密度：草皮分层、灯杆/光晕细节、可见性射程系数（0.5/0.7/1.0/1.2）
+      const scenery = SCENERY_PRESETS[mode] || SCENERY_PRESETS.balanced;
       night?.setScenery(scenery);
-      campusGrass?.setScenery(isMobile && style ? SCENERY_PRESETS.high : scenery);
+      campusGrass?.setScenery(scenery, tier.grassDensity);
       visibility.setDetail(!libraryPreview && mode !== 'cinematic');
+      visibility.setRangeScale(tier.visibility);
       // 只有最低渲染等级（流畅/均衡）走「每像素便宜」的路子：不采样环境反射 + 关凹凸贴图。
       const cheapSurface = level === 0;
-      // 流畅与均衡同为最低渲染等级，切换时只换分辨率，材质不用动
+      if (modeChanged) {
+        currentMode = mode;
+        // 光源预算：舞台点光与黄昏补光只在电影档挂载；其余档位用发光材质与光晕/光池贴片
+        setExtraLights(mode === 'cinematic' && !isMobile);
+        // 阴影贴图类型：当前 three 已废弃 PCFSoft（内部回落到 PCF），统一走 PCF + 各档阴影响应半径
+        applyShadowType(THREE.PCFShadowMap);
+        // 视距（3000/6000/12000/30000）与雾密度系数（0.0004/0.0002/0.00012/0.00012）
+        camera.far = tier.far;
+        camera.updateProjectionMatrix();
+        env.setViewTier(tier);
+        // 贴图各向异性 1/2/4/4
+        applyAnisotropy(scene, tier.anisotropy);
+        // 材质分档：流畅全 Lambert；均衡树/草/远景/路面 Lambert；高/电影 Standard。
+        // 必须放在 setLowCostMaterials 之前：从低档回高档时要先把 Standard 还原回来再恢复凹凸/环境反射。
+        applyMaterialTier(scene, tier);
+      }
       if (currentQuality !== level || currentCheap !== cheapSurface) {
         currentQuality = level;
         currentCheap = cheapSurface;
         env.setQuality(level);
-        // 阴影只盖眼前一圈：手机 40/52m、桌面 44/52m。
-        // 原来自动值是 120×CAMPUS_DETAIL_RANGE=240m，一张 1024 贴图铺 480m 又糊又贵。
-        // 桌面再收到 52m：2048 贴图铺 104m 是 5cm/texel（比以前更清楚），
-        // 阴影 pass 的三角形也少一大截；52m 外的影子本来就被雾压没了。
-
-        // 流畅/均衡：不采样环境反射 + 关凹凸贴图，这是手机上每像素最贵的两项
+        // 环境贴图：流畅/均衡关，高画质/电影保留（手机仍不采样，省一半帧时间）
+        env.setReflectionsEnabled(!isMobile && tier.envMap && !cheapSurface);
         setLowCostMaterials(scene, cheapSurface);
-        for (const layer of plants) layer.setQuality?.(level);
+        for (const layer of plants) layer.setQuality?.(level, mode);
         night?.setQuality(level);
+      } else if (modeChanged) {
+        env.setReflectionsEnabled(!isMobile && tier.envMap && !cheapSurface);
+        for (const layer of plants) layer.setQuality?.(level, mode);
       }
-      env.setReflectionsEnabled(!cheapSurface && !(isMobile && style) && mode !== 'anime');
-      // 辉光是「锦上添花」，锐化和抗锯齿才是 1080p 内部渲染放大后不糊的关键。
-      // 自适应分辨率退到 0.8 以下说明这台机器已经吃紧：先关辉光把帧率抢回来，
-      // 而不是继续降分辨率把画面弄糊。
+      if (modeChanged) {
+        onTierChanged?.(tier);
+        climateApplier?.();
+      }
+      // 后处理：流畅/均衡关；高画质默认关（分辨率退到 0.8 以下才启用 FXAA+锐化）；电影全开
       if (!forcedFx) {
         if (style) {
           const budget = isMobile || resolution <= .82;
           postfx.setMode(mode + (budget ? '-lite' : ''));
         }
-        else if (isMobile || mode === 'low' || balanced) postfx.setMode('off');
-        else if (resolution <= .8) postfx.setMode('light');
-        else postfx.setMode('full');
+        else if (mode === 'high' && resolution <= .8) postfx.setMode('light');
+        else postfx.setMode('off');
       }
-      // 阴影是「光影真实」的地基：除了「流畅」，其余档位一律有影子。
-      // 手机与均衡不超过 1024，桌面高画质、电影和动漫上限 2048。
-      const cap = isMobile || balanced ? 1024 : 2048;
-      const wanted = mode === 'low' ? 0 : Math.min(cap, resolution > .7 ? 2048 : 1024);
-      env.setShadowSize(wanted);
-      const nextRadius = mode === 'low' ? 0 : (isMobile ? 40 : 44) + (mode === 'cinematic' && !isMobile ? 16 : 6);
+      // 阴影：关 / 512²(±30m) / 1024²(±46m) / 2048²(±55m)，刷新间隔 200/100/100ms
+      env.setShadowSize(isMobile && style ? 1024 : tier.shadow.size);
+      const nextRadius = isMobile && style ? 42 : tier.shadow.radius;
       if (env.shadowRadius !== nextRadius) {
         env.shadowRadius = nextRadius;
         env.shadowFit.dirty = true;
       }
-      // 内部渲染吃紧（分辨率退到 0.7 以下）时阴影刷新放宽到 100ms：
-      // 阴影 pass 要把整校几何再画一遍，摊薄一点是一点。
-      shadowStride = balanced ? 140 : (resolution <= .7 ? 100 : 66);
+      shadowStride = tier.shadow.interval;
       qualitySelect.title = `当前画质：${MODE_NAMES[mode] ?? ''}`;
     },
   });
@@ -1300,6 +1368,7 @@ async function start() {
       if (layer.setSeason?.(season.key, season.values.dormancy, season.blend.moving, dt, season.values.bloom)) env.sun.shadow.needsUpdate = true;
     }
   };
+  climateApplier = applyClimate;
   applyClimate();
 
   for (const layer of plants) layer.update?.(camera.position, performance.now());
@@ -1333,6 +1402,14 @@ async function start() {
     requestRender(2);
   });
   let buildingStream = touchMode && performanceSettings.mode === 'low' ? null : startBuildingStream();
+  buildingStream?.setQuality?.(performanceSettings.mode);
+  onTierChanged = tier => {
+    particles.setTier(tier);
+    buildingStream?.setQuality?.(tier.key);
+  };
+  const bottom=separateUnderlay(model);
+  const motion=animateLake(model,touchMode);
+  lakeReflection.attachLights(night);
   const twin = { scene, camera, renderer, weather, season, time,
     clock:echoMode ? clock : null, audio:gameAudio, interaction, env, particles, plants, insects,prepareArrival,
     // 校园模型变体（同一份几何、四套材质）：暂停菜单里选，写存档后刷新页面重载
@@ -1381,6 +1458,9 @@ async function start() {
       if (error) throw error;
       game = await startEcho(twin, { beginStory: false });
       twin.echo = game;
+      // 游戏内角色/道具是此时才挂进场景的：补套当前档位的材质规则（流畅/均衡的 Lambert 降级）
+      applyMaterialTier(scene, performanceSettings.tier);
+      applyAnisotropy(scene, performanceSettings.tier.anisotropy);
       // 调试用：?debug=1 时把场景挂到 window，方便在控制台/自动化里查位置、碰撞体和座位
       if (new URLSearchParams(location.search).has('debug')) globalThis.__twin = twin;
       // ?selftest=1：在真浏览器里跑一遍自测（地面站不站得住、灯杆有没有碰撞、标线还共不共面、
@@ -1409,7 +1489,9 @@ async function start() {
   // 极速入校后后台流式加载远区建筑模型：不阻塞首屏，加载完自动合入渲染、拾取与物理碰撞
   if (campus.deferredCount) {
     void campus.streamDeferred((zone, block) => {
-      if (isMobile) slimTextures(zone, 1024);
+      slimTextures(zone, QUALITY[performanceSettings.mode]?.texMax ?? 1024);
+      applyMaterialTier(zone, tierOf(performanceSettings.mode));
+      applyAnisotropy(zone, tierOf(performanceSettings.mode).anisotropy);
       if (surfaceMaps) applyPureSurfaces(zone, surfaceMaps, { groundOnly: !nature });
       walk?.physics?.addStaticGroup?.(zone);
       visibility.attach(zone, {extractWalls: true});
@@ -1429,23 +1511,47 @@ async function start() {
     if (hudResolution.textContent !== label) hudResolution.textContent = label;
   }
   updateResolutionHud();
-  // ?stats=1：把实机状态（画布分辨率 / 三角面 / draw call / 材质是否降级 / 自适应比例）
-  // 并进右下角那行渲染状态，排查「看着不像 60 帧」时不用另开面板。
-  const statsPanel = q.get('stats') === '1' ? (() => {
-    const host = document.querySelector('.echo-performance');
-    if (!host) return null;
-    const node = document.createElement('span');
-    node.id = 'echo-stats-extra';
-    node.style.cssText = 'opacity:.85;font-size:.92em';
-    host.append(node);
-    return node;
-  })() : null;
-
+  let monitor,loadingMonitor;
+  async function toggleMonitor(){
+    if(monitor) return monitor.toggle();
+    if(loadingMonitor) return;
+    loadingMonitor=true;
+    try{
+      const {createMonitor}=await import('./performance-panel.js?v=20261216-metrics1');
+      monitor=createMonitor({renderer,scene,model,plants,campusGrass,bottom,night,postfx,env,motion,
+        lakeReflection,performanceSettings,requestRender,walk,twin});
+    }finally{loadingMonitor=false;}
+  }
+  window.addEventListener('keydown',e=>{
+    if(e.code==='F8'&&!e.repeat){e.preventDefault();toggleMonitor();}
+  });
+  if(!touchMode && hudFps){
+    const test=document.createElement('button');
+    test.type='button';test.textContent='性能测试 · F8';
+    test.title='打开后每 5 秒上传匿名性能汇总，可在面板中暂停';
+    test.style.cssText='pointer-events:auto;cursor:pointer;color:white;border:1px solid #ffffff55;background:#102837db;border-radius:8px;padding:5px 10px;font-size:12px;margin:0 0 5px 3px';
+    test.onclick=toggleMonitor;
+    hudFps.after(test);
+  }
+  if(q.get('stats')==='1') void toggleMonitor();
   // ---------- 主循环 ----------
   const timer = new THREE.Timer();
   timer.connect(document);       // 页面隐藏时暂停计时，切回来不会一帧跳很远
-  let frames = 0, callbacks = 0, fpsWindowStart = performance.now(), nextNatureSample = 0;
-  const naturePoint = new THREE.Vector3();   // 复用：算离湖远近用，避免每帧新建
+  let frames = 0, callbacks = 0, fpsWindowStart = performance.now(), nextNatureSample = 0, nextSunCheck = 0, sunVisTarget = 1;
+  const sunOrigin = new THREE.Vector3();
+  // 沿太阳方向扫描太行山脉真实轮廓：太阳一旦沉到山脊背后即平滑关掉湖面太阳反光柱与太阳高光
+  function computeSunVisibility(origin, sd) {
+    if (!sd || sd.y <= 0.012) return 0;
+    if (sd.y >= 0.34) return 1;
+    let maxExcess = -1e9;
+    const ox = origin.x, oy = origin.y, oz = origin.z;
+    for (let t = 8000; t <= 25500; t += 280) {
+      const mtnY = taihang(ox + sd.x * t, oz + sd.z * t);
+      const excess = (mtnY - (oy + sd.y * t)) / t;
+      if (excess > maxExcess) maxExcess = excess;
+    }
+    return 1 - THREE.MathUtils.smoothstep(maxExcess, -0.008, 0.004);
+  }
   let firstFrame=true;
   let activeBatch, batchAt=Infinity;
   const batchQueue=[];
@@ -1508,21 +1614,23 @@ async function start() {
     if (contextNotice) return;
     callbacks++;                         // 绘制机会：节流掉的帧也算，用来判断「是全速跑不动还是待机限帧」
     // 待机帧率闸门：放在取 delta 之前，被跳过的帧不会吃掉计时，恢复后 dt 不会突变。
-    const idleFor = game?.filming?.tour?.recording ? 0 : frameNow - lastMotion;
+    const measuring = monitor?.measuring;
+    const idleFor = measuring || game?.filming?.tour?.recording ? 0 : frameNow - lastMotion;
     const nextDeep = idleFor >= IDLE_DEEP_MS;
     if (nextDeep !== deepIdle) setDeepIdle(nextDeep);
     // 正常游玩锁 60 帧（高刷屏上不白烧电），静止降到 30，久闲降到 3
-    const throttleMs = nextDeep ? 1000 / 3 : idleFor >= IDLE_SOFT_MS ? 1000 / 30 : 1000 / 60;
+    const throttleMs = measuring ? 0 : nextDeep ? 1000 / 3 : idleFor >= IDLE_SOFT_MS ? 1000 / 30 : 1000 / (performanceSettings.fpsCap || 60);
     if (throttleMs && frameNow - lastFrameAt < throttleMs - 3) return;
     // 使用浏览器的刷新时间，避免上一帧的主线程延迟导致误跳帧。
     const late = frameNow - lastFrameAt - throttleMs;
     lastFrameAt = lastFrameAt && late < throttleMs ? lastFrameAt + throttleMs : frameNow;
+    const frameStart=performance.now();
     timer.update();
     const elapsed = timer.getDelta();
     const dt = Math.min(elapsed, deepIdle ? 0.2 : 0.1);
 
-    if (game && !game.paused()) clock.tick(Math.min(elapsed, 0.5));
-    const climateMoving = (game && updateWorld(false, dt)) | weather.update(dt) | season.update(dt);
+    if (!monitor?.testing && game && !game.paused()) clock.tick(Math.min(elapsed, 0.5));
+    const climateMoving = monitor?.testing ? 0 : (game && updateWorld(false, dt)) | weather.update(dt) | season.update(dt);
     if (climateMoving) applyClimate(dt);
     // 冬天也不结冰：湖面常年是水，才有水纹波动（结冰会同时把 uIce 的波光全压掉）
     walk?.physics.lakeIce.setWinter(false);
@@ -1534,10 +1642,13 @@ async function start() {
     const blocked = orientationBlocked();
     if (blocked && walk) { walk.lookPendingX = walk.lookPendingY = 0; }
     const lookSettling = Boolean(!blocked && walk?.active && walk.settleLook(dt));
+    const moveStart=performance.now();
     const walking = blocked ? false : (walk?.active ? walk.update(dt) : interaction.update(dt));
+    const moveCost=performance.now()-moveStart;
     const cameraMoving = walking || lookSettling;
     const now = performance.now();
-    const view=game?.viewCamera()??camera;
+    monitor?.moveCamera(now);
+    const view=monitor?.lockedCamera??game?.viewCamera()??camera;
     if (!firstFrame) {
       const mode = performanceSettings.mode;
       // Phones normally boot in low. Start the stream on first use of either
@@ -1548,7 +1659,7 @@ async function start() {
       }
       buildingStream?.update(view, now, mode);
     }
-    if(cameraMoving||view.position.distanceToSquared(lastViewPosition)>1e-6||view.quaternion.angleTo(lastViewRotation)>.001) {
+    if(measuring||cameraMoving||view.position.distanceToSquared(lastViewPosition)>1e-6||view.quaternion.angleTo(lastViewRotation)>.001) {
       lastMotion=now;
       lastViewPosition.copy(view.position);
       lastViewRotation.copy(view.quaternion);
@@ -1572,7 +1683,9 @@ async function start() {
       }
     }
     advanceBatches(now);
+    const gameStart=performance.now();
     game?.tick(now, orientationBlocked()?0:dt);
+    const gameCost=performance.now()-gameStart;
     if (walk && !game?.paused?.()) {
       snowPrints.update(dt, {
         // 骑车也留印子（车辙），不再把 riding 排除掉
@@ -1591,6 +1704,10 @@ async function start() {
         wet: wetGroundAt,
       });
     }
+    if(monitor && now>=(twin.nextBankRead??0)) {
+      twin.bankMeters=bankDistance(walk?.active?walk.camera.position:view.position)/campus.scale;
+      twin.nextBankRead=now+110;
+    }
     if (gameAudio?.state === 'running' && !gameAudio.muted && walk && now >= nextNatureSample) {
       nextNatureSample = now + 120;
       const {x,z,height} = walk.pose();
@@ -1601,13 +1718,11 @@ async function start() {
       const grass = nearGround && sunElevation < -1 && season.values.crickets>.002
         ? nearbyGrass(x,z,isGrass)*nearGround : 0;
       gameAudio.setNature(...wildlifeLevels(sunElevation,season.values.crickets,rain,forest,grass));
-      // 湖浪声：离岸 6 米内最响，105 米外听不到；飞在空中听感压低
-      if (natureSurfaces) {
-        naturePoint.set(x, height, z);
-        const shore = natureSurfaces.shoreDistance(naturePoint);
-        const near = 1 - THREE.MathUtils.smoothstep(shore, 6, 105);
-        const aloft = 1 - THREE.MathUtils.smoothstep(height - ground, 8, 46);
-        gameAudio.lakeWaves(near * (.35 + .65 * aloft));
+      if (bankDistance) {
+        const listener = walk.active ? walk.camera.position : (game?.viewCamera() ?? camera).position;
+        const meters = monitor ? twin.bankMeters : bankDistance(listener) / campus.scale;
+        const unfrozen = 1 - THREE.MathUtils.smoothstep(currentClimate.ice, .45, .85);
+        gameAudio.lakeWaves((1 - THREE.MathUtils.smoothstep(meters, 1, 15)) * unfrozen);
       }
     }
     if (playing) mixer.update(dt);
@@ -1617,25 +1732,26 @@ async function start() {
     if (!document.hidden && natureSurfaces?.update(performance.now() / 1000, camera.position, currentQuality)) requestRender(1);
 
     if (!document.hidden) {
-      const activeView=game?.viewCamera()??camera;
+      const activeView=monitor?.lockedCamera??game?.viewCamera()??camera;
       if (!game?.paused() && campusGrass?.tickWind(now/1000,weather.values.rain)) requestRender(1);
       if (flagWind?.(activeView,now,weather.values.rain)) requestRender(1);
     }
 
+    if(measuring) requestRender(1);
     if (dirtyFrames > 0) {
       dirtyFrames--;
       // 改画布尺寸会清空上一帧，必须和下一次绘制放在同一帧。
       if (resizePending) {
         resizePending = false;
         const mode = performanceSettings.mode;
-        const fullMobileResolution = touchMode;   // 手机端按档位给分辨率目标：流畅 540 / 均衡 720 / 高画质原生
+        const fullMobileResolution = isMobile;   // 手机短边最多 720，长边最多 1248
         // 深度待机（>60 秒没动静）只画极低负载的画面，触屏或按键后立刻回到正常分辨率。
         const idleScale = deepIdle ? .55 : 1;
         // 四档在桌面都按「短边目标」出内部像素（540/720/1080/1080），再交给浏览器放大：
         // 高画质原先跟 dpr 走，1440×900@2x 是 3.5MP、4K 屏能到 8MP，屏幕越大越卡。
         // 待机高清（idle）不再抬高分辨率：站着不动反而变成最卡的时刻。
         resizeRenderer(renderer, performanceSettings.level, performanceSettings.resolution * idleScale, isMobile, fullMobileResolution,
-          false, debugSide || styleResolution(mode,isMobile,MODE_SHORT_SIDE[mode] || 720), isMobile ? mode !== 'high' : true,
+          false, isMobile ? Math.min(720,MODE_SHORT_SIDE[mode],1248*Math.min(innerWidth,innerHeight)/Math.max(innerWidth,innerHeight)) : debugSide || MODE_SHORT_SIDE[mode] || 720, isMobile ? mode !== 'high' : true,
           DESKTOP_RATIO_CAP, false);
         updateResolutionHud();
       }
@@ -1660,19 +1776,35 @@ async function start() {
           nextShadowRefresh = now + (touchMode ? 100 : shadowStride);
         }
       }
-      const liveCamera = game?.viewCamera() ?? camera;
+      const liveCamera = monitor?.lockedCamera ?? game?.viewCamera() ?? camera;
       env.follow(liveCamera, { walking: Boolean(walk?.active && !walk.cameraMode), flying: Boolean(walk?.flying || walk?.cameraMode), target: interaction.controls.target });
+      // 太阳被远山遮挡时（例如落山到山脊背后），平滑关闭湖面太阳反光柱与太阳高光，杜绝穿山反光
+      if (now >= nextSunCheck) {
+        nextSunCheck = now + 120;
+        sunOrigin.copy(liveCamera.position);
+        sunOrigin.y = Math.max(sunOrigin.y, model.position.y + 1.5 * campus.scale);
+        sunVisTarget = computeSunVisibility(sunOrigin, fx.uBuildingSunDir.value);
+      }
+      fx.uSunVisible.value = Math.abs(fx.uSunVisible.value - sunVisTarget) > 0.45
+        ? sunVisTarget
+        : THREE.MathUtils.damp(fx.uSunVisible.value, sunVisTarget, 10, Math.min(dt, 0.1));
       // 太阳洒射要的是「指向太阳」的方向，光柱只在电影档真正启用（其余档 shafts=0）
       postfx.daylight = 1 - currentClimate.night;
       postfx.sunDir.copy(env.lightDir);
       for (const layer of plants) layer.update?.(liveCamera.position, performance.now());
-      night?.update(liveCamera.position, performance.now());
+
       // 漫游时轨道观察点停在进入前的位置，粒子体积要改以相机为中心
       if (insects.active) insects.update(liveCamera, performance.now());
       if (particles.active) particles.update(dt, liveCamera, interaction.controls.target, Boolean(walk?.active));
       const eye=liveCamera.position;
       const waterLevel=walk?.physics.lakeWater(eye.x,eye.z,eye.y+3*campus.scale,3*campus.scale);
       const underwater=waterLevel!==undefined&&eye.y<waterLevel-.035*campus.scale;
+      const drawStart=performance.now();
+      let mirrorCost=0;
+      monitor?.before(liveCamera);
+      try {
+      motion.update(now*.001,currentClimate.ice,!monitor?.off.has('waves'));
+
       if(underwater) {
         underwaterBackground.copy(waterTint).multiplyScalar(.32+.68*THREE.MathUtils.clamp(env.sun.intensity/2,0,1));
         const fog=scene.fog, background=scene.background, sky=env.sky.visible;
@@ -1687,9 +1819,18 @@ async function start() {
           env.sky.visible=sky;
         }
       } else {
-        lakeReflection.render(renderer, scene, liveCamera, env.sky, isMobile && styleIndex(performanceSettings.mode) ? 'balanced' : performanceSettings.mode, currentClimate.ice);
+        const mirrorStart=performance.now();
+        monitor?.begin?.('mirror');
+        try{
+          if(monitor?.off.has('mirror')) {
+            lakeReflection.uniforms.pnMirrorStrength.value=0;
+            lakeReflection.stats.active=false;
+          } else lakeReflection.render(renderer, scene, liveCamera, env.sky, isMobile && styleIndex(performanceSettings.mode) ? 'balanced' : performanceSettings.mode, currentClimate.ice,monitor?.off.has('lamps')?0:currentClimate.night);
+        } finally { monitor?.end?.('mirror'); }
+        mirrorCost=performance.now()-mirrorStart;
         postfx.render(scene, liveCamera);
       }
+      } finally { monitor?.after(frameStart,drawStart,moveCost,gameCost,mirrorCost,game?.tickStats?.()); }
       // 世界内的名字/牌子：用刚渲染这一帧的相机矩阵投影，避免文字比画面落后一帧（会看着偏）
       game?.filming?.tour?.afterRender?.();
       syncScreenLabels(liveCamera);
@@ -1740,13 +1881,7 @@ async function start() {
       const fpsLabel = drawnFps === null ? '帧率 —' : `帧率 ${drawnFps}`;
       if (hudFps && hudFps.textContent !== fpsLabel) hudFps.textContent = fpsLabel;
       updateResolutionHud();
-      if (statsPanel) {
-        const c = renderer.domElement;
-        const info = renderer.info.render;
-        statsPanel.textContent = `${c.width}×${c.height} · ${(info.triangles / 1e6).toFixed(2)}M 面 · call ${info.calls}`
-          + ` · 材质${scene.environment ? 'PBR' : '降级'} · res ${performanceSettings.resolution.toFixed(2)}`;
-      }
-      performanceSettings.sample(fps, callbacks > 0 && frames / callbacks >= .72);
+      if(!monitor?.testing) performanceSettings.sample(fps, callbacks > 0 && frames / callbacks >= .72);
       frames = callbacks = 0;
       fpsWindowStart = frameNow;
     }

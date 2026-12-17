@@ -10,7 +10,7 @@ import {
 import { createFishingGear } from './fishing-gear.js';
 import { trackWorldLabel, attachScreenLabels, releaseWorldLabel } from './screen-labels.js';
 import { makeElectricScooter } from './electric-scooter.js';
-import { fx } from '../materialFx.js';
+import { fx } from '../materialFx.js?v=20261217-jlu7';
 import { bikeModel, distantBikeModel } from './bicycle-model.js';
 import { findShoreCast, SHORE_FISHING_REACH } from './shore-cast.mjs';
 import { addContactShadow, addContactShadows, SHADOW_LIFT } from './contact-shadow.js';

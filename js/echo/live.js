@@ -85,7 +85,7 @@ function bubble(text, big = false) {
   return sprite;
 }
 
-export function createLive({ scene, walk, world = null, requestRender, playInstance, offline=false, onReplaced, onNotice = toast, onAppearance = null, beforeOnline = null, confirmSwitch = null, onNeedLogin = null, worldHost = document.body }) {
+export function createLive({ announceBike, scene, walk, world = null, requestRender, playInstance, offline=false, onReplaced, onNotice = toast, onAppearance = null, beforeOnline = null, confirmSwitch = null, onNeedLogin = null, worldHost = document.body }) {
   const group = new T.Group();
   group.name = '在线玩家';
   group.position.copy(walk.model.position);
@@ -427,6 +427,7 @@ export function createLive({ scene, walk, world = null, requestRender, playInsta
         if (!record) continue;
         // 两个包之间的位移除以间隔 = 他当前速度，用来在下一个包到之前往前推一点（不外推就没有预测）
         const nowMs = performance.now();
+        const knownVehicle=Boolean(record.lastPacketAt);
         if (record.lastPacketAt) {
           const gapSeconds = Math.max(.05, (nowMs - record.lastPacketAt) / 1000);
           const vx = (x - record.tx) / gapSeconds, vz = (z - record.tz) / gapSeconds;
@@ -449,7 +450,13 @@ export function createLive({ scene, walk, world = null, requestRender, playInsta
         record.fishTarget = fishCode ? 1 : 0;
         record.sinkTarget = Math.max(0, Math.min(2, (Number(u) || 0) / 100));
         record.crouchTarget = Number(c) ? 1 : 0;
+        const before=record.v;
         applyVehicle(record, v);
+        if (knownVehicle && before!==record.v) {
+          const bike=record.v==='bike'||record.v==='ebike' ? record.bike
+            : before==='bike'||before==='ebike' ? parkedBikes.get(id) : null;
+          if (bike) announceBike?.('peer:'+id,()=>bike.parent===record.root ? record.root.position : bike.position);
+        }
         if (e && record.emote !== e) {
           record.emote = e; record.emoteUntil = performance.now() + 1600;
           bubbleFor(record, EMOTE_ICON[e] || '·', true);

@@ -1,0 +1,244 @@
+/* JLU Campus 风格《那年清湖的雪》手册：地标集章 / 照片寻迹 / 相册与记忆地图 */
+.jlu-folio-btn {
+  position: fixed; z-index: 48; right: 12px; bottom: 104px;
+  display: inline-flex; align-items: center; gap: 6px;
+  padding: 8px 11px; border-radius: 10px; border: 1px solid rgba(255, 255, 255, .28);
+  background: rgba(22, 36, 52, .82); color: #f7edd8; font: 600 12px/1 "PingFang SC", "Microsoft YaHei", sans-serif;
+  cursor: pointer; pointer-events: auto; backdrop-filter: none; box-shadow: 0 4px 14px rgba(0, 0, 0, .25);
+}
+.jlu-folio-btn:hover { background: rgba(37, 55, 76, .95); }
+.jlu-folio-btn b { font-size: 14px; color: #e9c46a; }
+body.echo-hud-hidden .jlu-folio-btn { display: none; }
+body.jlu-folio-open .jlu-folio-btn { display: none; }
+@media (max-width: 700px) {
+  .jlu-folio-btn { bottom: 146px; right: 8px; padding: 7px 9px; font-size: 11px; }
+}
+
+.jlu-folio {
+  position: fixed; inset: 0; z-index: 90; display: none;
+  align-items: center; justify-content: center; padding: 22px;
+  background: rgba(12, 18, 26, .58);
+  font-family: "Songti SC", "Noto Serif SC", "STSong", "PingFang SC", serif;
+  color: #2b241c;
+}
+.jlu-folio.is-open { display: flex; }
+.jlu-folio-book {
+  position: relative; display: flex; flex-direction: column;
+  width: min(1060px, 96vw); height: min(700px, 92vh); max-height: 92vh;
+  background:
+    radial-gradient(circle at 18% 12%, rgba(255, 250, 236, .92), rgba(247, 236, 214, .97) 60%),
+    repeating-linear-gradient(0deg, rgba(120, 93, 53, .04) 0 1px, transparent 1px 5px),
+    #f4e8d0;
+  border-radius: 10px; border: 1px solid #c9b58e;
+  box-shadow: 0 26px 80px rgba(0, 0, 0, .48), inset 0 0 0 1px rgba(255, 255, 255, .4);
+  overflow: hidden;
+}
+.jlu-folio-head {
+  display: flex; align-items: center; gap: 12px; padding: 12px 18px 10px;
+  border-bottom: 1px solid rgba(120, 91, 54, .28);
+  background: linear-gradient(180deg, rgba(255, 249, 235, .65), rgba(236, 220, 192, .35));
+}
+.jlu-folio-head h2 { margin: 0; font-size: 19px; letter-spacing: .12em; font-weight: 700; color: #3c2f22; }
+.jlu-folio-head .jlu-folio-sub { font-size: 11.5px; color: #8a7255; letter-spacing: .08em; font-family: "PingFang SC", sans-serif; }
+.jlu-folio-tabs { display: flex; gap: 4px; margin-left: 16px; }
+.jlu-folio-tab {
+  border: 1px solid transparent; background: transparent; color: #7b6145;
+  padding: 6px 13px; border-radius: 6px 6px 0 0; font: 600 13px/1 "PingFang SC", sans-serif; cursor: pointer;
+}
+.jlu-folio-tab.is-active { color: #2b1d10; background: rgba(255, 250, 238, .8); border-color: rgba(120, 91, 54, .35); border-bottom-color: transparent; }
+.jlu-folio-close {
+  margin-left: auto; border: 1px solid rgba(120, 91, 54, .4); background: rgba(255, 250, 238, .55);
+  color: #5d4630; width: 30px; height: 30px; border-radius: 50%; cursor: pointer; font-size: 16px; line-height: 1;
+}
+.jlu-folio-close:hover { background: #fff7e4; }
+.jlu-folio-body { flex: 1; min-height: 0; overflow: auto; padding: 16px 20px 20px; scrollbar-width: thin; }
+.jlu-folio-pane { display: none; }
+.jlu-folio-pane.is-active { display: block; }
+.jlu-folio-note { font: 12px/1.6 "PingFang SC", sans-serif; color: #856a4b; margin: 0 0 12px; }
+.jlu-folio-toast {
+  position: absolute; left: 50%; bottom: 16px; transform: translateX(-50%);
+  background: rgba(46, 35, 24, .92); color: #f8ecd5; padding: 8px 14px; border-radius: 8px;
+  font: 12.5px/1.4 "PingFang SC", sans-serif; max-width: 86%; text-align: center;
+  opacity: 0; pointer-events: none; transition: opacity .22s; z-index: 2; white-space: pre-line;
+}
+.jlu-folio-toast.is-show { opacity: 1; }
+
+/* —— 校园往事 / 照片寻迹 —— */
+.jlu-chapters { display: grid; grid-template-columns: 190px minmax(0, 1fr); gap: 18px; min-height: 420px; }
+.jlu-chap-list { display: flex; flex-direction: column; gap: 8px; }
+.jlu-chap-item {
+  text-align: left; border: 1px solid rgba(120, 91, 54, .26); border-radius: 7px; background: rgba(255, 250, 238, .45);
+  padding: 9px 10px; cursor: pointer; color: #4e3b27; font-family: inherit;
+}
+.jlu-chap-item b { display: block; font-size: 14px; letter-spacing: .04em; }
+.jlu-chap-item span { display: block; font: 11px/1.5 "PingFang SC", sans-serif; color: #8a7255; margin-top: 2px; }
+.jlu-chap-item.is-active { background: #fff8e9; border-color: #a8793b; box-shadow: 0 2px 8px rgba(88, 58, 25, .12); }
+.jlu-chap-item.is-locked { opacity: .58; }
+.jlu-chap-item.is-done::after { content: "已重合"; float: right; margin-top: -36px; font: 600 10px "PingFang SC", sans-serif; color: #b3452f; }
+.jlu-letter-page { position: relative; display: grid; grid-template-columns: 240px minmax(0, 1fr); gap: 18px; align-items: start; }
+.jlu-oldphoto {
+  position: relative; aspect-ratio: 4 / 5; border-radius: 3px; padding: 10px 10px 34px;
+  background: #fbf6e9; box-shadow: 0 8px 22px rgba(68, 45, 18, .26);
+  transform: rotate(-1.6deg); border: 1px solid rgba(120, 90, 50, .28);
+}
+.jlu-oldphoto-art {
+  height: 100%; border-radius: 2px; display: flex; flex-direction: column; align-items: center; justify-content: center;
+  color: rgba(255, 250, 235, .82); text-align: center; gap: 6px; overflow: hidden; position: relative;
+  background: linear-gradient(160deg, #77614a, #b49a78 46%, #4f4234); filter: sepia(.35) contrast(.94) saturate(.8);
+}
+.jlu-oldphoto-art::before {
+  content: ""; position: absolute; inset: 0;
+  background:
+    radial-gradient(circle at 72% 26%, rgba(255, 242, 205, .55), transparent 42%),
+    repeating-linear-gradient(115deg, rgba(255, 255, 255, .035) 0 2px, transparent 2px 5px);
+  mix-blend-mode: screen;
+}
+.jlu-oldphoto-art b { font-size: 26px; letter-spacing: .18em; text-shadow: 0 2px 8px rgba(0, 0, 0, .35); }
+.jlu-oldphoto-art span { font: 11px/1.5 "PingFang SC", sans-serif; opacity: .88; letter-spacing: .1em; }
+.jlu-oldphoto-caption { position: absolute; left: 10px; right: 10px; bottom: 9px; font: 11.5px/1.3 "Kaiti SC", "STKaiti", serif; color: #5b4632; text-align: center; }
+.jlu-letter-copy h3 { margin: 0 0 4px; font-size: 18px; color: #35261a; letter-spacing: .08em; }
+.jlu-letter-copy .jlu-when { font: 600 12px/1.6 "PingFang SC", sans-serif; color: #a2592d; margin-bottom: 8px; }
+.jlu-letter-copy p { margin: 0 0 10px; font-size: 14px; line-height: 1.9; white-space: pre-line; }
+.jlu-letter-copy .jlu-hint { font: 12.5px/1.7 "PingFang SC", sans-serif; color: #79603f; background: rgba(255, 249, 233, .7); border-left: 3px solid #bf9a63; padding: 8px 10px; border-radius: 0 6px 6px 0; }
+.jlu-letter-copy .jlu-reply {
+  margin-top: 12px; padding: 10px 12px; border: 1px dashed #b79461; border-radius: 6px; background: rgba(255, 246, 226, .68);
+  font-size: 14px; line-height: 1.9; white-space: pre-line;
+}
+.jlu-letter-copy .jlu-reply.is-locked { color: #937b5d; font-family: "PingFang SC", sans-serif; font-size: 12px; }
+.jlu-letter-meta { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+.jlu-chip { display: inline-flex; align-items: center; gap: 4px; padding: 3px 8px; border-radius: 99px; font: 600 11px/1.4 "PingFang SC", sans-serif; border: 1px solid #c8ad82; color: #74573a; background: rgba(255, 250, 236, .55); }
+.jlu-chip.ok { border-color: #7fa26c; color: #376438; background: #edf6e7; }
+.jlu-chip.miss { border-color: #d3b1a4; color: #9a4f3f; background: #fbebe4; }
+
+/* —— 地标集章 —— */
+.jlu-stamp-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 13px; }
+.jlu-stamp-card {
+  position: relative; display: flex; gap: 10px; align-items: center; padding: 11px 12px; border-radius: 8px;
+  border: 1px solid rgba(120, 91, 54, .28); background: rgba(255, 250, 238, .55);
+}
+.jlu-stamp-card.is-near { border-color: #ad7a3e; background: #fff7e4; box-shadow: 0 2px 10px rgba(120, 80, 30, .14); }
+.jlu-stamp-seal {
+  width: 56px; height: 56px; flex: 0 0 56px; border-radius: 50%; display: grid; place-items: center;
+  border: 2px solid rgba(150, 128, 100, .45); color: rgba(150, 128, 100, .45);
+  font: 700 12px/1.2 "Songti SC", serif; letter-spacing: .04em; text-align: center; transform: rotate(-8deg);
+  background: rgba(255, 252, 244, .35);
+}
+.jlu-stamp-card.is-stamped .jlu-stamp-seal {
+  border-color: #b33c2b; color: #b33c2b; background: rgba(179, 60, 43, .07);
+  box-shadow: inset 0 0 0 2px rgba(179, 60, 43, .22), inset 0 0 0 4px transparent;
+  font-size: 13px;
+}
+.jlu-stamp-info b { display: block; font-size: 14.5px; color: #38291b; letter-spacing: .04em; }
+.jlu-stamp-info span { display: block; margin-top: 3px; font: 11.5px/1.5 "PingFang SC", sans-serif; color: #876d4f; }
+.jlu-stamp-info .jlu-stamp-state { color: #a4582d; font-weight: 600; }
+.jlu-stamp-card.is-stamped .jlu-stamp-state { color: #376438; }
+.jlu-stamp-progress { font: 600 12px/1.6 "PingFang SC", sans-serif; color: #7a5c3a; margin-bottom: 12px; }
+
+/* —— 相册与记忆地图 —— */
+.jlu-album-wrap { display: grid; grid-template-columns: minmax(0, 1fr) 330px; gap: 18px; align-items: start; }
+.jlu-photo-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(132px, 1fr)); gap: 12px; }
+.jlu-photo-card {
+  border: 1px solid rgba(120, 91, 54, .26); border-radius: 5px; background: #fcf7eb; padding: 7px 7px 9px;
+  cursor: pointer; color: inherit; font-family: inherit; text-align: left; box-shadow: 0 3px 9px rgba(80, 50, 20, .12);
+  transition: transform .15s, box-shadow .15s;
+}
+.jlu-photo-card:hover { transform: translateY(-2px) rotate(-.5deg); box-shadow: 0 7px 16px rgba(80, 50, 20, .2); }
+.jlu-photo-card img { width: 100%; aspect-ratio: 3 / 4; object-fit: cover; border-radius: 3px; display: block; background: #d9c7a8; }
+.jlu-photo-card b { display: block; margin-top: 6px; font-size: 12.5px; color: #3a2b1c; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.jlu-photo-card span { display: block; margin-top: 2px; font: 10.5px/1.4 "PingFang SC", sans-serif; color: #8a7052; }
+.jlu-album-empty { grid-column: 1 / -1; padding: 32px 12px; text-align: center; color: #8a7052; font: 13px/1.8 "PingFang SC", sans-serif; border: 1px dashed rgba(120, 91, 54, .35); border-radius: 8px; }
+.jlu-memory-side { border-left: 1px solid rgba(120, 91, 54, .25); padding-left: 16px; }
+.jlu-memory-side h3 { margin: 0 0 4px; font-size: 15px; color: #392a1c; letter-spacing: .06em; }
+.jlu-memory-side p { margin: 0 0 8px; font: 11.5px/1.6 "PingFang SC", sans-serif; color: #866b4c; }
+.jlu-memory-map { width: 100%; height: 260px; border-radius: 7px; border: 1px solid rgba(120, 91, 54, .32); background: #efe2c8; cursor: crosshair; display: block; }
+.jlu-memory-detail { margin-top: 10px; padding: 10px; border-radius: 7px; border: 1px solid rgba(120, 91, 54, .25); background: rgba(255, 250, 238, .62); min-height: 96px; font: 12px/1.65 "PingFang SC", sans-serif; color: #5f4a34; }
+.jlu-memory-detail img { width: 74px; height: 98px; object-fit: cover; float: left; margin: 0 9px 4px 0; border-radius: 3px; border: 1px solid rgba(120, 91, 54, .3); }
+.jlu-memory-detail b { color: #3a2b1c; font-size: 13px; }
+.jlu-memory-detail button {
+  margin-top: 7px; display: inline-block; border: 1px solid #9b6f39; background: #fff7e4; color: #5e3d1b;
+  border-radius: 6px; padding: 5px 10px; cursor: pointer; font: 600 12px "PingFang SC", sans-serif;
+}
+.jlu-memory-detail button:hover { background: #f9e8c6; }
+.jlu-memory-detail button:disabled { opacity: .5; cursor: default; }
+
+@media (max-width: 820px) {
+  .jlu-folio { padding: 8px; }
+  .jlu-folio-book { width: 100%; height: 96vh; border-radius: 8px; }
+  .jlu-folio-head { padding: 8px 10px; flex-wrap: wrap; gap: 6px; }
+  .jlu-folio-head h2 { font-size: 15px; }
+  .jlu-folio-head .jlu-folio-sub { display: none; }
+  .jlu-folio-tabs { margin-left: 0; order: 3; width: 100%; overflow-x: auto; }
+  .jlu-folio-tab { padding: 6px 10px; font-size: 12px; }
+  .jlu-folio-body { padding: 10px; }
+  .jlu-chapters, .jlu-letter-page, .jlu-album-wrap { grid-template-columns: 1fr; }
+  .jlu-chap-list { flex-direction: row; overflow-x: auto; padding-bottom: 4px; }
+  .jlu-chap-item { min-width: 136px; }
+  .jlu-oldphoto { max-width: 230px; margin: 0 auto; }
+  .jlu-memory-side { border-left: 0; border-top: 1px solid rgba(120, 91, 54, .25); padding: 12px 0 0; }
+  .jlu-stamp-grid { grid-template-columns: 1fr 1fr; gap: 8px; }
+  .jlu-stamp-card { padding: 8px; gap: 7px; }
+  .jlu-stamp-seal { width: 44px; height: 44px; flex-basis: 44px; font-size: 10px; }
+}
+
+/* —— 扫码开锁与上下车 / 落座过渡 —— */
+.jlu-scan {
+  position: fixed; inset: 0; z-index: 95; display: grid; place-items: center;
+  background: rgba(10, 15, 22, .62); font-family: "PingFang SC", "Microsoft YaHei", sans-serif;
+}
+.jlu-scan[hidden] { display: none; }
+.jlu-scan-card {
+  width: min(330px, 88vw); padding: 16px 18px 18px; border-radius: 16px;
+  background: linear-gradient(170deg, #fbf6ea, #efe3cb); border: 1px solid #c9b58e;
+  box-shadow: 0 18px 54px rgba(0, 0, 0, .42); color: #33261a; text-align: center;
+}
+.jlu-scan-card header { display: flex; align-items: center; justify-content: space-between; margin-bottom: 10px; }
+.jlu-scan-title { font: 700 15px/1 "Songti SC", serif; letter-spacing: .08em; }
+.jlu-scan-close { border: 1px solid #b99e76; background: transparent; color: #6d5338; width: 26px; height: 26px; border-radius: 50%; cursor: pointer; }
+.jlu-scan-view { position: relative; width: 220px; height: 220px; margin: 0 auto; border-radius: 10px; overflow: hidden; background: #fffaf0; }
+.jlu-scan-code { display: block; width: 220px; height: 220px; opacity: .92; }
+.jlu-scan-line {
+  position: absolute; left: 0; right: 0; height: 26px; top: 0;
+  background: linear-gradient(180deg, transparent, rgba(196, 60, 40, .34), rgba(196, 60, 40, .78));
+  border-bottom: 2px solid #d94a32; animation: jluScanLine 1.25s ease-in-out infinite alternate;
+}
+@keyframes jluScanLine { from { transform: translateY(0); } to { transform: translateY(194px); } }
+.jlu-scan-corner { position: absolute; width: 22px; height: 22px; border: 3px solid #b33c2b; }
+.jlu-scan-corner.tl { left: 5px; top: 5px; border-right: 0; border-bottom: 0; border-radius: 5px 0 0 0; }
+.jlu-scan-corner.tr { right: 5px; top: 5px; border-left: 0; border-bottom: 0; border-radius: 0 5px 0 0; }
+.jlu-scan-corner.bl { left: 5px; bottom: 5px; border-right: 0; border-top: 0; border-radius: 0 0 0 5px; }
+.jlu-scan-corner.br { right: 5px; bottom: 5px; border-left: 0; border-top: 0; border-radius: 0 0 5px 0; }
+.jlu-scan-hint { margin: 10px 0 5px; font-size: 12px; color: #7a6146; }
+.jlu-scan-bar { height: 6px; border-radius: 99px; background: rgba(120, 92, 58, .18); overflow: hidden; }
+.jlu-scan-bar i { display: block; height: 100%; width: 0; border-radius: inherit; background: linear-gradient(90deg, #b33c2b, #e08a55); transition: width .08s linear; }
+.jlu-scan-status { margin: 8px 0 0; font-size: 12px; font-weight: 600; color: #5c432b; letter-spacing: .04em; }
+
+.jlu-ride-fx {
+  position: fixed; inset: 0; z-index: 40; pointer-events: none; opacity: 0;
+  background: radial-gradient(ellipse at 50% 78%, rgba(0, 0, 0, 0) 38%, rgba(8, 12, 18, .5) 100%);
+  display: grid; place-items: center;
+}
+.jlu-ride-fx span {
+  font: 700 18px/1 "Songti SC", serif; color: #fff6df; letter-spacing: .34em; text-shadow: 0 2px 14px rgba(0, 0, 0, .55);
+  opacity: 0; transform: translateY(10px);
+}
+.jlu-ride-fx.is-board { animation: jluBoard .52s ease both; }
+.jlu-ride-fx.is-board span { animation: jluBoardText .52s ease both; }
+.jlu-ride-fx.is-alight { animation: jluAlight .46s ease both; }
+.jlu-ride-fx.is-alight span { animation: jluBoardText .46s ease both; }
+.jlu-ride-fx.is-sit, .jlu-ride-fx.is-stand { animation: jluSit .42s ease both; }
+.jlu-ride-fx.is-sit span, .jlu-ride-fx.is-stand span { animation: jluBoardText .42s ease both; }
+@keyframes jluBoard {
+  0% { opacity: 0; } 35% { opacity: 1; } 100% { opacity: 0; }
+}
+@keyframes jluAlight {
+  0% { opacity: 0; } 30% { opacity: 1; } 100% { opacity: 0; }
+}
+@keyframes jluSit {
+  0% { opacity: 0; } 40% { opacity: .86; } 100% { opacity: 0; }
+}
+@keyframes jluBoardText {
+  0% { opacity: 0; transform: translateY(12px) scale(.96); }
+  35% { opacity: 1; transform: translateY(0) scale(1); }
+  100% { opacity: 0; transform: translateY(-8px) scale(1.02); }
+}
+body.jlu-scanning .jlu-folio-btn { display: none; }

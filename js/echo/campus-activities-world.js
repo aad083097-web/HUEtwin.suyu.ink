@@ -8,6 +8,7 @@ import { nameTag } from './scene.js';
 import { makePackCharacter } from './packCharacter.js';
 import { makeElectricScooter } from './electric-scooter.js';
 import { SCOOTER_RIG } from '../ride-tuning.mjs';
+import { registerExtraLight } from '../quality-lights.js?v=20261217-jlu7';
 import { SHUTTLE_MAIN } from './shuttle-loop.mjs';
 import { buildAnimateOptions, AVATAR_MODES } from './avatar-pose.mjs';
 
@@ -403,6 +404,9 @@ function buildFestivalStage(cfg) {
   const lightR = new THREE.PointLight(c2, 0, 32, 1.5);
   lightR.position.set(3.4, 5.2, 1.8);
   g.add(lightL, lightR);
+  // 舞台染色灯属于氛围灯：只随电影档点亮，其余档位靠自发光灯条/光晕贴片
+  registerExtraLight(lightL);
+  registerExtraLight(lightR);
 
   // 演出期间缓缓升空的五彩多巴胺气球群
   const balloons = [];
@@ -893,7 +897,7 @@ export function createActivitiesWorld({ scene, walk, obstacles, requestRender })
   }
 
   if (typeof fetch === 'function') {
-    fetch('/echo-api/content/activity-props', { cache: 'no-store' })
+    fetch(new URL('echo-api/content/activity-props', location.href), { cache: 'no-store' })
       .then(r => (r.ok ? r.json() : null))
       .then(data => { if (data?.props) applyPropOverrides(data.props); })
       .catch(() => {});

@@ -20,7 +20,7 @@ const { facadeFloorShader } = await import('../js/facadeFloors.js');
 
 const root = join(import.meta.dirname, '..');
 
-test('电影画质后处理：半浮点 + 深度采样与 FXAA，锐化很低，IGN 抖动', () => {
+test('电影画质后处理：半浮点、MSAA 全档关闭，锐化很低，IGN 抖动', () => {
   const plan = postfxTargetPlan('cinematic');
   assert.equal(plan.enabled, true);
   assert.equal(plan.samples, 0);

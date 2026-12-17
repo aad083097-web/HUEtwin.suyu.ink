@@ -1,28 +1,77 @@
 import * as THREE from 'three';
-import {createLakeSilhouette} from './lake-silhouette.js';
+import {createLakeSilhouette} from './lake-silhouette.js?v=20261217-jlu7';
+import {tierOf} from './quality-tiers.mjs';
 
-// 常用档画精简岸景，电影档画完整场景。镜面和主画面必须用同一帧的相机，
-// 把旧视点的透视图投到新视点的水面会在平移时拉长岸边的物体。
+// 分档倒影（参数见 quality-tiers.mjs）：
+//   流畅：关（水面只用材质里的天空渐变与高光，不渲染镜面 pass）
+//   均衡：256×144、每 2 帧、只画地形与建筑（不画树冠）
+//   高画质：512×288、每 2 帧、树冠减半
+//   电影：640×360、每帧、完整场景
+// 镜面和主画面必须用同一帧的相机，把旧视点的透视图投到新视点的水面会拉长岸边的物体。
 export function createLakeReflection() {
   const mirror = new THREE.PerspectiveCamera();
   const frustum = new THREE.Frustum(), vp = new THREE.Matrix4();
   const plane = new THREE.Plane(), clip = new THREE.Vector4(), corner = new THREE.Vector4();
   const direction = new THREE.Vector3(), savedSky = new THREE.Vector3();
-  const water = [], hidden = [];
+  const water = [], bodies = [], hidden = [];
+  const tmpCenter = new THREE.Vector3();
   const uniforms = {
     pnMirror: {value: null}, pnMirrorVP: {value: new THREE.Matrix4()}, pnMirrorStrength: {value: 0},
   };
   const stats = {frames: 0, active: false};
-  let lake, target, shore;
-  function prepare(model, trees, sky) {
-    if (!lake || shore) return;
-    shore = createLakeSilhouette(model, lake, trees, sky);
+  let lake, campusLake, target, shore, crownFull = 0, mirrorFrame = 0, lastMode;
+  function prepare(model, trees, sky, terrain) {
+    const shoreBounds = campusLake || lake;
+    if (!shoreBounds || shore) return;
+    shore = createLakeSilhouette(model, shoreBounds, trees, sky, terrain);
     stats.shoreTriangles = shore.triangles;
     stats.trees = shore.trees;
+    crownFull = shore.trees;
   }
-  function add(mesh, bounds) {
+  // Reuse the actual lamp halo positions. Single draw inside the existing mirror pass.
+  let glints;
+  function attachLights(night) {
+    if(!shore||!night) return;
+    night.group.traverse(o=>{
+      if(!o.isPoints||glints) return;
+      o.updateWorldMatrix(true,false);
+      const material=new THREE.ShaderMaterial({
+        uniforms:{light:{value:0},pixels:{value:1}},
+        transparent:true,depthWrite:false,blending:THREE.AdditiveBlending,
+        vertexShader:`
+          uniform float pixels;
+          varying float fade;
+          void main(){
+            vec4 v=modelViewMatrix*vec4(position,1.);
+            gl_Position=projectionMatrix*v;
+            fade=1.-smoothstep(100.,330.,-v.z);
+            gl_PointSize=pixels*clamp(1150./max(1.,-v.z),10.,24.);
+          }`,
+        fragmentShader:`
+          uniform float light;
+          varying float fade;
+          void main(){
+            vec2 p=gl_PointCoord*2.-1.;
+            float core=exp(-dot(p,p)*60.);
+            float tail=exp(-abs(p.x)*16.-abs(p.y)*2.6)*(.56+.44*sin(31.*p.y+gl_FragCoord.x));
+            gl_FragColor=vec4(1.,.65,.24,light*fade*(core+1.25*tail));
+          }`
+      });
+      glints=new THREE.Points(o.geometry,material);
+      glints.applyMatrix4(o.matrixWorld);
+      glints.frustumCulled=false;
+      glints.renderOrder=8;
+      shore.scene.add(glints);
+      stats.lampPoints=o.geometry.attributes.position.count;
+    });
+  }
+  function add(mesh, bounds, { isCampus = true } = {}) {
     water.push(mesh);
-    lake = bounds;
+    const box = bounds.clone();
+    const center = box.getCenter(new THREE.Vector3());
+    bodies.push({ mesh, bounds: box, height: box.max.y, center, isCampus });
+    lake = lake ? lake.clone().union(box) : box.clone();
+    if (isCampus) campusLake = campusLake ? campusLake.clone().union(box) : box.clone();
   }
 
   function patch(material) {
@@ -53,28 +102,73 @@ export function createLakeReflection() {
     };
   }
 
-  function render(renderer, scene, camera, sky, mode, ice) {
+  function render(renderer, scene, camera, sky, mode, ice, light=0) {
+    const cfg = tierOf(mode).reflection;
+    if (mode !== lastMode) { lastMode = mode; mirrorFrame = 0; }
+    // 流畅档：关掉镜面 pass（低档不花这份 GPU）
+    if (!cfg.enabled) {
+      if (target) { target.dispose(); target = uniforms.pnMirror.value = null; }
+      uniforms.pnMirrorStrength.value = 0;
+      stats.active = false;
+      if (glints) glints.visible = false;
+      return;
+    }
+    // 均衡/高画质每 2 帧更新一次镜面：跳过的帧沿用上一帧贴图与强度，不闪
+    const every = Math.max(1, cfg.every || 1);
+    mirrorFrame++;
+    if ((mirrorFrame - 1) % every !== 0) return;
     const full = mode === 'cinematic';
-    const width = full ? 640 : mode === 'high' ? 512 : (mode === 'balanced' || mode === 'anime') ? 384 : 256;
+    const width = cfg.width;
+    if(glints){
+      glints.visible=light>.015;
+      glints.material.uniforms.light.value=light;
+      glints.material.uniforms.pixels.value=width/320;
+    }
     if (target && target.width !== width) {
       target.dispose();
       target = uniforms.pnMirror.value = null;
     }
-    const enabled = (full || shore) && lake && camera.isPerspectiveCamera && ice < .95;
+    // 岸景树冠按档位精简：均衡不画树，高画质减半，电影完整
+    if (shore?.crown) {
+      const trees = cfg.trees || 'full';
+      shore.crown.count = trees === 'none' ? 0 : trees === 'half' ? Math.floor(crownFull / 2) : crownFull;
+      shore.crown.visible = shore.crown.count > 0;
+      stats.treeInstances = shore.crown.count;
+    }
+    const enabled = (full || shore) && bodies.length > 0 && camera.isPerspectiveCamera && ice < .95;
     stats.active = false;
     uniforms.pnMirrorStrength.value = 0;
     if (!enabled) return;
-    const height = lake.max.y;
     camera.updateWorldMatrix(true, false);
     mirror.position.setFromMatrixPosition(camera.matrixWorld);
-    // 地面视角只在岸边启用；升空后逐渐扩大可视距离。
-    const altitude = mirror.position.y - height;
-    const range = Math.min(520, 90 + altitude * 4);
-    const distance = lake.distanceToPoint(mirror.position);
-    if (altitude <= .025 || distance >= range) return;
-    const weight = 1 - THREE.MathUtils.smoothstep(distance, range * .78, range);
     vp.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
-    if (!frustum.setFromProjectionMatrix(vp).intersectsBox(lake)) return;
+    frustum.setFromProjectionMatrix(vp);
+    // 在所有视野内且高于水面的水体中挑选离镜头最近的一处作为当前镜面平面，
+    // 兼顾精工湖、图书馆西侧、一社区东南、三食堂对面湿地及校外河流，单帧仍只做一次镜像渲染不掉帧。
+    let active = null, bestDist = Infinity, bestCenter = Infinity, activeRange = 90;
+    for (const body of bodies) {
+      if (!body.mesh.visible) continue;
+      const alt = mirror.position.y - body.height;
+      if (alt <= .025) continue;
+      const range = body.isCampus
+        ? Math.min(520, 90 + alt * 4)
+        : Math.min(900, 140 + alt * 5);
+      const dist = body.bounds.distanceToPoint(mirror.position);
+      if (dist >= range) continue;
+      if (!frustum.intersectsBox(body.bounds)) continue;
+      const cDist = tmpCenter.copy(body.center).distanceTo(mirror.position);
+      const closer = dist < bestDist - .05
+        || (Math.abs(dist - bestDist) <= .05 && ((body.isCampus && !active?.isCampus) || cDist < bestCenter));
+      if (closer) {
+        active = body;
+        bestDist = dist;
+        bestCenter = cDist;
+        activeRange = range;
+      }
+    }
+    if (!active) return;
+    const height = active.height;
+    const weight = 1 - THREE.MathUtils.smoothstep(bestDist, activeRange * .78, activeRange);
     mirror.position.y = 2 * height - mirror.position.y;
     camera.getWorldDirection(direction);
     direction.y *= -1;
@@ -127,5 +221,5 @@ export function createLakeReflection() {
       hidden.length = 0;
     }
   }
-  return {uniforms, add, patch, prepare, render, stats};
+  return {uniforms, attachLights, add, patch, prepare, render, stats};
 }

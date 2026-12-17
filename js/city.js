@@ -1,7 +1,7 @@
 // 校外远景建筑：西边邯郸市区（楼群）、南边和零星几个村子（小房子）。全部用实例化网格，大概的样子，不追求精细。
 // 摆放位置和地形配色共用 landuse.js 的分布函数，所以地面颜色和房子一定对得上。
 import * as THREE from 'three';
-import { patchMaterial } from './materialFx.js';
+import { patchMaterial } from './materialFx.js?v=20261217-jlu7';
 import { plainHeight } from './noise.js';
 import { CITY, VILLAGES, cityK, villageK } from './landuse.js';
 

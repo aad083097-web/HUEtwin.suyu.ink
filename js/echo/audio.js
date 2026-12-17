@@ -14,22 +14,22 @@ export function createGameAudio() {
 
   let wildlife, pendingClickUntil=0, lastClick=-Infinity, pendingFishing, waves=null;
   let lastReelSound=-Infinity;
-  const animalBuffers=new Map();
+  const sampleBuffers=new Map();
   const lastCatVoice={meow:-Infinity,fight:-Infinity};
   let lastDogVoice=-Infinity;
 
-  function animalBuffer(path) {
-    if(!animalBuffers.has(path)) {
+  function sampleBuffer(path) {
+    if(!sampleBuffers.has(path)) {
       const task=fetch(new URL('../../assets/audio/'+path+'.mp3',import.meta.url)).then(response=>{
         if(!response.ok) throw Error('HTTP '+response.status);
         return response.arrayBuffer();
       }).then(bytes=>context.decodeAudioData(bytes)).catch(()=>{
-        animalBuffers.delete(path);
+        sampleBuffers.delete(path);
         return null;
       });
-      animalBuffers.set(path,task);
+      sampleBuffers.set(path,task);
     }
-    return animalBuffers.get(path);
+    return sampleBuffers.get(path);
   }
 
   function catVoice(kind,distance,pan,coat=0) {
@@ -54,7 +54,7 @@ export function createGameAudio() {
   }
 
   function playAnimalVoice(path,pan,volume,rate,now,count=1) {
-    void animalBuffer(path).then(buffer=>{
+    void sampleBuffer(path).then(buffer=>{
       if(!buffer||muted||document.hidden||context?.state!=='running'||performance.now()-now>950) return;
       for(let i=0;i<count;i++) {
         const voice=context.createBufferSource(),gain=context.createGain();
@@ -90,51 +90,79 @@ export function createGameAudio() {
     tone.onended=()=>{tone.disconnect();envelope.disconnect();};
   }
 
-  // 湖浪：一层低频噪声 + 两个滤波器，用 0.085 Hz 的慢摆做出"一波推上来再退下去"的起伏
-  function buildWaves() {
-    if (waves) return waves;
-    const length = Math.ceil(context.sampleRate * 4.6);
-    const buffer = context.createBuffer(1, length, context.sampleRate);
-    const samples = buffer.getChannelData(0);
-    const edge = context.sampleRate * .4;
-    let brown = 0, smooth = 0;
-    for (let i = 0; i < length; i++) {
-      brown = brown * .998 + (Math.random() * 2 - 1) * .0022;
-      smooth = smooth * .82 + brown * .18;
-      samples[i] = smooth * 26 * Math.min(1, i / edge, (length - i) / edge);
+  // CC0 Vistula river recording: https://opengameart.org/content/sea-and-river-wave-sounds
+  function lakeWaves(level) {
+    if (phase!=='campus'||!context||context.state!=='running'||document.hidden) return;
+    if (!waves) {
+      if (!(level>0)) return;
+      const gain=context.createGain();
+      gain.gain.value=0;
+      gain.connect(campusMix);
+      waves={gain,level:0,next:0};
+      void sampleBuffer('vistula-bank').then(buffer=>{
+        if (!buffer) { gain.disconnect(); waves=null; return; }
+        waves.buffer=buffer;
+      });
     }
-    const source = context.createBufferSource();
-    source.buffer = buffer;
-    source.loop = true;
-    const high = context.createBiquadFilter(); high.type = 'highpass'; high.frequency.value = 120;
-    const low = context.createBiquadFilter(); low.type = 'lowpass'; low.frequency.value = 900; low.Q.value = .6;
-    const gain = context.createGain(); gain.gain.value = 0;
-    const depth = context.createGain(); depth.gain.value = 0;
-    const lfo = context.createOscillator(); lfo.type = 'sine'; lfo.frequency.value = .085;
-    lfo.connect(depth).connect(gain.gain);          // 调制增益参数本身，不用额外计时器
-    source.connect(high).connect(low).connect(gain).connect(campusMix);
-    source.start();
-    lfo.start();
-    waves = { gain, depth, level: 0 };
-    return waves;
+    // 距离增益独立于每阵水流的包络。即使站着不动也要继续调度下一阵。
+    const at=context.currentTime;
+    if (level>0 && waves.buffer && at+.15>=waves.next) {
+      const start=Math.max(at,waves.next), duration=4+Math.random()*2;
+      const source=context.createBufferSource(), envelope=context.createGain();
+      source.buffer=waves.buffer;
+      source.connect(envelope).connect(waves.gain);
+      const peak=.82+Math.random()*.18;
+      envelope.gain.setValueAtTime(0,start);
+      envelope.gain.linearRampToValueAtTime(peak,start+duration*.34);
+      envelope.gain.linearRampToValueAtTime(peak*.88,start+duration*.54);
+      envelope.gain.linearRampToValueAtTime(0,start+duration);
+      source.onended=()=>{source.disconnect();envelope.disconnect();};
+      source.start(start,Math.random()*(source.buffer.duration-duration),duration);
+      waves.next=start+duration+3+Math.random();
+    }
+    if (level===waves.level) return;
+    const volume=waves.gain.gain, now=context.currentTime;
+    volume.cancelScheduledValues(now);
+    volume.setValueAtTime(volume.value,now);
+    volume.linearRampToValueAtTime(level*.168,now+(level ? .11 : .03));
+    waves.level=level;
   }
 
-  /** level 0~1：离湖越近越大。0 以下会静音，不会保湿一个底噪。 */
-  function lakeWaves(level) {
-    if (phase !== 'campus' || !context || context.state !== 'running' || document.hidden) return;
-    if (!(level > .01)) {
-      if (waves && waves.level) {
-        waves.gain.gain.setTargetAtTime(0, context.currentTime, .6);
-        waves.depth.gain.setTargetAtTime(0, context.currentTime, .6);
-        waves.level = 0;
-      }
-      return;
-    }
-    const layer = buildWaves();
-    if (Math.abs(level - layer.level) > .01) {
-      layer.gain.gain.setTargetAtTime(level * .13, context.currentTime, .7);
-      layer.depth.gain.setTargetAtTime(level * .08, context.currentTime, .7);
-      layer.level = level;
+  const alerts=new Map();
+  function bikeAlert(key,locate) {
+    const previous=alerts.get(key);
+    alerts.delete(key);
+    previous?.source?.stop();
+    if (muted||document.hidden||context?.state!=='running'||locate().distance>=16) return;
+    const alert={locate};
+    alerts.set(key,alert);
+    void sampleBuffer('hebeu-alert').then(buffer=>{
+      if (alerts.get(key)!==alert) return;
+      if (!buffer||muted||document.hidden) { alerts.delete(key); return; }
+      const source=context.createBufferSource(), gain=context.createGain();
+      const pan=context.createStereoPanner?.();
+      source.buffer=buffer;
+      gain.gain.value=0;
+      source.connect(gain);
+      if (pan) gain.connect(pan).connect(campusMix);
+      else gain.connect(campusMix);
+      Object.assign(alert,{source,gain,pan});
+      source.onended=()=>{
+        if (alerts.get(key)===alert) alerts.delete(key);
+        source.disconnect(); gain.disconnect(); pan?.disconnect();
+      };
+      updateBikeAlerts();
+      source.start();
+    });
+  }
+
+  function updateBikeAlerts() {
+    for (const {locate,gain,pan} of alerts.values()) {
+      if (!gain) continue;
+      const {distance,side}=locate();
+      const strength=Math.max(0,1-Math.max(0,distance-1)/15)**2;
+      gain.gain.setTargetAtTime(.28*strength,context.currentTime,.035);
+      pan?.pan.setTargetAtTime(side,context.currentTime,.04);
     }
   }
 
@@ -274,6 +302,7 @@ export function createGameAudio() {
   function enterCampus() {
     if(phase!=='opening') return;
     phase='campus';
+    if(context) void sampleBuffer('hebeu-alert');
     chord=0;
     hasStarted=false;
     arrivalUntil=muted?0:performance.now()+12000;
@@ -283,8 +312,8 @@ export function createGameAudio() {
       score.gain.setTargetAtTime(.48,at,.65);
       air.gain.setTargetAtTime(.12,at,.45);
       if(!muted&&context.state==='running') {
-        for(const name of CAT_AUDIO_FILES) void animalBuffer('cats/'+name);
-        for(const name of DOG_AUDIO_FILES) void animalBuffer('dog/'+name);
+        for(const name of CAT_AUDIO_FILES) void sampleBuffer('cats/'+name);
+        for(const name of DOG_AUDIO_FILES) void sampleBuffer('dog/'+name);
       }
       onRunning();
     }
@@ -825,7 +854,7 @@ export function createGameAudio() {
     cue,
     notifyChat,
     catVoice,
-    dogVoice,
+    dogVoice, bikeAlert, updateBikeAlerts,
     iceCrack,
     fishingSound,
     movementSound,

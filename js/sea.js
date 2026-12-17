@@ -2,7 +2,7 @@
 // 近岸密、远海疏：越往东格子越大，远处反正落在雾里，省下几万个三角形。
 import * as THREE from 'three';
 import { coastX, SEA_LEVEL } from './terrain.js';
-import { patchMaterial } from './materialFx.js';
+import { patchMaterial } from './materialFx.js?v=20261217-jlu7';
 
 const Z_NEAR = 20000;                 // 南北各铺 2 万单位（约 35 公里），足够糊满天边
 const X_FAR = 24000;                  // 往东铺到 2.4 万单位

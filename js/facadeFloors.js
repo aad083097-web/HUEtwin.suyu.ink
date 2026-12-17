@@ -3,9 +3,10 @@
 const civicEdges = [0, 5, 9.2, 13.5, 17.7, 25.2];
 export const FACADE_FLOORS = {
   libraryGlass: {
-    edges: [0, 7.8, 12, 18.6, 25.2, 33, 37, 46.5],
-    light: [.24, .18, .26, .28, .20, .28, .22],
-    color: [1.0, .88, .68],
+    // 沿用之前广受好评的经典图书馆分层灯光：干净利落的横向阅览室清冷亮层 + 暗带节奏
+    edges: [0, 7.8, 12, 18.6, 25.2, 33, 37, 45.5],
+    light: [.32, 0, .35, .37, 0, .41, .37],
+    color: [.85, .88, .96],
   },
   administrationGlass: {
     edges: civicEdges,
@@ -94,10 +95,12 @@ export function facadeFloorShader(kind) {
       ${verticalJoints}
       vec3 lampColor = vec3(${color.map(gl).join(', ')});
       float lighting = smoothstep(.18, .88, uNight);
-      float bayAlong = abs(face.x) > abs(face.z) ? p.z : p.x;
+      ${kind === 'libraryGlass'
+        ? 'outgoingLight += lampColor * level * lighting * upright * .45;'
+        : `float bayAlong = abs(face.x) > abs(face.z) ? p.z : p.x;
       float baySeedF = fract(sin(floor(bayAlong / 4.2) * 19.7 + floor(p.y / 4.2) * 37.3) * 43758.5453);
-      float bayMod = mix(.48, 1.18, baySeedF);
-      outgoingLight += lampColor * level * bayMod * lighting * upright;
+      float bayMod = mix(.62, 1.12, baySeedF);
+      outgoingLight += lampColor * level * bayMod * lighting * upright * .45;`}
       vec3 frameColor = mix(vec3(.015,.021,.025), vec3(.088,.108,.120), uDay);
       outgoingLight = mix(outgoingLight, frameColor, mullion * upright * .92);
     }

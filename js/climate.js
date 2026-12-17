@@ -8,8 +8,8 @@ const { smoothstep, lerp, clamp } = THREE.MathUtils;
 const WHITE = new THREE.Color('#ffffff');
 const COOL = new THREE.Color('#dde7ff');
 const MOON = new THREE.Color('#9db4ff');        // 月光
-const NIGHT_FOG = new THREE.Color('#0d1626');
-const DUSK_FOG = new THREE.Color('#d7a582');
+const NIGHT_FOG = new THREE.Color('#04070e');
+const DUSK_FOG = new THREE.Color('#70504a');
 const MORNING_FOG = new THREE.Color('#c4d0d9');
 const NIGHT_TINT = new THREE.Color('#5a6d9a');  // 夜里自发光砖墙（模型橙砖是自发光材质）的色调
 const DUSK_TINT = new THREE.Color('#ffc59a');
@@ -59,7 +59,7 @@ export function composeClimate(s, w, hours, morningFog = false, worldUnitsPerMet
   const denseFogDensity = Math.sqrt(-Math.log(0.01)) / (200 * worldUnitsPerMeter);
   const fogDensity = lerp(w.fogDensity, denseFogDensity, denseFog);
   const fogColor = w.fogColor.clone().lerp(MORNING_FOG, mist * 0.8)
-    .lerp(DUSK_FOG, warm * 0.55 * (1 - denseFog)).lerp(NIGHT_FOG, (1 - day) * 0.92);
+    .lerp(DUSK_FOG, warm * 0.50 * (1 - denseFog)).lerp(NIGHT_FOG, Math.pow(1 - day, 0.72) * 0.96);
   const lightTint = WHITE.clone().lerp(DUSK_TINT, warm * 0.6).lerp(NIGHT_TINT, 1 - day);
 
   return {

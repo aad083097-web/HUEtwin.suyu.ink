@@ -91,33 +91,59 @@ test('cinematic reflection follows every camera step and releases its target on 
   assert.equal(reflection.uniforms.pnMirrorStrength.value, 0);
 });
 
-test('regular presets reflect the current shore each frame without rendering the gameplay scene', () => {
+test('分档倒影：流畅关闭、均衡 256 每 2 帧无树、高画质 512 每 2 帧树减半、电影 640 每帧完整场景', () => {
   const {reflection, camera, renderer, water, sky, draw} = setup();
   const model = new T.Group();
   const wall = new T.Mesh(new T.BoxGeometry(8,10,4),new T.MeshBasicMaterial({name:'砖墙 3'}));
   wall.position.set(0,6,-22);
   model.add(wall);
-  reflection.prepare(model, [[5,-19,1,4,8], [700,700,1,4,8]], sky);
-  assert.equal(reflection.stats.trees,1);
+  reflection.prepare(model, [[-10,-19,1,4,8], [0,-19,1,4,8], [10,-19,1,4,8]], sky);
+  assert.equal(reflection.stats.trees, 3);
   assert.ok(reflection.stats.shoreTriangles > 20);
   const draws = [];
+  let shoreScene = null;
   renderer.render = (scene, mirror) => {
-    assert.equal(water.visible,true);
+    shoreScene = scene;
     assert.equal(scene.children.length,3);
-    assert.ok(scene.children[0].geometry.index.count > 0);
-    assert.equal(scene.children[1].count,1);
-    assert.equal(scene.children[2].material,sky.material);
+    assert.equal(scene.children[2].material, sky.material);
     assert.ok(scene.children[2].position.equals(mirror.position));
-    draws.push([renderer.target.width,mirror.position.x]);
+    draws.push([renderer.target.width, mirror.position.x, scene.children[1].count]);
   };
-  for (const mode of ['low','balanced','high','high']) {
-    camera.position.x++;
-    draw(mode);
-    assert.equal(reflection.uniforms.pnMirrorStrength.value,1);
-  }
-  draw('high',1);
-  assert.equal(reflection.uniforms.pnMirrorStrength.value,0);
-  assert.deepEqual(draws,[[256,1],[384,2],[512,3],[512,4]]);
-  assert.equal(renderer.target,null);
-  assert.equal(wall.parent,model);
+  // 流畅：不渲染镜面 pass
+  camera.position.x++;
+  draw('low');
+  assert.equal(reflection.uniforms.pnMirrorStrength.value, 0);
+  assert.equal(reflection.stats.active, false);
+  // 均衡：256×144，每 2 帧一次，不画树冠
+  camera.position.x++;
+  draw('balanced');
+  camera.position.x++;
+  draw('balanced');            // 跳过的帧沿用上一帧贴图
+  camera.position.x++;
+  draw('balanced');
+  // 高画质：512×288，每 2 帧一次，树冠减半（3 → 1）
+  camera.position.x++;
+  draw('high');
+  camera.position.x++;
+  draw('high');                // 跳过
+  camera.position.x++;
+  draw('high');
+  // 电影：640×360 完整场景（真实 scene，不再是岸景）
+  camera.position.x++;
+  let fullScene = null;
+  renderer.render = (scene, mirror) => { fullScene = scene; };
+  draw('cinematic');
+  assert.notEqual(fullScene, shoreScene);
+  camera.position.x++;
+  draw('cinematic');           // 每帧更新
+  // 冰面：关闭
+  draw('high', 1);
+  assert.equal(reflection.uniforms.pnMirrorStrength.value, 0);
+  assert.deepEqual(draws, [
+    [256, 2, 0], [256, 4, 0],
+    [512, 5, 1], [512, 7, 1],
+  ]);
+  assert.equal(reflection.stats.treeInstances, 1);
+  assert.equal(renderer.target, null);
+  assert.equal(wall.parent, model);
 });

@@ -95,7 +95,7 @@ function stripBakedLamps(doc, lampsPath) {
   for (const mesh of doc.getRoot().listMeshes()) {
     for (const prim of [...mesh.listPrimitives()]) {
       const mat = prim.getMaterial()?.getName() || '';
-      if (mat !== '金属 1' && mat !== '校园材质 34' && mat !== '积雪 11') continue;
+      if (mat !== '金属 1' && mat !== '校园材质 34' && mat !== '积雪 11' && mat !== '校园材质 10') continue;
       const posAcc = prim.getAttribute('POSITION');
       const idxAcc = prim.getIndices();
       if (!posAcc) continue;
@@ -133,15 +133,22 @@ function stripBakedLamps(doc, lampsPath) {
       const drop = new Set();
       for (const [r, c] of comps) {
         const cx = (c.minX + c.maxX) / 2, cz = (c.minZ + c.maxZ) / 2;
-        const sx = c.maxX - c.minX, sz = c.maxZ - c.minZ;
+        const sx = c.maxX - c.minX, sy = c.maxY - c.minY, sz = c.maxZ - c.minZ;
+        const isFlagpole = Math.hypot(cx - 9.8, cz - 374.0) < 3.5;
+        const inCore = cx > -820 && cx < 830 && cz > -635 && cz < 640;
         let isLamp = false;
-        if (mat === '校园材质 34') {
-          isLamp = sx <= 4.5 && sz <= 4.5 && c.maxY >= 1.5 && c.maxY <= 16.5 && (nearLamp(cx, cz, 3.0) || nearOnlineLamp(cx, cz, 9.0));
-        } else if (mat === '金属 1') {
-          isLamp = (sx <= 4.5 && sz <= 4.5 && c.maxY >= 2.0 && c.maxY <= 16.5 && (nearLamp(cx, cz, 2.8) || nearOnlineLamp(cx, cz, 9.0)))
-            || (sx <= 1.5 && sz <= 1.5 && c.maxY <= 2.5 && (nearLamp(cx, cz, 1.0) || nearOnlineLamp(cx, cz, 5.0)));
-        } else if (mat === '积雪 11') {
-          isLamp = sx <= 2.0 && sz <= 2.0 && c.minY >= 2.0 && c.maxY <= 16.5 && (nearLamp(cx, cz, 2.8) || nearOnlineLamp(cx, cz, 9.0));
+        if (!isFlagpole) {
+          if (mat === '校园材质 34') {
+            isLamp = sx <= 4.5 && sz <= 4.5 && c.maxY >= 1.5 && c.maxY <= 16.5 && (nearLamp(cx, cz, 3.0) || nearOnlineLamp(cx, cz, 10.0));
+          } else if (mat === '校园材质 10') {
+            // 雪境模型广场与道路残留的黑色独杆路灯（校园材质 10），全部剔除以线上路灯为准
+            isLamp = inCore && sx <= 2.4 && sz <= 2.4 && sy >= 2.2 && c.minY <= 1.5 && c.maxY <= 16.5;
+          } else if (mat === '金属 1') {
+            isLamp = (sx <= 4.5 && sz <= 4.5 && c.maxY >= 2.0 && c.maxY <= 16.5 && (nearLamp(cx, cz, 2.8) || nearOnlineLamp(cx, cz, 10.0)))
+              || (sx <= 1.5 && sz <= 1.5 && c.maxY <= 2.5 && (nearLamp(cx, cz, 1.0) || nearOnlineLamp(cx, cz, 5.0)));
+          } else if (mat === '积雪 11') {
+            isLamp = sx <= 2.0 && sz <= 2.0 && c.minY >= 2.0 && c.maxY <= 16.5 && (nearLamp(cx, cz, 2.8) || nearOnlineLamp(cx, cz, 10.0));
+          }
         }
         if (isLamp) { drop.add(r); removedComps++; }
       }
@@ -853,12 +860,19 @@ function fixQingerpoHillAndMound(doc) {
 async function restoreOldDirtPaths(doc, oldGlbPath) {
   const oldDoc = await io.read(oldGlbPath);
   const PATH_NODE = /^(?:hill_garden_paths|lake_east_earth_path|lake_west_earth_path|pavilion_northeast_path|pavilion_west_path|情人坡_思政亭东侧新增小路|校园地表 · 土路贴地材质|中轴广场南侧 · 两条棕色步道接通|基础一西侧 · 三角土路顺接人行道|精工湖西岸 · 棕色步道接地边)/;
+  const BOARDWALK_NODE = /^湿地栈道 · 贴地接路与跨水桩$/;
   const FIELD_NODE = /^(?:第一操场__(?:第一操场蓝色跑道|第一操场跑道浅色线|球场绿色|草坪深色)|第一操场与体育馆铺装__第一操场浅蓝铺面|第三操场__(?:红色跑道|球场绿色|草坪深色)|体育中心__(?:球场绿色|草坪深色|蓝色跑道)|南门片区__(?:草球场 \d+|草球场纹理 \d+|球场标线 \d+|蓝色硬地球场)|一二社区之间的篮球场和排球场__(?:排球场深青绿铺装|球场砖红塑胶|篮球场灰绿塑胶|球场绿色|草坪深色)|QGIS 场地 · 第二社区西侧(?:足球场|乒乓球场)|north_basketball__(?:球场绿色|红色跑道)|north_tennis__网球及乒乓球蓝面|third_field_courts__(?:球场绿色|红色跑道))$/;
-  const PAVILION_NODE = /^(?:思政亭__|知心亭__|知心亭 · 台基接地石座|水岸亲水亭与台阶平台|haitang_taiji__海棠园方亭淡金顶)/;
+  const PAVILION_NODE = /^(?:思政亭__|知心亭__|知心亭 · 台基接地石座|水岸亲水亭与台阶平台|haitang_taiji__海棠园方亭淡金顶|南门校正 · 校园文化大牌_)/;
   const pathMat = doc.createMaterial('精工湖土质步道')
     .setBaseColorFactor([0.44, 0.35, 0.25, 1])
     .setRoughnessFactor(0.92)
     .setMetallicFactor(0.0);
+  const boardwalkMat = doc.createMaterial('湿地栈道深红褐木')
+    .setBaseColorFactor([0.27, 0.14, 0.08, 1])
+    .setRoughnessFactor(0.86)
+    .setMetallicFactor(0.0);
+  const fieldBoxes = [];
+  const boardwalkCells = new Set();
   const fieldMatCache = new Map();
   const getFieldMat = srcMat => {
     const rawName = srcMat?.getName() || '球场绿色';
@@ -889,12 +903,14 @@ async function restoreOldDirtPaths(doc, oldGlbPath) {
     return m;
   };
 
-  // 构建情人坡与知心亭土坡的精确三角高度查询表，让上坡小路严丝合缝贴合山坡、不再悬浮留缝
+  // 构建全园区草坪/坡地精确三角高度查询表（覆盖情人坡、知心亭与精工湖全环湖步道），
+  // 让所有土路严丝合缝贴合当前雪景模型地表，既不悬浮留缝、也绝不被草坪淹没断裂
   const slopeCells = new Map();
   const CELL = 4;
   for (const mesh of doc.getRoot().listMeshes()) {
     for (const prim of mesh.listPrimitives()) {
-      if (prim.getMaterial()?.getName() !== '积雪 11') continue;
+      const pMat = prim.getMaterial()?.getName() || '';
+      if (pMat !== '积雪 11' && pMat !== '校园材质 45') continue;
       const pos = prim.getAttribute('POSITION')?.getArray();
       const idx = prim.getIndices()?.getArray();
       if (!pos) continue;
@@ -907,9 +923,8 @@ async function restoreOldDirtPaths(doc, oldGlbPath) {
         const x1 = pos[i1], y1 = pos[i1 + 1], z1 = pos[i1 + 2];
         const x2 = pos[i2], y2 = pos[i2 + 1], z2 = pos[i2 + 2];
         const cx = (x0 + x1 + x2) / 3, cz = (z0 + z1 + z2) / 3;
-        const inHill = cx >= -135 && cx <= 270 && cz >= -605 && cz <= -445;
-        const inMound = cx >= 80 && cx <= 150 && cz >= -430 && cz <= -360;
-        if (!inHill && !inMound) continue;
+        const inPark = cx >= -300 && cx <= 320 && cz >= -620 && cz <= 120;
+        if (!inPark) continue;
         const tri = [x0, y0, z0, x1, y1, z1, x2, y2, z2];
         const minX = Math.floor(Math.min(x0, x1, x2) / CELL), maxX = Math.floor(Math.max(x0, x1, x2) / CELL);
         const minZ = Math.floor(Math.min(z0, z1, z2) / CELL), maxZ = Math.floor(Math.max(z0, z1, z2) / CELL);
@@ -925,7 +940,8 @@ async function restoreOldDirtPaths(doc, oldGlbPath) {
   const sampleSlopeY = (x, z, refY) => {
     const arr = slopeCells.get(`${Math.floor(x / CELL)},${Math.floor(z / CELL)}`);
     if (!arr) return undefined;
-    let bestY, bestDiff = Infinity;
+    // 取 refY 容差内最高可见草地表面（避免贴到下层残留地基，保证土路完整浮在草皮之上）
+    let highestY = -Infinity;
     for (const [x0, y0, z0, x1, y1, z1, x2, y2, z2] of arr) {
       const d = (z1 - z2) * (x0 - x2) + (x2 - x1) * (z0 - z2);
       if (Math.abs(d) < 1e-8) continue;
@@ -934,11 +950,10 @@ async function restoreOldDirtPaths(doc, oldGlbPath) {
       const c = 1 - a - b;
       if (a >= -0.02 && b >= -0.02 && c >= -0.02) {
         const y = a * y0 + b * y1 + c * y2;
-        const diff = Math.abs(y - refY);
-        if (diff <= 1.6 && diff < bestDiff) { bestDiff = diff; bestY = y; }
+        if (Math.abs(y - refY) <= 2.4 && y > highestY) highestY = y;
       }
     }
-    return bestY;
+    return highestY > -Infinity ? highestY : undefined;
   };
 
   // 给土路开放边界挤出 0.45m 向下裙边，确保任何坡度下都绝不露底缝
@@ -995,33 +1010,63 @@ async function restoreOldDirtPaths(doc, oldGlbPath) {
     }
     return out;
   }
+  function fieldLayerLift(name, rawMatName) {
+    // 严格按自下而上分层，杜绝第三操场与篮球场在远距下红/绿/草坪互相穿插闪烁
+    const m = rawMatName || '';
+    const isStadium = name.startsWith('体育中心__');
+    if (/跑道浅色线|球场标线|草球场纹理/.test(name) || /标线|浅色线/.test(m)) return isStadium ? 0.22 : 0.20;
+    if (/草坪深色/.test(name) || m === '草坪深色') return isStadium ? 0.19 : 0.17;
+    if (/球场绿色|篮球场灰绿塑胶|网球及乒乓球蓝面|草球场|蓝色硬地球场/.test(name) || /球场绿色|篮球场灰绿塑胶|网球及乒乓球蓝面/.test(m)) return isStadium ? 0.16 : 0.15;
+    if (/球场砖红塑胶|排球场深青绿铺装/.test(name)) return 0.11;
+    if (/红色跑道|蓝色跑道|浅蓝铺面/.test(name)) return isStadium ? 0.11 : 0.07;
+    return 0.10;
+  }
   function visit(node, parentWorld, matchedKind) {
     const world = collectWorld(node, parentWorld);
     const name = node.getName() || '';
-    const kind = matchedKind || (PAVILION_NODE.test(name) ? 'pavilion' : FIELD_NODE.test(name) ? 'field' : PATH_NODE.test(name) ? 'path' : '');
+    const kind = matchedKind || (PAVILION_NODE.test(name) ? 'pavilion' : BOARDWALK_NODE.test(name) ? 'boardwalk' : FIELD_NODE.test(name) ? 'field' : PATH_NODE.test(name) ? 'path' : '');
     if (kind && node.getMesh()) {
       const srcMesh = node.getMesh();
       const newMesh = doc.createMesh(name || '校园土路');
       const isZhixinPav = kind === 'pavilion' && name.startsWith('知心亭');
-      const isStadiumField = kind === 'field' && name.startsWith('体育中心__');
-      const lift = isStadiumField ? 0.14 : kind === 'field' ? 0.08 : kind === 'path' ? 0.04 : isZhixinPav ? -ZHIXIN_Y_DROP : 0;
       for (const p of srcMesh.listPrimitives()) {
         const srcPos = p.getAttribute('POSITION');
         if (!srcPos) continue;
         const arr = srcPos.getArray();
+        const rawMatName = p.getMaterial()?.getName() || '';
+        const lift = kind === 'field' ? fieldLayerLift(name, rawMatName)
+          : kind === 'boardwalk' ? 0.14
+          : kind === 'path' ? 0.04
+          : isZhixinPav ? -ZHIXIN_Y_DROP : 0;
         let outPos = new Float32Array(arr.length);
+        let fMinX = Infinity, fMaxX = -Infinity, fMinY = Infinity, fMinZ = Infinity, fMaxZ = -Infinity;
+        const isCultureWest = kind === 'pavilion' && name.startsWith('南门校正 · 校园文化大牌_西');
+        const isCultureEast = kind === 'pavilion' && name.startsWith('南门校正 · 校园文化大牌_东');
+        const shiftX = isCultureWest ? 5.01 : isCultureEast ? -5.29 : 0;
+        const shiftZ = (isCultureWest || isCultureEast) ? 2.99 : 0;
         for (let i = 0; i < arr.length; i += 3) {
           const x = arr[i], y = arr[i + 1], z = arr[i + 2];
-          const wx = world[0] * x + world[4] * y + world[8] * z + world[12];
+          const wx = world[0] * x + world[4] * y + world[8] * z + world[12] + shiftX;
           let wy = world[1] * x + world[5] * y + world[9] * z + world[13] + lift;
-          const wz = world[2] * x + world[6] * y + world[10] * z + world[14];
+          const wz = world[2] * x + world[6] * y + world[10] * z + world[14] + shiftZ;
           if (kind === 'path') {
             const sy = sampleSlopeY(wx, wz, wy);
-            if (sy !== undefined) wy = sy + 0.045;
+            if (sy !== undefined) wy = Math.max(wy, sy + 0.065);
+          }
+          if (kind === 'field') {
+            if (wx < fMinX) fMinX = wx; if (wx > fMaxX) fMaxX = wx;
+            if (wy < fMinY) fMinY = wy;
+            if (wz < fMinZ) fMinZ = wz; if (wz > fMaxZ) fMaxZ = wz;
+          }
+          if (kind === 'boardwalk' && wy > -0.25) {
+            boardwalkCells.add(`${Math.floor(wx)},${Math.floor(wz)}`);
           }
           outPos[i] = wx;
           outPos[i + 1] = wy;
           outPos[i + 2] = wz;
+        }
+        if (kind === 'field' && fMaxX > fMinX) {
+          fieldBoxes.push({ minX: fMinX - 0.6, maxX: fMaxX + 0.6, minZ: fMinZ - 0.6, maxZ: fMaxZ + 0.6, floorY: fMinY });
         }
         const srcIdx = p.getIndices();
         let outIdx = srcIdx ? new Uint32Array(srcIdx.getArray()) : Uint32Array.from({ length: outPos.length / 3 }, (_, i) => i);
@@ -1031,7 +1076,10 @@ async function restoreOldDirtPaths(doc, oldGlbPath) {
           outIdx = skirted.idx;
         }
         const posAcc = doc.createAccessor().setType('VEC3').setArray(outPos).setBuffer(buffer);
-        const mat = kind === 'pavilion' ? getPavMat(p.getMaterial()) : kind === 'field' ? getFieldMat(p.getMaterial()) : pathMat;
+        const mat = kind === 'pavilion' ? getPavMat(p.getMaterial())
+          : kind === 'boardwalk' ? boardwalkMat
+          : kind === 'field' ? getFieldMat(p.getMaterial())
+          : pathMat;
         const newPrim = doc.createPrimitive().setAttribute('POSITION', posAcc).setMaterial(mat);
         if (kind === 'pavilion') {
           const srcUv = p.getAttribute('TEXCOORD_0');
@@ -1053,7 +1101,41 @@ async function restoreOldDirtPaths(doc, oldGlbPath) {
     for (const child of node.listChildren()) visit(child, world, kind);
   }
   for (const root of oldDoc.getRoot().listScenes()[0]?.listChildren() || []) visit(root, null, '');
-  console.log(`[${id}] ${stamp()} 恢复原版小路(带防漏裙边)/双操场(${copiedMeshes} 网格)与思政亭/有琴亭(${copiedPavs} 网格)：共 ${Math.round(copiedTris).toLocaleString()} 三角`);
+  // 压低球场下方与湿地木栈道下方的雪版旧地皮（积雪 11 / 校园材质 45 / 校园材质 21），彻底消除远距穿面与栈道长草
+  let sunkFieldVerts = 0, sunkBoardwalkVerts = 0;
+  for (const mesh of doc.getRoot().listMeshes()) {
+    const mName = mesh.getName() || '';
+    if (FIELD_NODE.test(mName) || BOARDWALK_NODE.test(mName)) continue;
+    for (const prim of mesh.listPrimitives()) {
+      const mn = prim.getMaterial()?.getName() || '';
+      if (mn !== '积雪 11' && mn !== '校园材质 45' && mn !== '校园材质 21') continue;
+      const posAcc = prim.getAttribute('POSITION');
+      if (!posAcc) continue;
+      const pos = posAcc.getArray();
+      let touched = false;
+      for (let i = 0; i < pos.length; i += 3) {
+        const x = pos[i], y = pos[i + 1], z = pos[i + 2];
+        if (y > 2.2 || y < -1.2) continue;
+        if (boardwalkCells.size && x >= 450 && x <= 512 && z >= -435 && z <= -215 && y > -0.15 && boardwalkCells.has(`${Math.floor(x)},${Math.floor(z)}`)) {
+          pos[i + 1] = -0.20;
+          sunkBoardwalkVerts++;
+          touched = true;
+          continue;
+        }
+        for (let b = 0; b < fieldBoxes.length; b++) {
+          const fb = fieldBoxes[b];
+          if (x >= fb.minX && x <= fb.maxX && z >= fb.minZ && z <= fb.maxZ && y > fb.floorY - 0.14) {
+            pos[i + 1] = Math.min(y - 0.25, fb.floorY - 0.18);
+            sunkFieldVerts++;
+            touched = true;
+            break;
+          }
+        }
+      }
+      if (touched) posAcc.setArray(pos);
+    }
+  }
+  console.log(`[${id}] ${stamp()} 恢复原版小路/双操场/湿地木栈道(${copiedMeshes} 网格)与思政亭/有琴亭(${copiedPavs} 网格)：共 ${Math.round(copiedTris).toLocaleString()} 三角；压低球场底土 ${sunkFieldVerts} 点、栈道底雪 ${sunkBoardwalkVerts} 点`);
 }
 
 function stripCoreWinterTrees(doc) {
@@ -1170,11 +1252,10 @@ function splitRoofSnow(doc) {
 }
 
 function stripStrayCoreGlass(doc) {
-  let convertedGlass = 0, removedFloating = 0;
-  const WALL_MATS = new Set(['砖墙 3', '石材 4', '屋面 6', '校园材质 0', '校园材质 48', '住宅墙面 57', '校园材质 64', '校园材质 61', '校园材质 60', '校园材质 17', '校园材质 19', '金属 1']);
+  let convertedGlass = 0, removedFloating = 0, droppedGradDup = 0;
+  // 排除 金属 1，仅以真实砖墙/石材/屋面体素（1m 精度，±1 格 = 1m 容差）判定窗户是否贴墙，杜绝悬空窗格逃逸
+  const WALL_MATS = new Set(['砖墙 3', '石材 4', '屋面 6', '校园材质 0', '校园材质 48', '住宅墙面 57', '校园材质 64', '校园材质 61', '校园材质 60', '校园材质 17', '校园材质 19']);
   const glass2Mat = doc.getRoot().listMaterials().find(m => m.getName() === '玻璃 2');
-  // 1. 先跨全文档统计所有真实墙体体素（2m 步长，±1 格容差 = 4m），
-  // 避免砖墙与玻璃分属不同节点（如 研究生部 墙在 校区 06-07、基础一 东立面在 校区 05-06）时误删真实窗户！
   const globalWallCells = new Set();
   for (const mesh of doc.getRoot().listMeshes()) {
     for (const p of mesh.listPrimitives()) {
@@ -1185,18 +1266,41 @@ function stripStrayCoreGlass(doc) {
       const tCount = (idx ? idx.length : pos.length / 3) / 3;
       for (let t = 0; t < tCount; t++) {
         const i0 = idx ? idx[t * 3] : t * 3, i1 = idx ? idx[t * 3 + 1] : t * 3 + 1, i2 = idx ? idx[t * 3 + 2] : t * 3 + 2;
-        const x0 = Math.floor(Math.min(pos[i0 * 3], pos[i1 * 3], pos[i2 * 3]) / 2), x1 = Math.floor(Math.max(pos[i0 * 3], pos[i1 * 3], pos[i2 * 3]) / 2);
-        const y0 = Math.floor(Math.min(pos[i0 * 3 + 1], pos[i1 * 3 + 1], pos[i2 * 3 + 1]) / 2), y1 = Math.floor(Math.max(pos[i0 * 3 + 1], pos[i1 * 3 + 1], pos[i2 * 3 + 1]) / 2);
-        const z0 = Math.floor(Math.min(pos[i0 * 3 + 2], pos[i1 * 3 + 2], pos[i2 * 3 + 2]) / 2), z1 = Math.floor(Math.max(pos[i0 * 3 + 2], pos[i1 * 3 + 2], pos[i2 * 3 + 2]) / 2);
-        if (x1 - x0 > 120 || z1 - z0 > 120) continue;
-        for (let x = x0 - 1; x <= x1 + 1; x++) for (let y = y0 - 1; y <= y1 + 1; y++) for (let z = z0 - 1; z <= z1 + 1; z++) {
+        const x0 = Math.floor(Math.min(pos[i0 * 3], pos[i1 * 3], pos[i2 * 3])), x1 = Math.floor(Math.max(pos[i0 * 3], pos[i1 * 3], pos[i2 * 3]));
+        const y0 = Math.floor(Math.min(pos[i0 * 3 + 1], pos[i1 * 3 + 1], pos[i2 * 3 + 1])), y1 = Math.floor(Math.max(pos[i0 * 3 + 1], pos[i1 * 3 + 1], pos[i2 * 3 + 1]));
+        const z0 = Math.floor(Math.min(pos[i0 * 3 + 2], pos[i1 * 3 + 2], pos[i2 * 3 + 2])), z1 = Math.floor(Math.max(pos[i0 * 3 + 2], pos[i1 * 3 + 2], pos[i2 * 3 + 2]));
+        if ((x1 - x0 + 1) * (y1 - y0 + 1) * (z1 - z0 + 1) > 2500) {
+          for (const vi of [i0, i1, i2]) globalWallCells.add(`${Math.floor(pos[vi * 3])},${Math.floor(pos[vi * 3 + 1])},${Math.floor(pos[vi * 3 + 2])}`);
+          globalWallCells.add(`${Math.floor((pos[i0 * 3] + pos[i1 * 3] + pos[i2 * 3]) / 3)},${Math.floor((pos[i0 * 3 + 1] + pos[i1 * 3 + 1] + pos[i2 * 3 + 1]) / 3)},${Math.floor((pos[i0 * 3 + 2] + pos[i1 * 3 + 2] + pos[i2 * 3 + 2]) / 3)}`);
+          continue;
+        }
+        for (let x = x0; x <= x1; x++) for (let y = y0; y <= y1; y++) for (let z = z0; z <= z1; z++) {
           globalWallCells.add(`${x},${y},${z}`);
         }
       }
     }
   }
+  const nearRealWall = (x, y, z) => {
+    const ix = Math.floor(x), iy = Math.floor(y), iz = Math.floor(z);
+    for (let dx = -1; dx <= 1; dx++) for (let dy = -1; dy <= 1; dy++) for (let dz = -1; dz <= 1; dz++) {
+      if (globalWallCells.has(`${ix + dx},${iy + dy},${iz + dz}`)) return true;
+    }
+    return false;
+  };
   for (const mesh of doc.getRoot().listMeshes()) {
     const name = mesh.getName() || '';
+    // 研究生部原模自带一份错位/悬空的旧 玻璃 2（含连廊屋顶上方悬空尖三角与柱间漂浮窗片），
+    // 而同节点的 住宅玻璃 59（11988 三角）与 金属 1 窗框 99.8% 精确贴合且 0 悬空：先删错位旧 玻璃 2，再将 住宅玻璃 59 转为 玻璃 2！
+    if (name.includes('研究生部')) {
+      for (const prim of [...mesh.listPrimitives()]) {
+        if (prim.getMaterial()?.getName() !== '玻璃 2') continue;
+        const posAcc = prim.getAttribute('POSITION');
+        const idxAcc = prim.getIndices();
+        droppedGradDup += (idxAcc ? idxAcc.getCount() : posAcc ? posAcc.getCount() : 0) / 3;
+        mesh.removePrimitive(prim);
+        prim.dispose();
+      }
+    }
     for (const prim of [...mesh.listPrimitives()]) {
       if (prim.getMaterial()?.getName() !== '住宅玻璃 59') continue;
       const posAcc = prim.getAttribute('POSITION');
@@ -1206,12 +1310,11 @@ function stripStrayCoreGlass(doc) {
       const min = posAcc.getMin([]), max = posAcc.getMax([]);
       const inCore = max[0] > -830 && min[0] < 840 && max[2] > -645 && min[2] < 650;
       if (inCore && glass2Mat) {
-        // 校内全部住宅玻璃（含基础一东立面 校区 05-05/05-06、第二公共教学楼、会议服务中心、研究生部）统一转为 玻璃 2，绝不误删！
         prim.setMaterial(glass2Mat);
         convertedGlass += tCount;
       }
     }
-    // 仅清理确实远离全校任何墙体的真正悬空窗格
+    // 清理远离真实砖墙/屋面超过 1m 的悬空窗格
     if (!name.startsWith('校区 ') && !/图书馆|会议服务中心/.test(name)) {
       const glassPrims = mesh.listPrimitives().filter(p => p.getMaterial()?.getName() === '玻璃 2');
       if (!glassPrims.length || !globalWallCells.size) continue;
@@ -1225,10 +1328,10 @@ function stripStrayCoreGlass(doc) {
         let droppedHere = 0;
         for (let t = 0; t < tCount; t++) {
           const i0 = idx ? idx[t * 3] : t * 3, i1 = idx ? idx[t * 3 + 1] : t * 3 + 1, i2 = idx ? idx[t * 3 + 2] : t * 3 + 2;
-          const cx = Math.floor((pos[i0 * 3] + pos[i1 * 3] + pos[i2 * 3]) / 6);
-          const cy = Math.floor((pos[i0 * 3 + 1] + pos[i1 * 3 + 1] + pos[i2 * 3 + 1]) / 6);
-          const cz = Math.floor((pos[i0 * 3 + 2] + pos[i1 * 3 + 2] + pos[i2 * 3 + 2]) / 6);
-          if (globalWallCells.has(`${cx},${cy},${cz}`)) kept.push(i0, i1, i2);
+          const cx = (pos[i0 * 3] + pos[i1 * 3] + pos[i2 * 3]) / 3;
+          const cy = (pos[i0 * 3 + 1] + pos[i1 * 3 + 1] + pos[i2 * 3 + 1]) / 3;
+          const cz = (pos[i0 * 3 + 2] + pos[i1 * 3 + 2] + pos[i2 * 3 + 2]) / 3;
+          if (nearRealWall(cx, cy, cz)) kept.push(i0, i1, i2);
           else droppedHere++;
         }
         if (!droppedHere) continue;
@@ -1239,7 +1342,7 @@ function stripStrayCoreGlass(doc) {
       }
     }
   }
-  console.log(`[${id}] ${stamp()} 校内窗格整理：校内住宅玻璃转玻璃2 ${Math.round(convertedGlass)} 三角 + 清理真正悬空 ${removedFloating} 三角`);
+  console.log(`[${id}] ${stamp()} 校内窗格整理：删除研究生部错位旧玻璃 ${Math.round(droppedGradDup)} 三角 + 校内住宅玻璃转玻璃2 ${Math.round(convertedGlass)} 三角 + 清理悬空 ${removedFloating} 三角`);
 }
 
 function simplifyDensePrimitives(doc) {
@@ -1416,9 +1519,9 @@ function applyCampusDetailFixes(doc) {
   const stoneMat = doc.getRoot().listMaterials().find(m => m.getName() === '石材 4');
   const panelMat = doc.getRoot().listMaterials().find(m => m.getName() === '校园材质 61') || stoneMat;
   // 修复南门左右两侧立式展示牌（校园材质 29/30/31 被 dedup 合并进 校园材质 45 后误当草坪发绿长草）
-  let fixedSigns = 0;
+  let strippedSouthSigns = 0;
   for (const mesh of doc.getRoot().listMeshes()) {
-    for (const prim of mesh.listPrimitives()) {
+    for (const prim of [...mesh.listPrimitives()]) {
       const mn = prim.getMaterial()?.getName() || '';
       if (mn !== '校园材质 29' && mn !== '校园材质 30' && mn !== '校园材质 31' && mn !== '校园材质 45') continue;
       const posAcc = prim.getAttribute('POSITION');
@@ -1426,12 +1529,17 @@ function applyCampusDetailFixes(doc) {
       const min = posAcc.getMin([]), max = posAcc.getMax([]);
       const sx = max[0] - min[0], sy = max[1] - min[1], sz = max[2] - min[2];
       if (sy >= 1.5 && Math.min(sx, sz) <= 2.5 && max[1] < 8) {
-        prim.setMaterial(sy > 3.0 ? (stoneMat || panelMat) : panelMat);
-        fixedSigns++;
+        // 移除雪版无贴图空白南门大牌（由 restoreOldDirtPaths 从原版恢复高清实拍贴图校园文化大牌）
+        if ((mn === '校园材质 29' || mn === '校园材质 30' || mn === '校园材质 31') && min[2] >= 510 && max[2] <= 518) {
+          mesh.removePrimitive(prim);
+          strippedSouthSigns++;
+        } else {
+          prim.setMaterial(sy > 3.0 ? (stoneMat || panelMat) : panelMat);
+        }
       }
     }
   }
-  if (fixedSigns) console.log(`[${id}] ${stamp()} 修复南门左右立式标识牌材质（脱离草坪/禁长草）：${fixedSigns} 个图元`);
+  if (strippedSouthSigns) console.log(`[${id}] ${stamp()} 移除雪版无贴图南门空白石碑（改由原版高清贴图校园文化大牌替代）：${strippedSouthSigns} 个图元`);
   const silverGateMat = doc.createMaterial('南门银色栅栏门')
     .setBaseColorFactor([0.76, 0.79, 0.83, 1])
     .setRoughnessFactor(0.30)
@@ -1662,9 +1770,109 @@ function sealSizhengPavilionHilltop(doc) {
   console.log(`[${id}] ${stamp()} 封补思政亭山顶环形空洞：${NX * NZ * 2} 三角（参考坡点 ${rimPts.length} 个）`);
 }
 
+function unifyAllWaterBodies(doc) {
+  // 1) 把图书馆西侧、一社区东南、三食堂对面湿地等跨网格切分的校内「湖水 22」按水域合并成完整单网，消除网格接缝线；
+  // 2) 把全部校外河流（校园材质 51 且 maxY < 0.8m，严格避开第一社区 5~13m 建筑蓝牌）统一赋予「湖水 22」材质，
+  //    并按原网格分块保留紧凑包围盒（避免 L 形大包围盒吞掉校内主湖），让校内外所有河流与水面共用同一套反光与倒影管线。
+  const buffer = doc.getRoot().listBuffers()[0];
+  const scene = doc.getRoot().listScenes()[0];
+  const lakeMat = doc.getRoot().listMaterials().find(m => m.getName() === '湖水 22');
+  if (!lakeMat) return;
+
+  const campusBuckets = {
+    '校园水面 · 图书馆西侧': [],
+    '校园水面 · 一社区东南': [],
+    '校园水面 · 三食堂对面湿地': [],
+  };
+  let riverCells = 0, riverTris = 0, campusMergedTris = 0;
+
+  for (const node of [...doc.getRoot().listNodes()]) {
+    const nName = node.getName() || '';
+    if (nName === 'QGIS 水面 · 精工湖') continue;
+    const mesh = node.getMesh();
+    if (!mesh) continue;
+    for (const prim of [...mesh.listPrimitives()]) {
+      const mn = prim.getMaterial()?.getName() || '';
+      if (mn !== '湖水 22' && mn !== '校园材质 51') continue;
+      const posAcc = prim.getAttribute('POSITION');
+      if (!posAcc) continue;
+      const pos = posAcc.getArray();
+      const idx = prim.getIndices()?.getArray();
+      const tc = (idx ? idx.length : pos.length / 3) / 3;
+
+      if (mn === '校园材质 51') {
+        // 仅提取低洼水面（y < 0.8m），绝不触碰第一社区等楼体高处蓝牌
+        let maxY = -Infinity;
+        for (let i = 1; i < pos.length; i += 3) if (pos[i] > maxY) maxY = pos[i];
+        if (maxY >= 0.8) continue;
+        const rVerts = [];
+        for (let t = 0; t < tc; t++) {
+          const a = idx ? idx[t * 3] : t * 3;
+          const b = idx ? idx[t * 3 + 1] : t * 3 + 1;
+          const c = idx ? idx[t * 3 + 2] : t * 3 + 2;
+          rVerts.push(
+            pos[a * 3], pos[a * 3 + 1], pos[a * 3 + 2],
+            pos[b * 3], pos[b * 3 + 1], pos[b * 3 + 2],
+            pos[c * 3], pos[c * 3 + 1], pos[c * 3 + 2],
+          );
+        }
+        mesh.removePrimitive(prim);
+        const rName = `校外河水 · ${nName.replace(/^校区\s*/, '')}`;
+        const rNorm = new Float32Array(rVerts.length);
+        for (let i = 1; i < rNorm.length; i += 3) rNorm[i] = 1;
+        const rPrim = doc.createPrimitive()
+          .setAttribute('POSITION', doc.createAccessor().setType('VEC3').setArray(new Float32Array(rVerts)).setBuffer(buffer))
+          .setAttribute('NORMAL', doc.createAccessor().setType('VEC3').setArray(rNorm).setBuffer(buffer))
+          .setMaterial(lakeMat);
+        const rMesh = doc.createMesh(rName).addPrimitive(rPrim);
+        scene.addChild(doc.createNode(rName).setMesh(rMesh));
+        riverCells++;
+        riverTris += tc;
+        continue;
+      }
+
+      // 其余校内 湖水 22（非精工湖）：按所在片区合并成无缝整块水面
+      let sumX = 0, sumZ = 0, cnt = 0;
+      for (let i = 0; i < pos.length; i += 3) { sumX += pos[i]; sumZ += pos[i + 2]; cnt++; }
+      const cx = sumX / Math.max(1, cnt), cz = sumZ / Math.max(1, cnt);
+      let targetKey = null;
+      if (cx >= -420 && cx <= -100 && cz >= 115 && cz <= 350) targetKey = '校园水面 · 图书馆西侧';
+      else if (cx >= -580 && cx <= -320 && cz >= -300 && cz <= 225) targetKey = '校园水面 · 一社区东南';
+      else if (cx >= 440 && cx <= 560 && cz >= -410 && cz <= -230) targetKey = '校园水面 · 三食堂对面湿地';
+      if (!targetKey) continue;
+      const bucket = campusBuckets[targetKey];
+      for (let t = 0; t < tc; t++) {
+        const a = idx ? idx[t * 3] : t * 3;
+        const b = idx ? idx[t * 3 + 1] : t * 3 + 1;
+        const c = idx ? idx[t * 3 + 2] : t * 3 + 2;
+        bucket.push(
+          pos[a * 3], pos[a * 3 + 1], pos[a * 3 + 2],
+          pos[b * 3], pos[b * 3 + 1], pos[b * 3 + 2],
+          pos[c * 3], pos[c * 3 + 1], pos[c * 3 + 2],
+        );
+      }
+      campusMergedTris += tc;
+      mesh.removePrimitive(prim);
+    }
+  }
+
+  for (const [bName, verts] of Object.entries(campusBuckets)) {
+    if (!verts.length) continue;
+    const norm = new Float32Array(verts.length);
+    for (let i = 1; i < norm.length; i += 3) norm[i] = 1;
+    const prim = doc.createPrimitive()
+      .setAttribute('POSITION', doc.createAccessor().setType('VEC3').setArray(new Float32Array(verts)).setBuffer(buffer))
+      .setAttribute('NORMAL', doc.createAccessor().setType('VEC3').setArray(norm).setBuffer(buffer))
+      .setMaterial(lakeMat);
+    const m = doc.createMesh(bName).addPrimitive(prim);
+    scene.addChild(doc.createNode(bName).setMesh(m));
+  }
+  console.log(`[${id}] ${stamp()} 统一校内外水体反光归属：校内合并 3 处水域 ${campusMergedTris} 三角，校外河水 ${riverCells} 段 ${riverTris} 三角`);
+}
+
 function sealUpperCampusGaps(doc) {
-  // 在整个校内上层地表下方（y = -0.14m）铺设一块连续无空隙的承托封缝底板，仅避开三个水体区域。
-  // 按行贪心合并连续非水体格，用极少三角（约 1000 面）彻底封堵全校路/草缝隙且不增加内存负担。
+  // 在整个校内平地上层地表下方（y = -0.22m）铺设承托封缝底板，
+  // 严格避开所有水体、精工湖盆地及任何地表高程低于 -0.06m 的低洼坡岸（杜绝在湖北岸/岸坡冒出灰块并掩埋桌椅）。
   const buffer = doc.getRoot().listBuffers()[0];
   const X0 = -815, X1 = 825, Z0 = -630, Z1 = 635, STEP = 6;
   const NX = Math.ceil((X1 - X0) / STEP), NZ = Math.ceil((Z1 - Z0) / STEP);
@@ -1676,20 +1884,39 @@ function sealUpperCampusGaps(doc) {
     const j1 = Math.min(NZ - 1, Math.floor((cz - Z0) / STEP) + pad);
     for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) waterMask[j * NX + i] = 1;
   };
+  // 显式排除精工湖整个湖盆与南北岸缓坡缓冲带
+  for (let j = 0; j < NZ; j++) {
+    const cz = Z0 + (j + 0.5) * STEP;
+    if (cz < -465 || cz > -30) continue;
+    for (let i = 0; i < NX; i++) {
+      const cx = X0 + (i + 0.5) * STEP;
+      if (cx >= -215 && cx <= 225) waterMask[j * NX + i] = 1;
+    }
+  }
   for (const mesh of doc.getRoot().listMeshes()) {
     const nm = mesh.getName() || '';
     for (const prim of mesh.listPrimitives()) {
       const mn = prim.getMaterial()?.getName() || '';
-      if (mn !== '湖水 22' && !/水面|湖水/.test(nm + ' ' + mn)) continue;
+      const isWater = mn === '湖水 22' || /水面|湖水/.test(nm + ' ' + mn);
+      const isLowTerrain = mn === '积雪 11' || mn === '校园材质 45' || /自然缓坡/.test(nm);
+      if (!isWater && !isLowTerrain) continue;
       const pos = prim.getAttribute('POSITION')?.getArray();
       const idx = prim.getIndices()?.getArray();
       if (!pos) continue;
-      const tc = (idx ? idx.length : pos.length / 3) / 3;
-      for (let t = 0; t < tc; t++) {
-        const i0 = idx ? idx[t * 3] : t * 3, i1 = idx ? idx[t * 3 + 1] : t * 3 + 1, i2 = idx ? idx[t * 3 + 2] : t * 3 + 2;
-        const x0 = Math.min(pos[i0 * 3], pos[i1 * 3], pos[i2 * 3]), x1 = Math.max(pos[i0 * 3], pos[i1 * 3], pos[i2 * 3]);
-        const z0 = Math.min(pos[i0 * 3 + 2], pos[i1 * 3 + 2], pos[i2 * 3 + 2]), z1 = Math.max(pos[i0 * 3 + 2], pos[i1 * 3 + 2], pos[i2 * 3 + 2]);
-        for (let x = x0; x <= x1 + STEP; x += STEP) for (let z = z0; z <= z1 + STEP; z += STEP) markWaterCell(x, z, 2);
+      if (isWater) {
+        const tc = (idx ? idx.length : pos.length / 3) / 3;
+        for (let t = 0; t < tc; t++) {
+          const i0 = idx ? idx[t * 3] : t * 3, i1 = idx ? idx[t * 3 + 1] : t * 3 + 1, i2 = idx ? idx[t * 3 + 2] : t * 3 + 2;
+          const x0 = Math.min(pos[i0 * 3], pos[i1 * 3], pos[i2 * 3]), x1 = Math.max(pos[i0 * 3], pos[i1 * 3], pos[i2 * 3]);
+          const z0 = Math.min(pos[i0 * 3 + 2], pos[i1 * 3 + 2], pos[i2 * 3 + 2]), z1 = Math.max(pos[i0 * 3 + 2], pos[i1 * 3 + 2], pos[i2 * 3 + 2]);
+          for (let x = x0; x <= x1 + STEP; x += STEP) for (let z = z0; z <= z1 + STEP; z += STEP) markWaterCell(x, z, 3);
+        }
+      } else {
+        // 任何低洼草地/缓坡顶点（y < -0.06m）周边均不铺封缝底板，防止穿出草坪
+        for (let vi = 0; vi < pos.length; vi += 3) {
+          const y = pos[vi + 1];
+          if (y < -0.06 && y > -3.5) markWaterCell(pos[vi], pos[vi + 2], 2);
+        }
       }
     }
   }
@@ -1705,7 +1932,7 @@ function sealUpperCampusGaps(doc) {
       while (i < NX && !waterMask[j * NX + i]) i++;
       const x0 = X0 + start * STEP, x1 = X0 + i * STEP;
       const b = positions.length / 3;
-      positions.push(x0, -0.14, z0, x1, -0.14, z0, x0, -0.14, z1, x1, -0.14, z1);
+      positions.push(x0, -0.22, z0, x1, -0.22, z0, x0, -0.22, z1, x1, -0.22, z1);
       indices.push(b, b + 2, b + 3, b, b + 3, b + 1);
     }
   }
@@ -1726,6 +1953,227 @@ function sealUpperCampusGaps(doc) {
 // keepAttributes：prune 默认会把「用不到的」顶点属性删掉，其中包含 TEXCOORD_1；
 // 而 CG/MG 有十几个材质是拿 uv1 采样铺装的（texCoord: 1），删了就会按 uv0 平铺 ——
 // 表现是地面/铺装整片发黑或拉伸。这里必须保留。
+function styleLibraryNorthCobbleRoad(doc) {
+  // 图书馆北侧那条弧形白色主路：主路面改为「石子路铺装」，两侧人行道由砖红改为「灰色人行道」
+  const LIB_NORTH_ROAD_PTS = [
+    [-254, 192],
+    [-148, 115],
+    [-125, 112],
+    [152, 113],
+    [172, 119],
+    [248, 177],
+    [292, 180.5],
+  ];
+  const distToRoad = (x, z) => {
+    let best = Infinity;
+    for (let i = 0; i < LIB_NORTH_ROAD_PTS.length - 1; i++) {
+      const [x0, z0] = LIB_NORTH_ROAD_PTS[i];
+      const [x1, z1] = LIB_NORTH_ROAD_PTS[i + 1];
+      const dx = x1 - x0, dz = z1 - z0;
+      const len2 = dx * dx + dz * dz;
+      const t = len2 > 0 ? Math.max(0, Math.min(1, ((x - x0) * dx + (z - z0) * dz) / len2)) : 0;
+      const px = x0 + t * dx, pz = z0 + t * dz;
+      const d = Math.hypot(x - px, z - pz);
+      if (d < best) best = d;
+    }
+    return best;
+  };
+
+  const buffer = doc.getRoot().listBuffers()[0];
+  const scene = doc.getRoot().listScenes()[0];
+  const cobbleVerts = [], graySideVerts = [];
+  let cobbleTris = 0, graySideTris = 0;
+
+  for (const node of [...doc.getRoot().listNodes()]) {
+    const mesh = node.getMesh();
+    if (!mesh) continue;
+    for (const prim of [...mesh.listPrimitives()]) {
+      const mn = prim.getMaterial()?.getName() || '';
+      if (mn !== '铺装 5' && mn !== '校园材质 32') continue;
+      const posAcc = prim.getAttribute('POSITION');
+      if (!posAcc) continue;
+      const pos = posAcc.getArray();
+      const normAcc = prim.getAttribute('NORMAL');
+      const norm = normAcc?.getArray();
+      const uvAcc = prim.getAttribute('TEXCOORD_0');
+      const uv = uvAcc?.getArray();
+      const idxAcc = prim.getIndices();
+      const idx = idxAcc?.getArray();
+      const tc = (idx ? idx.length : pos.length / 3) / 3;
+      const keepIdx = [];
+      let movedAny = false;
+
+      for (let t = 0; t < tc; t++) {
+        const a = idx ? idx[t * 3] : t * 3;
+        const b = idx ? idx[t * 3 + 1] : t * 3 + 1;
+        const c = idx ? idx[t * 3 + 2] : t * 3 + 2;
+        const cx = (pos[a * 3] + pos[b * 3] + pos[c * 3]) / 3;
+        const cz = (pos[a * 3 + 2] + pos[b * 3 + 2] + pos[c * 3 + 2]) / 3;
+        const maxY = Math.max(pos[a * 3 + 1], pos[b * 3 + 1], pos[c * 3 + 1]);
+        const minY = Math.min(pos[a * 3 + 1], pos[b * 3 + 1], pos[c * 3 + 1]);
+
+        let match = false;
+        if (mn === '铺装 5') {
+          // 仅匹配 y ≈ 0.04m 的主路（避开 y = 0.06m 的图书馆北广场与内庭院）
+          if (minY >= 0.02 && maxY <= 0.052 && cx >= -256 && cx <= 293 && distToRoad(cx, cz) <= 8.5) {
+            match = true;
+            cobbleVerts.push(
+              pos[a * 3], pos[a * 3 + 1], pos[a * 3 + 2],
+              pos[b * 3], pos[b * 3 + 1], pos[b * 3 + 2],
+              pos[c * 3], pos[c * 3 + 1], pos[c * 3 + 2],
+            );
+            cobbleTris++;
+          }
+        } else if (mn === '校园材质 32') {
+          // 两侧紧贴这条白色弧形路的人行道（避开东西两端南北向柏油主干道自身人行道）
+          if (minY >= 0.14 && maxY <= 0.25 && cx >= -252 && cx <= 291.2 && cz >= 100 && cz <= 205 && distToRoad(cx, cz) <= 13.0) {
+            match = true;
+            graySideVerts.push(
+              pos[a * 3], pos[a * 3 + 1], pos[a * 3 + 2],
+              pos[b * 3], pos[b * 3 + 1], pos[b * 3 + 2],
+              pos[c * 3], pos[c * 3 + 1], pos[c * 3 + 2],
+            );
+            graySideTris++;
+          }
+        }
+        if (match) movedAny = true;
+        else keepIdx.push(a, b, c);
+      }
+      if (!movedAny) continue;
+      if (!keepIdx.length) {
+        mesh.removePrimitive(prim);
+      } else if (idxAcc) {
+        prim.setIndices(doc.createAccessor().setType('SCALAR').setArray(new Uint32Array(keepIdx)).setBuffer(buffer));
+      } else {
+        const kPos = new Float32Array(keepIdx.length * 3);
+        const kNorm = norm ? new Float32Array(keepIdx.length * 3) : null;
+        const kUv = uv ? new Float32Array(keepIdx.length * 2) : null;
+        for (let i = 0; i < keepIdx.length; i++) {
+          const vi = keepIdx[i];
+          kPos[i * 3] = pos[vi * 3]; kPos[i * 3 + 1] = pos[vi * 3 + 1]; kPos[i * 3 + 2] = pos[vi * 3 + 2];
+          if (kNorm) { kNorm[i * 3] = norm[vi * 3]; kNorm[i * 3 + 1] = norm[vi * 3 + 1]; kNorm[i * 3 + 2] = norm[vi * 3 + 2]; }
+          if (kUv) { kUv[i * 2] = uv[vi * 2]; kUv[i * 2 + 1] = uv[vi * 2 + 1]; }
+        }
+        prim.setAttribute('POSITION', doc.createAccessor().setType('VEC3').setArray(kPos).setBuffer(buffer));
+        if (kNorm) prim.setAttribute('NORMAL', doc.createAccessor().setType('VEC3').setArray(kNorm).setBuffer(buffer));
+        if (kUv) prim.setAttribute('TEXCOORD_0', doc.createAccessor().setType('VEC2').setArray(kUv).setBuffer(buffer));
+      }
+    }
+  }
+
+  const emitFlat = (verts, meshName, matName, color, rough) => {
+    if (!verts.length) return;
+    const norms = new Float32Array(verts.length);
+    for (let i = 1; i < norms.length; i += 3) norms[i] = 1;
+    const mat = doc.createMaterial(matName)
+      .setBaseColorFactor(color)
+      .setRoughnessFactor(rough)
+      .setMetallicFactor(0);
+    const p = doc.createPrimitive()
+      .setAttribute('POSITION', doc.createAccessor().setType('VEC3').setArray(new Float32Array(verts)).setBuffer(buffer))
+      .setAttribute('NORMAL', doc.createAccessor().setType('VEC3').setArray(norms).setBuffer(buffer))
+      .setMaterial(mat);
+    const m = doc.createMesh(meshName).addPrimitive(p);
+    scene.addChild(doc.createNode(meshName).setMesh(m));
+  };
+  emitFlat(cobbleVerts, '图书馆北路 · 石子铺装主路面', '石子路铺装', [0.54, 0.52, 0.49, 1], 0.92);
+  emitFlat(graySideVerts, '图书馆北路 · 灰色人行道', '灰色人行道', [0.44, 0.46, 0.48, 1], 0.90);
+  console.log(`[${id}] ${stamp()} 图书馆北路改造：石子主路面 ${cobbleTris} 三角 / 灰色人行道 ${graySideTris} 三角`);
+}
+
+function extractLibraryFacadeFromGrid(doc) {
+  // 雪版模型中图书馆北立面巨幅玻璃幕墙与竖向窗框被分到了「校区 05-06 / 06-06」网格节点下，
+  // 导致运行时无法命中 libraryGlass（变成普通大块随机马赛克灯）。将其剥离到独立的「图书馆 · 北立面*」节点，
+  // 让图书馆整面北幕墙恢复经典清冷横向阅览室分层灯光，且窗框永不被玻璃穿插遮挡。
+  const buffer = doc.getRoot().listBuffers()[0];
+  const scene = doc.getRoot().listScenes()[0];
+  const glassBuckets = new Map();
+  const frameBuckets = new Map();
+  let movedGlass = 0, movedFrame = 0;
+
+  for (const node of doc.getRoot().listNodes()) {
+    const nName = node.getName() || '';
+    if (!/^校区 0[56]-06/.test(nName)) continue;
+    const mesh = node.getMesh();
+    if (!mesh) continue;
+    for (const prim of [...mesh.listPrimitives()]) {
+      const mat = prim.getMaterial();
+      const mn = mat?.getName() || '';
+      if (mn !== '玻璃 2' && mn !== '金属 1') continue;
+      const posAcc = prim.getAttribute('POSITION');
+      if (!posAcc) continue;
+      const pos = posAcc.getArray();
+      const normAcc = prim.getAttribute('NORMAL');
+      const norm = normAcc?.getArray();
+      const idxAcc = prim.getIndices();
+      const idx = idxAcc?.getArray();
+      const tc = (idx ? idx.length : pos.length / 3) / 3;
+      const keepIdx = [];
+      const moveVerts = [];
+      const moveNorms = [];
+      for (let t = 0; t < tc; t++) {
+        const a = idx ? idx[t * 3] : t * 3;
+        const b = idx ? idx[t * 3 + 1] : t * 3 + 1;
+        const c = idx ? idx[t * 3 + 2] : t * 3 + 2;
+        const cx = (pos[a * 3] + pos[b * 3] + pos[c * 3]) / 3;
+        const cz = (pos[a * 3 + 2] + pos[b * 3 + 2] + pos[c * 3 + 2]) / 3;
+        const inLib = cx >= -95 && cx <= 95 && cz >= 124 && cz <= 240;
+        if (inLib) {
+          for (const vi of [a, b, c]) {
+            moveVerts.push(pos[vi * 3], pos[vi * 3 + 1], pos[vi * 3 + 2]);
+            if (norm) moveNorms.push(norm[vi * 3], norm[vi * 3 + 1], norm[vi * 3 + 2]);
+          }
+          if (mn === '玻璃 2') movedGlass++; else movedFrame++;
+        } else {
+          keepIdx.push(a, b, c);
+        }
+      }
+      if (!moveVerts.length) continue;
+      const buckets = mn === '玻璃 2' ? glassBuckets : frameBuckets;
+      let entry = buckets.get(mat);
+      if (!entry) { entry = { verts: [], norms: [] }; buckets.set(mat, entry); }
+      for (let i = 0; i < moveVerts.length; i++) entry.verts.push(moveVerts[i]);
+      for (let i = 0; i < moveNorms.length; i++) entry.norms.push(moveNorms[i]);
+
+      if (!keepIdx.length) {
+        mesh.removePrimitive(prim);
+      } else if (idxAcc) {
+        prim.setIndices(doc.createAccessor().setType('SCALAR').setArray(new Uint32Array(keepIdx)).setBuffer(buffer));
+      } else {
+        const kPos = new Float32Array(keepIdx.length * 3);
+        const kNorm = norm ? new Float32Array(keepIdx.length * 3) : null;
+        for (let i = 0; i < keepIdx.length; i++) {
+          const vi = keepIdx[i];
+          kPos[i * 3] = pos[vi * 3]; kPos[i * 3 + 1] = pos[vi * 3 + 1]; kPos[i * 3 + 2] = pos[vi * 3 + 2];
+          if (kNorm) { kNorm[i * 3] = norm[vi * 3]; kNorm[i * 3 + 1] = norm[vi * 3 + 1]; kNorm[i * 3 + 2] = norm[vi * 3 + 2]; }
+        }
+        prim.setAttribute('POSITION', doc.createAccessor().setType('VEC3').setArray(kPos).setBuffer(buffer));
+        if (kNorm) prim.setAttribute('NORMAL', doc.createAccessor().setType('VEC3').setArray(kNorm).setBuffer(buffer));
+      }
+    }
+  }
+
+  const emitBucket = (buckets, nodeName) => {
+    if (!buckets.size) return;
+    const m = doc.createMesh(nodeName);
+    for (const [mat, { verts, norms }] of buckets) {
+      const p = doc.createPrimitive()
+        .setAttribute('POSITION', doc.createAccessor().setType('VEC3').setArray(new Float32Array(verts)).setBuffer(buffer))
+        .setMaterial(mat);
+      if (norms.length === verts.length) {
+        p.setAttribute('NORMAL', doc.createAccessor().setType('VEC3').setArray(new Float32Array(norms)).setBuffer(buffer));
+      }
+      m.addPrimitive(p);
+    }
+    scene.addChild(doc.createNode(nodeName).setMesh(m));
+  };
+  emitBucket(glassBuckets, '图书馆 · 北立面幕墙玻璃');
+  emitBucket(frameBuckets, '图书馆 · 北立面窗框');
+  if (movedGlass || movedFrame) {
+    console.log(`[${id}] ${stamp()} 剥离图书馆北立面（从校区 05/06-06 归属至图书馆）：玻璃 ${movedGlass} 三角 / 窗框 ${movedFrame} 三角`);
+  }
+}
+
 async function compressWith(size, quality) {
   // 每档从源文件重读：glTF-Transform 4 的 doc.clone() 已停用，重读比深拷贝更稳
   const doc = await io.read(input);
@@ -1737,8 +2185,11 @@ async function compressWith(size, quality) {
   if (stripSea) stripSeaGeometry(doc);
   if (splitOuter) splitOuterBuildings(doc);
   applyCampusDetailFixes(doc);
+  styleLibraryNorthCobbleRoad(doc);
+  extractLibraryFacadeFromGrid(doc);
   if (restorePathsGlb) fixQingerpoHillAndMound(doc);
   if (restorePathsGlb) sealSizhengPavilionHilltop(doc);
+  unifyAllWaterBodies(doc);
   sealUpperCampusGaps(doc);
   if (optimizePerf) simplifyDensePrimitives(doc);
   if (restorePathsGlb) await restoreOldDirtPaths(doc, restorePathsGlb);

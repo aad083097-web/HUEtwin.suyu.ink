@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { patchMaterial } from './materialFx.js';
+import { patchMaterial } from './materialFx.js?v=20261217-jlu7';
 
 export const ROAD_MARKING = /虚线|实线|标线|斑马线|铺花|盲道|细缝|压缝|车道黄|道路中线|^校园材质 65$/;
 const CENTER_PAINT = /车道黄|道路黄色虚线/;
@@ -8,6 +8,7 @@ const PAVING = /铺装|石砖|石材|步道|人行道|砖红|水泥|红砖|停�
 
 export function roadKind(name, material = '') {
   if (ROAD_MARKING.test(material || name) || /草|裸地|绿化|雕塑|金属|路缘|侧石|墙|栏杆|台阶|橙砖|窗/.test(material || name)) return '';
+  if (/石子路铺装|石子铺装/.test(material) || /石子铺装/.test(name)) return 'cobblestone';
   if (ASPHALT.test(material) || ASPHALT.test(name)) return 'asphalt';
   return PAVING.test(material) || PAVING.test(name) ? 'paving' : '';
 }

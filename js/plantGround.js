@@ -39,11 +39,15 @@ export function createPlantGround(model) {
   model.traverse((mesh) => {
     if (!mesh.isMesh || !mesh.visible) return;
     const name = mesh.userData.name || mesh.name;
-    // 湖底兜底面也用了 grass 材质，不能当作地表生成植被。
-    if (name === '校园地表 · 连续底面') return;
+    // 湖底兜底面、湿地木栈道、人工草坪操场均不当作自然种植草地生成植被。
+    if (name === '校园地表 · 连续底面' || /栈道|栈桥|boardwalk|第一操场|第三操场|体育中心|north_basketball|north_tennis|third_field/i.test(name)) return;
     const base = /^(landscape__|学院湖畔连体草坡__)|树池/.test(name);
     const materials = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
-    const lawnIndex = i => materials[i]?.defines?.IS_LAWN !== undefined || looksLawn(name, materials[i]?.name);
+    const lawnIndex = i => {
+      const mn = materials[i]?.name || '';
+      if (mn === '操场草坪' || mn === '湿地栈道深红褐木') return false;
+      return materials[i]?.defines?.IS_LAWN !== undefined || looksLawn(name, mn);
+    };
     const strictAny = materials.some((_, i) => lawnIndex(i));
     if (!base && !strictAny) return;
     const { attributes: { position }, index } = mesh.geometry;

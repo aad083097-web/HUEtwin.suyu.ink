@@ -35,6 +35,8 @@ export function makePackCharacter(model, {colors,style,backpack,bike=false,pack=
   let idleTime=0,idleWeight=0,idleOverlay=false,idleBones;
   let rideIdle=0, rideIdleBlend=0, reversePhase=0, reverseWalk=0;
   const punchTarget=new T.Vector3();
+  const scanA=new T.Vector3(), scanB=new T.Vector3();
+  let scanPhone=null, scanScreenMat=null;
   const rodAim=new T.Vector3();
   const swimmingHand=new T.Vector3(), treadingHand=new T.Vector3(), shoulder=new T.Vector3();
   const playing=new Map();
@@ -228,9 +230,23 @@ export function makePackCharacter(model, {colors,style,backpack,bike=false,pack=
     bone.quaternion.premultiply(delta);
     bone.updateWorldMatrix(false,true);
   }
-  function seatedPose(steering,wheelTurn) {
-    root.updateWorldMatrix(true,true);
-    root.getWorldQuaternion(facing);
+  function seatedPose(steering,wheelTurn,benchSeat) {
+    if (benchSeat) {
+      visual.position.set(0, restOffset, 0);
+      root.updateWorldMatrix(true, true);
+      root.getWorldQuaternion(facing);
+      if (legs[0][0] && legs[1][0]) {
+        legs[0][0].getWorldPosition(start); legs[1][0].getWorldPosition(end);
+        root.worldToLocal(local.copy(start).lerp(end, .5));
+        // 让臀部精准落在长椅木座板表面，消除站姿髋部高度引起的悬浮感
+        visual.position.y += benchSeat.height + .08 - local.y;
+        visual.position.z = -local.z;
+        root.updateWorldMatrix(true, true);
+      }
+    } else {
+      root.updateWorldMatrix(true,true);
+      root.getWorldQuaternion(facing);
+    }
     for(const [hip,knee,ankle] of legs) {
       if(!hip||!knee||!ankle) continue;
       aimBone(hip,knee,-.20,-1);
@@ -469,6 +485,50 @@ export function makePackCharacter(model, {colors,style,backpack,bike=false,pack=
     reach(arm,punchTarget,direction.set(.55,-1,.20));
   }
 
+  function scanMotion(t) {
+    const arm=arms[1];
+    if (!arm?.[2]) return;
+    if (!idleOverlay) {
+      for (const {bone,rotation} of idleBones) rotation.copy(bone.quaternion);
+      idleOverlay=true;
+    }
+    const raise=T.MathUtils.smoothstep(t,0,.16)*(1-T.MathUtils.smoothstep(t,.82,1));
+    const shake=Math.sin(t*26)*.012*raise;
+    root.updateWorldMatrix(true,true);
+    root.getWorldQuaternion(facing);
+    // 右手举到胸口右侧（从背后也能看到手机），手腕对着车身轻轻扫动
+    scanA.set(.245+shake,1.20+.008*Math.sin(t*34)*raise,-.16);
+    root.localToWorld(scanB.copy(scanA));
+    arm[2].getWorldPosition(scanA);
+    scanA.lerp(scanB,raise);
+    reach(arm,scanA,direction.set(.9,-.8,.18));
+    // 侧头低眼看手机屏幕
+    rotateFromRider(neck,directionX,-.20*raise);
+    rotateFromRider(neck,directionY,.06*raise);
+    rotateFromRider(head,directionX,-.13*raise+.012*Math.sin(t*30)*raise);
+    // 手机道具（懒创建：只有扫码的角色才占这一份小网格）
+    if (!scanPhone) {
+      scanPhone=new T.Group();
+      const body=new T.Mesh(new T.BoxGeometry(.085,.168,.013),new T.MeshLambertMaterial({color:0x15171c}));
+      scanScreenMat=new T.MeshBasicMaterial({color:0xd2e8ff});
+      const screen=new T.Mesh(new T.PlaneGeometry(.074,.150),scanScreenMat);
+      screen.position.z=.0072;
+      scanPhone.add(body,screen);
+      scanPhone.visible=false;
+      root.add(scanPhone);
+    }
+    scanPhone.visible=raise>.04;
+    if (scanPhone.visible) {
+      // 手机举在右手上方、偏身体右侧，屏幕朝后上方让背后镜头也能看清
+      scanPhone.position.set(.275+shake,1.27+.008*Math.sin(t*34)*raise,-.13);
+      scanPhone.rotation.set(-.72,.32,.10);
+      const unlock=t>.84;
+      const glow=unlock?1:.65+.35*Math.sin(t*42);
+      if (unlock) scanScreenMat.color.setRGB(.42*glow,1.0*glow,.56*glow);
+      else scanScreenMat.color.setRGB(.55*glow+.10,.82*glow+.10,1.0*glow);
+    }
+  }
+
   function activityPose(pose) {
     for(const {bone,rotation} of idleBones) rotation.copy(bone.quaternion);
     idleOverlay=true;
@@ -601,6 +661,7 @@ export function makePackCharacter(model, {colors,style,backpack,bike=false,pack=
       return false;
     }
     restoreIdle();
+    if (pose.scan===undefined && scanPhone) scanPhone.visible=false;
     if (rideBase&&Number.isFinite(pose.bike)) {
       if (!riding) {
         mixer.stopAllAction();
@@ -683,11 +744,12 @@ export function makePackCharacter(model, {colors,style,backpack,bike=false,pack=
     }
     if (pose.boatSeat) boatPose(pose.boatSeat,pose.fishing);
     else if (swimming||pose.fishing) activityPose(pose);
-    else if (pose.seated) seatedPose(pose.steering,pose.wheelTurn);
+    else if (pose.seated) seatedPose(pose.steering,pose.wheelTurn,pose.benchSeat);
     else {
-      idleMotion(Boolean(pose.idle)&&name==='idle'&&pose.punch===undefined,dt,pose.reading);
+      idleMotion(Boolean(pose.idle)&&name==='idle'&&pose.punch===undefined&&pose.scan===undefined,dt,pose.reading);
       if (pose.crouch > .001) crouchPose(pose.crouch);
-      if (pose.punch!==undefined) punchMotion(pose.punch);
+      if (pose.scan!==undefined) scanMotion(pose.scan);
+      else if (pose.punch!==undefined) punchMotion(pose.punch);
       else if(pose.firstPersonOnFoot) {
         // Keep relaxed arms slightly in front of the hips where a downward
         // glance can see them, while the locomotion clip drives the swing.

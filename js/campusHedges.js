@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { HEDGE_ROWS } from './data/hedge-rows.mjs';
-import { patchMaterial } from './materialFx.js';
+import { patchMaterial } from './materialFx.js?v=20261217-jlu7';
 
 const HEDGE_MESH = /^(?:garden_hedges__绿篱|j02_photo_hedges__基础二院内低绿篱)$/;
 const LEAVES = '绿化带灌木叶纹';

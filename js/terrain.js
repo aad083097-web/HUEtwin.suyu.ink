@@ -1,7 +1,7 @@
 // 地面：一张同心圆盘网格（极坐标），从校园一直铺到天边（半径 26000 单位 ≈ 45 公里，远处完全融进雾里）。
 // 高度只有几米的缓起伏（noise.js 的 plainHeight），没有山；颜色靠顶点色画出农田拼块、林带，远看是一望无际的平原。
 import * as THREE from 'three';
-import { fbm, noise2, smooth, plainHeight, MOUNTAIN_START } from './noise.js';
+import { fbm, noise2, smooth, plainHeight, MOUNTAIN_START } from './noise.js?v=20261216-snow9';
 import { cityK, anyVillageK, wheatK } from './landuse.js';
 
 const { clamp } = THREE.MathUtils;
@@ -56,8 +56,8 @@ const FIELD = ['#c8bb64', '#8fae4a', '#a58a52', '#6f9a3c', '#b7a85a', '#7ea443']
 const WHEAT = ['#7aa843', '#8bb64a', '#9bc055', '#6e9a3a', '#a5bb58', '#b9b45c'].map((c) => new THREE.Color(c));
 const VILLAGE_GROUND = new THREE.Color('#8a8272'), CITY_GROUND = new THREE.Color('#7b7b78');
 const SAND = new THREE.Color('#d9c9a4'), SEABED = new THREE.Color('#4a6b63');
-const ROCK = new THREE.Color('#5a5249'), ROCK2 = new THREE.Color('#7d7565'), ROCK3 = new THREE.Color('#3a332c');
-const PINE = new THREE.Color('#25402a'), SNOW = new THREE.Color('#eef3f8');
+const ROCK = new THREE.Color('#3b3733'), ROCK2 = new THREE.Color('#585148'), ROCK3 = new THREE.Color('#24211e');
+const PINE = new THREE.Color('#182b1d'), SNOW = new THREE.Color('#d2dce6');
 const tmp = new THREE.Color(), forestTmp = new THREE.Color(), rockTmp = new THREE.Color();
 
 function hash(a, b) { const s = Math.sin(a * 127.1 + b * 311.7) * 43758.5453; return s - Math.floor(s); }
@@ -94,27 +94,26 @@ function vertexColor(out, i, x, z, d, h, ny) {
     if (beach > .002) tmp.lerp(SAND, beach * .92);
     if (x > shore + 40) tmp.lerp(SEABED, smooth(x, shore + 40, shore + 420));
   }
-  // 太行山：山脚针叶林 → 岩石（带岩层条纹）→ 高处积雪
+  // 太行山：山脚深青针叶林 → 岩层断崖（明暗层次）→ 高峰淡雪脊线
   const hm = h;
-  if (hm > 25) {
-    const rockK = smooth(hm, 120, 420) * 0.95 + smooth(1 - ny, 0.2, 0.42);
-    const fine = noise2(x / 70, z / 70), coarse = noise2(x / 380 + 50, z / 380 - 20);
-    rockTmp.copy(ROCK).lerp(ROCK2, fine).lerp(ROCK3, smooth(coarse, 0.4, 0.75) * 0.7);
-    rockTmp.multiplyScalar(0.8 + 0.4 * (Math.sin(hm / 34 + noise2(x / 300, z / 300) * 6) * 0.5 + 0.5));
-    forestTmp.copy(FOREST).lerp(PINE, fbm(x / 90, z / 90, 3));
-    tmp.lerp(forestTmp, smooth(hm, 25, 120) * (1 - smooth(hm, 380, 650)));
+  if (hm > 20) {
+    const rockK = smooth(hm, 110, 400) * 0.92 + smooth(1 - ny, 0.16, 0.38);
+    const fine = noise2(x / 65, z / 65), coarse = noise2(x / 340 + 50, z / 340 - 20);
+    rockTmp.copy(ROCK).lerp(ROCK2, fine).lerp(ROCK3, smooth(coarse, 0.36, 0.72) * 0.78);
+    rockTmp.multiplyScalar(0.74 + 0.44 * (Math.sin(hm / 28 + noise2(x / 260, z / 260) * 6.5) * 0.5 + 0.5));
+    forestTmp.copy(PINE).lerp(FOREST, fbm(x / 85, z / 85, 3) * 0.65);
+    tmp.lerp(forestTmp, smooth(hm, 20, 110) * (1 - smooth(hm, 360, 620)));
     tmp.lerp(rockTmp, clamp(rockK, 0, 1));
-    tmp.lerp(SNOW, clamp(smooth(hm, 1050, 1250) * smooth(ny, 0.3, 0.6), 0, 0.9));
+    tmp.lerp(SNOW, clamp(smooth(hm, 1180, 1520) * smooth(ny, 0.42, 0.72), 0, 0.62));
   }
   out[i * 3] = tmp.r; out[i * 3 + 1] = tmp.g; out[i * 3 + 2] = tmp.b;
 }
 
 export function createTerrain(box, { mobile = false } = {}) {
   const distance = campusDistance(box);
-  // This backdrop never carries collision. Reserve the dense sampling for the
-  // campus GLB and keep the distant fields and mountain silhouette coarse.
-  const k = mobile ? .26 : .34;
-  const A = mobile ? 96 : 144;
+  // 提高太行山脉方向与径向细分，让远山轮廓摆脱锯齿三角、呈现自然峰峦起伏
+  const k = mobile ? .32 : .48;
+  const A = mobile ? 128 : 240;
 
   const radii = [0];
   let prev = 0;

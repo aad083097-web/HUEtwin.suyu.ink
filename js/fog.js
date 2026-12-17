@@ -42,11 +42,27 @@ ShaderChunk.fog_pars_fragment = /* glsl */ `
 
 ShaderChunk.fog_fragment = /* glsl */ `
 #ifdef USE_FOG
+  float fogDist2 = dot(vFogDir, vFogDir);
+  float fogWorldY = cameraPosition.y + vFogDir.y;
+  // 高度衰减大气雾：山脚低洼处保留薄岚，高海拔山脊穿出近地雾层，避免远山被冲刷成 99% 纯色平片；
+  // 浓雾天（fogDensity > 0.0018）照常全屏遮蔽，不影响大雾天气表现。
+  float mtnHi = smoothstep(35.0, 260.0, fogWorldY);
   #ifdef FOG_EXP2
-    float fogFactor = 1.0 - exp(-fogDensity * fogDensity * dot(vFogDir, vFogDir));
+    float clearAtmo = 1.0 - smoothstep(0.00045, 0.0019, fogDensity);
+    float altAtten = mix(1.0, exp(-max(0.0, fogWorldY - 35.0) * 0.00145), mtnHi * clearAtmo);
+    float fogFactor = 1.0 - exp(-fogDensity * fogDensity * fogDist2 * altAtten);
   #else
+    float clearAtmo = 1.0;
     float fogFactor = smoothstep( fogNear, fogFar, vFogDepth );
   #endif
   float fogSun = pow( max( dot( normalize( vFogDir ), uFogSunDir ), 0.0 ), 6.0 ) * uFogSunK;
-  gl_FragColor.rgb = mix( gl_FragColor.rgb, mix( fogColor, uFogSunColor, fogSun ), fogFactor );
+  vec3 fogTint = mix( fogColor, uFogSunColor, fogSun );
+  // 傍晚与夜间（雾色亮度低）远山保持深黑蓝剪影，不被提亮发白发昏；白天保留清晰蓝灰空气透视与山体明暗细节
+  float fogLuma = dot(fogColor, vec3(0.2126, 0.7152, 0.0722));
+  float dayMist = smoothstep(0.02, 0.24, fogLuma);
+  float mtnCap = mix(0.32, 0.64, dayMist);
+  fogFactor = mix(fogFactor, min(fogFactor, mtnCap), mtnHi * clearAtmo);
+  vec3 mtnFogTint = fogTint * mix(0.16, 0.90, dayMist);
+  fogTint = mix(fogTint, mtnFogTint, mtnHi * clearAtmo);
+  gl_FragColor.rgb = mix( gl_FragColor.rgb, fogTint, fogFactor );
 #endif`;

@@ -97,6 +97,7 @@ export function buildAnimateOptions({
   jump = 0,
   crouch = 0,
   boatSeat = null,
+  benchSeat = null,
   steering = false,
   wheelTurn = 0,
   bike = undefined,
@@ -113,6 +114,7 @@ export function buildAnimateOptions({
   firstPersonOnFoot = false,
   idle = undefined,
   punch = undefined,
+  scan = undefined,
 } = {}) {
   const resolved = resolveAvatarAction({
     offline,
@@ -123,7 +125,7 @@ export function buildAnimateOptions({
     jumping: Boolean(jumping || airborne),
   });
 
-  const { action, seated, onBoat, onBike, isScooter, onCar } = resolved;
+  const { action, seated, onBoat, onBench, onBike, isScooter, onCar } = resolved;
 
   return {
     resolved,
@@ -131,6 +133,7 @@ export function buildAnimateOptions({
     options: {
       seated,
       boatSeat: onBoat && action !== 'fish' ? boatSeat : null,
+      benchSeat: onBench ? benchSeat : null,
       steering: steering || (onCar ? true : false),
       wheelTurn,
       bike: onBike ? bike : undefined,
@@ -154,6 +157,7 @@ export function buildAnimateOptions({
       firstPersonOnFoot: Boolean(firstPersonOnFoot && !seated && !onBoat && !swim && !fishing),
       idle: idle !== undefined ? Boolean(idle) : action === 'idle',
       punch,
+      scan,
     },
   };
 }

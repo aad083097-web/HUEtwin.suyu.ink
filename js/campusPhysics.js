@@ -1,8 +1,8 @@
 import * as THREE from 'three';
 import RAPIER from '../libs/rapier/rapier.mjs';
-import { roadKind, ROAD_MARKING } from './road-surfaces.js';
+import { roadKind, ROAD_MARKING } from './road-surfaces.js?v=20261216-midsummer4';
 import { createLakeIce, ICE_SURFACE_OFFSET } from './lake-ice.mjs';
-import { PURE_WATER } from './pureNatureSurfaces.js?v=20261215-snow';
+import { PURE_WATER } from './pureNatureSurfaces.js?v=20261216-midsummer3';
 import { BICYCLE_STEP_HEIGHT } from './ride-tuning.mjs';
 
 const SURFACE = /墙|幕墙|玻璃|屋[面顶盖]|地[面砖形毯]|铺装|铺面|台阶|踏步|楼梯|基座|侧石|栏杆|护栏|扶手|围网|雨棚|过梁|道路|路网|步道|草[坪地坡面]|土坡|栈道|桥|停车|球场|硬化|石材|护岸|岸坡|围栏|石台|立柱|柱身|构件|门扇|车库|广场|绿岛|绿地|绿格|坐阶|地雕|木平台|补草|草球场|场地|台地|^南门片区__南门(?:门柱|门卫室|隔离石墩|中央校名石|交通岛)|landscape|site_base|road|paving|boardwalk/i;
@@ -546,6 +546,15 @@ export async function createCampusPhysics(campus, treeRows = [], groundAt, onIce
       return world.castRay(ray,40,false,excludeSensors,undefined,player,undefined,solid)!==null;
     },
     stats: { colliders, triangles, trunks },
+    // Debug panel only. The complete campus triangle soup is too large for mobile debug buffers.
+    nearbyShapes(x,y,z) {
+      const handles=new Set();
+      world.collidersWithAabbIntersectingAabb({x,y,z},{x:22,y:12,z:22},c=>{
+        if(c.shapeType()!==RAPIER.ShapeType.TriMesh)handles.add(c.handle);
+        return true;
+      });
+      return world.debugRender(0,c=>handles.has(c.handle)).vertices;
+    },
     debugRay(x, z, top, depth = 400 * scale) {
       const ray = new RAPIER.Ray({x: toX(x), y: toY(top), z: toZ(z)}, {x: 0, y: -1, z: 0});
       const hit = world.castRayAndGetNormal(ray, depth / scale, false);

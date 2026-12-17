@@ -1,8 +1,8 @@
 // 材质效果：给模型所有标准材质注入同一组 uniform，用来做积雪覆盖、地面湿润、植被季节染色、饱和度调节。
 // 所有材质共享同一个 uniform 对象，天气/季节模块只改这里的数值，就能平滑地影响整个场景，不需要逐个改材质。
 import * as THREE from 'three';
-import { FACADE_FLOORS, civicFloorLights, facadeFloorShader } from './facadeFloors.js';
-import { WINDOW_GLASS_GLSL, APPLY_WINDOW_GLASS_GLSL } from './windowGlass.js';
+import { FACADE_FLOORS, civicFloorLights, facadeFloorShader } from './facadeFloors.js?v=20261217-jlu7';
+import { WINDOW_GLASS_GLSL, APPLY_WINDOW_GLASS_GLSL } from './windowGlass.js?v=20261217-jlu7';
 
 import { artMode } from './campus-art.js';
 import { surfaceLook } from './campus-look.glsl.js';
@@ -24,6 +24,13 @@ export const fx = {
   uBuildingSunDir: { value: new THREE.Vector3(0, 1, 0) },
   uWindowSky: { value: new THREE.Color() },
   uWindowHorizon: { value: new THREE.Color() },
+  // JLU Campus 移植贴图 / 天空全景（js/jlu-materials.js 装载后把 uJluMaps 置 1）
+  uJluMaps: { value: 0 },
+  uJluAsphalt: { value: null }, uJluAsphaltN: { value: null },
+  uJluPaving: { value: null }, uJluPavingN: { value: null },
+  uJluGrass: { value: null }, uJluGrassN: { value: null },
+  uJluGranite: { value: null }, uJluGraniteN: { value: null },
+  uJluSky: { value: null },
   uNight: { value: 0 },         // 夜晚程度 0~1：窗户亮灯
   uIce: { value: 0 },           // 湖面结冰 0~1
   uGround: { value: 0 },        // 校园地面的世界高度（污渍、墙脚渍从这里往上算）
@@ -34,6 +41,8 @@ export const fx = {
   uFogSunK: { value: 0 },
   // 圆形软边阴影淡出：xy = 阴影框中心(世界 XZ)，z = 开始淡出半径，w = 完全淡出半径
   uShadowFade: { value: new THREE.Vector4(0, 0, 1e5, 2e5) },
+  // 太阳是否未被山体遮挡（0 = 已落入山后，湖面不再产生太阳高光柱）
+  uSunVisible: { value: 1 },
 };
 
 // 植被专用：季节颜色
@@ -59,7 +68,7 @@ uniform float uSnow, uWinterCover, uGrassCure, uBloom;
   uniform vec4 uCanopyRect;
 #endif
 #ifdef IS_WATER
-  uniform float uWaterSeconds;
+  uniform float uWaterSeconds, uSunVisible;
   uniform vec3 uWindowSky, uWindowHorizon;
   vec2 lakeSlope = vec2(0.);
   float bankShade = 0.;
@@ -73,6 +82,15 @@ uniform float uDay, uNight, uIce, uGround, uDetail;
 #ifdef IS_VEG
 uniform vec3 uVegColor, uGrassColor;
 uniform float uVegMix, uGrassMix;
+#endif
+// JLU 真实路面 / 铺装贴图（只在对应材质变体里声明采样器，避免占满纹理单元）
+uniform float uJluMaps;
+#if defined(IS_ASPHALT)
+  uniform sampler2D uJluAsphalt, uJluAsphaltN;
+#elif defined(IS_PAVING)
+  uniform sampler2D uJluPaving, uJluPavingN;
+#elif defined(IS_PLAZA)
+  uniform sampler2D uJluGranite, uJluGraniteN, uJluPaving, uJluPavingN;
 #endif
 // 便宜的 hash 噪声，用于积雪边缘的斑驳感
 float fxHash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
@@ -163,10 +181,81 @@ const APPLY_GLSL = /* glsl */ `
   diffuseColor.rgb *= mix(1.0, stoneTone * jointTone * courseTone, smoothstep(.22,.74,upness));
 #endif
 
-#if defined(IS_ASPHALT) || defined(IS_PAVING)
+#if defined(IS_COBBLESTONE)
+  {
+    // 图书馆北侧石子/鹅卵石铺装路面：多尺度不规则碎石块 + 深色嵌缝 + 立体圆顶法线起伏
+    vec2 cobXZ = vWorldPosFx.xz;
+    float cobFw = length(fwidth(cobXZ));
+    float cobFade = 1.0 - smoothstep(.05, .42, cobFw);
+    float fineFade = 1.0 - smoothstep(.02, .16, cobFw);
+    // 粗石子层（约 0.24m 一颗不规则石子，3×3 邻域 Voronoi 求石心距与边界缝）
+    vec2 gUV = cobXZ * 4.2;
+    vec2 gId = floor(gUV);
+    vec2 gFr = fract(gUV);
+    float d1 = 8.0, d2 = 8.0;
+    vec2 bestVec = vec2(0.0);
+    float stoneSeed = 0.0;
+    for (int j = -1; j <= 1; j++) {
+      for (int i = -1; i <= 1; i++) {
+        vec2 nb = vec2(float(i), float(j));
+        vec2 cid = gId + nb;
+        vec2 jitter = vec2(fxHash(cid), fxHash(cid + vec2(37.2, 17.9)));
+        vec2 r = nb + (.16 + .68 * jitter) - gFr;
+        float d = dot(r, r);
+        if (d < d1) {
+          d2 = d1; d1 = d;
+          bestVec = r;
+          stoneSeed = fxHash(cid + vec2(11.3, 53.7));
+        } else if (d < d2) {
+          d2 = d;
+        }
+      }
+    }
+    float edgeGap = sqrt(d2) - sqrt(d1);
+    float stoneMask = smoothstep(.045, .135, edgeGap);
+    // 细碎石子叠加层（约 0.11m 颗粒质感）
+    vec2 sUV = cobXZ * 9.5 + vec2(4.7, -2.3);
+    vec2 sId = floor(sUV);
+    vec2 sFr = fract(sUV);
+    vec2 sJit = vec2(fxHash(sId), fxHash(sId + vec2(19.1, 41.3)));
+    float sDist = length(sFr - (.22 + .56 * sJit));
+    float fineSpeck = (1.0 - smoothstep(.24, .44, sDist)) * (fxHash(sId + 7.1) - .45) * .26 * fineFade;
+    // 自然花岗岩/河卵石色差：青灰、暖灰、浅米灰、深玄武岩交错
+    vec3 colA = vec3(.52, .50, .47);
+    vec3 colB = vec3(.38, .40, .43);
+    vec3 colC = vec3(.61, .58, .53);
+    vec3 stoneCol = stoneSeed < .45
+      ? mix(colB, colA, stoneSeed / .45)
+      : mix(colA, colC, (stoneSeed - .45) / .55);
+    // 偶尔夹杂深色碎石颗粒
+    stoneCol = mix(stoneCol, vec3(.25, .26, .28), step(.86, stoneSeed) * .55);
+    stoneCol *= .92 + .16 * fxNoise(cobXZ * .32);
+    stoneCol += fineSpeck;
+    // 石块圆顶高光与深色嵌缝
+    float dome = clamp(1.0 - d1 * 1.45, 0.0, 1.0);
+    vec3 groutCol = vec3(.24, .23, .21);
+    vec3 cobCol = mix(groutCol, stoneCol * (.84 + .26 * dome), stoneMask);
+    vec3 farCobCol = vec3(.45, .44, .42) * (.90 + .20 * fxNoise(cobXZ * .45));
+    diffuseColor.rgb = mix(diffuseColor.rgb, mix(farCobCol, cobCol, cobFade), smoothstep(.25, .8, upness));
+    // 石子凸起法线扰动：阳光与路灯下能看到石粒起伏立体感
+    vec2 bumpN = -bestVec * (1.8 * stoneMask * cobFade);
+    normal = normalize(normal + mat3(viewMatrix) * vec3(bumpN.x, 0.0, bumpN.y) * smoothstep(.25, .8, upness));
+    #ifndef FX_LAMBERT
+      roughnessFactor = mix(roughnessFactor, mix(.94, .76, stoneMask), cobFade * smoothstep(.25, .8, upness));
+    #endif
+  }
+#elif defined(IS_ASPHALT) || defined(IS_PAVING)
   vec2 roadXZ = vWorldPosFx.xz;
   #ifdef IS_ASPHALT
     diffuseColor.rgb *= mix(vec3(1.), vec3(.69,.62,.52), uDay);
+    if (uJluMaps > .5) {
+      vec2 jluUv = roadXZ * .062;
+      vec3 jluTex = texture2D(uJluAsphalt, jluUv).rgb;
+      float jluLum = max(dot(diffuseColor.rgb, vec3(.299, .587, .114)), .03);
+      diffuseColor.rgb = jluTex * (.56 + jluLum * .62);
+      vec2 jluN = texture2D(uJluAsphaltN, jluUv).rg * 2. - 1.;
+      normal = normalize(normal + mat3(viewMatrix) * vec3(jluN.x, 0.0, jluN.y) * .26 * smoothstep(.25, .8, upness));
+    }
   #endif
   float pavement = mix(.93, 1.07, fxNoise(roadXZ * .24));
   float aggregateFade = 1.0 - smoothstep(.04, .32, length(fwidth(roadXZ)));
@@ -181,6 +270,27 @@ const APPLY_GLSL = /* glsl */ `
     pavement *= mix(1.0, mix(.86, 1.14, fxHash(floor(tile))) * (.72 + .28 * interior.x * interior.y), tileFade);
   #endif
   diffuseColor.rgb *= mix(1.0, pavement, smoothstep(.25, .8, upness));
+  #ifdef IS_PAVING
+    if (uJluMaps > .5) {
+      vec2 jluUv = roadXZ * .17;
+      vec3 jluTex = texture2D(uJluPaving, jluUv).rgb;
+      float jluLum = max(dot(diffuseColor.rgb, vec3(.299, .587, .114)), .03);
+      diffuseColor.rgb = jluTex * (.58 + jluLum * .60);
+      vec2 jluN = texture2D(uJluPavingN, jluUv).rg * 2. - 1.;
+      normal = normalize(normal + mat3(viewMatrix) * vec3(jluN.x, 0.0, jluN.y) * .22 * smoothstep(.25, .8, upness));
+    }
+  #endif
+#endif
+#ifdef IS_PLAZA
+  if (uJluMaps > .5) {
+    vec2 jluUv = vWorldPosFx.xz * .24;
+    vec3 jluStone = texture2D(uJluGranite, jluUv).rgb;
+    vec3 jluWalk = texture2D(uJluPaving, vWorldPosFx.xz * .175).rgb;
+    float jluLum = dot(diffuseColor.rgb, vec3(.299, .587, .114));
+    diffuseColor.rgb = mix(jluWalk, jluStone, smoothstep(.35, .62, jluLum)) * (.64 + jluLum * .46);
+    vec2 jluN = texture2D(uJluGraniteN, jluUv).rg * 2. - 1.;
+    normal = normalize(normal + mat3(viewMatrix) * vec3(jluN.x, 0.0, jluN.y) * .16);
+  }
 #endif
   diffuseColor.rgb *= uTint;
   diffuseColor.rgb = mix(diffuseColor.rgb, vec3(lum), uDesat);
@@ -213,7 +323,9 @@ const APPLY_GLSL = /* glsl */ `
   // 现在压到钢蓝，明暗差主要来自裂纹噪声，远看是有层次的冰面而不是一块白板。
   vec3 iceCol = mix(vec3(0.30, 0.42, 0.50), vec3(0.55, 0.68, 0.76), smoothstep(0.25, 0.80, crack));
   diffuseColor.rgb = mix(diffuseColor.rgb, iceCol, uIce * 0.90);
-  roughnessFactor = mix(roughnessFactor * 0.35, 0.24, uIce);
+  #ifndef FX_LAMBERT
+    roughnessFactor = mix(roughnessFactor * 0.35, 0.24, uIce);
+  #endif
   // 湖面不铺雪：结冰就让冰本身发白，再盖一层雪会把整片湖变成白地
   float snow = 0.0;
 #else
@@ -222,7 +334,9 @@ const APPLY_GLSL = /* glsl */ `
   diffuseColor.rgb *= 1.0 - 0.34 * wet;
   // 湿面要反光，但不能镜面到把路灯、月光反成一块比光源还亮的白斑；夜里再哑一点
   #ifndef IS_DRY_FINISH
-    roughnessFactor = mix(roughnessFactor, mix(0.38, 0.24, uDay), wet);
+    #ifndef FX_LAMBERT
+      roughnessFactor = mix(roughnessFactor, mix(0.38, 0.24, uDay), wet);
+    #endif
   #endif
 
   #ifdef IS_BARK
@@ -251,7 +365,9 @@ const APPLY_GLSL = /* glsl */ `
   #endif
   }
   diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.9, 0.93, 0.97), snow);
-  roughnessFactor = mix(roughnessFactor, 0.85, snow);
+  #ifndef FX_LAMBERT
+    roughnessFactor = mix(roughnessFactor, 0.85, snow);
+  #endif
 #endif
   totalEmissiveRadiance *= uEmissive * uLightTint * (1.0 - snow);
 
@@ -319,7 +435,7 @@ const NIGHT_SURFACE_GLSL = /* glsl */ `
     vec3 depthColor = vec3(.017,.076,.086) * uLightTint * (.24 + .76*uDay);
     vec3 lake = mix(depthColor, sky * vec3(.67,.82,.86), .10 + .51 * rim);
     lake *= mix(vec3(1.),vec3(.58,.72,.63),bankShade);
-    lake += uLightTint * glint * (1.12 * uDay);
+    lake += uLightTint * glint * (1.12 * uDay * uSunVisible);
     // 留下直接光和夜景灯光，水下视角与冰面使用各自原本的材质。
     outgoingLight = mix(outgoingLight, lake, (.42 + .44 * uDay) * (1. - uIce));
   }
@@ -342,7 +458,7 @@ const NIGHT_SURFACE_GLSL = /* glsl */ `
 
 const DEFINES = {
   matteCurb: ['IS_DRY_FINISH'], hedge: ['IS_VEG', 'IS_DRY_FINISH'], verge: ['IS_VEG', 'IS_GRASS', 'IS_LAWN', 'IS_DRY_FINISH'],
-  plaza: ['IS_PLAZA'], asphalt: ['IS_ASPHALT'], paving: ['IS_PAVING'], treeImpostor: ['IS_VEG', 'IS_FOLIAGE', 'IS_TREE_IMPOSTOR'], meadow: ['IS_VEG', 'IS_GRASS', 'IS_LAWN'], lawn: ['IS_VEG', 'IS_GRASS', 'IS_LAWN'], glass: ['IS_WINDOW_GLASS'], civicGlass: ['IS_CIVIC_GLASS', 'IS_WINDOW_GLASS'], libraryGlass: ['IS_FLOOR_GLASS', 'IS_WINDOW_GLASS'], administrationGlass: ['IS_FLOOR_GLASS', 'IS_WINDOW_GLASS'], conferenceGlass: ['IS_FLOOR_GLASS', 'IS_WINDOW_GLASS'], teachingGlass: ['IS_FLOOR_GLASS', 'IS_WINDOW_GLASS'], foliage: ['IS_VEG', 'IS_FOLIAGE'], bark: ['IS_BARK'], veg: ['IS_VEG'], grass: ['IS_VEG', 'IS_GRASS'], water: ['IS_WATER'] };
+  plaza: ['IS_PLAZA'], asphalt: ['IS_ASPHALT'], paving: ['IS_PAVING'], cobblestone: ['IS_COBBLESTONE'], graySidewalk: ['IS_PAVING'], treeImpostor: ['IS_VEG', 'IS_FOLIAGE', 'IS_TREE_IMPOSTOR'], meadow: ['IS_VEG', 'IS_GRASS', 'IS_LAWN'], lawn: ['IS_VEG', 'IS_GRASS', 'IS_LAWN'], glass: ['IS_WINDOW_GLASS'], residentialGlass: ['IS_WINDOW_GLASS', 'IS_RESIDENTIAL_GLASS'], civicGlass: ['IS_CIVIC_GLASS', 'IS_WINDOW_GLASS'], libraryGlass: ['IS_FLOOR_GLASS', 'IS_WINDOW_GLASS'], administrationGlass: ['IS_FLOOR_GLASS', 'IS_WINDOW_GLASS'], conferenceGlass: ['IS_FLOOR_GLASS', 'IS_WINDOW_GLASS'], teachingGlass: ['IS_FLOOR_GLASS', 'IS_WINDOW_GLASS'], foliage: ['IS_VEG', 'IS_FOLIAGE'], bark: ['IS_BARK'], veg: ['IS_VEG'], grass: ['IS_VEG', 'IS_GRASS'], water: ['IS_WATER'] };
 
 /** 给一个材质挂上效果补丁。kind：base 普通 / bark 树皮 / veg 树冠 / grass 草地 / water 水面 / glass 建筑玻璃 */
 export function patchMaterial(material, kind = 'base') {
@@ -351,6 +467,12 @@ export function patchMaterial(material, kind = 'base') {
   const isVeg = kind === 'veg' || kind === 'grass' || kind === 'foliage' || kind === 'lawn' || kind === 'meadow' || kind === 'treeImpostor' || kind === 'hedge' || kind === 'verge';
   material.defines = { ...(material.defines || {}) };
   for (const d of DEFINES[kind] || []) material.defines[d] = '';
+  if (isVeg && material.isMeshStandardMaterial) {
+    // 全部草地与植被强制哑光，杜绝任何塑料高光或太阳/环境反射
+    material.roughness = 1.0;
+    material.metalness = 0.0;
+    material.envMapIntensity = 0.0;
+  }
 
   material.onBeforeCompile = (shader) => {
     Object.assign(shader.uniforms, fx, isVeg ? vegFx : {});
@@ -362,8 +484,15 @@ export function patchMaterial(material, kind = 'base') {
     const floorVertex = floorGlass ? 'vFloorPosition = position;' : '';
     const floorShader = floorGlass ? facadeFloorShader(kind) : '';
     const windowVertexDecl = material.defines.IS_WINDOW_GLASS !== undefined
-      ? '\nattribute vec4 aWindowChart; attribute float aWindowSeed; varying vec4 vWindowChart; varying float vWindowSeed;' : '';
-    const windowVertex = windowVertexDecl ? 'vWindowChart = aWindowChart; vWindowSeed = aWindowSeed;' : '';
+      ? '\nattribute vec4 aWindowChart; attribute float aWindowSeed; attribute vec3 aWindowTangent; varying vec4 vWindowChart; varying float vWindowSeed; varying vec3 vWindowTangent;' : '';
+    const windowVertex = windowVertexDecl ? `
+      vWindowChart = aWindowChart; vWindowSeed = aWindowSeed;
+      #ifdef USE_INSTANCING
+        vWindowTangent = mat3(modelMatrix * instanceMatrix) * aWindowTangent;
+      #else
+        vWindowTangent = mat3(modelMatrix) * aWindowTangent;
+      #endif
+    ` : '';
     const treeVarying = kind === 'treeImpostor' ? '\nvarying float vTreeFace;\nvarying vec3 vTreeView;' : '';
     const treeVertex = kind === 'treeImpostor' ? `
       vTreeFace = aTreeFace;
@@ -420,6 +549,13 @@ export function patchMaterial(material, kind = 'base') {
           #endif
         #endif`)
       .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\n' + APPLY_GLSL)
+      .replace('#include <lights_fragment_end>', `#include <lights_fragment_end>
+        #if defined(IS_WATER)
+          reflectedLight.directSpecular *= uSunVisible;
+        #elif defined(IS_GRASS) || defined(IS_LAWN)
+          reflectedLight.directSpecular = vec3(0.0);
+          reflectedLight.indirectSpecular = vec3(0.0);
+        #endif`)
       .replace('#include <opaque_fragment>', NIGHT_SURFACE_GLSL + APPLY_WINDOW_GLASS_GLSL + floorShader + surfaceLook + '\n#include <opaque_fragment>');
   };
   // 让 three 区分打过补丁的程序缓存（每种 kind 一份）

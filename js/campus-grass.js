@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import {artMode} from './campus-art.js';
-import { fx, vegFx, GRASS_TINT_GLSL, patchMaterial } from './materialFx.js';
+import { fx, vegFx, GRASS_TINT_GLSL, patchMaterial } from './materialFx.js?v=20261217-jlu7';
 import { SCENERY_PRESETS } from './render-range.mjs';
 
 // 布点间距（米）。SM_Env_Grass_01 缩到 0.7 后单丛约 1.3m 宽，
@@ -210,6 +210,7 @@ export async function createCampusGrass({model, bounds, heightAt, canPlant, canS
   billboardMesh.visible = false;
   group.add(billboardMesh);
   let readyAt = performance.now() + 9, total = 0;
+  let density = 1;   // 草密度：流畅 40% / 均衡 70% / 高画质与电影 100%
   const point = new THREE.Vector3();
 
   // A small delta preserves the exact planting mask from the full-detail model.
@@ -308,6 +309,8 @@ export async function createCampusGrass({model, bounds, heightAt, canPlant, canS
       if (fx * fx + fz * fz > atlasRange2) continue;
       const points = tile.points;
       for (let i = 0; i < points.length; i += COMPONENTS) {
+        // 低档按固定随机量抽稀（近景/中景/远景贴片用同一批点，密度一致）
+        if (density < 1 && points[i + 3] >= density) continue;
         const dx = viewport.x - points[i], dz = viewport.z - points[i + 2];
         const d2 = dx * dx + dz * dz;
         if (d2 > atlasRange2) continue;
@@ -359,10 +362,12 @@ export async function createCampusGrass({model, bounds, heightAt, canPlant, canS
 
   return {
     group,
-    setScenery(profile) {
+    setScenery(profile, nextDensity = 1) {
       const next = profile.grassBands;
-      if (bands.value.x===next[0]) return;
+      const nextDensityValue = Number.isFinite(nextDensity) ? nextDensity : 1;
+      if (bands.value.x===next[0] && density===nextDensityValue) return;
       bands.value.fromArray(next);
+      density = nextDensityValue;
       lastUpdate.x = Infinity;
     },
     tickWind(now, rain) {

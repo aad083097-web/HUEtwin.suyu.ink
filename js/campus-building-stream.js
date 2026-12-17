@@ -1,15 +1,16 @@
 import { Box3, BufferGeometry, DoubleSide, Float32BufferAttribute, LinearSRGBColorSpace, Mesh, MeshStandardMaterial, Vector3 } from 'three';
 import { DRACOLoader } from 'three/addons/loaders/DRACOLoader.js';
-import { addWindowCharts, isWindowGlass } from './windowGlass.js';
+import { addWindowCharts, isWindowGlass } from './windowGlass.js?v=20261217-jlu7';
 
-import { fenceSections } from './campusBatches.js?v=20261215-snow';
+import { fenceSections } from './campusBatches.js?v=20261216-midsummer6';
+import { tierOf } from './quality-tiers.mjs';
 
 const ATTRIBUTES = ['position', 'normal', 'uv', 'uv1', 'color'];
-const PREFETCH_RADIUS = 620;
-const RELEASE_RADIUS = 820;
-// 手机端仍保留内存保护半径，同时保证视野内建筑立面线条清晰完整
-const MOBILE_PREFETCH_RADIUS = 260;
-const MOBILE_RELEASE_RADIUS = 380;
+// 视野外/远处的建筑细件区块默认不加载，仅在靠近或朝向该方向时按需流式加载以节省显存与帧率
+const PREFETCH_RADIUS = 260;
+const RELEASE_RADIUS = 380;
+const MOBILE_PREFETCH_RADIUS = 95;
+const MOBILE_RELEASE_RADIUS = 155;
 const RELEASE_DELAY = 8000;
 const MAGIC = 0x31445a43; // CZD1
 const shellMaterial = new MeshStandardMaterial({color:0x6d453c,roughness:.9,side:DoubleSide});
@@ -48,13 +49,26 @@ export function registerBuildingTargets(model) {
       const empty = Boolean(streamEmpty & (1 << index));
       mesh.userData.streamBuildingPart = true;
       mesh.userData.skipBatch = true;
+      if (empty) mesh.visible = false;
       targets.set(streamNode * 16 + index, {mesh, proxy:mesh.geometry, empty});
     }
   });
   return targets;
 }
 
-export function createBuildingStream(zones, { cache, manifestUrl, model, targets, mobile, changed }) {
+export function createBuildingStream(zones, { cache, manifestUrl, model, targets, mobile, changed, mode }) {
+  // 分区资源按档位（quality-tiers.mjs zone）：常驻上限 2/3/4/5、
+  // 预取 70/80/95/110m、释放 120/135/155/180m、释放延迟 1.0/1.5/1.5/1.5s。
+  let prefetchRadius = PREFETCH_RADIUS, releaseRadius = RELEASE_RADIUS;
+  let residentCap = Infinity, releaseDelay = RELEASE_DELAY;
+  function setQuality(nextMode) {
+    const zone = tierOf(nextMode).zone;
+    prefetchRadius = zone.prefetch;
+    releaseRadius = zone.release;
+    residentCap = zone.resident;
+    releaseDelay = zone.releaseDelay;
+  }
+  setQuality(mode ?? (mobile ? 'low' : 'balanced'));
   const decoder = new DRACOLoader().setDecoderPath('./libs/draco/').setWorkerLimit(mobile ? 1 : 2);
   const local = new Vector3(), previous = new Vector3(), projected = new Vector3();
   const direction = new Vector3(), velocity = new Vector3();
@@ -200,9 +214,6 @@ export function createBuildingStream(zones, { cache, manifestUrl, model, targets
       }
       return;
     }
-    const limited = mobile && (mode === 'cinematic' || mode === 'anime');
-    const prefetchRadius = limited ? 95 : mobile ? MOBILE_PREFETCH_RADIUS : PREFETCH_RADIUS;
-    const releaseRadius = limited ? 155 : mobile ? MOBILE_RELEASE_RADIUS : RELEASE_RADIUS;
     camera.getWorldPosition(local).sub(model.position).divide(model.scale);
     if (previousAt !== undefined) {
       velocity.subVectors(local, previous).multiplyScalar(1000 / Math.max(100, now - previousAt));
@@ -220,11 +231,14 @@ export function createBuildingStream(zones, { cache, manifestUrl, model, targets
       const min = zone.box.min, max = zone.box.max;
       const distance = Math.hypot(Math.max(min.x-local.x,0,local.x-max.x), Math.max(min.z-local.z,0,local.z-max.z));
       const ahead = Math.hypot(Math.max(min.x-projected.x,0,projected.x-max.x), Math.max(min.z-projected.z,0,projected.z-max.z));
+      // 距离大于 115m 且位于镜头身后方向的区块暂不触发流式加载，彻底节省看不见区域的性能
+      const cx = (min.x + max.x) * .5 - local.x, cz = (min.z + max.z) * .5 - local.z;
+      const inFront = distance <= 115 || (cx * direction.x + cz * direction.z) >= -20 * 120;
       zone.distance = distance;
-      const score = Math.min(distance, ahead + 75);
+      const score = inFront ? Math.min(distance, ahead + 75) : Infinity;
       if (zone.state === 'resident') {
         if (distance < releaseRadius) zone.enteredAt = now;
-        else if (now - zone.enteredAt > (limited ? 1500 : RELEASE_DELAY) && (!evict || distance > evict.distance)) evict = zone;
+        else if (now - zone.enteredAt > releaseDelay && (!evict || distance > evict.distance)) evict = zone;
       } else if ((zone.state === 'cold' || zone.state === 'cached') && now >= zone.retryAt) {
         if (score < prefetchRadius && score < nearestScore) {
           nearest = zone;
@@ -236,19 +250,21 @@ export function createBuildingStream(zones, { cache, manifestUrl, model, targets
         }
       }
     }
-    if (limited && stats.resident >= 4) {
-      const far = list.filter(z => z.state === 'resident').sort((a,b) => b.distance-a.distance)[0];
-      if (stats.resident > 4 || (ready && ready.distance + 25 < far.distance)) evict = far;
-      if (nearest && nearest.distance + 25 >= far.distance) nearest = null;
+    // Keep proxies for distant cells. Hysteresis prevents swapping equally near cells.
+    const cap = mobile && (mode === 'cinematic' || mode === 'anime') ? Math.min(4, residentCap) : residentCap;
+    if(stats.resident>=cap){
+      const far=list.filter(z=>z.state==='resident').sort((a,b)=>b.distance-a.distance)[0];
+      if(stats.resident>cap || (ready&&ready.distance+25<far.distance))evict=far;
+      if(nearest&&nearest.distance+25>=far.distance)nearest=null;
     }
-    if (evict) {
+    if(evict){
       switchGeometry(evict,false);
-      evict.state = cache ? 'cached' : 'cold';
+      evict.state=cache?'cached':'cold';
     }
     if (ready) {
       const zone = ready;
       ready = null;
-      if (zone.distance < releaseRadius && (!limited || stats.resident < 4)) {
+      if (zone.distance < releaseRadius && stats.resident<cap) {
         zone.enteredAt = now;
         zone.state = 'resident';
         switchGeometry(zone,true);
@@ -284,5 +300,5 @@ export function createBuildingStream(zones, { cache, manifestUrl, model, targets
       }).finally(() => { warming = null; });
     }
   }
-  return {update, stats};
+  return {update, stats, setQuality};
 }

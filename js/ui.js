@@ -1,5 +1,5 @@
 import { WORLD_EPOCH, seasonProgress } from './campus-clock.mjs';
-import { startOpeningTips, stopOpeningTips } from './opening.js';
+import { startOpeningTips, stopOpeningTips } from './opening.js?v=20261216-lakefix1';
 
 const yearFormat = new Intl.DateTimeFormat('zh-CN', { year:'numeric', timeZone:'Asia/Shanghai' });
 const $ = id => document.getElementById(id);

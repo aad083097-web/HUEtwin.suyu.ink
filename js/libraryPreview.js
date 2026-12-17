@@ -1,4 +1,4 @@
-import { patchMaterial } from './materialFx.js';
+import { patchMaterial } from './materialFx.js?v=20261217-jlu7';
 
 export const LIBRARY_PREVIEW_POSE = { x: 111, z: 418, height: 91, bearing: 332, pitch: -15.5 };
 
@@ -48,7 +48,9 @@ const SURFACES = {
     float closeUp = 1.0 - smoothstep(28.0, 85.0, distance(cameraPosition, vWorldPosFx));
     diffuseColor.rgb *= mix(.79, 1.22, weathered) * mix(.86, 1.17, sheet) * (1.0 - .24 * seam);
     diffuseColor.rgb *= mix(1.0, mix(.84, 1.16, grit), closeUp);
-    roughnessFactor = clamp(roughnessFactor + (sheet - .5) * .12, .5, .98);
+    #ifndef FX_LAMBERT
+      roughnessFactor = clamp(roughnessFactor + (sheet - .5) * .12, .5, .98);
+    #endif
     float roofHeight = closeUp * (.009 * (1.0 - seam) + .003 * grit);
     normal = finishBump(normal, -vViewPosition, roofHeight);
   `,
@@ -68,7 +70,9 @@ const SURFACES = {
     vec3 tileTint = mix(vec3(.87, .94, 1.01), vec3(1.12, 1.05, .94), stone);
     diffuseColor.rgb *= tileTint * mix(.84, 1.15, stone) * broadStain * (1.0 - .24 * seam);
     diffuseColor.rgb *= mix(1.0, .82, step(.79, longRun)) * mix(1.0, mix(.86, 1.14, grain), closeUp);
-    roughnessFactor = clamp(roughnessFactor + (stone - .5) * .13, .5, .96);
+    #ifndef FX_LAMBERT
+      roughnessFactor = clamp(roughnessFactor + (stone - .5) * .13, .5, .96);
+    #endif
     float stoneHeight = closeUp * (.009 * (1.0 - seam) + .003 * grain);
     normal = finishBump(normal, -vViewPosition, stoneHeight);
   `,
@@ -83,7 +87,9 @@ const SURFACES = {
     float horizon = smoothstep(-.13, .27, reflection.y);
     float fresnel = pow(1.0 - clamp(dot(face, viewDir), 0.0, 1.0), 2.0);
     diffuseColor.rgb *= mix(1.0, mix(.76, 1.23, shade), distanceFade);
-    roughnessFactor = clamp(roughnessFactor + (shade - .5) * .14, .12, .35);
+    #ifndef FX_LAMBERT
+      roughnessFactor = clamp(roughnessFactor + (shade - .5) * .14, .12, .35);
+    #endif
     vec3 skyColor = mix(vec3(.107, .169, .225), vec3(.43, .55, .63), smoothstep(.45, .82, clouds));
     vec3 mirrored = mix(vec3(.060, .093, .122), skyColor, horizon);
     totalEmissiveRadiance += mirrored * uDay * mix(.43, .77, fresnel) * mix(.87, 1.18, shade);

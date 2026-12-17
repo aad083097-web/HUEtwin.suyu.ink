@@ -59,6 +59,11 @@ float noise(vec2 p){ return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.545
 void main(){
   const int STEPS = 24;
   float jitter = noise(vUv * 1024.0);
+  // 径向平滑高斯衰减：彻底消除夕阳外缘的圆弧断层与大黑边
+  vec2 fromSun = (vUv - uSun) * vec2(1.45, 1.0);
+  float r2 = dot(fromSun, fromSun);
+  float radialFade = exp(-r2 * 5.8) * (1.0 - smoothstep(0.28, 0.58, sqrt(r2)));
+  if (radialFade < 0.002) { gl_FragColor = vec4(0.0, 0.0, 0.0, 1.0); return; }
   vec2 delta = (vUv - uSun) * (uDensity / float(STEPS));
   vec2 uv = vUv - delta * jitter;
   vec3 sum = vec3(0.0);
@@ -66,11 +71,13 @@ void main(){
   for (int i = 0; i < STEPS; i++) {
     uv -= delta;
     vec3 s = texture2D(tBase, uv).rgb;
-    // 只累加亮部：暗部直接截断，不会再被抹成黑边
-    sum += max(s - vec3(0.42), vec3(0.0)) * w;
+    float lum = dot(s, vec3(0.2126, 0.7152, 0.0722));
+    // 平滑软阈值代替硬截断 0.42，避免天空渐变处产生硬轮廓环
+    float bright = smoothstep(0.50, 0.98, lum);
+    sum += s * (bright * bright) * w;
     w *= uDecay;
   }
-  gl_FragColor = vec4(sum * (2.0 / float(STEPS)), 1.0);
+  gl_FragColor = vec4(sum * (1.6 / float(STEPS)) * radialFade, 1.0);
 }
 `;
 
@@ -154,26 +161,14 @@ vec3 tap(vec2 uv){ return texture2D(tBase, uv).rgb; }
 
 void main(){
   vec3 base = tap(vUv);
-  vec3 c = base + texture2D(tBloom, vUv).rgb * uBloom;
-  // 光柱叠在辉光之上：只在亮部（天空/地面反光）里有值，暗部天然为 0，不需要额外遮罩
-  if (uShafts > 0.001) c += texture2D(tShaft, vUv).rgb * uShaftTint * uShafts;
+  vec3 c = base;
 
-  // 锐化：4 邻域反锐化，全部在线性空间做（省 pow），只在中间调加强，避免高光爆掉
-  if (uSharpen > 0.001) {
-    vec3 n = tap(vUv + vec2(0.0, 1.0) * uTexel);
-    vec3 s = tap(vUv + vec2(0.0, -1.0) * uTexel);
-    vec3 w = tap(vUv + vec2(-1.0, 0.0) * uTexel);
-    vec3 e = tap(vUv + vec2(1.0, 0.0) * uTexel);
-    vec3 soft = (n + s + w + e) * 0.25;
-    float mask = clamp(1.0 - abs(luma(c) - 0.35) * 1.2, 0.0, 1.0);
-    c += (base - soft) * uSharpen * mask;
-  }
-
-  // FXAA：同样在线性空间判断边缘，阈值按线性亮度调低
+  // FXAA 必须先在纯净的 tBase 上做（不能拿叠了 bloom/shaft 的 c 去和未叠辉光的邻域 tBase 比亮度，
+  // 否则夕阳辉光区满足 lMax - lMin > 0.14*lMax 会把整片天空误判为锯齿边并回写未叠辉光的 tBase，形成大黑边与圆弧断层）
   if (uFxaa > 0.5) {
     vec3 nw = tap(vUv + vec2(-1.0, -1.0) * uTexel), ne = tap(vUv + vec2(1.0, -1.0) * uTexel);
     vec3 sw = tap(vUv + vec2(-1.0, 1.0) * uTexel), se = tap(vUv + vec2(1.0, 1.0) * uTexel);
-    float lM = luma(c), lNW = luma(nw), lNE = luma(ne), lSW = luma(sw), lSE = luma(se);
+    float lM = luma(base), lNW = luma(nw), lNE = luma(ne), lSW = luma(sw), lSE = luma(se);
     float lMin = min(lM, min(min(lNW, lNE), min(lSW, lSE)));
     float lMax = max(lM, max(max(lNW, lNE), max(lSW, lSE)));
     if (lMax - lMin > max(0.012, lMax * 0.14)) {
@@ -187,6 +182,21 @@ void main(){
       c = (lB < lMin || lB > lMax) ? a : b;
     }
   }
+
+  // 锐化：4 邻域反锐化，同样在叠辉光之前对主画面做，只在中间调加强，避免高光爆掉
+  if (uSharpen > 0.001) {
+    vec3 n = tap(vUv + vec2(0.0, 1.0) * uTexel);
+    vec3 s = tap(vUv + vec2(0.0, -1.0) * uTexel);
+    vec3 w = tap(vUv + vec2(-1.0, 0.0) * uTexel);
+    vec3 e = tap(vUv + vec2(1.0, 0.0) * uTexel);
+    vec3 soft = (n + s + w + e) * 0.25;
+    float mask = clamp(1.0 - abs(luma(c) - 0.35) * 1.2, 0.0, 1.0);
+    c += (base - soft) * uSharpen * mask;
+  }
+
+  // 辉光与太阳洒射叠在抗锯齿/锐化之后，保持夕阳渐变丝滑连续
+  c += texture2D(tBloom, vUv).rgb * uBloom;
+  if (uShafts > 0.001) c += texture2D(tShaft, vUv).rgb * uShaftTint * uShafts;
 
   // 轻微的胶片对比度和边缘压光，保持 HUD 与暗部细节。
   if (uArt > .5) {
@@ -210,7 +220,7 @@ void main(){
 }
 `;
 
-/** 电影画质：半浮点 + 4x MSAA 场景 RT，锐化几乎关掉，合成用 IGN 压 8bit 量化。 */
+/** 电影画质：半浮点场景 RT（MSAA 全档关闭，靠 FXAA/锐化与分辨率保画质），合成用 IGN 压 8bit 量化。 */
 const CINEMATIC_PRESET = {
   enabled: true,
   bloom: 0.5,
@@ -219,10 +229,10 @@ const CINEMATIC_PRESET = {
   fxaa: 1,
   dither: 3 / 255,
   ditherIgn: true,
-  samples: 4,
+  samples: 0,
   halfFloat: true,
-  shafts: 0.42,        // 太阳洒射强度（只在这两档开）
-  shaftDensity: 0.32,  // 半径收小：0.55 时径向模糊能铺到半个屏幕，太阳变成一张大白盘
+  shafts: 0.22,        // 克制的太阳洒射，保留夕阳渐变层次不发白、不出光环断层
+  shaftDensity: 0.34,
 };
 
 const STANDARD = { dither: 0.004, ditherIgn: false, samples: 0, halfFloat: false, shafts: 0, shaftDensity: 0.55 };

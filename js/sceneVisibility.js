@@ -5,7 +5,7 @@ const WALL_AREA = 18;
 const MAX_OCCLUDERS = 72;
 const WALL = /外墙|墙体|立面墙|主体|墙面|围墙|承重墙|砖墙|石材|wall|facade/i;
 const NON_SOLID = /玻璃|窗|幕墙|栏杆|格栅|栅栏|glass|window|fence|grille|水|water/i;
-const FACADE_DETAIL = /窗框|窗棂|细格栅|铝合金线脚|暖白铝板与线脚|幕墙竖梃/;
+const FACADE_DETAIL = /窗框|窗棂|细格栅|铝合金线脚|暖白铝板与线脚|幕墙竖梃|^金属 1$|深灰氧化铝|冷灰金属|窗台 · 浅灰石|遮阳格栅|深铜百叶/;
 export function isFacadeDetail(mesh) {
   const matName = Array.isArray(mesh.material) ? '' : (mesh.material?.name || '');
   return FACADE_DETAIL.test(mesh.userData.name || mesh.name) || FACADE_DETAIL.test(matName);
@@ -25,6 +25,7 @@ export function createSceneVisibility(scene, {mobile, shadow}) {
   const walls = [], entries = [], instanceUpdates = [], hidden = [];
   const worldBounds = new WeakMap();
   let allowSmall = true, invalidated = true, spatialDirty = false;
+  let rangeScale = 1;   // 射程系数：流畅 0.5 / 均衡 0.7 / 高画质 1.0 / 电影 1.2
   let spatialRoot, wallRoot;
   const nearby = [];
   function partition(items) {
@@ -53,8 +54,8 @@ export function createSceneVisibility(scene, {mobile, shadow}) {
       const {material: m} = mesh;
       const names = (mesh.userData.name || mesh.name) + ' ' + (m.name || '');
       const detail = extractWalls && isFacadeDetail(mesh);
-      // 建筑窗框/幕墙线条无论距离多远都始终保持显示，不做距离裁切
-      const range = mesh.userData.viewRange ?? (detail ? Infinity : maxDistance);
+      // Keep silhouettes, drop fine facade trim at distance.
+      const range = mesh.userData.viewRange ?? (detail ? (mobile?115:235) : maxDistance);
       // Wide roads, terrain sheets and building shells keep their original footprint.
       if ((width < 150 || Number.isFinite(range)) && size.y < 80 && !mesh.userData.dynamicGeometry) {
         entries.push({mesh, box, range, detail, minRange:mesh.userData.minViewRange ?? 0});
@@ -157,7 +158,7 @@ export function createSceneVisibility(scene, {mobile, shadow}) {
   const rejected = [];
   let viewportWidth = 0, viewportHeight = 0;
   function collectWalls(branch) {
-    if (!frustum.intersectsBox(branch.box) || branch.box.distanceToPoint(eye) >= 155) return;
+    if (!frustum.intersectsBox(branch.box) || branch.box.distanceToPoint(eye) >= 155 * rangeScale) return;
     if (!branch.items) {
       collectWalls(branch.left);
       collectWalls(branch.right);
@@ -166,7 +167,7 @@ export function createSceneVisibility(scene, {mobile, shadow}) {
     for (const wall of branch.items) {
       if (!frustum.intersectsBox(wall.box)) continue;
       const distance = wall.box.distanceToPoint(eye);
-      if (distance >= 155) continue;
+      if (distance >= 155 * rangeScale) continue;
       wall.score = wall.area / Math.max(3, distance) ** 2;
       nearby.push(wall);
     }
@@ -231,7 +232,7 @@ export function createSceneVisibility(scene, {mobile, shadow}) {
       checkBranch(branch.right, perspective, width, height);
       return;
     }
-    const minPixels = mobile ? 9 : 7;
+    const minPixels = mobile ? 13 : 8;
     for (const {mesh, box, range, detail, minRange} of branch.items) {
       if (!mesh.visible) continue;
       if (!frustum.intersectsBox(box)) {
@@ -241,7 +242,7 @@ export function createSceneVisibility(scene, {mobile, shadow}) {
       }
       if (!perspective) continue;
       const distance = box.distanceToPoint(eye);
-      if ((distance > range && (allowSmall || !detail)) || distance < minRange) {
+      if ((distance > range * rangeScale && (allowSmall || !detail)) || distance < minRange) {
         rejected.push(mesh);
         stats.outOfView++;
         continue;
@@ -250,7 +251,7 @@ export function createSceneVisibility(scene, {mobile, shadow}) {
       if (coveredBox()) {
         rejected.push(mesh);
         stats.occluded++;
-      } else if (allowSmall && nearest > 22 &&
+      } else if (!detail && allowSmall && nearest > 22 &&
           (right - left) * width / COLS < minPixels && (top - bottom) * height / ROWS < minPixels) {
         rejected.push(mesh);
         stats.tooSmall++;
@@ -293,6 +294,12 @@ export function createSceneVisibility(scene, {mobile, shadow}) {
     setDetail(enabled) {
       if (allowSmall === enabled) return;
       allowSmall = enabled;
+      invalidated = true;
+    },
+    setRangeScale(scale) {
+      const next = Number.isFinite(scale) && scale > 0 ? scale : 1;
+      if (rangeScale === next) return;
+      rangeScale = next;
       invalidated = true;
     },
     addInstances(update) { instanceUpdates.push(update); },

@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { isFacadeDetail } from './sceneVisibility.js?v=20261215-snow';
+import { isFacadeDetail } from './sceneVisibility.js?v=20261216-midsummer6';
 
 // Keep original geometry available to picking and collision queries.
 export function createCampusBatches(model, {mobile = false, skipRoots = [], byteBudget = (mobile ? 8 : 17) * 1024 * 1024} = {}) {

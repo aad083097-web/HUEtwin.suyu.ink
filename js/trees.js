@@ -1,8 +1,9 @@
 // 网页端树木：用 ez-tree 生成树形，再把每棵树按原模型位置复制摆放（InstancedMesh），远树自动降级
 import * as THREE from 'three';
 import { crownMap } from './campus-art.js';
+import { tierOf } from './quality-tiers.mjs';
 import { Tree, TreePreset, Billboard } from '../libs/ez-tree/ez-tree.es.js';
-import { patchMaterial } from './materialFx.js';
+import { patchMaterial } from './materialFx.js?v=20261217-jlu7';
 import { liftTreeCanopy, TREE_CROWN_LIFT } from './tree-clearance.js';
 
 // 树形保留校园树种差异。春夏用自然绿，秋季按树种转为金黄或铜橙。
@@ -101,7 +102,7 @@ function geometryOf(t, species, referenceHeight) {
  * 载入树木数据并铺满校园
  * @param {{species:string[], trees:number[][]}} data trees.json
  */
-export function createTrees(data, heightAt, {renderView} = {}) {
+export function createTrees(data, heightAt, {renderView,mobile=false} = {}) {
   const group = new THREE.Group();
   group.name = 'ez-tree · 校园原有树种';
 
@@ -244,9 +245,12 @@ export function createTrees(data, heightAt, {renderView} = {}) {
   const inverse = new THREE.Matrix4(), p = new THREE.Vector3(), shade = new THREE.Color();
   const last = new THREE.Vector3(Infinity, 0, 0);
   let previousView = -1;
-  function setQuality(level) {
-    const start = [60, 85, 105][level] ?? 65;
-    transition.value.set(start, start + 30, start + 130, start + 170);
+  let lodFactor = 1;   // 树木 LOD 距离系数：流畅 0.5 / 均衡 0.7 / 高画质 1.0 / 电影 1.2
+  function setQuality(level, mode) {
+    lodFactor = mode ? tierOf(mode).treeLod ?? 1 : (level === 2 ? 1 : 0.7);
+    const base = mobile ? 64 : 80;
+    const start = Math.max(12, Math.round(base * lodFactor));
+    transition.value.set(start,start+18,start+(mobile?58:100),start+(mobile?82:128));
     last.x = Infinity;
   }
 
@@ -271,6 +275,7 @@ export function createTrees(data, heightAt, {renderView} = {}) {
       near.branch.count = far.branch.count = impostor.branch.count = 0;
       for (const t of list) {
         const d2 = t.pos.distanceToSquared(p);
+        if(d2>((mobile?420:760)*lodFactor)**2)continue;
         if (view && d2 > 19**2) {
           if (!view.frustum.intersectsSphere(t.worldCrown) || view.occluded(t.worldBounds)) continue;
         }

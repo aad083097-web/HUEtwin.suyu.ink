@@ -5,6 +5,7 @@ import * as T from 'three';
 import { makePackCharacter } from './packCharacter.js';
 import { nameTag } from './scene.js';
 import { addContactShadow } from './contact-shadow.js';
+import { tierOf, npcSkipEvery } from '../quality-tiers.mjs';
 
 const MODELS = ['man-casual', 'woman-casual', 'man-skate', 'woman-skate', 'woman-business', 'man-cyclist'];
 const LOOKS = [0, 1, 2, 3];
@@ -25,7 +26,7 @@ const distance = (a, b) => Math.hypot(a.x - b.x, a.z - b.z);
  * @param {object} options {group, walk, requestRender, placements}
  * group —— 和校园模型同缩放/同位置的容器，NPC 挂进去后坐标就是底图米制坐标
  */
-export function createPlacedNpcRoutes({ group, walk, requestRender, placements, obstacles }) {
+export function createPlacedNpcRoutes({ group, walk, requestRender, placements, obstacles, getMode }) {
   const records = [];
   const sources = (placements ?? []).filter(point =>
     point?.kind === 'npc' && Number.isFinite(point?.x) && Number.isFinite(point?.z));
@@ -121,20 +122,34 @@ export function createPlacedNpcRoutes({ group, walk, requestRender, placements, 
     return record.nodes[0];
   }
 
+  let frame = 0;
   function tick(now, dt, pose) {
     if (!dt || dt <= 0) return;
+    frame++;
+    const tier = tierOf(getMode?.());
+    const skip = tier.npc.skipEvery > 1 ? tier.npc.skipRadius : Infinity;
+    const cap = tier.npc.visibleCap;
+    // 同时可见角色上限（15 / 30 / 不限 / 不限）：按距离取最近的 cap 个
+    const gaps = cap > 0 ? new Map(records.map(r => [r, pose ? distance(pose, r.pos) : 0])) : null;
+    let visibleSet = null;
+    if (cap > 0 && records.length > cap) {
+      visibleSet = new Set([...records].sort((a, b) => gaps.get(a) - gaps.get(b)).slice(0, cap));
+    }
     for (const record of records) {
+      const gap = gaps ? gaps.get(record) : (pose ? distance(pose, record.pos) : 0);
+      // 远处角色降频：流畅 50m 外每 3 帧、均衡 80m 外每 2 帧、高画质 120m 外每 2 帧、电影每帧
+      if (gap > skip && frame % tier.npc.skipEvery !== 0) continue;
       // 游戏是「有变化才渲染」，远处的 NPC 可能好几帧才 tick 一次；
       // 按各自的真实时间差推进，才不会因为没出帧而原地踏步。
       const step = record.lastAt === undefined ? dt : Math.min(0.4, (now - record.lastAt) / 1000);
       record.lastAt = now;
       if (!(step > 0)) continue;
-      const gap = pose ? distance(pose, record.pos) : 0;
       // 走位是纯算术，多远都照算（不然远处的巡逻的人会停在原地，走近一看才突然动起来）；
       // 只有骨骼动画和脚下贴地是贵的，才按距离裁掉。
       const animateNear = gap < 80;
-      if (record.actor.root.visible !== (gap < 300)) {
-        record.actor.root.visible = gap < 300;
+      const shouldShow = gap < 300 && (!visibleSet || visibleSet.has(record));
+      if (record.actor.root.visible !== shouldShow) {
+        record.actor.root.visible = shouldShow;
         requestRender();
       }
 

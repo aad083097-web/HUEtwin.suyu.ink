@@ -1,4 +1,4 @@
-import {createGameAudio} from './echo/audio.js';
+import {createGameAudio} from './echo/audio.js?v=20261216-lakefix1';
 
 let sound;
 let tipTimer;

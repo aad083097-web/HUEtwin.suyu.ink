@@ -73,7 +73,7 @@ test('移除原生档，旧设置回落到超高清，手机沿用高画质', ()
   assert.deepEqual(QUALITY_MODES, ['low','balanced','high','cinematic','anime']);
   assert.equal(normalizeMode('native', false), 'cinematic');
   assert.equal(normalizeMode('native', true), 'high');
-  assert.equal(Math.max(...Object.values(MODE_SHORT_SIDE)), 1080);
+  assert.equal(Math.max(...Object.values(MODE_SHORT_SIDE)), 720);
 });
 
 test('旧 uhd 存档与链接仍落到超高清', () => {
@@ -84,11 +84,37 @@ test('旧 uhd 存档与链接仍落到超高清', () => {
   assert.equal(normalizeMode('uhd', true), 'high');      // 手机保留旧链接对应的高画质
 });
 
-test('超高清的内部上限与高画质同为 1080p，不再超采样', () => {
-  assert.equal(MODE_SHORT_SIDE.cinematic, 1080);
-  assert.equal(MODE_SHORT_SIDE.high, 1080);
+test('四档短边预算为 400/480/576/720（长边 866/1040/1248/1560），不靠超采样', () => {
+  assert.deepEqual(MODE_SHORT_SIDE, { low: 400, balanced: 480, high: 576, cinematic: 720, anime: 720 });
   const { perf } = make('cinematic');
-  assert.equal(perf.resolution, 1);                      // 上限就是 1080p，进档即满额
+  assert.equal(perf.resolution, 1);                      // 进档即满额
+  assert.equal(perf.fpsCap, 30);                         // 电影档帧率上限 30
+  assert.equal(make('high').perf.fpsCap, 60);
+});
+
+test('各档分辨率下限：流畅 0.55 / 均衡 0.65 / 高画质 0.65 / 电影 0.80', () => {
+  const low = make('low').perf;
+  for (let i = 0; i < 3; i++) low.sample(20, true);
+  for (let i = 0; i < 40; i++) low.sample(20, true);
+  assert.ok(Math.abs(low.resolution - 0.55) < 1e-9, `流畅应退到 0.55，实际 ${low.resolution}`);
+});
+
+test('流畅档兜底：分辨率到下限仍连续 10 秒低于 40 帧 → 锁 30 帧上限', () => {
+  const { perf, applied } = make('low');
+  for (let i = 0; i < 3; i++) perf.sample(20, true);     // 冷静期
+  for (let i = 0; i < 20; i++) perf.sample(45, true);    // 慢退到 0.55（45 帧不触发兜底）
+  assert.ok(Math.abs(perf.resolution - 0.55) < 1e-9);
+  assert.equal(perf.fpsCap, 60);
+  for (let i = 0; i < 9; i++) perf.sample(35, true);     // 9 秒低于 40 帧
+  assert.equal(perf.fpsCap, 60);
+  const before = applied.length;
+  perf.sample(35, true);                                 // 第 10 秒触发
+  assert.equal(perf.fpsCap, 30);
+  assert.equal(perf.fpsFallback, true);
+  assert.ok(applied.length > before, '触发兜底应通知一次 apply');
+  perf.setMode('high');
+  assert.equal(perf.fpsCap, 60);
+  assert.equal(perf.fpsFallback, false);
 });
 
 test('电影档也会自适应：慢机退到 0.8 下限（≈864p），不会更糊', () => {

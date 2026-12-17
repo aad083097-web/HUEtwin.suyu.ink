@@ -157,19 +157,57 @@ export function mountInterface(touchMode) {
     <div id="echo-film-reticle" aria-hidden="true" hidden></div>
     <aside class="echo-film-tools" id="echo-film-tools" aria-label="自由视角快捷菜单" hidden>
       <strong>自由视角</strong>
-      <p class="echo-film-keyboard">W / S 沿准心飞行 · A / D 平移</p>
+      <p class="echo-film-keyboard">W / S 沿准心飞行 · A / D 平移 · 可穿墙自由通行</p>
       <p class="echo-film-keyboard">空格上升 · C 下降 · Shift 双倍速 · 滚轮变焦</p>
-      <p class="echo-film-keyboard">右键锁定 / 释放 · 1–4 运镜 · M 巡游 · I 退出</p>
+      <p class="echo-film-keyboard">右键锁定 / 释放 · 1–4 运镜 · M 巡游 · N 无人机 · I 退出</p>
       <div class="echo-row">
+        <button type="button" data-film="drone">无人机 <kbd>N</kbd></button>
+        <button type="button" data-film="cruise">定速巡航 <kbd>F</kbd></button>
         <button type="button" data-film="tour">电影巡游 <kbd>M</kbd></button>
         <button type="button" data-film="record">录制短片 <kbd>R</kbd></button>
         <button type="button" data-film="target">选目标 <kbd>T</kbd></button>
         <button type="button" data-film="manual">手动飞行 <kbd>G</kbd></button>
         <button type="button" data-film="photo">拍照 <kbd>P</kbd></button>
         <button type="button" data-film="hide">隐藏界面 <kbd>H</kbd></button>
+        <button type="button" data-film="env" aria-expanded="false">切换环境</button>
         <button type="button" data-film="reel" aria-expanded="false">运镜出片</button>
         <button type="button" data-film="close">退出自由视角</button>
       </div>
+      <section data-film-env hidden aria-label="自由视角环境设置">
+        <div class="echo-film-env-row">
+          <span>时间 <strong data-film-time-read>15:15</strong></span>
+          <input type="range" data-film-time min="0" max="1435" step="5" value="915" aria-label="调节时间" />
+          <div class="echo-film-env-chips">
+            <button type="button" data-env-preset="6.5">清晨</button>
+            <button type="button" data-env-preset="15.25">午后</button>
+            <button type="button" data-env-preset="18.75">日落</button>
+            <button type="button" data-env-preset="21.5">夜晚</button>
+            <button type="button" data-env-preset="auto">实时</button>
+          </div>
+        </div>
+        <div class="echo-film-env-row">
+          <span>季节</span>
+          <div class="echo-film-env-chips">
+            <button type="button" data-env-season="">自动</button>
+            <button type="button" data-env-season="spring">春</button>
+            <button type="button" data-env-season="summer">夏</button>
+            <button type="button" data-env-season="autumn">秋</button>
+            <button type="button" data-env-season="winter">冬</button>
+          </div>
+        </div>
+        <div class="echo-film-env-row">
+          <span>天气</span>
+          <div class="echo-film-env-chips">
+            <button type="button" data-env-weather="">自动</button>
+            <button type="button" data-env-weather="sunny">晴</button>
+            <button type="button" data-env-weather="cloudy">多云</button>
+            <button type="button" data-env-weather="overcast">阴</button>
+            <button type="button" data-env-weather="rainy">雨</button>
+            <button type="button" data-env-weather="snowy">雪</button>
+            <button type="button" data-env-weather="foggy">雾</button>
+          </div>
+        </div>
+      </section>
       <section data-reel hidden aria-label="运镜出片">
         <p>点画面或从列表添加目标，按列表顺序录制。</p>
         <select aria-label="选择录制目标"></select>
@@ -215,9 +253,53 @@ export function mountInterface(touchMode) {
           <div class="echo-photo-group" role="group" aria-label="照片方向">
             <button type="button" data-phone="format" aria-label="切换横竖屏比例">横屏</button>
           </div>
+          <div class="echo-photo-group" role="group" aria-label="专业摄影">
+            <button type="button" data-phone="pro" aria-expanded="false" aria-controls="echo-photo-pro">专业</button>
+          </div>
         </div>
         <output role="status">拖动屏幕转视角 · 左摇杆移动 · 右摇杆升降 · 快门拍照</output>
       </div>
+      <section class="echo-photo-pro" id="echo-photo-pro" aria-label="专业摄影设置" hidden>
+        <header><strong>专业摄影</strong><button type="button" data-pro-close aria-label="收起专业面板">收起</button></header>
+        <label class="echo-pro-row">
+          <span>焦距 <output data-pro-read="focal">33 mm</output></span>
+          <input type="range" data-pro="focal" min="12" max="180" step="1" value="33" aria-label="焦距（等效毫米）" />
+        </label>
+        <label class="echo-pro-row">
+          <span>曝光 <output data-pro-read="exposure">+0.0 EV</output></span>
+          <input type="range" data-pro="exposure" min="-2" max="2" step="0.1" value="0" aria-label="曝光补偿（EV）" />
+        </label>
+        <div class="echo-pro-row">
+          <span>胶片色调</span>
+          <div class="echo-pro-chips">
+            <button type="button" data-pro-film="none" aria-pressed="true">原片</button>
+            <button type="button" data-pro-film="warm" aria-pressed="false">暖阳</button>
+            <button type="button" data-pro-film="cool" aria-pressed="false">清冷</button>
+            <button type="button" data-pro-film="film" aria-pressed="false">胶片</button>
+            <button type="button" data-pro-film="mono" aria-pressed="false">黑白</button>
+            <button type="button" data-pro-film="retro" aria-pressed="false">复古</button>
+          </div>
+        </div>
+        <div class="echo-pro-row">
+          <span>慢门</span>
+          <div class="echo-pro-chips">
+            <button type="button" data-pro-slow="0" aria-pressed="true">关闭</button>
+            <button type="button" data-pro-slow="2" aria-pressed="false">2 秒</button>
+            <button type="button" data-pro-slow="4" aria-pressed="false">4 秒</button>
+          </div>
+        </div>
+        <div class="echo-pro-row">
+          <span>延时</span>
+          <div class="echo-pro-chips">
+            <button type="button" data-pro-timer="0" aria-pressed="true">关闭</button>
+            <button type="button" data-pro-timer="3" aria-pressed="false">3 秒</button>
+            <button type="button" data-pro-timer="10" aria-pressed="false">10 秒</button>
+          </div>
+        </div>
+        <div class="echo-pro-row echo-pro-actions">
+          <button type="button" data-pro="reset">恢复默认</button>
+        </div>
+      </section>
     </section>
     <p class="echo-control-tip" id="echo-control-tip"></p>
     <p class="echo-season-note" id="echo-season-note" role="status" hidden></p>

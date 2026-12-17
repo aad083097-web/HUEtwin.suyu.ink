@@ -7,7 +7,7 @@ export function rankNearbyInteractions(actions,pose) {
     if(!action.target) return [{action,score:action.kind==='exit-vehicle'?-10:2.2,range:0}];
     const dx=action.target.x-pose.x,dz=action.target.z-pose.z;
     const range=Math.hypot(dx,dz);
-    const reach=action.id==='checkpoint'?action.reach:Math.min(action.reach,action.kind==='board'?4.5:3.4);
+    const reach=action.id==='checkpoint'||action.kind==='swan'?action.reach:Math.min(action.reach,action.kind==='board'?4.5:3.4);
     if(range>reach) return [];
     const cosine=range<.25?1:Math.max(-1,Math.min(1,(dx*x+dz*z)/range));
     // 距离权重 (40%) + 朝向权重 (60%)，背对目标 (cosine < -0.05) 额外 +1.2 惩罚靠后

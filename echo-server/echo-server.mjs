@@ -1,3 +1,4 @@
+import {createPerfStore} from './perf-store.mjs';
 import { createServer } from 'node:http';
 import { DatabaseSync } from 'node:sqlite';
 import { randomBytes, createHash } from 'node:crypto';
@@ -13,6 +14,7 @@ import { createCampusContent } from './campus-content.mjs';
 const dbPath = process.env.ECHO_DB || './state/echo.sqlite';
 mkdirSync(dirname(dbPath), {recursive:true, mode:0o700});
 const db = new DatabaseSync(dbPath);
+const performanceLog=createPerfStore(dbPath);
 db.exec(`
 PRAGMA journal_mode=WAL;
 PRAGMA foreign_keys=ON;
@@ -51,7 +53,7 @@ if(providerFile&&(!aiBase||!aiKey||aiProvider!=='aliyun')) throw Error('Cloud pr
 
 const prefix = process.env.ECHO_PREFIX || '/model-v2/';
 const site = process.env.ECHO_WEB && resolve(process.env.ECHO_WEB);
-const types = {'.js':'text/javascript','.mjs':'text/javascript','.css':'text/css','.html':'text/html','.json':'application/json','.wasm':'application/wasm','.woff2':'font/woff2','.glb':'model/gltf-binary','.fbx':'application/octet-stream','.svg':'image/svg+xml','.webp':'image/webp','.png':'image/png','.jpg':'image/jpeg'};
+const types = {'.js':'text/javascript','.mjs':'text/javascript','.css':'text/css','.html':'text/html','.json':'application/json','.wasm':'application/wasm','.woff2':'font/woff2','.glb':'model/gltf-binary','.fbx':'application/octet-stream','.svg':'image/svg+xml','.webp':'image/webp','.png':'image/png','.jpg':'image/jpeg','.mp3':'audio/mpeg','.wav':'audio/wav','.ogg':'audio/ogg'};
 const live = new Map();
 let busy = 0;
 const waiters = [];
@@ -305,6 +307,18 @@ async function api(req,res,path,url) {
   if(method==='GET' && path==='health') return {ok:true,ai:!!aiBase,model:aiBase?aiModel:null,provider:aiBase?aiProvider:null};
   const remote=clientIp(req);
   rate('ip:'+remote,600,60000);
+  if(path==='performance'){
+    if(method==='POST'){
+      rate('perf:'+remote,180,60000);
+      return performanceLog.write(await body(req));
+    }
+    if(method==='GET'){
+      if(!req.headers['x-admin-token'])throw fail(401,'请先登录后台');
+      storyPoints.requireAdmin(req,url);
+      return performanceLog.read(url.searchParams.get('session'));
+    }
+    throw fail(405,'不支持该操作');
+  }
   if(method==='GET' && path==='clock') return {serverTime:Date.now()};
   const who=session(req,res);
   if(method==='GET' && path==='bootstrap') {

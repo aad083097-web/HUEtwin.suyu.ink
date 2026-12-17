@@ -1,10 +1,10 @@
 import * as THREE from 'three';
-import { createLakeReflection } from './lake-reflection.js';
-import { patchMaterial } from './materialFx.js';
+import { createLakeReflection } from './lake-reflection.js?v=20261217-jlu7';
+import { patchMaterial } from './materialFx.js?v=20261217-jlu7';
 import { looksLawn } from './lawn-surface.mjs?v=20261215-snow';
 
-// 整校模型的湖面名（QGIS 水面 · 精工湖 / 水面 01…）也要认，否则不算水：不能游泳、不结冰、树和灯会种进水里。
-export const PURE_WATER = /湖水$|湿地水$|景观池塘灰绿水$|池塘\s*·\s*清蓝水面$|^QGIS 水面 · |^湖水(?:\s+\d+)?$|^Pure Nature · 湖水 · /;
+// 整校模型的湖面名（QGIS 水面 · 精工湖 / 校园水面 · ... / 校外河水 · ...）全部认作反光水体。
+export const PURE_WATER = /湖水$|湿地水$|景观池塘灰绿水$|池塘\s*·\s*清蓝水面$|^QGIS 水面 · |^校园水面 · |^校外河水 · |^湖水(?:\s+\d+)?$|^Pure Nature · 湖水 · /;
 const CAMPUS_LAKE = 'lake__校园湖水';
 const LAKE_BANK = 'lake_natural_bank__精工湖自然岸坡';
 const LAKE_BED = 'lake__精工湖底地面';
@@ -159,26 +159,92 @@ const GROUND_SURFACE = /* glsl */ `
   #ifdef PN_MIXED_GROUND
     foliageGround *= clamp(dot(baseGround, vec3(.21,.72,.07)) * 2.3 + .39, .50, 1.11);
   #endif
+  #ifdef PN_OUTSKIRTS
+    // 远山（太行山）离开近景草皮，用岩层纹理 + 冲沟明暗 + 山脊法线细节 + 傍晚深暗剪影刻画立体山脉
+    float mtnMask = smoothstep(20.0, 95.0, vWorldPosFx.y);
+    pnBlend *= (1.0 - mtnMask);
+  #endif
   diffuseColor.rgb = mix(baseGround, foliageGround, pnBlend * mix(.89,1.0,uGrassCure));
   #ifdef PN_OUTSKIRTS
-    float rockSlope = smoothstep(.11, .53, 1.0 - worldNormal.y) * (1.0 - pnBlend);
-    float rockPattern = texture2D(pnRock, groundXZ * .010 + vWorldPosFx.y * .008).r;
-    float ridge = fxNoise(groundXZ * .0038 + vWorldPosFx.y * .007);
-    diffuseColor.rgb *= 1.0 + ((rockPattern - .22) * .56 + (ridge - .5) * .19) * rockSlope;
+    if (mtnMask > 0.001) {
+      float steep = smoothstep(0.08, 0.52, 1.0 - worldNormal.y);
+      float strataNoise = fxNoise(groundXZ * 0.0014);
+      float strata = sin(vWorldPosFx.y * 0.048 + strataNoise * 6.0) * 0.5 + 0.5;
+      float gullyCoarse = fxNoise(groundXZ * 0.0036 + vec2(3.1, -1.7));
+      float gullyFine = fxNoise(groundXZ * 0.013 + vec2(-5.4, 2.8));
+      float rockPattern = texture2D(pnRock, groundXZ * 0.0075 + vWorldPosFx.y * 0.006).r;
+      // 山脚松林深绿 → 山腰层岩褐灰 → 陡崖深青石，谷底自遮蔽压暗
+      vec3 forestCol = mix(vec3(0.055, 0.095, 0.062), vec3(0.095, 0.145, 0.082), gullyFine);
+      vec3 rockCol = mix(vec3(0.115, 0.108, 0.102), vec3(0.245, 0.222, 0.198), rockPattern * 0.55 + strata * 0.45);
+      rockCol *= mix(0.68, 1.18, gullyCoarse);
+      float rockBand = clamp(smoothstep(90.0, 420.0, vWorldPosFx.y) * 0.85 + steep * 0.85, 0.0, 1.0);
+      vec3 mtnCol = mix(forestCol, rockCol, rockBand);
+      // 谷地微暗 AO + 峰脊略亮，增加层次纵深
+      float valleyAO = mix(0.64, 1.12, smoothstep(40.0, 900.0, vWorldPosFx.y) * 0.65 + gullyCoarse * 0.35);
+      mtnCol *= valleyAO;
+      // 冬季高海拔山脊留薄雪肌理，夜晚不被提亮发白
+      float ridgeSnow = smoothstep(480.0, 1180.0, vWorldPosFx.y) * smoothstep(0.35, 0.72, worldNormal.y)
+        * clamp(uSnow * 0.75 + uWinterCover * 0.45, 0.0, 0.78);
+      mtnCol = mix(mtnCol, vec3(0.66, 0.71, 0.78), ridgeSnow * (0.35 + 0.65 * gullyFine));
+      // 傍晚与夜间远山压成深邃暗色剪影，不再发白发灰
+      float duskDark = mix(0.15, 1.0, smoothstep(0.02, 0.56, uDay));
+      mtnCol *= duskDark;
+      diffuseColor.rgb = mix(diffuseColor.rgb, mtnCol, mtnMask);
+      // 程序化岩脊微法线：让日光和斜阳刻出清晰的山体阴面与阳面棱线
+      float n0 = fxNoise(groundXZ * 0.0085 + vWorldPosFx.y * 0.004);
+      float nx = fxNoise((groundXZ + vec2(22.0, 0.0)) * 0.0085 + vWorldPosFx.y * 0.004) - n0;
+      float nz = fxNoise((groundXZ + vec2(0.0, 22.0)) * 0.0085 + vWorldPosFx.y * 0.004) - n0;
+      float sGrad = cos(vWorldPosFx.y * 0.048 + strataNoise * 6.0) * 0.14;
+      vec3 mtnPerturb = mat3(viewMatrix) * vec3(nx * 1.45, sGrad, nz * 1.45);
+      normal = normalize(normal + mtnPerturb * mtnMask * 0.55);
+    }
   #endif
   float groundNear = (1.0 - smoothstep(32.0, 170.0, distance(vWorldPosFx, cameraPosition))) * pnBlend;
   vec2 relief = texture2D(pnGrassNormal, groundUV).rg * 2.0 - 1.0;
   normal = normalize(normal + mat3(viewMatrix) * vec3(relief.x, 0.0, relief.y) * groundNear * .16);
+  // 草坪与地表草皮严格无反光（Lambert 档没有 roughness/metalness 变量）
+  #ifndef FX_LAMBERT
+    roughnessFactor = mix(roughnessFactor, 1.0, pnBlend);
+    metalnessFactor = mix(metalnessFactor, 0.0, pnBlend);
+  #endif
 `;
 
 export function applyPureGround(material, maps, mixed, outskirts = false) {
   if (material.userData.pureSurface) return;
   material.userData.pureSurface = true;
+  if (material.isMeshStandardMaterial) {
+    material.roughness = 1.0;
+    material.metalness = 0.0;
+    material.envMapIntensity = 0.0;
+  }
   material.defines = { ...material.defines, PN_GROUND: '', ...(mixed ? { PN_MIXED_GROUND: '' } : {}), ...(outskirts ? { PN_OUTSKIRTS: '' } : {}) };
   withSurface(material, outskirts ? 'outskirts' : mixed ? 'mixed-ground' : 'ground', {
     pnGrass: { value: maps.Grass01_a }, pnGrassNormal: { value: maps.Grass01_n },
     pnSoil: { value: maps.Mud01_a }, pnRock: { value: maps.Boulders_a },
   }, GROUND_COMMON, GROUND_SURFACE);
+}
+
+// 只留下水面三角网的外边和岛岸，忽略 UV 接缝上的重复顶点。
+function shoreline(mesh) {
+  const {index,attributes:{position}} = mesh.geometry;
+  const points = new Map(), edges = new Map();
+  const ids = Array.from({length:position.count}, (_,i) => {
+    const p = new THREE.Vector3().fromBufferAttribute(position,i).applyMatrix4(mesh.matrixWorld);
+    const key = [p.x,p.z].map(v=>v.toFixed(4)).join(',');
+    if (!points.has(key)) points.set(key,{p,id:points.size});
+    return points.get(key);
+  });
+  const at = i => ids[index ? index.getX(i) : i];
+  for (let i=0;i<(index?.count ?? ids.length);i+=3) {
+    for (let j=0;j<3;j++) {
+      const a=at(i+j), b=at(i+(j+1)%3);
+      if (a===b) continue;
+      const key=Math.min(a.id,b.id)*ids.length+Math.max(a.id,b.id);
+      if (edges.has(key)) edges.delete(key);
+      else edges.set(key,new THREE.Line3(a.p,b.p));
+    }
+  }
+  return [...edges.values()];
 }
 
 function makeShoreMap(mesh) {
@@ -265,19 +331,18 @@ const WATER_SURFACE = /* glsl */ `
     diffuseColor.a = below ? mix(.26, .72, grazing)
       : mix(.71, .94, towardDeep) + grazing * .055;
     diffuseColor.a = mix(diffuseColor.a, .98, uIce);
-    // 冬天湖底会积雪，半透明的水把白色透上来，整片湖看着像一块雪地。
-    // 结冰时把水压成不透明的钢蓝色，湖面就是「冰」，不是「雪」。
-    float icy = smoothstep(.25, .9, uIce);
-    diffuseColor.a = mix(diffuseColor.a, .94, icy);
-    diffuseColor.rgb = mix(diffuseColor.rgb, vec3(.24, .34, .42), icy * .62);
   }
-  vec3 shallow = mix(vec3(.036,.110,.128),vec3(.024,.092,.128),pnSoftLake);
+  vec3 shallow = vec3(.024, .092, .128);
   vec3 deep = vec3(.018, .084, .096);
   vec3 waterColor = mix(shallow, deep, towardDeep);
   float foamMap = texture2D(pnFoam, waterXZ * .085 + ripple * .03).r;
   float foam = (1.0 - smoothstep(.30, .85, bank)) * smoothstep(.62, .95, foamMap);
   float dayColor = .48 + .52 * uDay;
-  diffuseColor.rgb = mix(waterColor * dayColor, vec3(.14, .24, .26) * dayColor, foam * .08 * (1.0-pnSoftLake));
+  diffuseColor.rgb = waterColor * dayColor;
+  // 冬天结冰时全部水体统一压成不透明钢蓝冰面，避免露出白色底面
+  float icy = smoothstep(.25, .9, uIce);
+  if (pnSoftLake > .5) diffuseColor.a = mix(diffuseColor.a, .94, icy);
+  diffuseColor.rgb = mix(diffuseColor.rgb, vec3(.24, .34, .42), icy * .62);
   totalEmissiveRadiance += waterColor * dayColor * (.29 + .20 * grazing) * (1.0 - uIce);
   if (below && pnSoftLake > .5) {
     diffuseColor.rgb = mix(waterColor, vec3(.18,.38,.43), max(0.0, -eye.y) * (.18 + .45 * uDay));
@@ -287,23 +352,49 @@ const WATER_SURFACE = /* glsl */ `
   // 法线贴图的坐标沿湖面平流。远处靠 mipmap 滤除小波，避免反光像素跳动。
   lakeSlope += ripple * vec2(.17, .24);
   normal = normalize(normal + mat3(viewMatrix) * vec3(lakeSlope.x, 0., lakeSlope.y) * (1. - uIce));
-  roughnessFactor = mix(.17 + length(ripple) * .11, .40, foam);
+  #ifndef FX_LAMBERT
+    roughnessFactor = mix(.17 + length(ripple) * .11, .40, foam);
+  #endif
 `;
 
-// 没有整套水面贴图的设备也保留精工湖倒影，只给主湖克隆独立材质。
+// 校外狭长分段河流使用均匀深水距离图，避免跨分段接缝与粗像素边缘
+let sharedRiverTex = null;
+function makeRiverZone(mesh) {
+  const geo = mesh.geometry;
+  geo.computeBoundingBox();
+  const box = geo.boundingBox.clone().applyMatrix4(mesh.matrixWorld);
+  if (!sharedRiverTex) {
+    sharedRiverTex = new THREE.DataTexture(new Uint8Array([165, 165, 165, 165]), 2, 2, THREE.RedFormat);
+    sharedRiverTex.minFilter = sharedRiverTex.magFilter = THREE.LinearFilter;
+    sharedRiverTex.needsUpdate = true;
+  }
+  return {
+    tex: sharedRiverTex,
+    bounds: box,
+    rect: new THREE.Vector4(box.min.x - 1, box.min.z - 1, Math.max(2, box.max.x - box.min.x + 2), Math.max(2, box.max.z - box.min.z + 2)),
+    bankAt(x, z) {
+      return (x >= box.min.x && x <= box.max.x && z >= box.min.z && z <= box.max.z) ? 10 : 0;
+    },
+  };
+}
+
+// 没有整套水面贴图的设备也保留全校水面与河流倒影
 export function lightLakeReflection(model) {
   const reflection = createLakeReflection();
   model.traverse(mesh => {
+    if (!mesh.isMesh) return;
     const name = mesh.userData.name || mesh.name;
-    if (!mesh.isMesh || !(name === CAMPUS_LAKE || /QGIS.*精工湖$/.test(name))) return;
+    const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+    if (!(PURE_WATER.test(name) || mats.some(m => m && PURE_WATER.test(m.name)))) return;
     if (!mesh.material.isMeshStandardMaterial) return;
+    const isRiver = /^校外河水 · /.test(name);
     const material = mesh.material.clone();
     delete material.userData.fxPatched;
     patchMaterial(material, 'water');
     reflection.patch(material);
     mesh.material = material;
     mesh.userData.skipBatch = true;
-    reflection.add(mesh, new THREE.Box3().setFromObject(mesh, true));
+    reflection.add(mesh, new THREE.Box3().setFromObject(mesh, true), { isCampus: !isRiver });
   });
   return reflection;
 }
@@ -332,28 +423,28 @@ export function applyPureSurfaces(model, maps, { groundOnly = false } = {}) {
       return;
     }
     if (PURE_WATER.test(name) || mats.some(m => PURE_WATER.test(m.name))) {
-      const softLake=name===CAMPUS_LAKE || /QGIS.*精工湖/.test(name);
-      const zone = makeShoreMap(mesh);
+      const softLake = name === CAMPUS_LAKE || /QGIS.*精工湖/.test(name);
+      const isRiver = /^校外河水 · /.test(name);
+      const zone = isRiver ? makeRiverZone(mesh) : makeShoreMap(mesh);
       const { tex, rect } = zone;
+      zone.bankEdges = isRiver ? [] : shoreline(mesh);
       zones.push(zone);
       mesh.castShadow = false;
       mesh.userData.isWater = true;
-      if (softLake) {
-        mesh.userData.skipBatch = true;
-        reflection.add(mesh, zone.bounds);
-      }
+      mesh.userData.skipBatch = true;
+      reflection.add(mesh, zone.bounds, { isCampus: !isRiver });
       mesh.material = new THREE.MeshStandardMaterial({
         name: 'Pure Nature · 湖水 · ' + name, color: model.userData.paperAppearance ? mats[0].color : '#5a867c',
         roughness: .21, metalness: .20, envMapIntensity: 1.24,
-        side: softLake ? THREE.DoubleSide : mesh.material.side ?? THREE.FrontSide,
-        transparent:softLake,depthWrite:!softLake,forceSinglePass:softLake,
+        side: THREE.DoubleSide,
+        transparent: softLake, depthWrite: !softLake, forceSinglePass: softLake,
       });
       patchMaterial(mesh.material, 'water');
       withSurface(mesh.material, 'water', {
         pnRipples: { value: maps.Water01_n }, pnFoam: { value: maps.Water01_foam_mask },
-        pnShore: { value: tex }, pnShoreRect: { value: rect }, pnSoftLake:{value:Number(softLake)},
+        pnShore: { value: tex }, pnShoreRect: { value: rect }, pnSoftLake: { value: Number(softLake) },
       }, WATER_COMMON, WATER_SURFACE);
-      if (softLake) reflection.patch(mesh.material);
+      reflection.patch(mesh.material);
       return;
     }
     const paper=model.userData.paperAppearance;
@@ -379,6 +470,10 @@ export function applyPureSurfaces(model, maps, { groundOnly = false } = {}) {
       // 老模型给草坪材质挂了 IS_LAWN；CG / MG 两套复修模型只有 33 个通用材质名
       // （CG · grass / MG · turf…），没有标记 —— 于是整片草地拿不到程序化草纹，
       // 只剩模型自带的浅绿贴图，看着像一块块平涂。这里复用同一套名字规则。
+      // 人工草坪操场（操场草坪）与湿地木栈道绝不套用四季枯黄自然草皮着色器，始终保持鲜绿人造草坪/原木质感。
+      const isArtificialSportsOrBoardwalk = material.name === '操场草坪' || material.name === '湿地栈道深红褐木'
+        || /^(?:第一操场|第三操场|体育中心|north_basketball|north_tennis|third_field|湿地栈道)/.test(name);
+      if (isArtificialSportsOrBoardwalk) continue;
       const lawn = material.defines?.IS_LAWN !== undefined || looksLawn(name, material.name);
       const aerialGrass = material.defines?.IS_VEG !== undefined;
       if (lawn || aerialGrass) {
@@ -411,11 +506,7 @@ export function applyPureSurfaces(model, maps, { groundOnly = false } = {}) {
       }
     },
     // 到最近水域边缘的直线距离（世界坐标，米）：用来控制湖浪声的远近
-    shoreDistance(position) {
-      let best = Infinity;
-      for (const zone of zones) best = Math.min(best, zone.bounds.distanceToPoint(position));
-      return best;
-    },
+    shoreDistance: makeBankDistance(model,zones),
     update(now, position, quality) {
       // 低画质也让水面动：只是把推进频率降到 12 Hz，水纹靠 uniform 驱动，几乎不花性能
       const rate = quality === 0 ? 1 / 12 : 1 / 24;
@@ -424,4 +515,36 @@ export function applyPureSurfaces(model, maps, { groundOnly = false } = {}) {
       return true;
     },
   };
+}
+
+
+function makeBankDistance(model,zones) {
+  return function shoreDistance(position) {
+      let best = Infinity;
+      const closest = new THREE.Vector3();
+      for (const zone of zones) {
+        const dy = Math.max(0, Math.abs(position.y-zone.bounds.max.y) - 2 * model.scale.y);
+        if (dy >= 15 * model.scale.y || position.x < zone.bounds.min.x - 15 * model.scale.x ||
+            position.x > zone.bounds.max.x + 15 * model.scale.x ||
+            position.z < zone.bounds.min.z - 15 * model.scale.z ||
+            position.z > zone.bounds.max.z + 15 * model.scale.z) continue;
+        for (const edge of zone.bankEdges) {
+          edge.closestPointToPoint(position,true,closest);
+          best = Math.min(best, Math.hypot(position.x-closest.x,position.z-closest.z,dy));
+        }
+      }
+      return best;
+    };
+}
+
+export function lightBankDistance(model) {
+  const zones=[];
+  model.traverse(mesh=>{
+    if (!mesh.isMesh) return;
+    const mats=Array.isArray(mesh.material)?mesh.material:[mesh.material];
+    if (!PURE_WATER.test(mesh.userData.name||mesh.name) && !mats.some(m=>m&&PURE_WATER.test(m.name))) return;
+    if(/^校外河水/.test(mesh.userData.name||mesh.name))return;
+    zones.push({bounds:new THREE.Box3().setFromObject(mesh,true),bankEdges:shoreline(mesh)});
+  });
+  return makeBankDistance(model,zones);
 }

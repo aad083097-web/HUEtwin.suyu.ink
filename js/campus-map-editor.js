@@ -2,7 +2,7 @@
 // 三种玩法都走同一条路：改内存里的 placements → 三维里立刻长出实体 → 最后一次性 PUT 回库。
 //   自由飞行：准星投放，右键锁/松鼠标，点已有的自动选中
 //   正射图：先「选择」（框选 / 套索），再「操作」（转向、对齐、删除）
-import { createCampusMap3d, KINDS } from './campus-map-3d.js?v=20261215-snow6';
+import { createCampusMap3d, KINDS } from './campus-map-3d.js?v=20261216-snow7';
 import { requestGlbThumb, requestObjectThumb } from './glb-thumb.js';
 import { bikeModel } from './echo/bicycle-model.js';
 import { makeElectricScooter } from './echo/electric-scooter.js';

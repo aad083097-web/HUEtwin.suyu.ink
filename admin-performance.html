@@ -1,0 +1,136 @@
+<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>性能记录 · 校园回声</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f2f5f5;color:#173437;font:14px/1.55 system-ui;font-variant-numeric:tabular-nums}
+header,main{max-width:1320px;margin:auto;padding:20px 4vw}header,.tools{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+header{border-bottom:1px solid #d7e3e3}a{color:#11675c;text-decoration:none}h1{font-size:23px;margin:0 auto 0 0}h2{font-size:16px;margin:0 0 12px}
+small,#status,footer{color:#567373;font-size:12px}input,button,select{font:inherit;padding:9px 13px;border:1px solid #c8d8d6;border-radius:9px;background:white;color:inherit;max-width:100%}
+button{cursor:pointer}button:hover,button.active,button.primary{background:#11675c;color:white;border-color:#11675c}
+button.active small{color:#e1fffa}article,aside,form{background:white;border:1px solid #dce6e3;border-radius:15px;padding:17px;min-width:0}
+form{max-width:440px;margin:10vh auto}form input{width:100%;margin:8px 0 16px}
+#report:not([hidden]){display:grid;grid-template-columns:245px 1fr;gap:16px;margin-top:16px}
+#sessions{max-height:74vh;overflow:auto}#sessions button{width:100%;margin:4px 0;text-align:left}
+#detail{display:grid;gap:14px;min-width:0}
+#cards{display:grid;grid-template-columns:repeat(4,1fr);gap:8px}#cards div{background:#edf6f3;padding:12px;border-radius:10px}
+b{font-size:23px;display:block}canvas{width:100%;height:160px;display:block;margin-top:10px}
+.table{overflow:auto;max-height:410px}table{white-space:nowrap;border-collapse:collapse;width:100%;text-align:right;font-size:13px}
+td,th{padding:9px;border-bottom:1px solid #e6eeee}th{position:sticky;top:0;background:#edf4f3;color:#416661}td:first-child,th:first-child{text-align:left}footer{margin:16px 0}
+@media(max-width:760px){#report:not([hidden]){grid-template-columns:1fr}#sessions{display:flex;gap:6px}#sessions button{min-width:190px}#cards{grid-template-columns:1fr 1fr}h1{font-size:18px}aside,article{padding:12px}}
+</style></head>
+<body><header><a href="./admin.html">← 内容管理</a><h1>校园回声 · 性能记录</h1><a href="./?echo=1&stats=1" target="_blank" rel="noopener">打开性能测试 ↗</a><button id="exit" hidden>退出</button></header>
+<main>
+<form id="gate"><h2>查看测试记录</h2><label>内容管理口令<input type="password" id="token" required autocomplete="current-password"></label><button class="primary">进入后台</button></form>
+<div class="tools"><select id="filter" hidden aria-label="设备"><option value="">全部设备</option><option value="desktop">电脑</option><option value="mobile">手机 / 平板</option></select><span id="status"></span></div>
+<section id="report" hidden>
+<aside><h2>最近场次</h2><div id="sessions"></div></aside>
+<div id="detail"><article><h2 id="title">选择测试场次</h2><p id="analysis" hidden></p><div id="cards"></div><canvas aria-label="帧率趋势"></canvas><small>FPS · 从左到右为最近 120 条采样，虚线标记 30 和 60 帧</small></article>
+<article id="comparisons" hidden><h2>分项对比</h2><div class="table"></div></article>
+<article><h2>实时采样</h2><div class="table" id="rows"></div></article></div>
+</section>
+<footer>每 5 秒刷新 · 最近 100 场，每场最多展示 1,500 条 · 数据滚动保留 30 天，总上限约 10 万条。耗时单位为毫秒，设备不支持的指标显示为 —。记录由测试客户端提交。</footer>
+</main>
+<script type="module">
+import {analyzeHighRun,interrupted,comparisonText} from './js/perf-analysis.mjs?v=20261216-mobile1';
+import {bottleneck} from './js/perf-metrics.mjs?v=20261216-metrics1';
+const code=s=>/^ab1[01234]/.test(s)?s.slice(-8):s.slice(0,8);
+const $=q=>document.querySelector(q),endpoint='./echo-api/performance';
+const labels={desktop:'电脑',mobile:'手机',live:'实时',record:'记录',summary:'60 秒汇总',compare:'对比',result:'结果',grass:'草地',trees:'树木植被',buildings:'建筑',mirror:'水面倒影',waves:'波浪',lamps:'路灯',actors:'人物动物',floor:'底板',shadow:'阴影',post:'后期',wire:'线框',collider:'碰撞体',low:'流畅',balanced:'均衡',high:'高画质',cinematic:'电影'};
+let token=localStorage.getItem('echo-story-token')||'',id='',version=0;
+const el=(name,text)=>{const e=document.createElement(name);e.textContent=text;return e;};
+const time=t=>new Date(t).toLocaleTimeString('zh-CN',{hour12:false}), num=v=>v==null?'—':v.toFixed(1);
+function logout(){
+  version++;token='';id='';localStorage.removeItem('echo-story-token');
+  $('#report').hidden=$('#filter').hidden=$('#exit').hidden=true;$('#gate').hidden=false;
+  $('#sessions').replaceChildren();$('#rows').replaceChildren();$('#status').textContent='';
+}
+async function read(query=''){
+  const r=await fetch(endpoint+query,{cache:'no-store',headers:{'x-admin-token':token}});
+  if(!r.ok)throw Error(r.status===401?'管理口令无效':'读取失败，稍后重试');
+  return r.json();
+}
+function table(target,heads,rows){
+  const t=document.createElement('table');
+  for(const [i,cells] of [heads,...rows].entries()){
+    const tr=t.insertRow();for(const value of cells)tr.append(el(i?'td':'th',value));
+  }
+  target.replaceChildren(t);
+}
+function draw(rows){
+  const c=$('canvas'),w=c.width=Math.max(300,c.clientWidth)*2,h=c.height=320,x=c.getContext('2d');
+  const data=rows.slice(0,120).reverse(),max=Math.max(70,...data.map(d=>d.fps)),y=f=>h-16-f/max*(h-36);
+  x.font='22px system-ui';x.fillStyle='#678687';x.strokeStyle='#b8ceca';x.setLineDash([8,8]);
+  for(const v of [30,60]){x.fillText(v,0,y(v)+7);x.beginPath();x.moveTo(42,y(v));x.lineTo(w,y(v));x.stroke();}
+  x.setLineDash([]);x.strokeStyle='#078879';x.lineWidth=4;x.beginPath();
+  data.forEach((r,i)=>x.lineTo(44+(w-55)*i/Math.max(1,data.length-1),y(r.fps)));x.stroke();
+}
+function render(rows){
+  const latest=rows[0];if(!latest)return;
+  $('#title').textContent=labels[latest.device]+' · '+code(id)+'  /  '+latest.size+'  /  '+labels[latest.mode];
+  const box=$('#analysis'),report=analyzeHighRun(rows,id);
+  box.hidden=!/^ab1[01234]/.test(id);
+  const stale=!box.hidden&&report.interrupted;
+  box.style.color=stale?'#b42318':'';
+  if(stale)box.textContent='疑似重载中断 · 超过 30 秒未上报，未计分';
+  else if(id.startsWith('ab13'))box.textContent=latest.kind==='summary'?'内环一圈完成 · 仅统计稳定性':'内环测试中 · 等待完整汇总';
+  else if(id.startsWith('ab12'))box.textContent='旧版移动采样 · 路段不同，不参与排名';
+  else if(report.complete){
+    const limited=report.ranked.filter(r=>r.capped).map(r=>labels[r.part]);
+    const top=report.ranked.filter(r=>r.significant).slice(0,3);
+    box.textContent=(id.startsWith('ab12')?'内环 3.66 公里 · 开关组经过不同路段，差值仅供排查。':'')+'高画质全测已收齐 '+rows.filter(r=>r.kind==='result').length+' 项。'+(limited.length?limited.join('、')+'受 60fps 限制，无法分辨。':'')+(top.length?
+      '关闭后平均帧时间降幅较大的项目有 '+top.map(r=>labels[r.part]+' '+num(r.ms)+' ms').join('、')+'。':
+      '未发现关闭后帧时间同时下降至少 1 ms 和 5% 的项目。')+
+      '额外试开 '+report.optional.map(k=>labels[k]).join('、')+'，不参与排名。'+
+      (report.excluded.length?'未入镜 '+report.excluded.map(k=>labels[k]).join('、')+'。':'')+
+      '以下汇总包含开关两组，单轮结果受限帧和场景影响。';
+  }else box.textContent='尚未收齐 · '+report.count+(id.startsWith('ab14')&&latest.device==='mobile'?'/9':'/10');
+  $('#cards').hidden=!!stale;$('#cards').replaceChildren();
+  const verdict=bottleneck(latest);
+  for(const [k,label] of [['fps','FPS'],['low','1% Low'],['cpu','CPU ms'],['gpu','GPU ms'],['ms','帧时间 ms'],['p95','P95 ms'],['p99','P99 ms'],['over50','>50ms 占比']]){
+    if(stale)break;const box=el('div','');box.append(el('small',label),el('b',k==='over50'?(latest[k]==null?'—':(latest[k]*100).toFixed(0)+'%'):num(latest[k])));$('#cards').append(box);
+  }
+  if(!stale){const box=el('div','');box.append(el('small','瓶颈判定'),el('b',verdict.label+' · '+Math.round(verdict.used)+'% · 16.7ms 预算'));$('#cards').append(box);}
+  draw(rows.filter(r=>!['result','summary'].includes(r.kind)));
+  const results=rows.filter(r=>r.kind==='result');
+  $('#comparisons').hidden=!!stale||!results.length;
+  table($('#comparisons .table'),['时间','项目','开启 FPS','关闭 FPS','开启 GPU','关闭 GPU','开关差值'],results.map(r=>[time(r.at),labels[r.part],...(!r.valid?['未入镜','—','—','—','—']:[num(r.on.fps),num(r.offResult.fps),num(r.on.gpu),num(r.offResult.gpu),stale||id.startsWith('ab12')?'—':comparisonText(r.on,r.offResult)])]));
+  const stageCell=(s,k)=>{const v=s?.[k];if(!v)return '—';return Math.round(v.calls)+'次 '+(v.tris/1e6).toFixed(2)+'M '+num(v.ms)+'ms'+(v.gpu!=null?' G'+num(v.gpu):'');};
+  const pct=v=>v==null?'—':(v*100).toFixed(0)+'%';
+  table($('#rows'),['时间','类型','FPS','1% Low','帧时间','P95','P99','>50ms','CPU','GPU','瓶颈','主场景','阴影','倒影','后期','游戏细分','堆 MB','纹理','几何体','程序','材质','对象','绘制次数','三角面','画布/DPR','位置/里程','关闭项'],rows.map(r=>{
+    const gp=r.gameParts||{},mem=r.mem||{},env=r.env||{},where=r.where||{},v=bottleneck(r);
+    return [time(r.at),(r.kind==='summary'&&!box.hidden?'全测汇总':labels[r.kind])+(r.part?' · '+labels[r.part]:''),
+      num(r.fps),num(r.low),num(r.ms),num(r.p95),num(r.p99),pct(r.over50),num(r.cpu),num(r.gpu),v.label+' '+Math.round(v.used)+'%',
+      stageCell(r.stages,'main'),stageCell(r.stages,'shadow'),stageCell(r.stages,'mirror'),stageCell(r.stages,'post'),
+      gp.actors!=null?['人物','活动','在线','动物','服务','其余'].map((n,i)=>n+' '+num([gp.actors,gp.activities,gp.live,gp.animals,gp.services,gp.other][i])).join(' '):'—',
+      mem.heapUsed?mem.heapUsed.toFixed(0)+'/'+mem.heapTotal.toFixed(0):'—',mem.textures??r.textures??'—',mem.geometries??'—',mem.programs??'—',mem.materials??'—',mem.objects!=null?mem.visible+'/'+mem.objects:'—',
+      r.calls==null?'—':Math.round(r.calls).toLocaleString(),r.triangles==null?'—':Math.round(r.triangles).toLocaleString(),env.w?env.w+'×'+env.h+' @'+env.dpr+' ('+pct(env.share)+')':'—',
+      where.x!=null?Math.round(where.x)+','+Math.round(where.z)+(where.m!=null?' · '+Math.round(where.m)+'m':'')+(where.endM!=null&&where.m!=null&&Math.round(where.endM)!==Math.round(where.m)?'→'+Math.round(where.endM)+'m':''):'—',
+      r.off.map(k=>labels[k]).join('、')||'—'];
+  }));
+}
+async function refresh(){
+  if(!token||document.hidden)return;
+  const rev=++version;
+  try{
+    const {sessions}=await read();if(rev!==version)return;
+    $('#gate').hidden=true;$('#report').hidden=$('#exit').hidden=$('#filter').hidden=false;
+    const items=sessions.filter(s=>!$('#filter').value||s.device===$('#filter').value);
+    if(!items.some(s=>s.sid===id))id=items[0]?.sid||'';
+    $('#sessions').replaceChildren();$('#detail').style.display=id?'grid':'none';
+    for(const s of items){
+      const btn=el('button',labels[s.device]+' · '+code(s.sid)+(s.sid.startsWith('ab13')?' · 内环稳定性':s.sid.startsWith('ab14')?' · 定点 ABAB':s.sid.startsWith('ab12')?' · 内环一圈':s.sid.startsWith('ab11')?' · 动态全测':s.sid.startsWith('ab10')?' · 高画质全测':'')+'  '+num(s.last.fps)+' FPS');
+      if(/^ab1[01234]/.test(s.sid)&&interrupted({...s.last,at:s.updated})){
+        btn.style.color='#bf2626';btn.style.background='#fff0ee';
+        btn.textContent=labels[s.device]+' · '+code(s.sid)+' · 疑似重载中断';
+      }
+      btn.append(document.createElement('br'),el('small',new Date(s.updated).toLocaleString('zh-CN')+' · '+s.samples+' 条'));
+      if(s.sid===id)btn.className='active';
+      btn.onclick=()=>{id=s.sid;refresh()};$('#sessions').append(btn);
+    }
+    if(id){const data=await read('?session='+id);if(rev!==version)return;render(data.samples);}
+    $('#status').textContent=(id?'已更新 '+time(Date.now()):'暂无测试记录')+' · 每 5 秒刷新';
+  }catch(e){if(rev!==version)return;if(e.message==='管理口令无效')logout();$('#status').textContent=e.message;}
+}
+$('#gate').onsubmit=e=>{e.preventDefault();token=$('#token').value.trim();$('#token').value='';refresh();};
+$('#filter').onchange=refresh;$('#exit').onclick=logout;
+setInterval(refresh,5000);document.addEventListener('visibilitychange',refresh);refresh();
+</script></body></html>

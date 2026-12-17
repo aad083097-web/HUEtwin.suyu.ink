@@ -1,10 +1,20 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { patchMaterial } from './materialFx.js';
+import { patchMaterial } from './materialFx.js?v=20261217-jlu7';
 import { liftTreeCanopy, TREE_CROWN_LIFT } from './tree-clearance.js';
 
 const ROOT = new URL('../assets/pure-nature/', import.meta.url);
+const JLU_ROOT = new URL('../assets/jlu/', import.meta.url);
+// 草坪贴图全部换成 JLU Campus 的草地素材（CC BY 4.0）
+const JLU_MAP_FILE = {
+  Grass01_a: 'grass-albedo.webp', Grass01_n: 'grass-normal.webp', Grass_a: 'grass-albedo.webp',
+  Grass_n: 'grass-normal.webp', Mud01_a: 'asphalt-albedo.webp',
+  PineTrunk_a: 'trunk.webp', FirTrunk_a: 'trunk.webp', SpruceTrunk_a: 'trunk.webp',
+};
+const mapUrl = name => JLU_MAP_FILE[name]
+  ? new URL(JLU_MAP_FILE[name] + '?v=20261217-jlu7', JLU_ROOT).href
+  : new URL(name + '.webp', ROOT).href;
 export const TREES = ['Pine3', 'Fir1', 'Fir3', 'Spruce1', 'Spruce3', 'Bush1', 'Bush2', 'Bush3'];
 export const GRASSES = ['Grass1', 'Grass2', 'Grass3', 'GrassMountain1'];
 export const GRASS_COLORS = {
@@ -131,7 +141,7 @@ export async function loadPureNature() {
   const [scenes] = await Promise.all([
     Promise.all(names.map(name => loader.loadAsync(new URL(name + '.glb', ROOT).href))),
     Promise.all([...MAPS, ...AERIAL_TREES.map(name => name + '-far')].map(async name => {
-      const map = await textures.loadAsync(new URL(name + '.webp', ROOT).href);
+      const map = await textures.loadAsync(mapUrl(name));
       map.colorSpace = name.endsWith('_n') || name.endsWith('_mask') ? THREE.NoColorSpace : THREE.SRGBColorSpace;
       map.wrapS = map.wrapT = name.endsWith('-far') ? THREE.ClampToEdgeWrapping : THREE.RepeatWrapping;
       map.flipY = name.endsWith('-far');
@@ -156,7 +166,7 @@ export async function loadGroundMaps() {
   const maps = {};
   const textures = new THREE.TextureLoader();
   await Promise.all(GROUND_MAPS.map(async name => {
-    const map = await textures.loadAsync(new URL(name + '.webp', ROOT).href);
+    const map = await textures.loadAsync(mapUrl(name));
     map.colorSpace = name.endsWith('_n') || name.endsWith('_mask') ? THREE.NoColorSpace : THREE.SRGBColorSpace;
     map.wrapS = map.wrapT = THREE.RepeatWrapping;
     map.anisotropy = 4;
@@ -169,7 +179,7 @@ export async function loadMobileGrass() {
   const loader=new GLTFLoader();
   const names=GRASSES.slice(0,3);
   const [map,...scenes]=await Promise.all([
-    new THREE.TextureLoader().loadAsync(new URL('Grass_a.webp',ROOT).href),
+    new THREE.TextureLoader().loadAsync(mapUrl('Grass_a')),
     ...names.map(name=>loader.loadAsync(new URL(name+'.glb',ROOT).href)),
   ]);
   map.colorSpace=THREE.SRGBColorSpace;
