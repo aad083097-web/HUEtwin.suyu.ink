@@ -35,7 +35,7 @@ test('材质分档规则：流畅全 Lambert（水面/玻璃/透明除外），�
   assert.equal(materialTierFor(water, QUALITY.balanced), 'keep');
   assert.equal(materialTierFor(wall, QUALITY.high), 'standard');
   assert.equal(materialTierFor(grass, QUALITY.high), 'standard');
-  assert.equal(materialTierFor(grass, QUALITY.cinematic), 'standard');
+  assert.equal(materialTierFor(grass, QUALITY.uhd), 'standard');
 });
 
 test('applyMaterialTier 真正替换/还原材质：Lambert 带 FX_LAMBERT 宏、不复制凹凸贴图', () => {
@@ -83,7 +83,7 @@ test('贴图各向异性按档位统一设置，变化时才标记重传', () =>
   assert.ok(mat.map.version > version);
 });
 
-test('光源预算：氛围灯只随电影档点亮，后注册的灯也继承当前状态', () => {
+test('光源预算：氛围灯只随超高清档点亮，后注册的灯也继承当前状态', () => {
   const a = { visible: true }, b = { visible: true };
   registerExtraLight(a);
   setExtraLights(false);

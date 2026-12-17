@@ -24,7 +24,7 @@ function setup() {
     shadowMap: {autoUpdate:true, needsUpdate:true},
     render() {throw Error('unexpected draw');},
   };
-  const draw = (mode='cinematic', ice=0) => reflection.render(renderer,scene,camera,sky,mode,ice);
+  const draw = (mode='uhd', ice=0) => reflection.render(renderer,scene,camera,sky,mode,ice);
   return {reflection, camera, renderer, water, sky, draw};
 }
 
@@ -45,7 +45,7 @@ test('lake clips submerged geometry, aligns shoreline and restores render state'
   assert.equal(renderer.target,null);
   assert.deepEqual(renderer.shadowMap, {autoUpdate:true,needsUpdate:true});
   renderer.render = () => {throw Error('draw interrupted');};
-  assert.throws(() => draw('cinematic'), /draw interrupted/);
+  assert.throws(() => draw('uhd'), /draw interrupted/);
   assert.equal(water.visible,true);
   assert.ok(sky.position.equals(camera.position));
   assert.equal(renderer.target,null);
@@ -57,7 +57,7 @@ test('lake skips an unprepared shore, ice, underwater, distant and offscreen cam
   draw('low');
   draw('balanced');
   draw('high');
-  draw('cinematic',1);
+  draw('uhd',1);
   camera.position.y = .5;
   draw();
   camera.position.set(0,5,250);
@@ -69,7 +69,7 @@ test('lake skips an unprepared shore, ice, underwater, distant and offscreen cam
   assert.equal(reflection.uniforms.pnMirrorStrength.value,0);
 });
 
-test('cinematic reflection follows every camera step and releases its target on downgrade', () => {
+test('uhd reflection follows every camera step and releases its target on downgrade', () => {
   const {reflection, camera, renderer, draw} = setup();
   let disposed = false;
   const positions = [];
@@ -132,10 +132,10 @@ test('分档倒影：流畅关闭、均衡 256 每 2 帧无树、高画质 512 �
   camera.position.x++;
   let fullScene = null;
   renderer.render = (scene, mirror) => { fullScene = scene; };
-  draw('cinematic');
+  draw('uhd');
   assert.notEqual(fullScene, shoreScene);
   camera.position.x++;
-  draw('cinematic');           // 每帧更新
+  draw('uhd');           // 每帧更新
   // 冰面：关闭
   draw('high', 1);
   assert.equal(reflection.uniforms.pnMirrorStrength.value, 0);

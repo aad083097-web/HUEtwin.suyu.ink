@@ -527,29 +527,19 @@ export function createMenus(game) {
     session.append(subhead('画面与声音'));
     const quality=el('select');
     quality.setAttribute('aria-label','画质');
-    const qualityModes=[['low','流畅'],['balanced','均衡'],['high','高画质']];
-    qualityModes.push(['cinematic','电影画质 · 写实'],['anime','动漫画质 · 日漫'],['rainnight','雨夜映光']);
-    for(const [value,label] of qualityModes) {
-      quality.add(new Option(label,value,value===twin.performance.mode,value===twin.performance.mode));
-    }
-    quality.addEventListener('change',()=>twin.changeQuality(quality.value,quality));
+    const style=el('select');
+    style.setAttribute('aria-label','类型');
+    const ink=el('button');
+    ink.type='button';
+    ink.className='echo-anime-ink';
+    ink.setAttribute('aria-label','日漫描边');
+    twin.bindGraphics(quality,style,ink);
     const gallery=el('a','只看地图');gallery.href='?view=overview';
     const sound=button(game.audio.muted?'打开声音':'声音静音',()=>{
       sound.textContent=game.audio.toggle()?'打开声音':'声音静音';
     });
     const fields=el('div',undefined,'echo-pause-fields');
-    fields.append(field('画质',quality));
-    const ink=el('input');
-    ink.type='checkbox';
-    ink.setAttribute('aria-label','日漫描边');
-    ink.checked=twin.animeInk.value;
-    Object.assign(ink.style,{width:'18px',height:'18px',minHeight:'18px',accentColor:'#c8912f',margin:'0'});
-    ink.addEventListener('change',()=>twin.setAnimeInk(ink.checked));
-    const inkRow=field('日漫描边',ink);
-    const showInk=()=>{inkRow.style.display=quality.value==='anime'?'':'none';};
-    quality.addEventListener('change',showInk);
-    showInk();
-    fields.append(inkRow);
+    fields.append(field('画质',quality),field('类型',style),ink);
     // 校园模型：同一份几何、四套材质（改造版 / 原版实拍 / CG / MG）。
     // 切换会写存档并刷新页面重载模型，所以单独给一行，旁边注明当前是哪套。
     if(twin.campusVariants?.length){

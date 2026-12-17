@@ -169,7 +169,7 @@ export function openLogin({online=false, resumePublic=false, panel, autoWechat=f
     let ticket = '';
     const wechat = /MicroMessenger/i.test(navigator.userAgent);
     const entry=new URL(window.parent===window||location.pathname.startsWith('/rotate-preview/')?'./':'./landscape.html',location.href);
-    for(const key of ['debug','quality']) {
+    for(const key of ['debug','quality','style']) {
       const value=new URLSearchParams(location.search).get(key);
       if(value) entry.searchParams.set(key,value);
     }

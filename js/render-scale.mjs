@@ -3,7 +3,7 @@
 //
 // 规则：
 //   · 桌面四档都按「内部像素预算」出图：流畅短边 400 / 长边 866，均衡 480 / 1040，
-//     高画质 576 / 1248，电影 720 / 1560（参数见 quality-tiers.mjs）。再交给浏览器放大。
+//     高画质 576 / 1248，超高清 720 / 1560（参数见 quality-tiers.mjs）。再交给浏览器放大。
 //   · 桌面永远不超过设备像素比（不无意义超采样），也不超过 1.25×；
 //   · 手机高画质顶到设备原生（长边 1440 封顶），其余严格按短边目标；
 //   · 自适应分辨率（resolution 下限到上限）作为最后的乘数，让弱机保住帧率。
@@ -13,17 +13,13 @@ export const MODE_SHORT_SIDE = {
   low: QUALITY.low.shortSide,
   balanced: QUALITY.balanced.shortSide,
   high: QUALITY.high.shortSide,
-  cinematic: QUALITY.cinematic.shortSide,
-  anime: QUALITY.anime.shortSide,
-  rainnight: QUALITY.rainnight.shortSide,
+  uhd: QUALITY.uhd.shortSide,
 };
 export const MODE_MAX_LONG = {
   low: QUALITY.low.maxLong,
   balanced: QUALITY.balanced.maxLong,
   high: QUALITY.high.maxLong,
-  cinematic: QUALITY.cinematic.maxLong,
-  anime: QUALITY.anime.maxLong,
-  rainnight: QUALITY.rainnight.maxLong,
+  uhd: QUALITY.uhd.maxLong,
 };
 
 /** 按目标短边查到该档的长边预算上限（米/像素）；未知目标返回 Infinity。 */

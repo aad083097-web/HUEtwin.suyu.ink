@@ -56,8 +56,8 @@ import { applyLibraryPreview } from './libraryPreview.js';
 import { loadPureNature, loadGroundMaps } from './pureNatureAssets.js?v=20261211-lakeside';
 import { createPureNaturePlants } from './pureNaturePlants.js?v=20261217-jlu7';
 import { applyPureSurfaces, lightLakeReflection, lightBankDistance, PURE_WATER } from './pureNatureSurfaces.js?v=20261217-jlu7';
-import { createPerformance, MODE_NAMES, MODE_SHORT_SIDE, resizeRenderer } from './performance.js?v=20261217-jlu7';
-import { normalizeMode } from './quality-adaptive.mjs?v=20261217-jlu7';
+import { createPerformance, MODE_NAMES, MODE_SHORT_SIDE, MODE_MAX_LONG, resizeRenderer } from './performance.js?v=20261217-jlu7';
+import { graphicsChoice, STYLE_NAMES, effectMode } from './quality-adaptive.mjs?v=20261217-jlu7';
 import { DESKTOP_RATIO_CAP } from './render-scale.mjs?v=20261215-snow';
 import { PostFX } from './postfx.js?v=20261217-jlu7';
 import { installJluFx } from './jlu-materials.js?v=20261217-jlu7';
@@ -77,9 +77,14 @@ const lowEnd = touchMode || (!isDebug && (saveData || (isMobile && (navigator.de
 const libraryPreview = q.get('view') === 'library-preview' && q.get('library') !== 'original';
 // 画质档在模型加载前就要定下来：贴图最大边按档位（512/1024/1024/2048）在加载时一次压好
 const qualityKey='campus-render-quality-v2';
-let savedQuality;
-try { savedQuality=localStorage.getItem(qualityKey); } catch {}
-const initialMode = normalizeMode(q.get('quality') || savedQuality || undefined, isMobile);
+const styleKey='campus-render-style-v1';
+let savedQuality, savedStyle;
+try {
+  savedQuality=localStorage.getItem(qualityKey);
+  savedStyle=localStorage.getItem(styleKey);
+} catch {}
+const graphics = graphicsChoice({quality:q.get('quality'),style:q.get('style'),savedQuality,savedStyle,mobile:isMobile});
+const initialMode = graphics.quality;
 let echoMode = false;
 let gameAudio;
 // ---------- 3D 加载失败及画面恢复提示 ----------
@@ -1190,13 +1195,28 @@ async function start() {
   const animeInk = postfx.compositeMat.uniforms.uAnimeInk;
   const galleryInk = document.getElementById('anime-ink');
   try { animeInk.value = localStorage.getItem('campus-anime-ink') !== '0'; } catch {}
-  function setAnimeInk(on) {
-    animeInk.value = galleryInk.checked = on;
-    try { localStorage.setItem('campus-anime-ink', on ? '1' : '0'); } catch {}
-    requestRender(2);
+  const styleSelect = document.getElementById('art-style');
+  function bindGraphics(quality,style,ink) {
+    for (const [select,names,value] of [[quality,MODE_NAMES,graphics.quality],[style,STYLE_NAMES,graphics.style]]) {
+      for (const [key,label] of Object.entries(names)) select.add(new Option(label,key,key===value,key===value));
+    }
+    function updateInk() {
+      for (const node of [ink,galleryInk]) {
+        node.setAttribute('aria-pressed',String(animeInk.value));
+        node.textContent = '日漫描边 · ' + (animeInk.value ? '开' : '关');
+      }
+    }
+    updateInk();
+    ink.addEventListener('click',()=>{
+      animeInk.value = !animeInk.value;
+      updateInk();
+      try { localStorage.setItem('campus-anime-ink', animeInk.value ? '1' : '0'); } catch {}
+      requestRender(2);
+    });
+    quality.addEventListener('change',()=>changeQuality(quality.value,quality));
+    style.addEventListener('change',()=>changeQuality(graphics.quality,style,style.value));
   }
-  galleryInk.checked = animeInk.value;
-  galleryInk.addEventListener('change', () => setAnimeInk(galleryInk.checked));
+  bindGraphics(qualitySelect,styleSelect,galleryInk);
   let previousStyle = -1;
   let currentQuality, currentCheap, currentMode = null;
   let shadowStride = 66;                          // 阴影刷新间隔（ms），自适应降级时放宽到 100
@@ -1214,11 +1234,12 @@ async function start() {
     renderer.shadowMap.needsUpdate = true;
   };
   performanceSettings = createPerformance({
-    mobile: isMobile, mode: q.get('quality') || savedQuality || undefined,   // 没存过就按设备默认：手机流畅 / 电脑均衡
+    mobile: isMobile, mode: initialMode,   // 没存过就按设备默认：手机流畅 / 电脑均衡
     apply: (level, resolution, mode) => {
       requestResize();
-      const style = styleIndex(mode);
-      if (previousStyle !== style) {
+      const style = styleIndex(graphics.style);
+      const styleChanged = previousStyle !== style;
+      if (styleChanged) {
         if (previousStyle === 3) rainReflections.release();
         previousStyle = artMode.value = style;
         for (const layer of plants) layer.setArt?.(style === 3 ? 1 : style);
@@ -1231,14 +1252,14 @@ async function start() {
       const scenery = SCENERY_PRESETS[mode] || SCENERY_PRESETS.balanced;
       night?.setScenery(scenery);
       campusGrass?.setScenery(scenery, tier.grassDensity);
-      visibility.setDetail(!libraryPreview && mode !== 'cinematic');
+      visibility.setDetail(!libraryPreview && mode !== 'uhd');
       visibility.setRangeScale(tier.visibility);
       // 只有最低渲染等级（流畅/均衡）走「每像素便宜」的路子：不采样环境反射 + 关凹凸贴图。
       const cheapSurface = level === 0;
       if (modeChanged) {
         currentMode = mode;
-        // 光源预算：舞台点光与黄昏补光只在电影档挂载；其余档位用发光材质与光晕/光池贴片
-        setExtraLights(mode === 'cinematic' && !isMobile);
+        // 光源预算：舞台点光与黄昏补光只在超高清档挂载；其余档位用发光材质与光晕/光池贴片
+        setExtraLights(mode === 'uhd' && !isMobile);
         // 阴影贴图类型：当前 three 已废弃 PCFSoft（内部回落到 PCF），统一走 PCF + 各档阴影响应半径
         applyShadowType(THREE.PCFShadowMap);
         // 视距（3000/6000/12000/30000）与雾密度系数（0.0004/0.0002/0.00012/0.00012）
@@ -1247,7 +1268,7 @@ async function start() {
         env.setViewTier(tier);
         // 贴图各向异性 1/2/4/4
         applyAnisotropy(scene, tier.anisotropy);
-        // 材质分档：流畅全 Lambert；均衡树/草/远景/路面 Lambert；高/电影 Standard。
+        // 材质分档：流畅全 Lambert；均衡树/草/远景/路面 Lambert；高清/超高清 Standard。
         // 必须放在 setLowCostMaterials 之前：从低档回高档时要先把 Standard 还原回来再恢复凹凸/环境反射。
         applyMaterialTier(scene, tier);
       }
@@ -1255,7 +1276,7 @@ async function start() {
         currentQuality = level;
         currentCheap = cheapSurface;
         env.setQuality(level);
-        // 环境贴图：流畅/均衡关，高画质/电影保留（手机仍不采样，省一半帧时间）
+        // 环境贴图：流畅/均衡关，高清/超高清保留（手机仍不采样，省一半帧时间）
         env.setReflectionsEnabled(!isMobile && tier.envMap && !cheapSurface);
         setLowCostMaterials(scene, cheapSurface);
         for (const layer of plants) layer.setQuality?.(level, mode);
@@ -1268,19 +1289,11 @@ async function start() {
         onTierChanged?.(tier);
         climateApplier?.();
       }
-      // 后处理：流畅/均衡关；高画质默认关（分辨率退到 0.8 以下才启用 FXAA+锐化）；电影全开
-      if (!forcedFx) {
-        if (style) {
-          const budget = isMobile || resolution <= .82;
-          postfx.setMode(mode + (budget ? '-lite' : ''));
-        }
-        else if (mode === 'high' && resolution <= .8) postfx.setMode('light');
-        else postfx.setMode('off');
-      }
+      if (!forcedFx) postfx.setMode(effectMode(mode,graphics.style,isMobile,resolution));
       // 阴影：关 / 512²(±30m) / 1024²(±46m) / 2048²(±55m)，刷新间隔 200/100/100ms
-      env.setShadowSize(isMobile && style ? 1024 : tier.shadow.size);
-      if (modeChanged && env.lastLighting) env.apply(env.lastLighting.p,env.lastLighting.playing);
-      const nextRadius = isMobile && style ? 42 : tier.shadow.radius;
+      env.setShadowSize(isMobile ? Math.min(1024,tier.shadow.size) : tier.shadow.size);
+      if ((modeChanged || styleChanged) && env.lastLighting) env.apply(env.lastLighting.p,env.lastLighting.playing);
+      const nextRadius = isMobile ? Math.min(42,tier.shadow.radius) : tier.shadow.radius;
       if (env.shadowRadius !== nextRadius) {
         env.shadowRadius = nextRadius;
         env.shadowFit.dirty = true;
@@ -1291,7 +1304,9 @@ async function start() {
   });
   qualitySelect.value = performanceSettings.mode;
   let qualityPending=false, qualitySequence=0, qualitySource, slowFrames=0, recoveryUntil=0;
-  function changeQuality(value,source=qualitySelect) {
+  function changeQuality(value,source=qualitySelect,style=graphics.style) {
+    graphics.quality=value;
+    graphics.style=style;
     qualitySource?.removeAttribute('aria-busy');
     qualitySource=source;
     qualitySource.setAttribute('aria-busy','true');
@@ -1300,14 +1315,18 @@ async function start() {
     ui.sceneBusy('正在切换画质');
     requestAnimationFrame(()=>requestAnimationFrame(()=>{
       if(sequence!==qualitySequence) return;
-      performanceSettings.setMode(value);
+      if (value === performanceSettings.mode) performanceSettings.refresh();
+      else performanceSettings.setMode(value);
       qualitySelect.value=performanceSettings.mode;
-      try { localStorage.setItem(qualityKey,performanceSettings.mode); } catch {}
+      styleSelect.value=graphics.style;
+      try {
+        localStorage.setItem(qualityKey,performanceSettings.mode);
+        localStorage.setItem(styleKey,graphics.style);
+      } catch {}
       qualityPending=true;
       requestRender();
     }));
   }
-  qualitySelect.addEventListener('change', () => changeQuality(qualitySelect.value));
 
   ui.bindGallery({
     views,
@@ -1455,7 +1474,7 @@ async function start() {
       applyClimate();
       requestRender(1);
     },
-    requestRender, performance: performanceSettings, changeQuality, animeInk, setAnimeInk, touchMode, orientationBlocked, visibility };
+    requestRender, performance: performanceSettings, changeQuality, bindGraphics, graphics, touchMode, orientationBlocked, visibility };
   if (isDebug) {
     twin.lakeReflection=lakeReflection;
     twin.campusGrass=campusGrass;
@@ -1666,9 +1685,8 @@ async function start() {
     const view=monitor?.lockedCamera??game?.viewCamera()??camera;
     if (!firstFrame) {
       const mode = performanceSettings.mode;
-      // Phones normally boot in low. Start the stream on first use of either
-      // art preset without requiring a page reload or changing low startup.
-      if (!buildingStream && styleIndex(mode) && campus.streamBuildings) {
+      // 手机从流畅升档时再启动分区加载，单独换类型不改变加载预算。
+      if (!buildingStream && mode !== 'low' && campus.streamBuildings) {
         buildingStream = startBuildingStream();
         buildingStream?.setQuality?.(mode);
       }
@@ -1759,14 +1777,14 @@ async function start() {
       if (resizePending) {
         resizePending = false;
         const mode = performanceSettings.mode;
-        const fullMobileResolution = isMobile;   // 手机短边最多 720，长边最多 1248
+        const fullMobileResolution = isMobile;   // 手机短边最多 720，长边按档位限制
         // 深度待机（>60 秒没动静）只画极低负载的画面，触屏或按键后立刻回到正常分辨率。
         const idleScale = deepIdle ? .55 : 1;
-        // 四档在桌面都按「短边目标」出内部像素（540/720/1080/1080），再交给浏览器放大：
+        // 四档在桌面都按「短边目标」出内部像素（400/480/576/720），再交给浏览器放大：
         // 高画质原先跟 dpr 走，1440×900@2x 是 3.5MP、4K 屏能到 8MP，屏幕越大越卡。
         // 待机高清（idle）不再抬高分辨率：站着不动反而变成最卡的时刻。
         resizeRenderer(renderer, performanceSettings.level, performanceSettings.resolution * idleScale, isMobile, fullMobileResolution,
-          false, isMobile ? Math.min(720,MODE_SHORT_SIDE[mode],1248*Math.min(innerWidth,innerHeight)/Math.max(innerWidth,innerHeight)) : debugSide || MODE_SHORT_SIDE[mode] || 720, isMobile ? mode !== 'high' : true,
+          false, isMobile ? Math.min(MODE_SHORT_SIDE[mode],MODE_MAX_LONG[mode]*Math.min(innerWidth,innerHeight)/Math.max(innerWidth,innerHeight)) : debugSide || MODE_SHORT_SIDE[mode] || 720, isMobile ? mode !== 'high' : true,
           DESKTOP_RATIO_CAP, false);
         updateResolutionHud();
       }
@@ -1840,7 +1858,7 @@ async function start() {
           if(monitor?.off.has('mirror')) {
             lakeReflection.uniforms.pnMirrorStrength.value=0;
             lakeReflection.stats.active=false;
-          } else lakeReflection.render(renderer, scene, liveCamera, env.sky, isMobile && styleIndex(performanceSettings.mode) ? 'balanced' : performanceSettings.mode, currentClimate.ice,monitor?.off.has('lamps')?0:currentClimate.night);
+          } else lakeReflection.render(renderer, scene, liveCamera, env.sky, isMobile && performanceSettings.mode === 'uhd' ? 'high' : performanceSettings.mode, currentClimate.ice,monitor?.off.has('lamps')?0:currentClimate.night);
         } finally { monitor?.end?.('mirror'); }
         mirrorCost=performance.now()-mirrorStart;
         postfx.render(scene, liveCamera);

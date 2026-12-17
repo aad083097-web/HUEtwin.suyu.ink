@@ -251,7 +251,7 @@ export function createBuildingStream(zones, { cache, manifestUrl, model, targets
       }
     }
     // Keep proxies for distant cells. Hysteresis prevents swapping equally near cells.
-    const cap = mobile && (mode === 'cinematic' || mode === 'anime' || mode === 'rainnight') ? Math.min(4, residentCap) : residentCap;
+    const cap = mobile && mode === 'uhd' ? Math.min(4, residentCap) : residentCap;
     if(stats.resident>=cap){
       const far=list.filter(z=>z.state==='resident').sort((a,b)=>b.distance-a.distance)[0];
       if(stats.resident>cap || (ready&&ready.distance+25<far.distance))evict=far;

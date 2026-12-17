@@ -869,6 +869,9 @@
 .touch-campus .echo-dialog[data-view="pause"] > .echo-content {padding-block:8px}
 .touch-campus .echo-pause-layout {grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:10px}
 .touch-campus .echo-pause-layout section {gap:5px}
+.echo-pause-fields .echo-anime-ink {margin-block:6px;white-space:nowrap}
+.echo-pause-fields .echo-anime-ink[aria-pressed="true"] {background:#fff3d7;border-color:#cc9739;color:#774810}
+.touch-campus .echo-pause-fields button.echo-anime-ink {align-self:end;margin:0;padding-inline:3px;font-size:12px;min-height:38px}
 .touch-campus .echo-pause-fields {display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.65fr);gap:8px}
 .touch-campus .echo-pause-fields label {align-content:start;min-width:0}
 .touch-campus .echo-pause-fields .echo-range {min-height:38px;gap:4px}

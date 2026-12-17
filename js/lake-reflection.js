@@ -117,7 +117,7 @@ export function createLakeReflection() {
     const every = Math.max(1, cfg.every || 1);
     mirrorFrame++;
     if ((mirrorFrame - 1) % every !== 0) return;
-    const full = mode === 'cinematic';
+    const full = mode === 'uhd';
     const width = cfg.width;
     if(glints){
       glints.visible=light>.015;

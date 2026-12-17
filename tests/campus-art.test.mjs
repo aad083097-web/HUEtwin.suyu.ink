@@ -9,15 +9,14 @@ registerHooks({
   },
 });
 const {Vector3} = await import('three');
-const {styleIndex, styleResolution, artMode} = await import('../js/campus-art.js');
+const {styleIndex, artMode} = await import('../js/campus-art.js');
 const {createGrass} = await import('../js/grass.js');
 const {MODES} = await import('../js/postfx.js');
 
 test('原档位没有风格化合成，手机使用单采样的轻量后处理', () => {
   assert.equal(artMode.value,0);
-  for (const mode of ['low','balanced','high']) {
+  for (const mode of ['low','balanced','high','uhd']) {
     assert.equal(styleIndex(mode),0);
-    assert.equal(styleResolution(mode,true,580),580);
   }
   for (const mode of ['off','light','full']) assert.ok(!MODES[mode].art);
   for (const mode of ['cinematic','anime','rainnight']) {

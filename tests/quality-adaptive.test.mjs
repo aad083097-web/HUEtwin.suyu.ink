@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { createPerformance, RESOLUTION_FLOOR, normalizeMode, MODE_LEVEL, QUALITY_MODES, MODE_SHORT_SIDE } from '../js/quality-adaptive.mjs';
+import { graphicsChoice, effectMode, STYLE_NAMES, createPerformance, RESOLUTION_FLOOR, normalizeMode, MODE_LEVEL, QUALITY_MODES, MODE_SHORT_SIDE } from '../js/quality-adaptive.mjs';
 
 const make = (mode = 'high', mobile = false) => {
   const applied = [];
@@ -60,35 +60,33 @@ test('换档会重置自适应比例', () => {
   assert.equal(applied.at(-1)[0], 0);                  // 均衡 → level 0（关反射/凹凸）
 });
 
-test('电影和动漫画质在电脑和手机上均可选', () => {
-  assert.equal(normalizeMode('cinematic', false), 'cinematic');
-  assert.equal(normalizeMode('cinematic', true), 'cinematic');
-  assert.equal(MODE_LEVEL.cinematic, 2);
-  assert.equal(normalizeMode('anime', true), 'anime');
-  assert.equal(normalizeMode('anime', false), 'anime');
-  assert.equal(MODE_LEVEL.anime, 2);
+test('画质与风格独立，旧风格保留原短边预算，链接可以只覆盖一项', () => {
+  assert.deepEqual(QUALITY_MODES,['low','balanced','high','uhd']);
+  assert.deepEqual(Object.keys(STYLE_NAMES),['normal','anime','rainnight','cinematic']);
+  for (const mobile of [true,false]) {
+    for (const style of ['cinematic','anime','rainnight']) {
+      assert.deepEqual(graphicsChoice({mobile,savedQuality:style}),{quality:'uhd',style});
+      assert.deepEqual(graphicsChoice({mobile,quality:style,savedStyle:'normal'}),{quality:'uhd',style});
+      assert.deepEqual(graphicsChoice({mobile,quality:'low',savedQuality:style}),{quality:'low',style});
+      assert.deepEqual(graphicsChoice({mobile,style,savedQuality:'balanced'}),{quality:'balanced',style});
+    }
+    for (const quality of QUALITY_MODES) for (const style of Object.keys(STYLE_NAMES)) {
+      assert.deepEqual(graphicsChoice({mobile,savedQuality:quality,savedStyle:style}),{quality,style});
+      const effect=effectMode(quality,style,mobile,1);
+      if(style==='normal') assert.ok(['off','full','light'].includes(effect));
+      else assert.equal(effect.replace('-lite',''),style);
+    }
+  }
+  assert.equal(normalizeMode('native',true),'high');
+  assert.equal(normalizeMode('4K',false),'uhd');
+  assert.equal(normalizeMode('uhd',true),'uhd');
 });
 
-test('移除原生档，旧设置回落到超高清，手机沿用高画质', () => {
-  assert.deepEqual(QUALITY_MODES, ['low','balanced','high','cinematic','anime','rainnight']);
-  assert.equal(normalizeMode('native', false), 'cinematic');
-  assert.equal(normalizeMode('native', true), 'high');
-  assert.equal(Math.max(...Object.values(MODE_SHORT_SIDE)), 720);
-});
-
-test('旧 uhd 存档与链接仍落到超高清', () => {
-  assert.equal(QUALITY_MODES.includes('uhd'), false);
-  assert.equal(MODE_SHORT_SIDE.uhd, undefined);
-  assert.equal(normalizeMode('uhd', false), 'cinematic');
-  assert.equal(normalizeMode('4K', false), 'cinematic');
-  assert.equal(normalizeMode('uhd', true), 'high');      // 手机保留旧链接对应的高画质
-});
-
-test('六档短边预算为 400/480/576/720（长边 866/1040/1248/1560），不靠超采样', () => {
-  assert.deepEqual(MODE_SHORT_SIDE, { low: 400, balanced: 480, high: 576, cinematic: 720, anime: 720, rainnight: 720 });
-  const { perf } = make('cinematic');
+test('四档短边预算为 400/480/576/720（长边 866/1040/1248/1560），不靠超采样', () => {
+  assert.deepEqual(MODE_SHORT_SIDE, { low: 400, balanced: 480, high: 576, uhd: 720 });
+  const { perf } = make('uhd');
   assert.equal(perf.resolution, 1);                      // 进档即满额
-  assert.equal(perf.fpsCap, 30);                         // 电影档帧率上限 30
+  assert.equal(perf.fpsCap, 30);                         // 超高清档帧率上限 30
   assert.equal(make('high').perf.fpsCap, 60);
 });
 
@@ -117,30 +115,45 @@ test('流畅档兜底：分辨率到下限仍连续 10 秒低于 40 帧 → 锁 
   assert.equal(perf.fpsFallback, false);
 });
 
-test('电影档也会自适应：慢机退到 0.8 下限（≈864p），不会更糊', () => {
-  const { perf } = make('cinematic');
+test('超高清档也会自适应：慢机退到 0.8 下限（≈864p），不会更糊', () => {
+  const { perf } = make('uhd');
   for (let i = 0; i < 3; i++) perf.sample(15, true);    // 冷静期
   for (let i = 0; i < 30; i++) perf.sample(15, true);
-  assert.ok(perf.resolution <= .8 + 1e-9, `电影档应退到 0.8 下限，实际 ${perf.resolution}`);
-  assert.ok(perf.resolution >= .79, '电影档不该比 0.8 更糊');
+  assert.ok(perf.resolution <= .8 + 1e-9, `超高清档应退到 0.8 下限，实际 ${perf.resolution}`);
+  assert.ok(perf.resolution >= .79, '超高清档不该比 0.8 更糊');
 });
 
-test('电影档跑满 60 帧时能自己抬回满额 1080p', () => {
-  const { perf } = make('cinematic');
+test('超高清档跑满 60 帧时能自己抬回满额 720p', () => {
+  const { perf } = make('uhd');
   for (let i = 0; i < 4; i++) perf.sample(60, true);    // 冷静期
   for (let i = 0; i < 200; i++) perf.sample(60, true);
   assert.ok(perf.resolution > .9, `应抬回接近满额，实际 ${perf.resolution}`);
 });
 
-test('手机和桌面都能来回切换两种风格，保留原三档', () => {
+test('手机和桌面都能来回切换四档画质', () => {
   for(const mobile of [false,true]){
     const updates=[];
     const perf=createPerformance({mobile,mode:'high',apply:(level,scale,mode)=>updates.push(mode)});
-    for (const mode of ['cinematic','anime','rainnight','low','balanced','high']) {
+    for (const mode of ['uhd','low','balanced','high']) {
       perf.setMode(mode);
       assert.equal(perf.mode,mode);
       assert.equal(updates.at(-1),mode);
       assert.ok(MODE_SHORT_SIDE[mode]>0);
     }
   }
+});
+
+test('切换类型刷新渲染，不重置当前自适应分辨率', () => {
+  const {perf,applied}=make('balanced',true);
+  for(let i=0;i<8;i++) perf.sample(18,true);
+  const before=applied.at(-1);
+  assert.ok(perf.resolution<1);
+  perf.refresh();
+  assert.deepEqual(applied.at(-1),before);
+});
+
+test('新玩家默认普通，非法类型不能注入后处理模式', () => {
+  assert.deepEqual(graphicsChoice({mobile:true}),{quality:'low',style:'normal'});
+  assert.deepEqual(graphicsChoice({quality:'unknown',style:'constructor',mobile:false}),{quality:'balanced',style:'normal'});
+  assert.deepEqual(graphicsChoice({quality:'anime',style:'normal'}),{quality:'uhd',style:'normal'});
 });

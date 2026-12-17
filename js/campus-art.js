@@ -5,12 +5,6 @@ import * as T from 'three';
 export const artMode = { value: 0 };
 export const styleIndex = mode => mode === 'cinematic' ? 1 : mode === 'anime' ? 2 : mode === 'rainnight' ? 3 : 0;
 
-export function styleResolution(mode, mobile, fallback) {
-  if (!mobile || !styleIndex(mode)) return fallback;
-  const aspect = Math.max(innerWidth, innerHeight) / Math.min(innerWidth, innerHeight);
-  return Math.floor(Math.min(720, 1360 / aspect));
-}
-
 // A twig and leaf atlas for each crown shape. Kept in linear lighting with a
 // transparent cutout, shared by every distance band and generated only on demand.
 const leafMaps = new Map();

@@ -1,4 +1,4 @@
-// 四档画质（流畅 / 均衡 / 高画质 / 电影画质）的唯一参数表。
+// 四档画质（流畅 / 均衡 / 高清 / 超高清）的唯一参数表。
 // 纯数据、不依赖 three，方便单测；各模块从这张表取自己的参数，避免数字散落在各处。
 // 标「现状」的是实测基线，其余是按报告设计的预算值。
 export const QUALITY = {
@@ -52,7 +52,7 @@ export const QUALITY = {
     animalTick: 150,
   },
   high: {
-    key: 'high', name: '高画质',
+    key: 'high', name: '高清',
     shortSide: 576,
     maxLong: 1248,
     minScale: 0.65,
@@ -75,8 +75,8 @@ export const QUALITY = {
     npc: { skipRadius: 120, skipEvery: 2, visibleCap: 0 },
     animalTick: 100,
   },
-  cinematic: {
-    key: 'cinematic', name: '电影画质',
+  uhd: {
+    key: 'uhd', name: '超高清',
     shortSide: 720,
     maxLong: 1560,
     minScale: 0.8,
@@ -86,7 +86,7 @@ export const QUALITY = {
     far: 30000,
     shadow: { size: 2048, radius: 55, interval: 100, mapType: 'PCFSoft' },
     reflection: { enabled: true, width: 640, every: 1, trees: 'full' },
-    postfx: 'cinematic',
+    postfx: 'full',
     envMap: true,
     materials: 'standard',
     texMax: 2048,
@@ -101,21 +101,6 @@ export const QUALITY = {
   },
 };
 
-QUALITY.anime = {
-  ...QUALITY.high,
-  key: 'anime', name: '动漫画质 · 日漫',
-  shortSide: 720, maxLong: 1560, minScale: .70, postfx: 'anime',
-  reflection: {enabled:true,width:384,every:2,trees:'half'},
-  envMap: false, grassDensity: .85, treeLod: .93,
-};
-QUALITY.rainnight = {
-  ...QUALITY.high,
-  key: 'rainnight', name: '雨夜映光',
-  shortSide: 720, maxLong: 1560, minScale: .7, postfx: 'rainnight',
-  shadow: {...QUALITY.high.shadow, size: 1536},
-  reflection: {enabled:true,width:448,every:2,trees:'half'},
-  envMap:false, grassDensity:.9,
-};
 export function tierOf(mode) {
   return QUALITY[mode] || QUALITY.balanced;
 }

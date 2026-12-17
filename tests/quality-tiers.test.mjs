@@ -5,14 +5,14 @@ import assert from 'node:assert/strict';
 import { QUALITY, tierOf, npcSkipEvery } from '../js/quality-tiers.mjs';
 import { MODE_SHORT_SIDE, MODE_MAX_LONG, maxLongForShortSide, longSideScale, drawScaleFor } from '../js/render-scale.mjs';
 
-const order = ['low', 'balanced', 'high', 'cinematic'];
+const order = ['low', 'balanced', 'high', 'uhd'];
 
 test('渲染与分辨率：短边 400/480/576/720、长边上限 866/1040/1248/1560、下限 0.55/0.65/0.65/0.80', () => {
   assert.deepEqual(order.map(m => QUALITY[m].shortSide), [400, 480, 576, 720]);
   assert.deepEqual(order.map(m => QUALITY[m].maxLong), [866, 1040, 1248, 1560]);
   assert.deepEqual(order.map(m => QUALITY[m].minScale), [0.55, 0.65, 0.65, 0.80]);
-  assert.deepEqual(MODE_SHORT_SIDE, { low: 400, balanced: 480, high: 576, cinematic: 720, anime: 720, rainnight: 720 });
-  assert.deepEqual(MODE_MAX_LONG, { low: 866, balanced: 1040, high: 1248, cinematic: 1560, anime: 1560, rainnight: 1560 });
+  assert.deepEqual(MODE_SHORT_SIDE, { low: 400, balanced: 480, high: 576, uhd: 720 });
+  assert.deepEqual(MODE_MAX_LONG, { low: 866, balanced: 1040, high: 1248, uhd: 1560 });
   // 帧率上限：流畅/均衡/高画质 60，电影 30
   assert.deepEqual(order.map(m => QUALITY[m].fpsCap), [60, 60, 60, 30]);
   // 流畅档兜底：分辨率到下限后连续 10 秒 <40 帧锁 30
@@ -46,7 +46,7 @@ test('湖面倒影：流畅关、均衡 256×144 每 2 帧无树、高画质 512
 });
 
 test('后处理、材质、贴图、雾/far 与密度系数', () => {
-  assert.deepEqual(order.map(m => QUALITY[m].postfx), ['off', 'off', 'high', 'cinematic']);
+  assert.deepEqual(order.map(m => QUALITY[m].postfx), ['off', 'off', 'high', 'full']);
   assert.deepEqual(order.map(m => QUALITY[m].materials), ['lambert-all', 'lambert-veg', 'standard', 'standard']);
   assert.deepEqual(order.map(m => QUALITY[m].texMax), [512, 1024, 1024, 2048]);
   assert.deepEqual(order.map(m => QUALITY[m].anisotropy), [1, 2, 4, 4]);
@@ -71,5 +71,5 @@ test('分区与资源 + 游戏逻辑：常驻 2/3/4/5、预取 70/80/95/110、�
   assert.equal(npcSkipEvery(QUALITY.low, 51), 3);
   assert.equal(npcSkipEvery(QUALITY.balanced, 81), 2);
   assert.equal(npcSkipEvery(QUALITY.high, 121), 2);
-  assert.equal(npcSkipEvery(QUALITY.cinematic, 500), 1);
+  assert.equal(npcSkipEvery(QUALITY.uhd, 500), 1);
 });
