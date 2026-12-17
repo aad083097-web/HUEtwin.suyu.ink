@@ -539,6 +539,17 @@ export function createMenus(game) {
     });
     const fields=el('div',undefined,'echo-pause-fields');
     fields.append(field('画质',quality));
+    const ink=el('input');
+    ink.type='checkbox';
+    ink.setAttribute('aria-label','日漫描边');
+    ink.checked=twin.animeInk.value;
+    Object.assign(ink.style,{width:'18px',height:'18px',minHeight:'18px',accentColor:'#c8912f',margin:'0'});
+    ink.addEventListener('change',()=>twin.setAnimeInk(ink.checked));
+    const inkRow=field('日漫描边',ink);
+    const showInk=()=>{inkRow.style.display=quality.value==='anime'?'':'none';};
+    quality.addEventListener('change',showInk);
+    showInk();
+    fields.append(inkRow);
     // 校园模型：同一份几何、四套材质（改造版 / 原版实拍 / CG / MG）。
     // 切换会写存档并刷新页面重载模型，所以单独给一行，旁边注明当前是哪套。
     if(twin.campusVariants?.length){

@@ -51,7 +51,7 @@ if (uCampusArt > .5) {
         float paint = smoothstep(.135,.235,artLight + .023*artSun);
       #endif
       vec3 gouache = mix(shade,light,paint);
-      outgoingLight = mix(outgoingLight,gouache,dayWeight*artGreen*.79);
+      outgoingLight = mix(outgoingLight,gouache,dayWeight*artGreen*.70*smoothstep(.012,.11,artLight));
     #elif defined(IS_WINDOW_GLASS)
       vec3 glass = mix(vec3(.065,.178,.26),vec3(.51,.83,1.),bands);
       outgoingLight = mix(outgoingLight,glass,.67*uDay);
@@ -62,7 +62,7 @@ if (uCampusArt > .5) {
     #else
       vec3 paintColor = outgoingLight * ((.023 + .49*bands)/max(.05,artLight));
       paintColor = mix(paintColor,paintColor*vec3(1.05,.98,.92),skyKey);
-      paintColor += mix(vec3(.04,.06,.10),vec3(.073,.056,.026),skyKey)*smoothstep(.009,.06,artLight);
+      paintColor += mix(vec3(.009,.015,.029),vec3(.04,.032,.016),skyKey)*smoothstep(.009,.06,artLight);
       outgoingLight = mix(outgoingLight,paintColor,.46*dayWeight);
     #endif
   }

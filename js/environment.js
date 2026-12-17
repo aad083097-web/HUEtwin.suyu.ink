@@ -258,6 +258,7 @@ export class Environment {
 
   /** 把一组已插值好的参数应用到场景（天气/季节/时间变化时调用）*/
   apply(p, playing = false) {
+    this.lastLighting = {p, playing};
     // 光的方向变化超过约 0.3° 才重算阴影，时间播放时不会每帧都重画一遍阴影
     // 阴影贴图不逐帧重算（autoUpdate=false），所以「太阳动了多少才重算」这个阈值直接决定观感：
     // 一天 12 分钟 → 太阳每秒走 0.5°，阈值 0.005 rad(0.29°) 等于每 0.6 秒才跳一次，
@@ -287,7 +288,10 @@ export class Environment {
       this.hemi.color.lerp(NIGHT_PLAY_SKY, .70 * p.night);
       this.hemi.groundColor.lerp(NIGHT_PLAY_GROUND, .65 * p.night);
     }
-    this.scene.environmentIntensity = p.env;
+    const style = this.skyU.uCampusArt.value;
+    const bounce = style === 2 ? .53 : style === 3 ? .73 - .38*p.night : 1;
+    this.hemi.intensity *= bounce;
+    this.scene.environmentIntensity = p.env * bounce;
     this.renderer.toneMappingExposure = p.exposure;
 
     this.scene.fog.color.copy(p.fogColor);

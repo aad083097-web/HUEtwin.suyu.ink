@@ -277,7 +277,7 @@ void main() {
   ${skyLook}
   if (uCampusArt > 2.5) {
     vec3 violet = mix(vec3(.158,.095,.173),vec3(.017,.028,.093),smoothstep(.0,.39,up));
-    col += violet*(1.-smoothstep(-.14,.02,uSunDir.y))*(1.-uDenseFog*.84);
+    col += .43*violet*(1.-smoothstep(-.14,.02,uSunDir.y))*(1.-uDenseFog*.84);
   }
   gl_FragColor = vec4(col * uGain, 1.0);
   #include <tonemapping_fragment>

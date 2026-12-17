@@ -10,7 +10,7 @@ export function createRainReflections(model, trees, sky, night, mobile) {
   const dir = new T.Vector3(), eye = new T.Vector3();
   const vp = new T.Matrix4();
   const width = mobile ? 320 : 576;
-  let proxy, road, cube, probe, last = -Infinity, weight = -1, frame = 0;
+  let proxy, road, cube, probe, last = -Infinity, weight = -1, lastRoad = -Infinity;
   const stats = {captures:0, roads:0};
   function build() {
     const bounds = new T.Box3(new T.Vector3(-1500,model.position.y,-1500),new T.Vector3(1500,model.position.y,1500));
@@ -46,7 +46,7 @@ export function createRainReflections(model, trees, sky, night, mobile) {
     road?.dispose();
     cube=road=probe=null;
     last=-Infinity;
-    frame=0;
+    lastRoad=-Infinity;
   }
   function render(renderer,camera) {
     if (!proxy) build();
@@ -77,12 +77,12 @@ export function createRainReflections(model, trees, sky, night, mobile) {
         last=now;
         stats.captures++;
       }
-      const height=model.position.y+1.85*model.scale.y;
-      if (Math.max(level,fx.uWet.value)<.005 || eye.y<=height || fx.uSnow.value>.98) {
+      // Surveyed plaza paving (model space), independent of player height.
+      const height=model.position.y+.063*model.scale.y;
+      if (Math.max(level,fx.uWet.value)<.005 || fx.uSnow.value>.98) {
         u.rainStrength.value=0;
         return;
       }
-      if (mobile && u.rainStrength.value && ++frame%2) return;
       mirror.position.copy(eye);
       mirror.position.y=2*height-eye.y;
       camera.getWorldDirection(dir);
@@ -95,13 +95,17 @@ export function createRainReflections(model, trees, sky, night, mobile) {
       mirror.projectionMatrix.elements[0]*=.90;
       mirror.projectionMatrix.elements[5]*=.90;
       mirror.projectionMatrixInverse.copy(mirror.projectionMatrix).invert();
+      // Reuse a capture only for the same eye, orientation and lens.
+      vp.multiplyMatrices(mirror.projectionMatrix,mirror.matrixWorldInverse);
+      if (u.rainStrength.value && vp.equals(u.rainVP.value) && now-lastRoad<160 && now!==last) return;
       road??=new T.WebGLRenderTarget(width,Math.round(width/camera.aspect));
       road.setSize(width,Math.max(32,Math.min(width,Math.round(width/camera.aspect))));
       proxy.dome.position.copy(mirror.position);
       renderer.setRenderTarget(road);
       renderer.render(proxy.scene,mirror);
       u.rainRoad.value=road.texture;
-      u.rainVP.value.copy(vp.multiplyMatrices(mirror.projectionMatrix,mirror.matrixWorldInverse));
+      u.rainVP.value.copy(vp);
+      lastRoad=now;
       u.rainStrength.value=1;
       stats.roads++;
     } finally {

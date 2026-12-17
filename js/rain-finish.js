@@ -47,53 +47,53 @@ if (uCampusArt > 2.5) {
       float rim = pow(1.-angle,4.);
       vec3 R = reflect(-V,N);
       vec3 mirrored = paneReflection(R,vWorldPosFx);
-      vec3 skyFilm = mix(vec3(.086,.175,.264),vec3(.053,.091,.177),dark);
+
       float lit = smoothstep(.13,.74,dot(outgoingLight,vec3(.24,.65,.11)));
       float spec = pow(max(dot(R,uBuildingSunDir),0.),330.)*uDay;
-      vec3 backing = outgoingLight * mix(.58,.92,lit*dark);
-      vec3 film = skyFilm * (.36+.47*smoothstep(-.32,.38,R.y));
-      float coat = mix(.48,.91,rim)*(1.-.37*lit*dark);
-      outgoingLight = backing*(1.-.66*coat) + film + mirrored*coat*vec3(.88,.98,1.09);
+      float coat = mix(.045,.52,rim)*(1.-.6*lit*dark);
+      outgoingLight = mix(outgoingLight,mirrored,coat);
       outgoingLight += vec3(1.,.93,.77)*spec*.72;
       #ifdef IS_WINDOW_GLASS
         outgoingLight += dark*lit*vec3(.13,.067,.018);
       #endif
       #if defined(IS_RAIN_GLASS) && !defined(IS_WINDOW_GLASS)
-        diffuseColor.a = max(diffuseColor.a,.26+.51*rim);
+        diffuseColor.a = max(diffuseColor.a,.09+.33*rim);
       #endif
     }
   #elif defined(IS_NIGHT_GROUND) || defined(IS_PLAZA) || defined(IS_PAVING) || defined(IS_ASPHALT)
     float coat = max(dark,uWet*.85) * smoothstep(.75,.97,abs(N.y))
       * (1.-max(uWinterCover,uSnow)) * rainStrength;
     if (coat > .001) {
-      vec4 projected = rainVP*vec4(vWorldPosFx,1.);
-      vec2 uv = .5+.5*projected.xy/max(.001,projected.w);
+      // A direction (w=0) projects the reflected sightline even where
+      // adjacent slabs are a few centimetres above/below the reference.
+      vec4 projected = rainVP*vec4(-V.x,V.y,-V.z,0.);
+      vec2 uv = .5+.5*projected.xy/max(.00001,projected.w);
       vec2 margin = min(uv,1.-uv);
       float edge = smoothstep(.002,.055,min(margin.x,margin.y));
       vec2 p = vWorldPosFx.xz;
       float pool = smoothstep(.18,.86,fxNoise(p*.26)+.12*fxNoise(p*1.5));
       float rough = 1.-pool;
       float grain = fxNoise(p*vec2(4.6,16.1));
-      float ripple = (grain-.5) * (.005+.016*rough);
+      float ripple = (grain-.5) * (.0015+.006*rough);
       uv += vec2((fxNoise(p*1.77)-.5)*.0026,ripple);
-      vec2 blur = vec2(.0007,.003+.007*rough);
+      vec2 blur = vec2(.0005,.0015+.004*rough);
       vec3 mirror = texture2D(rainRoad,uv).rgb*.50
         + (texture2D(rainRoad,uv-blur).rgb+texture2D(rainRoad,uv+blur).rgb)*.25;
       float grazing = pow(1.-angle,2.);
-      float weight = (.20+.27*pool+.28*grazing)*coat*edge;
+      float weight = (.09+.18*pool+.36*grazing)*coat*edge;
       outgoingLight *= 1.-.21*coat;
-      outgoingLight += vec3(.037,.059,.115)*dark*coat*(.80+.28*grain);
-      outgoingLight = mix(outgoingLight,mirror*vec3(.91,.99,1.12),weight);
+      outgoingLight += vec3(.002,.003,.007)*dark*coat*(.80+.28*grain);
+      outgoingLight = mix(outgoingLight,mirror*mix(vec3(1.),vec3(.63,.70,.82),dark),weight);
     }
   #elif defined(IS_WATER)
-    outgoingLight += vec3(.018,.033,.073)*dark*(1.-uIce);
+    outgoingLight += vec3(.003,.006,.013)*dark*(1.-uIce);
   #elif defined(IS_VEG)
-    outgoingLight += diffuseColor.rgb*vec3(.086,.129,.184)*dark;
+    outgoingLight += diffuseColor.rgb*vec3(.012,.019,.029)*dark;
   #else
     // Retain the brick colour under cool light. Do not tint lamp emissives.
     float wall = 1.-smoothstep(.22,.68,abs(N.y));
-    vec3 fill = mix(vec3(.041,.053,.098),vec3(.019,.020,.046),wall);
-    outgoingLight += dark * (fill + diffuseColor.rgb*vec3(.16,.14,.21));
+    vec3 fill = mix(vec3(.002,.003,.006),vec3(.001,.001,.003),wall);
+    outgoingLight += dark * (fill + diffuseColor.rgb*vec3(.021,.019,.029));
   #endif
 }
 `;
@@ -114,8 +114,8 @@ export function coatGlass(material) {
           vec3 N = inverseTransformDirection(normal,viewMatrix);
           float rim = pow(1.-clamp(abs(dot(N,V)),0.,1.),4.);
           vec3 reflection = paneReflection(reflect(-V,N), cameraPosition-V*length(vViewPosition));
-          outgoingLight = mix(outgoingLight,reflection,.54+.37*rim);
-          diffuseColor.a = max(diffuseColor.a,.23+.46*rim);
+          outgoingLight = mix(outgoingLight,reflection,.06+.38*rim);
+          diffuseColor.a = max(diffuseColor.a,.08+.32*rim);
         }
         #include <opaque_fragment>`);
   };

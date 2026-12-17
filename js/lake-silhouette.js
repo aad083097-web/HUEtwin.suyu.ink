@@ -99,7 +99,7 @@ export function createLakeSilhouette(model, bounds, trees, sky, terrain, roadMir
           vec3 lamp = mix(vec3(.88, .66, .40), vec3(.72, .80, .92), step(.78, rnd));
           vec3 darkGlass = vec3(.020, .026, .038);
           vec3 nightWin = darkGlass + lamp * step(.68, rnd) * win * .50;
-          c = mix(c, nightWin, nAmt);
+          c = mix(c, ${roadMirror ? 'vec3(.066,.078,.101) + .028*sin(place.y*5.)' : 'nightWin'}, nAmt);
         }
         float haze = smoothstep(80.,480.,distance(place,cameraPosition)) * .24;
         gl_FragColor = vec4(mix(c, mist, haze), 1.);

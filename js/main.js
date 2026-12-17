@@ -1187,6 +1187,16 @@ async function start() {
   }
 
   const qualitySelect = document.getElementById('quality-mode');
+  const animeInk = postfx.compositeMat.uniforms.uAnimeInk;
+  const galleryInk = document.getElementById('anime-ink');
+  try { animeInk.value = localStorage.getItem('campus-anime-ink') !== '0'; } catch {}
+  function setAnimeInk(on) {
+    animeInk.value = galleryInk.checked = on;
+    try { localStorage.setItem('campus-anime-ink', on ? '1' : '0'); } catch {}
+    requestRender(2);
+  }
+  galleryInk.checked = animeInk.value;
+  galleryInk.addEventListener('change', () => setAnimeInk(galleryInk.checked));
   let previousStyle = -1;
   let currentQuality, currentCheap, currentMode = null;
   let shadowStride = 66;                          // 阴影刷新间隔（ms），自适应降级时放宽到 100
@@ -1269,6 +1279,7 @@ async function start() {
       }
       // 阴影：关 / 512²(±30m) / 1024²(±46m) / 2048²(±55m)，刷新间隔 200/100/100ms
       env.setShadowSize(isMobile && style ? 1024 : tier.shadow.size);
+      if (modeChanged && env.lastLighting) env.apply(env.lastLighting.p,env.lastLighting.playing);
       const nextRadius = isMobile && style ? 42 : tier.shadow.radius;
       if (env.shadowRadius !== nextRadius) {
         env.shadowRadius = nextRadius;
@@ -1444,7 +1455,7 @@ async function start() {
       applyClimate();
       requestRender(1);
     },
-    requestRender, performance: performanceSettings, changeQuality, touchMode, orientationBlocked, visibility };
+    requestRender, performance: performanceSettings, changeQuality, animeInk, setAnimeInk, touchMode, orientationBlocked, visibility };
   if (isDebug) {
     twin.lakeReflection=lakeReflection;
     twin.campusGrass=campusGrass;

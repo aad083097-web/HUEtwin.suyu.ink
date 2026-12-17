@@ -94,6 +94,7 @@ vec3 encode(vec3 c){
   return mix(c * 12.92, 1.055 * pow(c, vec3(1.0 / 2.4)) - 0.055, step(0.0031308, c));
 }
 uniform float uArt;
+uniform bool uAnimeInk;
 uniform sampler2D tDepth;
 uniform vec2 uClip;
 uniform float uDaylight;
@@ -107,7 +108,7 @@ float inkOrContact(vec2 uv, float d, float radius) {
   vec4 adjacent = vec4(metersAt(uv-x),metersAt(uv+x),metersAt(uv-y),metersAt(uv+y));
   // Opposite pairs cancel the gradient of a smooth slope.
   vec4 delta = (d-adjacent) / max(.1,d);
-  if (uArt>1.5) {
+  if (uArt>1.5 && uArt<2.5) {
     vec2 edge = abs(delta.xz+delta.yw);
     return smoothstep(.027,.14,max(edge.x,edge.y));
   }
@@ -122,11 +123,12 @@ vec3 artGrade(vec3 light,vec2 uv) {
   vec3 color = max(light,vec3(0.));
   if (uArt>2.5) {
     float night = smoothstep(.0,.9,1.-uDaylight);
-    color *= vec3(1.08,1.08,1.12);
+    float contact = inkOrContact(uv,d,2.5)*foreground;
+    color *= 1.-.58*contact;
+    color *= mix(1.03,.69+.43*smoothstep(.045,.48,luma(color)),night);
     color = color / (1.+max(color-.52,0.)*.88);
     color = encode(color);
-    color += night * (1.-smoothstep(.10,.68,luma(color))) * vec3(.056,.065,.117);
-    color = mix(color,vec3(.39,.36,.55),night*foreground*smoothstep(18.,430.,d)*.33);
+    color = mix(color,vec3(.14,.17,.27),night*foreground*smoothstep(60.,520.,d)*.16);
     color *= 1.-.17*smoothstep(.05,.56,dot(uv-.5,uv-.5));
   } else if (uArt<1.5) {
     float contact = inkOrContact(uv,d,2.4);
@@ -146,7 +148,7 @@ vec3 artGrade(vec3 light,vec2 uv) {
     color += vec3(.038,.020,-.012)*smoothstep(.33,.9,tone);
     color *= 1.-.145*smoothstep(.08,.55,dot(uv-.5,uv-.5));
   } else {
-    float ink = inkOrContact(uv,d,.94) * foreground;
+    float ink = uAnimeInk ? inkOrContact(uv,d,.94) * foreground : 0.;
     // Soft ink on depth breaks, pastel reflected sky in the shade.
     vec3 s = encode(color);
     float l = luma(s);
@@ -154,12 +156,13 @@ vec3 artGrade(vec3 light,vec2 uv) {
     float shade = 1.-smoothstep(.15,.68,l);
     s += (quantized-l)*.46*foreground*smoothstep(.13,.33,l);
     s = mix(vec3(l),s,1.13);
-    s = mix(s,vec3(.27,.42,.60),shade*.32*uDaylight*foreground*smoothstep(.07,.25,l));
-    s += vec3(.068,.055,.039)*uDaylight*foreground*smoothstep(.065,.19,l);
-    s = mix(s,vec3(.66,.85,.99),haze*.38);
+    s = mix(s,vec3(.27,.42,.60),shade*.085*uDaylight*foreground*smoothstep(.07,.25,l));
+    s *= 1.-.22*shade*foreground;
+    s += vec3(.038,.031,.017)*uDaylight*foreground*smoothstep(.45,.80,l);
+    s = mix(s,vec3(.66,.85,.99),haze*.16);
     // Keep shaded facades legible against indigo water after sunset.
     float blueHour = 1.-smoothstep(.0,.7,uDaylight);
-    s += blueHour * mix(vec3(.046,.068,.13)*shade,vec3(.105,.055,.016),smoothstep(.25,.7,l));
+    s += blueHour * mix(vec3(.006,.009,.018)*shade,vec3(.105,.055,.016),smoothstep(.25,.7,l));
     color = mix(s,s*vec3(.46,.57,.70)+vec3(.02,.044,.071),.79*ink);
   }
   return color;
@@ -318,7 +321,7 @@ export class PostFX {
       uDensity: { value: 0.55 }, uDecay: { value: 0.96 },
     });
     this.compositeMat = make(COMPOSITE, {
-      tDepth:{value:null}, uArt:{value:0}, uDaylight:{value:1}, uClip:{value:new T.Vector2()},
+      tDepth:{value:null}, uArt:{value:0}, uAnimeInk:{value:true}, uDaylight:{value:1}, uClip:{value:new T.Vector2()},
       tBase: { value: null }, tBloom: { value: null }, uTexel: { value: new T.Vector2() },
       uBloom: { value: 0.55 }, uSharpen: { value: 0.32 }, uFxaa: { value: 1 },
       uDither: { value: 0.004 }, uDitherIgn: { value: 0 },
