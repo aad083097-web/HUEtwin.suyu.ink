@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { HEDGE_ROWS } from './data/hedge-rows.mjs';
-import { patchMaterial } from './materialFx.js?v=20261217-jlu7';
+import { patchMaterial } from './materialFx.js?v=20261217-jlu17';
 
 const HEDGE_MESH = /^(?:garden_hedges__绿篱|j02_photo_hedges__基础二院内低绿篱)$/;
 const LEAVES = '绿化带灌木叶纹';
@@ -114,9 +114,10 @@ export function addCampusHedges(model, groundAt, {distanceLOD=false, plantingAt}
 
   const rows = fitRows(plantingAt);
   const cells = new Map();
+  const coarseBoxes = [];
   for (const [x, z, tx, tz, halfWidth, halfLength, base, height, roadside] of rows) {
     const key = `${Math.floor(x/70)}:${Math.floor(z/70)}`;
-    if (!cells.has(key)) cells.set(key, {positions:[],uvs:[],faces:[],coarse:[]});
+    if (!cells.has(key)) cells.set(key, {positions:[],uvs:[],faces:[]});
     const cell=cells.get(key);
     const {positions,uvs,faces}=cell;
     const ring = outline(halfWidth, halfLength);
@@ -158,9 +159,9 @@ export function addCampusHedges(model, groundAt, {distanceLOD=false, plantingAt}
     const topHeight=lidHeight/(count-1);
     const center = positions.length / 3;
     if (distanceLOD) {
-      const proxy=new THREE.BoxGeometry(halfWidth*1.84,height,halfLength*1.84)
-        .rotateY(Math.atan2(-tz,tx)).translate(x,topHeight-height*.5,z);
-      cell.coarse.push(proxy);
+      coarseBoxes.push({ x, z, y: topHeight - height * .5,
+        sx: halfWidth * 1.84, sy: height, sz: halfLength * 1.84,
+        yaw: Math.atan2(-tz, tx), range: 64 });
     }
     positions.push(x, topHeight + .015, z);
     uvs.push(x / REPEAT_METERS, z / REPEAT_METERS);
@@ -176,7 +177,7 @@ export function addCampusHedges(model, groundAt, {distanceLOD=false, plantingAt}
   group.name = '校园绿篱';
   group.userData.hedgeCount = rows.length;
   group.userData.roadsideHedgeCount = rows.filter(row => row[8]).length;
-  for (const {positions,uvs,faces,coarse} of cells.values()) {
+  for (const {positions,uvs,faces} of cells.values()) {
     const geometry = new THREE.BufferGeometry();
     geometry.setIndex(faces);
     geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
@@ -187,15 +188,45 @@ export function addCampusHedges(model, groundAt, {distanceLOD=false, plantingAt}
     mesh.userData.viewRange = 64;
     mesh.receiveShadow = true;
     group.add(mesh);
-    if (coarse.length) {
-      const proxy=new THREE.Mesh(mergeGeometries(coarse),material);
-      proxy.name='绿篱简模';
-      geometry.computeBoundingBox();
-      proxy.userData.lodBounds=geometry.boundingBox;
-      proxy.userData.minViewRange=mesh.userData.viewRange;
-      for (const part of coarse) part.dispose();
-      group.add(proxy);
+  }
+  // 远景简模统一用一份单位方块 InstancedMesh：每帧按距离（<64m 隐藏）更新实例，
+  // 把原来每个 70m 分块一次绘制的几十次调用压成一次。
+  if (coarseBoxes.length) {
+    const unit = new THREE.BoxGeometry(1, 1, 1);
+    const proxy = new THREE.InstancedMesh(unit, material, coarseBoxes.length);
+    proxy.name = '绿篱简模';
+    proxy.frustumCulled = false;
+    const pose = new THREE.Object3D(), eye = new THREE.Vector3();
+    for (const box of coarseBoxes) {
+      box.cos = Math.cos(box.yaw); box.sin = Math.sin(box.yaw);
+      box.distX = box.sx * .5; box.distZ = box.sz * .5; box.distY = box.sy * .5;
     }
+    proxy.onBeforeRender = (renderer, scene, camera) => {
+      eye.copy(camera.position);
+      proxy.parent?.worldToLocal(eye);
+      for (let i = 0; i < coarseBoxes.length; i++) {
+        const box = coarseBoxes[i];
+        // 相机到盒子的最近距离；小于 viewRange 时交给近景细模
+        const dx = Math.max(Math.abs(eye.x - box.x) - box.distX, 0);
+        const dy = Math.max(Math.abs(eye.y - box.y) - box.distY, 0);
+        const dz = Math.max(Math.abs(eye.z - box.z) - box.distZ, 0);
+        const hidden = Math.hypot(dx, dy, dz) < box.range;
+        if (hidden) {
+          pose.scale.setScalar(0);
+          pose.position.set(box.x, box.y, box.z);
+          pose.rotation.set(0, 0, 0);
+        } else {
+          pose.position.set(box.x, box.y, box.z);
+          pose.rotation.set(0, box.yaw, 0);
+          pose.scale.set(box.sx, box.sy, box.sz);
+        }
+        pose.updateMatrix();
+        proxy.setMatrixAt(i, pose.matrix);
+      }
+      proxy.instanceMatrix.needsUpdate = true;
+    };
+    proxy.computeBoundingSphere();
+    group.add(proxy);
   }
   for (const old of placeholders) old.visible = false;
   model.add(group);

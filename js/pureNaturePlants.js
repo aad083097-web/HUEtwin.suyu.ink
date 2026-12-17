@@ -2,7 +2,7 @@ import { treeDetailBand } from './render-range.mjs';
 import * as THREE from 'three';
 import { spaceCampusTrees } from './tree-spacing.mjs';
 import { TREES } from './pureNatureAssets.js?v=20261211-lakeside';
-import { patchMaterial } from './materialFx.js?v=20261217-jlu7';
+import { patchMaterial } from './materialFx.js?v=20261217-jlu17';
 
 const TAU = Math.PI * 2;
 const HILL_TREES = ['Pine3', 'Fir1', 'Spruce1', 'Fir3', 'Spruce3', 'Pine3'];

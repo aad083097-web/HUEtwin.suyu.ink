@@ -3,32 +3,18 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { QUALITY, tierOf, npcSkipEvery } from '../js/quality-tiers.mjs';
-import { MODE_SHORT_SIDE, MODE_MAX_LONG, maxLongForShortSide, longSideScale, drawScaleFor } from '../js/render-scale.mjs';
+import { MODE_SHORT_SIDE } from '../js/render-scale.mjs';
 
 const order = ['low', 'balanced', 'high', 'uhd'];
 
-test('渲染与分辨率：短边 400/480/576/720、长边上限 866/1040/1248/1560、下限 0.55/0.65/0.65/0.80', () => {
-  assert.deepEqual(order.map(m => QUALITY[m].shortSide), [400, 480, 576, 720]);
-  assert.deepEqual(order.map(m => QUALITY[m].maxLong), [866, 1040, 1248, 1560]);
-  assert.deepEqual(order.map(m => QUALITY[m].minScale), [0.55, 0.65, 0.65, 0.80]);
-  assert.deepEqual(MODE_SHORT_SIDE, { low: 400, balanced: 480, high: 576, uhd: 720 });
-  assert.deepEqual(MODE_MAX_LONG, { low: 866, balanced: 1040, high: 1248, uhd: 1560 });
+test('画质档只限制物理短边，后处理预算独立', () => {
+  assert.deepEqual(MODE_SHORT_SIDE,{low:480,balanced:720,high:1080,uhd:1440});
+  assert.deepEqual(order.map(m => QUALITY[m].minEffectBudget),[.55,.65,.65,.80]);
   // 帧率上限：流畅/均衡/高画质 60，电影 30
   assert.deepEqual(order.map(m => QUALITY[m].fpsCap), [60, 60, 60, 30]);
   // 流畅档兜底：分辨率到下限后连续 10 秒 <40 帧锁 30
   assert.deepEqual(QUALITY.low.lowFpsFallback, { below: 40, seconds: 10, fpsCap: 30 });
   assert.equal(QUALITY.balanced.lowFpsFallback, null);
-});
-
-test('长边预算 clamp：宽屏上不会把长边撑过 866/1040/1248/1560', () => {
-  const at = (target, w, h) => drawScaleFor({ shortSide: Math.min(w, h), dpr: 2, mobile: false, level: 2, targetShortSide: target, forceShortSide: true })
-    * Math.max(w, h);
-  assert.ok(at(400, 1920, 1080) <= 866 + 1e-6 || at(400, 1920, 1080) <= 866 * 1.01);
-  assert.equal(maxLongForShortSide(480), 1040);
-  assert.equal(maxLongForShortSide(720), 1560);
-  assert.equal(maxLongForShortSide(123), Infinity);
-  // 3840×1080 超宽屏：短边 400 目标会想画 1422 长边，长边上限压到 866
-  assert.ok(longSideScale(maxLongForShortSide(400), 3840, 1080) < 400 / 1080 + 1e-9);
 });
 
 test('光照与阴影：流畅关、均衡 512(±30m,200ms)、高画质 1024(±46m,100ms)、电影 2048(±55m,100ms,PCFSoft)', () => {

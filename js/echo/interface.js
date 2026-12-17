@@ -154,7 +154,6 @@ export function mountInterface(touchMode) {
         <button type="button" data-shot="slide">平移</button>
       </div>
     </section>
-    <div id="echo-film-reticle" aria-hidden="true" hidden></div>
     <aside class="echo-film-tools" id="echo-film-tools" aria-label="自由视角快捷菜单" hidden>
       <strong>自由视角</strong>
       <p class="echo-film-keyboard">W / S 沿准心飞行 · A / D 平移 · 可穿墙自由通行</p>

@@ -1,24 +1,21 @@
-import { createBuildingStream, registerBuildingTargets } from './campus-building-stream.js?v=20261217-jlu7';
+import { createBuildingStream, registerBuildingTargets } from './campus-building-stream.js?v=20261217-jlu17';
 // 模型加载：GLTFLoader + Draco 解码 → 修复常见问题 → 居中/缩放/接地 → 建立拾取映射表
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { DRACOLoader } from 'three/addons/loaders/DRACOLoader.js';
-import { patchMaterial } from './materialFx.js?v=20261217-jlu7';
-import { isWindowGlass, addWindowCharts } from './windowGlass.js?v=20261217-jlu7';
+import { patchMaterial } from './materialFx.js?v=20261217-jlu17';
+import { isWindowGlass, addWindowCharts } from './windowGlass.js?v=20261217-jlu17';
 import { BUILDINGS } from './data/buildings.js';
 
-// 校园模型变体：同一份几何、四套材质。切换走 URL 参数 + localStorage，改完刷新页面重载。
-// 只有「改造版」带建筑区块流式明细，其余三套是整模直出（细节复修导出本身就是全量几何）。
-// 只保留三套同几何、不同材质的模型（原版 / CG / MG）。原来那套「改造版 · 当前」已经下线：
-// 它带建筑区块流式分包，但和新三套是两套几何，维护两份没意义。
-// 默认用「原版 · 实拍材质」——最接近真实校园观感；老存档里的 `default` 认不出，自动回落到第一项。
+// 校园模型通过 URL 或本地偏好选取。原版默认加载，方块版使用同一米制坐标。
 export const CAMPUS_VARIANTS = [
   { id: 'original', label: '盛夏版 · 土木院平台与北区院落（立面与湖岸修订）', manifest: 'manifest-campus-stream-original.json' },
+  { id: 'voxel', label: '像素版 · 方块校园', manifest: 'manifest-campus-stream-voxel.json' },
 ];
 export const CAMPUS_VARIANT_KEY = 'campus-model-variant';
 const findVariant = id => CAMPUS_VARIANTS.find(variant => variant.id === id);
 
-/** 当前该用哪套模型：?campus= 优先于本地存档，认不出的值回落到改造版。 */
+/** 当前该用哪套模型：?campus= 优先于本地存档，认不出的值回落到盛夏版。 */
 export function resolveCampusVariant() {
   let requested = null;
   try { requested = new URLSearchParams(location.search).get('campus'); } catch {}
@@ -120,6 +117,7 @@ const CIVIC_NIGHT_GLASS = /^创新创业中心.*__(?:蓝灰玻璃|航拍玻璃|�
 /** 按 mesh / 材质名决定材质效果类型（见 materialFx.js）*/
 function materialKind(mesh, m) {
   const name = mesh.userData.name || mesh.name;
+  if (/精工湖土质步道|土质步道/.test(name) || /精工湖土质步道|土质步道/.test(m.name || '')) return 'dirt';
   if (FLOOR_GLASS.has(name)) return FLOOR_GLASS.get(name);
   if (LIBRARY_PLAZA_STONE.test(name)) return 'plaza';
   if (CIVIC_NIGHT_GLASS.test(name)) return 'civicGlass';
@@ -446,7 +444,7 @@ export async function loadCampus(onProgress, { mobile = false } = {}) {
   model.userData.paperAppearance = paper;
   separateLibraryWindows(model);
   const stats = { ...fixModel(model, brickSidewalks), blocks: blocks.length };
-  restoreNorthRoad(model);
+  if (style !== 'voxel') restoreNorthRoad(model);
   if (fittedTurf) applyFittedTurf(model, supplementScene(fittedTurf));
   const buildingTargets = buildingZones?.length ? registerBuildingTargets(model) : null;
   const { box, scale } = normalize(model, referenceBounds);
@@ -628,11 +626,26 @@ function fixModel(model, brickSidewalks) {
     const name = o.userData.name || o.name;
     const matsForCheck = Array.isArray(o.material) ? o.material : [o.material];
     const hasOwnerFloorGlass = matsForCheck.some(m => m && isWindowGlass(m)) && Boolean(ownerGlassKind(o));
-    if (hasOwnerFloorGlass || CIVIC_NIGHT_GLASS.test(name) || FLOOR_GLASS.has(name) || name === LIBRARY_MULLIONS || name === '图书馆 · 北立面窗框' || name === LIBRARY_HEDGE_BED || CURRENT_LIBRARY_PLAZA.test(name) || LIBRARY_PLAZA_STONE.test(name)) {
+    const dirtPath = CAMPUS_VARIANT.id !== 'voxel' && /精工湖土质步道|土质步道/.test(name);
+    if (dirtPath || hasOwnerFloorGlass || CIVIC_NIGHT_GLASS.test(name) || FLOOR_GLASS.has(name) || name === LIBRARY_MULLIONS || name === '图书馆 · 北立面窗框' || name === LIBRARY_HEDGE_BED || CURRENT_LIBRARY_PLAZA.test(name) || LIBRARY_PLAZA_STONE.test(name)) {
       const isolate = material => {
         const copy = material.clone();
         // Three 克隆 userData，但不克隆 onBeforeCompile。
         delete copy.userData.fxPatched;
+        if (dirtPath) {
+          // 泥土步道：只保留干净泥色，不继承广场/铺装的分缝、纹理线条和表面噪声定义
+          copy.defines = { ...(copy.defines || {}) };
+          for (const flag of ['IS_PLAZA','IS_PAVING','IS_ASPHALT','IS_COBBLESTONE','IS_DRY_FINISH','IS_LAWN','IS_GRASS','IS_VEG','IS_NIGHT_GROUND']) delete copy.defines[flag];
+          copy.map = null;
+          copy.bumpMap = null;
+          copy.normalMap = null;
+          copy.roughnessMap = null;
+          copy.metalnessMap = null;
+          copy.color.setHex(0x7b5b3c);
+          copy.roughness = 1.0;
+          copy.metalness = 0;
+          copy.envMapIntensity = 0;
+        }
         return copy;
       };
       o.material = Array.isArray(o.material) ? o.material.map(isolate) : isolate(o.material);
@@ -726,6 +739,12 @@ function fixModel(model, brickSidewalks) {
       // 仅对无贴图纯色雪版材质套用去雪底色；已烘焙实拍贴图（如 terracotta7 / grass-daylight）保持原色
       if (!model.userData.paperAppearance && !m.map && (m.name === '裸地 · 土色' || LAWN_MATERIALS.has(m.name))) m.color.setRGB(0.185, 0.285, 0.044);
       if (!model.userData.paperAppearance && !m.map && DESNOW_COLORS[m.name]) m.color.setRGB(...DESNOW_COLORS[m.name]);
+      // 土路改成纯泥土地色：哑光、无铺装分缝/颗粒线条，不再走铺砖/广场程序的贴图与勾缝
+      if (dirtPath) {
+        m.color.setHex(0x7b5b3c);
+        m.roughness = 1.0;
+        m.metalness = 0;
+      }
       const offset = /^site_base/.test(o.name) ? 4 : /^landscape__/.test(o.userData.name || o.name) ? 2 : /· campus · veg$/.test(m.name) ? 2 : /· grass · veg$/.test(m.name) ? 1 : 0;
       if (offset) Object.assign(m, { polygonOffset: true, polygonOffsetFactor: offset, polygonOffsetUnits: offset * 2 });
       // Keep the glazing and its frames ahead of the backing surface when
@@ -742,6 +761,8 @@ function fixModel(model, brickSidewalks) {
       if (name === LIBRARY_PLAZA_INLAY) Object.assign(m, {
         polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -13,
       });
+      // 方块已删除相邻内面，保留外侧绕序。水岸和原始薄片仍用原材质。
+      if (o.userData.voxel && !isWindowGlass(m)) m.side = THREE.FrontSide;
       const kind=materialKind(o,m);
       patchMaterial(m,kind);
       if (kind==='libraryGlass') {

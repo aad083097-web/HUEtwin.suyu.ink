@@ -1,8 +1,8 @@
 import { Box3, BufferGeometry, DoubleSide, Float32BufferAttribute, LinearSRGBColorSpace, Mesh, MeshStandardMaterial, Vector3 } from 'three';
 import { DRACOLoader } from 'three/addons/loaders/DRACOLoader.js';
-import { addWindowCharts, isWindowGlass } from './windowGlass.js?v=20261217-jlu7';
+import { addWindowCharts, isWindowGlass } from './windowGlass.js?v=20261217-jlu17';
 
-import { fenceSections } from './campusBatches.js?v=20261216-midsummer6';
+import { fenceSections } from './campusBatches.js?v=20261217-jlu17';
 import { tierOf } from './quality-tiers.mjs';
 
 const ATTRIBUTES = ['position', 'normal', 'uv', 'uv1', 'color'];

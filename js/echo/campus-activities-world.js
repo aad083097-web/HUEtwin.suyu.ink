@@ -5,13 +5,16 @@ import {coatGlass} from '../rain-finish.js';
 import {
   CHECKIN_STAMPS, CONCERT_STAGES, PLAYGROUND_SPOTS, THIEF_WAYPOINTS,
 } from './campus-activities-data.mjs';
-import { nameTag } from './scene.js';
+import { nameTag } from './scene.js?v=20261217-jlu16';
 import { makePackCharacter } from './packCharacter.js';
 import { makeElectricScooter } from './electric-scooter.js';
 import { SCOOTER_RIG } from '../ride-tuning.mjs';
-import { registerExtraLight } from '../quality-lights.js?v=20261217-jlu7';
+import { registerExtraLight } from '../quality-lights.js?v=20261217-jlu16';
 import { SHUTTLE_MAIN } from './shuttle-loop.mjs';
 import { buildAnimateOptions, AVATAR_MODES } from './avatar-pose.mjs';
+import { mergeStaticGroup, mergeBakedStatic } from '../static-merge.js?v=20261217-jlu16';
+
+const scratchObject = new THREE.Object3D();
 
 const PALETTE = {
   coral: 0xff6b6b,
@@ -63,28 +66,13 @@ function buildCheckinTotem(stamp) {
   // 主立柱 + 白色装饰环
   addCyl(g, whiteMat, 0, 1.15, 0, 0.16, 0.2, 1.75, 12);
   addCyl(g, accentMat, 0, 1.55, 0, 0.21, 0.21, 0.18, 12);
-  // 顶部发光浮标（钻石八面体 + 旋转星环）
-  const gem = new THREE.Mesh(new THREE.OctahedronGeometry(0.32, 0), accentMat);
-  gem.position.y = 2.42;
-  g.add(gem);
-  const ring = new THREE.Mesh(new THREE.TorusGeometry(0.52, 0.045, 8, 24), accentMat);
-  ring.position.y = 2.42;
-  ring.rotation.x = Math.PI * 0.38;
-  g.add(ring);
-  // 地面呼吸光圈
-  const groundRing = new THREE.Mesh(
-    new THREE.RingGeometry(0.9, 1.15, 24),
-    mat(accentHex, { emissive: accentHex, emissiveIntensity: 0.55, transparent: true, opacity: 0.55, side: THREE.DoubleSide })
-  );
-  groundRing.rotation.x = -Math.PI / 2;
-  groundRing.position.y = 0.04;
-  g.add(groundRing);
+  // 顶部浮标（宝石/星环）与地面呼吸光圈由 10 个打卡柱共用 InstancedMesh，见 createActivitiesWorld
 
   const tag = nameTag(stamp.short, { compact: true, color: stamp.color, sub: '地标打卡' });
   tag.position.y = 3.15;
   g.add(tag);
 
-  g.userData = { stamp, gem, ring, groundRing, accentMat, goldMat, stamped: false, gold: false };
+  g.userData = { stamp, accentHex, goldHex: PALETTE.gold, accentMat, goldMat, stamped: false, gold: false };
   return g;
 }
 
@@ -114,23 +102,37 @@ function buildRunArch() {
   addBox(g, whiteMat, 0, 3.55, 0, 3.8, 0.56, 0.22);
   addBox(g, lemonMat, 0, 3.55, 0.12, 3.5, 0.36, 0.04);
 
-  // 飘动三角彩旗
+  // 飘动三角彩旗：9 面旗共用一份几何与 InstancedMesh，每帧只更新实例矩阵
   const flags = [];
-  const flagPalette = [coralMat, lemonMat, mintMat, skyMat, mat(PALETTE.pink, { emissive: PALETTE.pink, emissiveIntensity: 0.2 })];
+  const flagPalette = [PALETTE.coral, PALETTE.lemon, PALETTE.mint, PALETTE.sky, PALETTE.pink];
+  const flagMesh = new THREE.InstancedMesh(
+    new THREE.ConeGeometry(0.16, 0.36, 3),
+    new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.35, metalness: 0.08 }),
+    9
+  );
+  flagMesh.name = '彩旗';
+  flagMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
   for (let i = 0; i < 9; i++) {
     const t = -2.0 + i * 0.5;
-    const cone = new THREE.Mesh(new THREE.ConeGeometry(0.16, 0.36, 3), flagPalette[i % flagPalette.length]);
-    cone.position.set(t, 3.12 - Math.abs(t) * 0.06, 0);
-    cone.rotation.x = Math.PI;
-    g.add(cone);
-    flags.push(cone);
+    const base = new THREE.Vector3(t, 3.12 - Math.abs(t) * 0.06, 0);
+    flagMesh.setColorAt(i, new THREE.Color(flagPalette[i % flagPalette.length]));
+    scratchObject.position.copy(base);
+    scratchObject.rotation.set(Math.PI, 0, 0);
+    scratchObject.scale.set(1, 1, 1);
+    scratchObject.updateMatrix();
+    flagMesh.setMatrixAt(i, scratchObject.matrix);
+    flags.push({ index: i, position: base });
   }
+  flagMesh.instanceColor.needsUpdate = true;
+  flagMesh.instanceMatrix.needsUpdate = true;
+  flagMesh.computeBoundingSphere();
+  g.add(flagMesh);
 
   const tag = nameTag('青春校园跑', { compact: true, color: '#ff6b6b', sub: '限时冲刺打卡' });
   tag.position.y = 4.6;
   g.add(tag);
 
-  g.userData = { flags };
+  g.userData = { flags, flagMesh };
   return g;
 }
 
@@ -285,7 +287,7 @@ function buildMusicStage() {
   tag.position.y = 4.1;
   g.add(tag);
 
-  g.userData = { speakers, noteBadge, bulbs, bulbMat, balloons, partyUntil: 0 };
+  g.userData = { speakers, noteBadge, bulbMat, balloons, partyUntil: 0 };
   return g;
 }
 
@@ -336,13 +338,26 @@ function buildFestivalStage(cfg) {
   addBox(g, mat(c2, { emissive: c2, emissiveIntensity: 0.28, roughness: 0.3 }), 0, 3.55, -2.6, 8.1, 3.9, 0.06);
   const eqBars = [];
   const eqColors = [c1, c2, c3, PALETTE.lemon, PALETTE.mint, PALETTE.sky, PALETTE.pink, c3, c1];
+  const eqMesh = new THREE.InstancedMesh(
+    new THREE.BoxGeometry(0.56, 1.0, 0.14),
+    new THREE.MeshBasicMaterial({ color: 0xffffff, toneMapped: false }),
+    9
+  );
+  eqMesh.name = 'LED频谱柱';
+  eqMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
   for (let i = 0; i < 9; i++) {
-    const bm = mat(eqColors[i % eqColors.length], { emissive: eqColors[i % eqColors.length], emissiveIntensity: 0.9 });
-    const bar = new THREE.Mesh(new THREE.BoxGeometry(0.56, 1.0, 0.14), bm);
-    bar.position.set(-3.2 + i * 0.8, 2.1, -2.5);
-    g.add(bar);
-    eqBars.push({ mesh: bar, phase: i * 0.72 });
+    eqMesh.setColorAt(i, new THREE.Color(eqColors[i % eqColors.length]));
+    scratchObject.position.set(-3.2 + i * 0.8, 2.1, -2.5);
+    scratchObject.rotation.set(0, 0, 0);
+    scratchObject.scale.set(1, 1, 1);
+    scratchObject.updateMatrix();
+    eqMesh.setMatrixAt(i, scratchObject.matrix);
+    eqBars.push({ index: i, phase: i * 0.72, x: -3.2 + i * 0.8 });
   }
+  eqMesh.instanceColor.needsUpdate = true;
+  eqMesh.instanceMatrix.needsUpdate = true;
+  eqMesh.computeBoundingSphere();
+  g.add(eqMesh);
 
   // 两侧堆叠演出线阵音箱
   const speakers = [];
@@ -363,41 +378,63 @@ function buildFestivalStage(cfg) {
     g.add(bulb);
   }
 
-  // 6 盏顶部摇头光束灯 + 半透明体积光束锥（Volumetric Cones）
+  // 6 盏顶部摇头光束灯 + 半透明体积光束锥：灯头外壳并入静态合并，6 条光束用 1 个 InstancedMesh
   const beamGroup = new THREE.Group();
   const beams = [];
   const beamColors = [c1, c2, c3, PALETTE.lemon, c2, c1];
   const coneGeo = new THREE.ConeGeometry(2.1, 10.5, 16, 1, true);
   coneGeo.translate(0, -5.25, 0);
+  const beamMat = new THREE.MeshBasicMaterial({
+    color: 0xffffff,
+    transparent: true,
+    opacity: 0.22,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+    toneMapped: false,
+  });
+  const beamMesh = new THREE.InstancedMesh(coneGeo, beamMat, 6);
+  beamMesh.name = '舞台光束';
+  beamMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+  beamMesh.frustumCulled = false;
   for (let i = 0; i < 6; i++) {
-    const head = new THREE.Group();
+    const head = new THREE.Object3D();
     head.position.set(-4.5 + i * 1.8, 6.28, 2.1);
-    addCyl(head, inkMat, 0, 0, 0, 0.16, 0.18, 0.26, 10);
-    const beamMat = new THREE.MeshBasicMaterial({
-      color: beamColors[i],
-      transparent: true,
-      opacity: 0.22,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false,
-      side: THREE.DoubleSide,
-    });
-    const cone = new THREE.Mesh(coneGeo, beamMat);
-    head.add(cone);
-    beamGroup.add(head);
-    beams.push({ head, cone, beamMat, idx: i });
+    head.rotation.set(0.28, 0, 0);
+    head.updateMatrix();
+    addCyl(g, inkMat, -4.5 + i * 1.8, 6.28, 2.1, 0.16, 0.18, 0.26, 10);
+    beamMesh.setColorAt(i, new THREE.Color(beamColors[i]));
+    beamMesh.setMatrixAt(i, head.matrix);
+    beams.push({ head, idx: i });
   }
+  beamMesh.instanceColor.needsUpdate = true;
+  beamMesh.instanceMatrix.needsUpdate = true;
+  beamGroup.add(beamMesh);
   g.add(beamGroup);
 
-  // 舞台前沿地面律动波纹环
+  // 舞台前沿地面律动波纹环：3 圈共用 1 个 InstancedMesh，按圈缩放
   const floorRings = [];
+  const ringMesh = new THREE.InstancedMesh(
+    new THREE.RingGeometry(1.1, 1.28, 28),
+    new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.5, side: THREE.DoubleSide, toneMapped: false }),
+    3
+  );
+  ringMesh.name = '舞台地环';
+  ringMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
   for (let i = 0; i < 3; i++) {
-    const rm = mat(i === 1 ? c2 : c1, { emissive: i === 1 ? c2 : c1, emissiveIntensity: 0.7, transparent: true, opacity: 0.5, side: THREE.DoubleSide });
-    const ring = new THREE.Mesh(new THREE.RingGeometry(1.1 + i * 0.9, 1.28 + i * 0.9, 28), rm);
-    ring.rotation.x = -Math.PI / 2;
-    ring.position.set(0, 0.06, 5.4);
-    g.add(ring);
-    floorRings.push(ring);
+    const ratio = (1.1 + i * 0.9) / 1.1;
+    ringMesh.setColorAt(i, new THREE.Color(i === 1 ? c2 : c1));
+    scratchObject.position.set(0, 0.06, 5.4);
+    scratchObject.rotation.set(-Math.PI / 2, 0, 0);
+    scratchObject.scale.set(ratio, ratio, 1);
+    scratchObject.updateMatrix();
+    ringMesh.setMatrixAt(i, scratchObject.matrix);
+    floorRings.push({ index: i, ratio });
   }
+  ringMesh.instanceColor.needsUpdate = true;
+  ringMesh.instanceMatrix.needsUpdate = true;
+  ringMesh.computeBoundingSphere();
+  g.add(ringMesh);
 
   // 2 盏轻量实时舞台染色点光源（仅在玩家靠近且演出激活时点亮）
   const lightL = new THREE.PointLight(c1, 0, 32, 1.5);
@@ -428,8 +465,8 @@ function buildFestivalStage(cfg) {
   g.add(tag);
 
   g.userData = {
-    cfg, eqBars, speakers, beams, beamGroup, floorRings, lightL, lightR, bulbMat, balloons,
-    manualUntil: 0,
+    cfg, eqBars, eqMesh, speakers, beams, beamMesh, beamMat, beamGroup, floorRings, ringMesh,
+    lightL, lightR, bulbMat, balloons, manualUntil: 0,
   };
   return g;
 }
@@ -463,21 +500,29 @@ function buildSnackCart(label) {
   }
   // 暖黄招牌灯箱
   addBox(g, lemonMat, 0, 2.66, 0.62, 1.5, 0.34, 0.08);
-  // 袅袅蒸汽小球
+  // 袅袅蒸汽小球：4 颗共用 1 个透明 InstancedMesh
   const steams = [];
   const steamMat = mat(PALETTE.white, { transparent: true, opacity: 0.55 });
+  const steamMesh = new THREE.InstancedMesh(new THREE.SphereGeometry(0.11, 8, 6), steamMat, 4);
+  steamMesh.name = '小吃车蒸汽';
+  steamMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+  steamMesh.renderOrder = 1;
   for (let i = 0; i < 4; i++) {
-    const s = new THREE.Mesh(new THREE.SphereGeometry(0.11, 8, 6), steamMat);
+    const s = new THREE.Object3D();
     s.position.set(-0.4 + i * 0.26, 1.4 + i * 0.18, 0);
-    g.add(s);
+    s.updateMatrix();
+    steamMesh.setMatrixAt(i, s.matrix);
     steams.push(s);
   }
+  steamMesh.instanceMatrix.needsUpdate = true;
+  steamMesh.computeBoundingSphere();
+  g.add(steamMesh);
 
   const tag = nameTag(label, { compact: true, color: '#ffd43b', sub: '冰美式 / 手抓饼 / 烤冷面' });
   tag.position.y = 3.25;
   g.add(tag);
 
-  g.userData = { steams };
+  g.userData = { steams, steamMesh };
   return g;
 }
 
@@ -782,6 +827,82 @@ export function createActivitiesWorld({ scene, walk, obstacles, requestRender })
 
   // 构建所有轻量 3D 青春物料
   const totems = CHECKIN_STAMPS.map(stamp => placeAt(buildCheckinTotem(stamp), stamp.x, stamp.z));
+  // 所有打卡柱的动态宝石、星环、地面呼吸圈各用 1 个 InstancedMesh，每帧只更新实例矩阵
+  const totemFx = new THREE.Group();
+  totemFx.name = '打卡柱光效';
+  group.add(totemFx);
+  const totemGemMesh = new THREE.InstancedMesh(
+    new THREE.OctahedronGeometry(0.32, 0),
+    new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.32, metalness: 0.08, emissive: 0x222222, emissiveIntensity: 0.16 }),
+    totems.length
+  );
+  totemGemMesh.name = '打卡柱宝石';
+  totemGemMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+  totemGemMesh.frustumCulled = false;
+  const totemRingMesh = new THREE.InstancedMesh(
+    new THREE.TorusGeometry(0.52, 0.045, 8, 24),
+    new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.32, metalness: 0.08, emissive: 0x222222, emissiveIntensity: 0.16 }),
+    totems.length
+  );
+  totemRingMesh.name = '打卡柱星环';
+  totemRingMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+  totemRingMesh.frustumCulled = false;
+  const totemGroundMesh = new THREE.InstancedMesh(
+    new THREE.RingGeometry(0.9, 1.15, 24),
+    new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.55, side: THREE.DoubleSide }),
+    totems.length
+  );
+  totemGroundMesh.name = '打卡柱地面圈';
+  totemGroundMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+  totemGroundMesh.frustumCulled = false;
+  totems.forEach((totem, index) => {
+    const color = new THREE.Color(totem.userData.accentHex);
+    totemGemMesh.setColorAt(index, color);
+    totemRingMesh.setColorAt(index, color);
+    totemGroundMesh.setColorAt(index, color);
+  });
+  totemGemMesh.instanceColor.needsUpdate = true;
+  totemRingMesh.instanceColor.needsUpdate = true;
+  totemGroundMesh.instanceColor.needsUpdate = true;
+  totemFx.add(totemGemMesh, totemRingMesh, totemGroundMesh);
+  const totemDummyQ = new THREE.Quaternion(), totemDummyE = new THREE.Euler();
+  const totemDummyP = new THREE.Vector3(), totemDummyS = new THREE.Vector3();
+  const totemBaseM = new THREE.Matrix4(), totemLocalM = new THREE.Matrix4(), totemOutM = new THREE.Matrix4();
+  function updateTotems(t) {
+    for (let i = 0; i < totems.length; i++) {
+      const totem = totems[i];
+      totem.updateMatrix();
+      totemBaseM.copy(totem.matrix);
+      // 悬浮旋转宝石
+      totemDummyP.set(0, 2.42 + Math.sin(t * 2.2 + i) * 0.1, 0);
+      totemDummyE.set(0, t * 1.4 + i, 0);
+      totemDummyQ.setFromEuler(totemDummyE);
+      totemDummyS.set(1, 1, 1);
+      totemLocalM.compose(totemDummyP, totemDummyQ, totemDummyS);
+      totemOutM.multiplyMatrices(totemBaseM, totemLocalM);
+      totemGemMesh.setMatrixAt(i, totemOutM);
+      // 倾斜星环
+      totemDummyP.set(0, 2.42, 0);
+      totemDummyE.set(Math.PI * 0.38, 0, t * 1.1 + i, 'XYZ');
+      totemDummyQ.setFromEuler(totemDummyE);
+      totemLocalM.compose(totemDummyP, totemDummyQ, totemDummyS);
+      totemOutM.multiplyMatrices(totemBaseM, totemLocalM);
+      totemRingMesh.setMatrixAt(i, totemOutM);
+      // 地面呼吸光圈
+      const pulse = 1 + Math.sin(t * 2.5 + i) * 0.08;
+      totemDummyP.set(0, 0.04, 0);
+      totemDummyE.set(-Math.PI / 2, 0, 0);
+      totemDummyQ.setFromEuler(totemDummyE);
+      totemDummyS.set(pulse, pulse, 1);
+      totemLocalM.compose(totemDummyP, totemDummyQ, totemDummyS);
+      totemOutM.multiplyMatrices(totemBaseM, totemLocalM);
+      totemGroundMesh.setMatrixAt(i, totemOutM);
+    }
+    totemGemMesh.instanceMatrix.needsUpdate = true;
+    totemRingMesh.instanceMatrix.needsUpdate = true;
+    totemGroundMesh.instanceMatrix.needsUpdate = true;
+  }
+  updateTotems(0);
   const runArch = placeAt(buildRunArch(), PLAYGROUND_SPOTS.runStart.x, PLAYGROUND_SPOTS.runStart.z, PLAYGROUND_SPOTS.runStart.yaw);
   const penaltyArena = placeAt(buildPenaltyArena(), PLAYGROUND_SPOTS.penalty.x, PLAYGROUND_SPOTS.penalty.z, PLAYGROUND_SPOTS.penalty.yaw);
   const hoop = placeAt(buildBasketballHoop(), PLAYGROUND_SPOTS.hoop.x, PLAYGROUND_SPOTS.hoop.z, PLAYGROUND_SPOTS.hoop.yaw);
@@ -799,6 +920,12 @@ export function createActivitiesWorld({ scene, walk, obstacles, requestRender })
   const confetti = buildConfettiSystem(group);
 
   const staticProps = [...totems, runArch, penaltyArena, hoop, stage, pgSnack, gateSnack, noticeBoard, fleaMarket, bottleBox, ...festivalStages];
+  // 每个活动道具内部：先把不透明无贴图静态件烘焙成顶点色合并网格（普通/发光各一次绘制），
+  // 再把剩余同材质透明/贴图小件合并；动画节点（气球/灯球/彩旗/屏幕等）保持独立
+  for (const prop of staticProps) {
+    mergeBakedStatic(prop, { ignoreKeys: ['speakers'] });
+    mergeStaticGroup(prop);
+  }
   // 建立 propId -> 3D 对象与运行时坐标引用映射，支持后台 GLB 模型库实时调整位置、顶部介绍与名称颜色
   const propRegistry = new Map([
     ['flea-market', { obj: fleaMarket, spot: PLAYGROUND_SPOTS.fleaMarket, tagY: 4.05, box: [3.85, 1.55, 1.65] }],
@@ -855,6 +982,7 @@ export function createActivitiesWorld({ scene, walk, obstacles, requestRender })
       if (next) pushCollider(id, entry);
       else obstacles.remove(`act:${id}`);
     }
+    totemFx.visible = next;
     if (!next) beacon.visible = false;
     requestRender?.();
   }
@@ -914,17 +1042,25 @@ export function createActivitiesWorld({ scene, walk, obstacles, requestRender })
   }
 
   function syncStamps(stampsMap) {
-    for (const totem of totems) {
+    let gemChanged = false;
+    for (let i = 0; i < totems.length; i++) {
+      const totem = totems[i];
       const rec = stampsMap?.[totem.userData.stamp.id];
       const stamped = Boolean(rec?.firstAt);
       const gold = Boolean(rec?.goldAt);
       if (totem.userData.stamped !== stamped || totem.userData.gold !== gold) {
         totem.userData.stamped = stamped;
         totem.userData.gold = gold;
-        const m = gold ? totem.userData.goldMat : totem.userData.accentMat;
-        totem.userData.gem.material = m;
-        totem.userData.ring.material = m;
+        const color = new THREE.Color(gold ? totem.userData.goldHex : totem.userData.accentHex);
+        totemGemMesh.setColorAt(i, color);
+        totemRingMesh.setColorAt(i, color);
+        gemChanged = true;
       }
+    }
+    if (gemChanged) {
+      totemGemMesh.instanceColor.needsUpdate = true;
+      totemRingMesh.instanceColor.needsUpdate = true;
+      requestRender?.();
     }
   }
 
@@ -1045,9 +1181,28 @@ export function createActivitiesWorld({ scene, walk, obstacles, requestRender })
     requestRender();
   }
 
-  let acc = 0;
+  let acc = 0, propCullAt = 0;
   function tick(now, dt, hours = 12, { realEvening = false, playerPos = null } = {}) {
     acc += dt;
+    // 活动道具分散在操场/宿舍/图书馆，离玩家太远的整组连网格带标签一起隐藏，省下几十次绘制调用
+    if (now >= propCullAt) {
+      propCullAt = now + 180;
+      let px, pz;
+      if (playerPos && Number.isFinite(playerPos.x)) { px = playerPos.x; pz = playerPos.z; }
+      else {
+        try {
+          const localPos = twin.walk.model.worldToLocal(twin.walk.camera.position.clone());
+          px = localPos.x; pz = localPos.z;
+        } catch {}
+      }
+      const limit = twin?.touchMode ? 115 : 170;
+      for (const [, entry] of propRegistry) {
+        const obj = entry.obj;
+        if (!obj) continue;
+        const near = !Number.isFinite(px) || Math.hypot(obj.position.x - px, obj.position.z - pz) < limit;
+        obj.visible = propsVisible && near;
+      }
+    }
     // 前 12 秒内随分块地形流式加载自动校正一次高度
     if (regroundTicks < 6 && acc > regroundTicks * 2.2) {
       regroundTicks++;
@@ -1055,20 +1210,20 @@ export function createActivitiesWorld({ scene, walk, obstacles, requestRender })
     }
 
     const t = now * 0.001;
-    // 打卡柱悬浮旋转
-    for (let i = 0; i < totems.length; i++) {
-      const u = totems[i].userData;
-      u.gem.rotation.y = t * 1.4 + i;
-      u.gem.position.y = 2.42 + Math.sin(t * 2.2 + i) * 0.1;
-      u.ring.rotation.z = t * 1.1 + i;
-      const pulse = 1 + Math.sin(t * 2.5 + i) * 0.08;
-      u.groundRing.scale.set(pulse, pulse, 1);
-    }
+    // 打卡柱悬浮旋转（三个实例网格批量更新）
+    updateTotems(t);
 
     // 校园跑拱门三角旗轻晃
-    for (let i = 0; i < runArch.userData.flags.length; i++) {
-      runArch.userData.flags[i].rotation.z = Math.sin(t * 3.8 + i * 0.6) * 0.22;
+    const archFlags = runArch.userData.flags;
+    for (let i = 0; i < archFlags.length; i++) {
+      const flag = archFlags[i];
+      scratchObject.position.copy(flag.position);
+      scratchObject.rotation.set(Math.PI, 0, Math.sin(t * 3.8 + i * 0.6) * 0.22);
+      scratchObject.scale.set(1, 1, 1);
+      scratchObject.updateMatrix();
+      runArch.userData.flagMesh.setMatrixAt(i, scratchObject.matrix);
     }
+    runArch.userData.flagMesh.instanceMatrix.needsUpdate = true;
 
     // 点球靶心左右移动 + 射门球飞行动画
     penaltyArena.userData.targetRing.position.x = Math.sin(t * 1.9) * 1.3;
@@ -1120,22 +1275,29 @@ export function createActivitiesWorld({ scene, walk, obstacles, requestRender })
       const spBeat = showLive ? 1 + Math.abs(Math.sin(t * 8.0)) * 0.14 : 1;
       for (const sp of u.speakers) sp.scale.set(spBeat, spBeat, spBeat);
 
-      // LED 动态频谱条
+      // LED 动态频谱条（单实例网格批量更新）
       for (const bar of u.eqBars) {
         const h = showLive
           ? 0.65 + Math.abs(Math.sin(t * 6.5 + bar.phase) * Math.cos(t * 2.7 + bar.phase * 0.5)) * 2.7
           : 0.45 + Math.abs(Math.sin(t * 1.4 + bar.phase)) * 0.5;
-        bar.mesh.scale.y = h;
-        bar.mesh.position.y = 1.65 + h * 0.5;
+        scratchObject.position.set(bar.x, 1.65 + h * 0.5, -2.5);
+        scratchObject.rotation.set(0, 0, 0);
+        scratchObject.scale.set(1, h, 1);
+        scratchObject.updateMatrix();
+        u.eqMesh.setMatrixAt(bar.index, scratchObject.matrix);
       }
+      u.eqMesh.instanceMatrix.needsUpdate = true;
 
-      // 6 盏顶部摇头光束灯交叉扫射
+      // 6 盏顶部摇头光束灯交叉扫射（共用一份材质与一个实例网格）
       if (showLive) {
         for (const bm of u.beams) {
           bm.head.rotation.z = Math.sin(t * 1.45 + bm.idx * 0.85) * 0.58;
           bm.head.rotation.x = 0.28 + Math.cos(t * 1.15 + bm.idx * 0.7) * 0.25;
-          bm.beamMat.opacity = (isNight || realEvening ? 0.24 : 0.14) + Math.sin(t * 4 + bm.idx) * 0.05;
+          bm.head.updateMatrix();
+          u.beamMesh.setMatrixAt(bm.idx, bm.head.matrix);
         }
+        u.beamMat.opacity = (isNight || realEvening ? 0.24 : 0.14) + Math.sin(t * 4) * 0.04;
+        u.beamMesh.instanceMatrix.needsUpdate = true;
         // 气球缓缓升空
         for (const b of u.balloons) {
           if (!b.mesh.visible) {
@@ -1152,19 +1314,29 @@ export function createActivitiesWorld({ scene, walk, obstacles, requestRender })
 
       // 地面律动波纹环
       for (let i = 0; i < u.floorRings.length; i++) {
+        const ring = u.floorRings[i];
         const sc = showLive ? 1 + Math.sin(t * 4.2 - i * 0.9) * 0.14 : 1;
-        u.floorRings[i].scale.set(sc, sc, 1);
+        scratchObject.position.set(0, 0.06, 5.4);
+        scratchObject.rotation.set(-Math.PI / 2, 0, 0);
+        scratchObject.scale.set(ring.ratio * sc, ring.ratio * sc, 1);
+        scratchObject.updateMatrix();
+        u.ringMesh.setMatrixAt(ring.index, scratchObject.matrix);
       }
+      u.ringMesh.instanceMatrix.needsUpdate = true;
     }
 
     // 小吃车蒸汽
     for (const cart of [pgSnack, gateSnack]) {
+      const steamMesh = cart.userData.steamMesh;
       cart.userData.steams.forEach((s, idx) => {
         const p = (t * 0.8 + idx * 0.25) % 1;
         s.position.y = 1.35 + p * 0.9;
         const sc = 0.6 + p * 0.7;
         s.scale.set(sc, sc, sc);
+        s.updateMatrix();
+        steamMesh.setMatrixAt(idx, s.matrix);
       });
+      steamMesh.instanceMatrix.needsUpdate = true;
     }
 
     // 精工湖漂流瓶雕塑轻摇

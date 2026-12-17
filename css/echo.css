@@ -493,10 +493,6 @@
 .echo-pet-status dt {color:var(--quiet);font-size:.73rem}
 .echo-pet-status dd {margin:0;font-weight:750}
 
-#echo-film-reticle {
-  position:fixed;z-index:3;left:50%;top:50%;width:5px;height:5px;transform:translate(-50%,-50%);
-  border:1px solid #28374c;border-radius:50%;background:#fffdf8;pointer-events:none;
-}
 .echo-film-tools {
   position:fixed;z-index:6;right:var(--margin);bottom:var(--margin);width:min(262px,calc(100vw - 32px));
   padding:10px 12px;border:1px solid var(--rule);border-radius:12px;background:var(--hud);color:var(--paper);
@@ -510,9 +506,9 @@
 }
 .echo-film-tools button:hover {border-color:var(--blue)}
 .echo-film-tools kbd {min-width:15px;padding:1px 3px}
-.echo-camera-hidden :is(.echo-camera-hud,.echo-film-tools,#echo-film-reticle),
-.echo-camera-shot :is(.echo-film-tools,#echo-film-reticle),
-.echo-camera-photo :is(.echo-camera-hud,.echo-film-tools,#echo-film-reticle,.echo-tour-caption) {display:none!important}
+.echo-camera-hidden :is(.echo-camera-hud,.echo-film-tools),
+.echo-camera-shot :is(.echo-film-tools),
+.echo-camera-photo :is(.echo-camera-hud,.echo-film-tools,.echo-tour-caption) {display:none!important}
 .echo-tour-caption {
   position:fixed;z-index:5;left:clamp(22px,3.8vw,72px);bottom:clamp(26px,7.5vh,84px);
   color:#fff;font-family:"PingFang SC","Hiragino Sans GB","Microsoft YaHei",sans-serif;

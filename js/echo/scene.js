@@ -1,4 +1,4 @@
-import { makeContentModel } from './campus-content-model.js';
+import { makeContentModel } from './campus-content-model.js?v=20261217-jlu16';
 import * as T from 'three';
 import { PLACES, STORY_SITES } from './world.mjs';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
@@ -10,10 +10,12 @@ import {
 import { createFishingGear } from './fishing-gear.js';
 import { trackWorldLabel, attachScreenLabels, releaseWorldLabel } from './screen-labels.js';
 import { makeElectricScooter } from './electric-scooter.js';
-import { fx } from '../materialFx.js?v=20261217-jlu7';
+import { createScooterPool, makeParkedScooterAnchor } from './parked-scooters.js?v=20261217-jlu16';
+import { fx } from '../materialFx.js?v=20261217-jlu16';
 import { bikeModel, distantBikeModel } from './bicycle-model.js';
 import { findShoreCast, SHORE_FISHING_REACH } from './shore-cast.mjs';
 import { addContactShadow, addContactShadows, SHADOW_LIFT } from './contact-shadow.js';
+import { mergeStaticGroup, mergeBakedStatic } from '../static-merge.js?v=20261217-jlu16';
 
 const wood = new T.MeshStandardMaterial({color:0x845034,roughness:.86});
 const paper = new T.MeshStandardMaterial({color:0xe9dbad,roughness:.78});
@@ -196,6 +198,8 @@ async function addRoadsideBikes(group,walk,requestRender,visibility) {
       }
     }
     for (const mesh of drawMeshes) {
+      // 没有实例的 InstancedMesh 仍算一次绘制调用，藏掉
+      mesh.visible = mesh.count > 0;
       if (!mesh.count) continue;
       mesh.instanceMatrix.clearUpdateRanges();
       mesh.instanceMatrix.addUpdateRange(0,mesh.count*16);
@@ -296,13 +300,15 @@ export function createWorld({scene, camera, walk, requestRender, content, obstac
     const {x,z}=STORY_SITES[site];
     if (!walk.canLandAt({x,z})) continue;
     const prop=smallObject(kind);
+    mergeBakedStatic(prop);
+    mergeStaticGroup(prop);
     prop.name=site;
     warp(prop,x,z,bearing);
     group.add(prop);
     storyProps.push(prop);
   }
   for(const place of PLACES.filter(p=>p.bike)) {
-    const g=bikeModel();g.name=place.name+'借车点';addContactShadow(g,.85,2.15);const label=nameTag('借还自行车',{compact:true});label.position.y=1.55;label.scale.multiplyScalar(.70);g.add(label);
+    const g=bikeModel();mergeBakedStatic(g,{ignoreKeys:['steering','wheels','crank','pedals']});g.name=place.name+'借车点';addContactShadow(g,.85,2.15);const label=nameTag('借还自行车',{compact:true});label.position.y=1.55;label.scale.multiplyScalar(.70);g.add(label);
     const [x,z]=place.bike;group.add(g);parkBike(g,x,z,20);rack.set(place.id,g);
     syncVehicleCollider('bike:rack:'+place.id, g, true);
   }
@@ -314,20 +320,19 @@ export function createWorld({scene, camera, walk, requestRender, content, obstac
   ];
   const scooters = new T.Group();
   scooters.name = '校园电单车';
+  const scooterPool = createScooterPool(scooters);
   const scooterPoints=[];
   group.add(scooters);
   for (const [name, x, z, bearing, count] of scooterParking) {
     const yaw = T.MathUtils.degToRad(bearing);
     for (let i = 0; i < count; i++) {
-      const scooter = makeElectricScooter();
+      const scooter = makeParkedScooterAnchor(scooterPool, { name: name + '电单车 ' + (i + 1), shadowScale: [.74, 1.92] });
       const offset = i * 1.03;
-      scooter.name = name + '电单车 ' + (i + 1);
       const px=x+offset*Math.cos(yaw), pz=z-offset*Math.sin(yaw);
       scooters.add(scooter);
       parkBike(scooter,px,pz,bearing+180);
       const home={x:px,z:pz,y:scooter.position.y,yaw:scooter.rotation.y,pitch:scooter.rotation.x,roll:0};
       scooterPoints.push({...home,home,id:`scooter:${scooterPoints.length}`,scooter:true,mesh:scooter});
-      addContactShadow(scooter, .74, 1.92);
       syncVehicleCollider('bike:'+`scooter:${scooterPoints.length-1}`, scooter, true);
     }
   }
@@ -335,25 +340,29 @@ export function createWorld({scene, camera, walk, requestRender, content, obstac
   for(const point of content?.placements??[]) {
     if(point.kind!=='scooter'&&point.kind!=='bicycle') continue;
     const scooter=point.kind==='scooter';
-    const vehicle=scooter?makeElectricScooter():bikeModel();
+    const type=customTypes.get(point.type);
+    // 普通投放电单车与固定停放点共用实例池；带自定义外观的保留独立模型（等自定义模型异步替换）
+    const pooled=scooter&&!type;
+    const vehicle=pooled?makeParkedScooterAnchor(scooterPool,{name:point.name,shadowScale:[.8,2]}):(scooter?makeElectricScooter():bikeModel());
+    if(!pooled) mergeStaticGroup(vehicle);
     vehicle.name=point.name;
     scooters.add(vehicle);
     parkBike(vehicle,point.x,point.z,-point.bearing);
     const home={x:point.x,z:point.z,y:vehicle.position.y,yaw:vehicle.rotation.y,pitch:vehicle.rotation.x,roll:0};
-    const type=customTypes.get(point.type);
     const item={...home,home,id:point.id,scooter,mesh:vehicle,type};
     scooterPoints.push(item);
     if (type) {
       const visibleParts=vehicle.children.slice();
       void makeContentModel(type).then(({root})=>{
+        mergeStaticGroup(root);
         for (const child of visibleParts) child.visible=false;
         vehicle.add(root);
         requestRender();
       }).catch(error=>console.warn('投放车辆使用内置模型',error));
     }
-    addContactShadow(vehicle,.8,2);
+    if(!pooled) addContactShadow(vehicle,.8,2);
   }
-  const parked=bikeModel();parked.name='停放的自行车';const parkedShadow=addContactShadow(parked,.85,2.15);parked.visible=false;group.add(parked);
+  const parked=bikeModel();mergeBakedStatic(parked,{ignoreKeys:['steering','wheels','crank','pedals']});parked.name='停放的自行车';const parkedShadow=addContactShadow(parked,.85,2.15);parked.visible=false;group.add(parked);
   const stockVehicles=[...rack.values(),...scooterPoints.filter(point=>!point.type).map(point=>point.mesh),parked];
   const vehicleSphere=new T.Sphere();
   const viewBox=new T.Box3(), vehiclePadding=new T.Vector3();
@@ -373,6 +382,7 @@ export function createWorld({scene, camera, walk, requestRender, content, obstac
       viewBox.max.copy(vehicleSphere.center).add(vehiclePadding);
       if (view.occluded(viewBox)) view.hide(vehicle);
     }
+    scooterPool.update(view);
   });
   const movingBicycle=bikeModel({parked:false});
   const movingScooter=makeElectricScooter({parked:false});
@@ -411,12 +421,16 @@ export function createWorld({scene, camera, walk, requestRender, content, obstac
   const iceBikes=new Map();
   const droppedBikes=new Map();
   let boardsVisible=true, vehiclesVisible=true;
-  addRoadsideBikes(group,walk,requestRender,visibility)
+  const loadRoadsideBikes=()=>addRoadsideBikes(group,walk,requestRender,visibility)
     .then(result=>{
       roadside=result;
       if (!vehiclesVisible && roadside?.group) roadside.group.visible=false;
+      requestRender(3);
     })
     .catch(error=>console.warn('路边自行车未能加载',error));
+  // 手机：路边车是装饰性背景，延后 2.5 秒再建，避开进游戏头几秒的模型/合批高峰
+  if (document.documentElement.classList.contains('touch-campus-page')) setTimeout(loadRoadsideBikes,2500);
+  else loadRoadsideBikes();
 
   function nearbyRoadside(p) {
     if (!vehiclesVisible) return [];
@@ -449,7 +463,7 @@ export function createWorld({scene, camera, walk, requestRender, content, obstac
     if (moved) {
       mesh.position.set(point.x,point.y,point.z);
       mesh.rotation.set(point.pitch,point.yaw,point.roll,'YXZ');
-      mesh.userData.steering.rotation.y=0;
+      if (mesh.userData.steering) mesh.userData.steering.rotation.y=0;
       const shadow=mesh.children.find(child=>child.name==='接地阴影');
       if(shadow) shadow.visible=!point.roll;
       if(mesh.userData.stand) mesh.userData.stand.visible=!point.roll;
@@ -709,8 +723,8 @@ export function createWorld({scene, camera, walk, requestRender, content, obstac
     mesh.position.z=parking.z;
     mesh.position.y=walk.rideFloor;
     mesh.rotation.y=T.MathUtils.degToRad(-parking.bearing);
-    mesh.userData.steering.rotation.y=movingBike.userData.steering.rotation.y;
-    mesh.userData.wheels.forEach((wheel,i)=>{wheel.rotation.x=movingBike.userData.wheels[i].rotation.x;});
+    if (mesh.userData.steering && movingBike.userData.steering) mesh.userData.steering.rotation.y=movingBike.userData.steering.rotation.y;
+    mesh.userData.wheels?.forEach((wheel,i)=>{wheel.rotation.x=movingBike.userData.wheels?.[i]?.rotation.x ?? 0;});
     droppedBikes.set(parking.phase,{mesh,parking,speed,roadside:ridingShared,tip:0,crashSide,baseY:walk.rideFloor,fallSpeed:0,
       initialLean:mesh.rotation.z});
   }
@@ -790,7 +804,7 @@ export function createWorld({scene, camera, walk, requestRender, content, obstac
         if(walk.physics.clearAt(group.position.x+(x-a*.65*direction)*s,ground,group.position.z+(z-b*.65*direction)*s)) {
           mesh.position.x=parking.x=x;
           mesh.position.z=parking.z=z;
-          for(const wheel of mesh.userData.wheels) wheel.rotation.x-=travel/rig.radius;
+          for(const wheel of mesh.userData.wheels || []) wheel.rotation.x-=travel/rig.radius;
           bike.speed=speed*direction;
         } else bike.speed=0;
       }
@@ -820,8 +834,9 @@ export function createWorld({scene, camera, walk, requestRender, content, obstac
         continue;
       }
       bike.fallSpeed=0;
-      mesh.userData.steering.rotation.y=T.MathUtils.damp(mesh.userData.steering.rotation.y,0,10,dt);
-      const fit=wheelProfile(walk,parking.x,parking.z,yaw,mesh.userData.steering.rotation.y,floor,rig,.16);
+      if (mesh.userData.steering) mesh.userData.steering.rotation.y=T.MathUtils.damp(mesh.userData.steering.rotation.y,0,10,dt);
+      const steerAngle=mesh.userData.steering?.rotation.y ?? 0;
+      const fit=wheelProfile(walk,parking.x,parking.z,yaw,steerAngle,floor,rig,.16);
       mesh.position.y=fit.center;
       mesh.rotation.x=fit.pitch;
       if(!bike.speed) {

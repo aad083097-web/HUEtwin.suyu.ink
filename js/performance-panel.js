@@ -3,8 +3,9 @@ import {createUpload} from './perf-upload.js?v=20261216-metrics1';
 import {comparisonText} from './perf-analysis.mjs?v=20261216-mobile1';
 import {frameSummary as summary,bottleneck,STAGES,GAME_PARTS} from './perf-metrics.mjs?v=20261216-metrics1';
 import * as T from 'three';
+import { isBuildingMesh } from './campusBatches.js?v=20261217-jlu17';
 // Temporary tests leave saved graphics preferences unchanged.
-const names={grass:'草地',trees:'树木植被',buildings:'建筑',mirror:'水面倒影',waves:'波浪起伏',shadow:'阴影更新',lamps:'路灯',post:'后期处理',actors:'人物动物',floor:'地下底板'};
+const names={grass:'草地',trees:'树木植被',buildings:'建筑',activities:'活动与服务',mirror:'水面倒影',waves:'波浪起伏',shadow:'阴影更新',lamps:'路灯',post:'后期处理',actors:'人物动物',floor:'地下底板'};
 const defaults=['floor'];
 const fmt=v=>Number.isFinite(v)?v.toFixed(1):'—';
 const stageLabels={main:'主场景',shadow:'阴影',mirror:'倒影',post:'后期'};
@@ -322,16 +323,22 @@ export function createMonitor({renderer,scene,model,plants,campusGrass,bottom,ni
     }
     change(renderer.info,'autoReset',false);
     renderer.info.reset();
+    const grassGroup = g => /风动草地|lawn-blades|JLU 草簇/.test(g?.name || '');
     if(off.has('grass')){
       change(campusGrass?.group,'visible',false);
-      for(const p of plants)if(p.group?.name==='lawn-blades')change(p.group,'visible',false);
+      change(scene.getObjectByName('JLU · 风动草地'),'visible',false);
+      for(const p of plants)if(grassGroup(p.group))change(p.group,'visible',false);
     }
-    if(off.has('trees'))for(const p of plants)if(p.group?.name!=='lawn-blades')change(p.group,'visible',false);
-    if(off.has('actors'))for(const name of ['校园回声人物','校园动物'])change(scene.getObjectByName(name),'visible',false);
+    if(off.has('trees'))for(const p of plants)if(!grassGroup(p.group))change(p.group,'visible',false);
+    if(off.has('actors'))for(const name of ['校园回声人物','校园动物','JLU · 校园人流','JLU · 精工湖黑天鹅','校园电单车'])change(scene.getObjectByName(name),'visible',false);
+    if(off.has('activities')){
+      for(const name of ['campus-activities-world','校园服务点与交通','划船水波纹'])change(scene.getObjectByName(name),'visible',false);
+      for(const child of scene.children)if(/^精工湖划艇 /.test(child.name))change(child,'visible',false);
+    }
     if(off.has('buildings'))model.traverseVisible(o=>{
       if(!o.isMesh||o.userData.isWater)return;
       const m=o.material;
-      if(m?.defines?.IS_WINDOW_GLASS!==undefined||/砖墙|屋面|幕墙|墙面|窗框|学院楼|内嵌窗|玻璃|石材|金属 1/.test(m?.name))change(o,'visible',false);
+      if(o.userData.building===true||m?.defines?.IS_WINDOW_GLASS!==undefined||isBuildingMesh(o)||/砖墙|屋面|幕墙|墙面|窗框|学院楼|内嵌窗|玻璃|石材|金属 1/.test(m?.name))change(o,'visible',false);
     });
     if(off.has('lamps'))change(night?.group,'visible',false);
     if(off.has('shadow'))env.sun.shadow.needsUpdate=false;

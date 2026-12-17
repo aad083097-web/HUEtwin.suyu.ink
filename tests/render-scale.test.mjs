@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { fullHDScale, drawScaleFor, drawMegapixels, DESKTOP_RATIO_CAP } from '../js/render-scale.mjs';
+import { viewportScale, drawScaleFor, drawMegapixels, DESKTOP_RATIO_CAP } from '../js/render-scale.mjs';
 
 const px = (scale, w, h) => Math.round(scale * w) * Math.round(scale * h) / 1e6;
 
@@ -53,9 +53,16 @@ test('自适应分辨率是最后的乘数，下限 0.65 时仍是清晰可读�
   assert.equal(drawMegapixels(low, 1440, 900), 0.79);
 });
 
-test('超高清限制横屏、竖屏与超宽屏最大缓冲尺寸', () => {
-  assert.equal(fullHDScale(3840,2160), .5);
-  assert.equal(fullHDScale(2160,3840), .5);
-  assert.equal(fullHDScale(3840,1600), .5);
-  assert.equal(fullHDScale(2560,1600), .675);
+test('可见窗口短边 × 像素比与档位取小，横竖屏一致，超宽屏不限长边', () => {
+  for (const [w,h,dpr,expected] of [
+    [1307,1361,1.6,[480,720,1080,1440]],
+    [393,852,3,[480,720,1080,1179]],
+    [393,852,2,[480,720,786,786]],
+    [396,412,1,[396,396,396,396]],
+    [3840,1080,1,[480,720,1080,1080]],
+    [3840,1600,1,[480,720,1080,1440]],
+  ]) for (const [x,y] of [[w,h],[h,w]]) {
+    assert.deepEqual([480,720,1080,1440].map(t=>Math.floor(Math.min(x,y)*viewportScale(x,y,dpr,t))),expected);
+  }
+  assert.equal(viewportScale(6000,1600,2,1440,4096),4096/6000);
 });

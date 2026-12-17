@@ -1,11 +1,12 @@
 // 3D 墙面/地面贴字网格（编辑端与游戏端共用，确保 1:1 一致）
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 
 const UP = new THREE.Vector3(0, 1, 0);
 const FWD = new THREE.Vector3(0, 0, 1);
 
-/** 根据贴字参数生成带透明背景的 CanvasTexture 平面 */
-export function createTextDecalMesh(point) {
+/** 根据贴字参数绘制透明背景画布，返回画布与米制尺寸 */
+function drawTextDecal(point) {
   const raw = String(point.text || point.name || '校园回声').trim() || '校园回声';
   const dir = point.direction === 'v' ? 'v' : 'h';
   const color = /^#[0-9a-fA-F]{6}$/.test(point.color || '') ? point.color : '#ffffff';
@@ -57,13 +58,19 @@ export function createTextDecalMesh(point) {
     ctx.fillText(lines[i], w / 2, startY + i * lineH);
   }
 
+  const worldH = (h / px) * fontSizeM * 0.72;
+  const worldW = worldH * (w / h);
+  return { canvas, w, h, worldW, worldH, name: raw.slice(0, 12) };
+}
+
+/** 根据贴字参数生成带透明背景的 CanvasTexture 平面 */
+export function createTextDecalMesh(point) {
+  const { canvas, w, h, worldW, worldH, name } = drawTextDecal(point);
   const texture = new THREE.CanvasTexture(canvas);
   texture.colorSpace = THREE.SRGBColorSpace;
   texture.anisotropy = 4;
   texture.needsUpdate = true;
 
-  const worldH = (h / px) * fontSizeM * 0.72;
-  const worldW = worldH * (w / h);
   const geo = new THREE.PlaneGeometry(worldW, worldH);
   const mat = new THREE.MeshBasicMaterial({
     map: texture,
@@ -78,10 +85,90 @@ export function createTextDecalMesh(point) {
   mesh.renderOrder = 5;
 
   const group = new THREE.Group();
-  group.name = `贴字 · ${raw.slice(0, 12)}`;
+  group.name = `贴字 · ${name}`;
   group.add(mesh);
   applyTextDecalTransform(group, point);
   return group;
+}
+
+/**
+ * 把一批投放贴字合成到 1~2 张图集里，共用一份透明材质和一次绘制；
+ * 几何体坐标与 createTextDecalMesh 的 group 等价（直接加到 staticContent）。
+ */
+export function createTextDecalBatch(points, { pageWidth = 2048, pageHeight = 4096 } = {}) {
+  if (!points?.length) return [];
+  const items = points.map(point => {
+    const info = drawTextDecal(point);
+    const probe = new THREE.Group();
+    applyTextDecalTransform(probe, point);
+    probe.updateMatrix();
+    return { ...info, matrix: probe.matrix.clone() };
+  });
+  const pages = [];
+  const newPage = () => ({ items: [], x: 0, y: 0, rowH: 0, w: 0, h: 0 });
+  for (const item of items) {
+    let page = pages[pages.length - 1];
+    if (!page) page = pages[pages.length] = newPage();
+    if (page.x + item.w > pageWidth) {
+      page.x = 0;
+      page.y += page.rowH;
+      page.rowH = 0;
+    }
+    if (page.y + item.h > pageHeight) {
+      page = pages[pages.length] = newPage();
+    }
+    page.items.push({ ...item, ox: page.x, oy: page.y });
+    page.x += item.w;
+    page.rowH = Math.max(page.rowH, item.h);
+    page.w = Math.max(page.w, page.x);
+    page.h = Math.max(page.h, page.y + item.h);
+  }
+  const groups = [];
+  for (const page of pages) {
+    const width = Math.max(1, Math.ceil(page.w));
+    const height = Math.max(1, Math.ceil(page.h));
+    const canvas = document.createElement('canvas');
+    canvas.width = width;
+    canvas.height = height;
+    const ctx = canvas.getContext('2d');
+    const geometries = [];
+    for (const item of page.items) {
+      ctx.drawImage(item.canvas, item.ox, item.oy);
+      const geometry = new THREE.PlaneGeometry(item.worldW, item.worldH);
+      const uv = geometry.attributes.uv;
+      for (let i = 0; i < uv.count; i++) {
+        const u = uv.getX(i), v = uv.getY(i);
+        uv.setXY(i, (item.ox + u * item.w) / width, 1 - (item.oy + (1 - v) * item.h) / height);
+      }
+      uv.needsUpdate = true;
+      geometry.applyMatrix4(item.matrix);
+      geometries.push(geometry);
+    }
+    const merged = mergeGeometries(geometries, false);
+    for (const geometry of geometries) geometry.dispose();
+    if (!merged) continue;
+    merged.computeBoundingSphere();
+    const texture = new THREE.CanvasTexture(canvas);
+    texture.colorSpace = THREE.SRGBColorSpace;
+    texture.anisotropy = 4;
+    texture.needsUpdate = true;
+    const material = new THREE.MeshBasicMaterial({
+      map: texture,
+      transparent: true,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+      polygonOffset: true,
+      polygonOffsetFactor: -2,
+      polygonOffsetUnits: -4,
+    });
+    const mesh = new THREE.Mesh(merged, material);
+    mesh.renderOrder = 5;
+    const group = new THREE.Group();
+    group.name = `贴字批量 · ${page.items.length}`;
+    group.add(mesh);
+    groups.push(group);
+  }
+  return groups;
 }
 
 export function applyTextDecalTransform(group, point, fallbackGround = 0) {

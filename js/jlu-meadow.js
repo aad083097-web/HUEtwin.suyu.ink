@@ -63,6 +63,7 @@ function tuftGeometry(bladeCount = 10, widthScale = 1, heightScale = 1) {
 
 // 各档近景草簇覆盖半径 / 网格步距（越大越密）：[radius, step]
 import { artMode } from './campus-art.js';
+import { fx } from './materialFx.js?v=20261217-jlu17';
 const MEADOW_SHAPE = {
   low:       { mobile: [17, .44], desktop: [22, .44] },
   balanced:  { mobile: [19, .40], desktop: [23, .42] },
@@ -75,13 +76,13 @@ const MEADOW_SHAPE = {
 // overlap：后一层从上一层覆盖半径的 72% 处就开始长，保证交接处没有空带。
 const LOD = {
   desktop: {
-    midR: 2.7, midStep: 2.9, farR: 8.4, farStep: 8.0, overlap: .72, grow: .22, outerFade: .78,
-    blades: [15, 8, 5], width: [1, 1.75, 2.5], height: [1, 1.02, 1.10],
+    midR: 2.7, midStep: 3.2, farR: 8.4, farStep: 11, overlap: .72, grow: .22, outerFade: .78,
+    blades: [15, 7, 3], width: [1, 1.75, 2.5], height: [1, 1.02, 1.10],
     midSize: [1.15, .55], farSize: [1.90, .75],
   },
   mobile: {
-    midR: 2.2, midStep: 3.0, farR: 7.0, farStep: 9.0, overlap: .72, grow: .22, outerFade: .78,
-    blades: [11, 6, 4], width: [1, 1.85, 2.7], height: [1, 1.02, 1.10],
+    midR: 2.2, midStep: 3.4, farR: 7.0, farStep: 12, overlap: .72, grow: .22, outerFade: .78,
+    blades: [11, 5, 3], width: [1, 1.85, 2.7], height: [1, 1.02, 1.10],
     midSize: [1.20, .55], farSize: [1.95, .75],
   },
 };
@@ -128,7 +129,8 @@ export function createJluMeadow(heightAt, surfaceAt, waterAt, { mobile = false, 
 
   const shared = {
     uJluGrassTime: { value: 0 },
-    uJluDay: { value: 1 },
+    uJluDay: fx.uDay,
+    uGrassCure: fx.uGrassCure, uWinterCover: fx.uWinterCover, uSnow: fx.uSnow,
     uMeadowCam: { value: new THREE.Vector2() },
     uMeadowShade: { value: new THREE.Vector2(baseShape.nearR * .95, baseShape.nearR * 2.8) },
   };
@@ -142,7 +144,7 @@ export function createJluMeadow(heightAt, surfaceAt, waterAt, { mobile = false, 
       shader.vertexShader = shader.vertexShader
         .replace('#include <common>', `#include <common>
           uniform float uJluGrassTime;
-          uniform float uCampusArt;
+          uniform float uCampusArt, uGrassCure, uWinterCover, uSnow;
           uniform vec2 uMeadowCam;
           uniform vec2 uMeadowShade;
           uniform vec4 uMeadowLod;
@@ -170,6 +172,13 @@ export function createJluMeadow(heightAt, surfaceAt, waterAt, { mobile = false, 
             vColor.rgb *= vec3(.96,1.,1.23);
           }
           {
+            // 在日漫调色与远景染色之后统一枯黄，积雪压低草丛并盖住叶根。
+            float snow = max(uWinterCover,uSnow);
+            float tip = smoothstep(.05,.95,aTip);
+            vec3 straw = mix(vec3(.20,.113,.036),vec3(.82,.58,.215),tip);
+            vColor.rgb = mix(vColor.rgb,straw,smoothstep(.0,.9,uGrassCure));
+            transformed.y *= 1.-.81*snow;
+            vColor.rgb = mix(vColor.rgb,vec3(.85,.91,.99),smoothstep(.0,.68,snow-.74*tip));
             vec2 mwRoot = vec2(0.0);
             #ifdef USE_INSTANCING
               mwRoot = instanceMatrix[3].xz;
@@ -184,10 +193,12 @@ export function createJluMeadow(heightAt, surfaceAt, waterAt, { mobile = false, 
             transformed.xz += vec2(.056, -.032) * aTip * (wave * .78 + .25) * mwLod;
           }`);
       shader.fragmentShader = shader.fragmentShader
-        .replace('#include <common>', '#include <common>\nvarying float vGrassTip;\nuniform float uJluDay;')
+        .replace('#include <common>', '#include <common>\nvarying float vGrassTip;\nuniform float uJluDay, uWinterCover, uSnow;')
         .replace('#include <emissivemap_fragment>', /* glsl */ `#include <emissivemap_fragment>
           // 背光透光：与 JLU blade.gdshader 的 BACKLIGHT 同向的暖绿透光（只在白天）
-          totalEmissiveRadiance += diffuseColor.rgb * vec3(1.24, 1.0, .47) * .17 * smoothstep(.15, .95, vGrassTip) * uJluDay;`);
+          totalEmissiveRadiance += diffuseColor.rgb * vec3(1.24, 1.0, .47) * .17 * smoothstep(.15, .95, vGrassTip) * uJluDay;
+          float frost = smoothstep(.0,.68,max(uSnow,uWinterCover)-.74*smoothstep(.05,.95,vGrassTip));
+          totalEmissiveRadiance += vec3(.43,.50,.59)*frost*uJluDay;`);
     };
     mat.customProgramCacheKey = () => 'jlu-meadow-lod';
     return mat;
@@ -204,7 +215,7 @@ export function createJluMeadow(heightAt, surfaceAt, waterAt, { mobile = false, 
     const mat = makeMaterial(lodUniform);
     const target = new THREE.InstancedMesh(geometries[i], mat, caps[i]);
     target.name = i === 0 ? 'JLU 草簇' : i === 1 ? 'JLU 草簇 · 中景' : 'JLU 草簇 · 远景';
-    target.frustumCulled = false;
+    target.frustumCulled = true;
     target.count = 0;
     target.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
     target.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(caps[i] * 3), 3);
@@ -309,8 +320,11 @@ export function createJluMeadow(heightAt, surfaceAt, waterAt, { mobile = false, 
       }
     }
     target.count = count;
+    // 实例数为 0 的 InstancedMesh 仍会被提交成一次绘制调用，直接藏起来省掉
+    target.visible = count > 0;
     target.instanceMatrix.needsUpdate = true;
     if (target.instanceColor) target.instanceColor.needsUpdate = true;
+    if (count > 0 && typeof target.computeBoundingSphere === 'function') target.computeBoundingSphere();
     layer.lastX = pos.x;
     layer.lastZ = pos.z;
     layer.lastBuild = performance.now();
@@ -327,7 +341,7 @@ export function createJluMeadow(heightAt, surfaceAt, waterAt, { mobile = false, 
     // 相机抬到很高的航拍视角时细草叶不足一个像素，藏起来交给地表草皮
     const height = heightAt(pos.x, pos.z);
     if (height !== undefined && pos.y - height > 40) {
-      for (const layer of layers) { layer.mesh.count = 0; layer.ready = true; layer.lastX = Infinity; layer.lastBuild = -Infinity; }
+      for (const layer of layers) { layer.mesh.count = 0; layer.mesh.visible = false; layer.ready = true; layer.lastX = Infinity; layer.lastBuild = -Infinity; }
       stats.count = stats.nearCount = stats.midCount = stats.farCount = 0;
       ready = true;
       return;
@@ -347,7 +361,7 @@ export function createJluMeadow(heightAt, surfaceAt, waterAt, { mobile = false, 
     const height = heightAt(pos.x, pos.z);
     if (height !== undefined && pos.y - height > 40) {
       if (layers[0].mesh.count || layers[1].mesh.count || layers[2].mesh.count) {
-        for (const layer of layers) { layer.mesh.count = 0; layer.lastX = Infinity; layer.lastBuild = -Infinity; }
+        for (const layer of layers) { layer.mesh.count = 0; layer.mesh.visible = false; layer.lastX = Infinity; layer.lastBuild = -Infinity; }
         stats.count = stats.nearCount = stats.midCount = stats.farCount = 0;
         return true;
       }
@@ -394,9 +408,8 @@ export function createJluMeadow(heightAt, surfaceAt, waterAt, { mobile = false, 
 
   return {
     group, update, setQuality,
-    tickWind(t, day) {
+    tickWind(t) {
       shared.uJluGrassTime.value = t;
-      if (Number.isFinite(day)) shared.uJluDay.value = day;
       return true;
     },
     get count() { return layers[0].mesh.count + layers[1].mesh.count + layers[2].mesh.count; },

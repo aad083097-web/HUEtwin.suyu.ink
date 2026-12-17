@@ -1,47 +1,21 @@
-// 绘制比例（drawingBuffer 相对 CSS 尺寸的倍数）的唯一算法。单独放一个文件是为了能脱开
-// three 单独测：这台机器上「高画质为什么卡」就是它算错了。
-//
-// 规则：
-//   · 桌面四档都按「内部像素预算」出图：流畅短边 400 / 长边 866，均衡 480 / 1040，
-//     高画质 576 / 1248，超高清 720 / 1560（参数见 quality-tiers.mjs）。再交给浏览器放大。
-//   · 桌面永远不超过设备像素比（不无意义超采样），也不超过 1.25×；
-//   · 手机高画质顶到设备原生（长边 1440 封顶），其余严格按短边目标；
-//   · 自适应分辨率（resolution 下限到上限）作为最后的乘数，让弱机保住帧率。
-import { QUALITY, tierOf } from './quality-tiers.mjs';
+import { QUALITY } from './quality-tiers.mjs';
 
-export const MODE_SHORT_SIDE = {
-  low: QUALITY.low.shortSide,
-  balanced: QUALITY.balanced.shortSide,
-  high: QUALITY.high.shortSide,
-  uhd: QUALITY.uhd.shortSide,
-};
-export const MODE_MAX_LONG = {
-  low: QUALITY.low.maxLong,
-  balanced: QUALITY.balanced.maxLong,
-  high: QUALITY.high.maxLong,
-  uhd: QUALITY.uhd.maxLong,
-};
+// 全局渲染缩放：在目标短边预算基础上再按 75% 绘制（等效像素量 56%），
+export const RENDER_RESOLUTION = 0.75;
 
-/** 按目标短边查到该档的长边预算上限（米/像素）；未知目标返回 Infinity。 */
-export function maxLongForShortSide(shortSide) {
-  for (const tier of Object.values(QUALITY)) {
-    if (tier.shortSide === shortSide) return tier.maxLong;
-  }
-  return Infinity;
+export const MODE_SHORT_SIDE = Object.fromEntries(Object.entries(QUALITY).map(([k,v])=>[k,v.shortSide]));
+
+// 游戏按可见视口的物理像素绘制。长边随比例变化，只有 GPU 尺寸限制可再缩小。
+export function viewportScale(width, height, dpr, target, maxBuffer = Infinity) {
+  const short = Math.min(width,height);
+  if (!(short > 0)) return 1;
+  const pixels = Math.min(target, Math.floor(short * (dpr > 0 ? dpr : 1)));
+  // Three.js 对画布尺寸向下取整，避免 1440 因浮点误差变成 1439。
+  const scale = (Math.max(1,pixels) + 1e-8) / short;
+  return Math.min(scale,maxScaleForBuffer(maxBuffer,width,height));
 }
 
-/** 长边像素上限换算成绘制比例上限（背景像素 / CSS 长边）。 */
-export function longSideScale(maxLong, width, height) {
-  const longSide = Math.max(width, height);
-  if (!(maxLong > 0) || !(longSide > 0)) return Infinity;
-  return maxLong / longSide;
-}
-
-// 横竖屏均保持宽高比，超宽屏也不超过全高清像素预算。
-export function fullHDScale(width, height) {
-  return Math.min(1080 / Math.min(width, height), 1920 / Math.max(width, height));
-}
-
+// 独立三维小地图保留自己的绘制预算。
 export const DESKTOP_RATIO_CAP = 1.25;
 
 // three 会向下取整绘制缓冲尺寸，短边目标要向上取整，否则 1080 会变成 1079
@@ -83,9 +57,4 @@ export function maxScaleForBuffer(maxBuf, cssWidth, cssHeight) {
   const longSide = Math.max(cssWidth, cssHeight);
   if (!(longSide > 0) || !(maxBuf > 0)) return Infinity;
   return maxBuf / longSide;
-}
-
-/** 该档长边预算上限（按档位名）。 */
-export function maxLongForMode(mode) {
-  return tierOf(mode).maxLong;
 }

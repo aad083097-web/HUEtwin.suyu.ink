@@ -7,26 +7,26 @@
 import './fog.js?v=20261216-snow9';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
-import { loadCampus, LIBRARY_PLAZA_LAWN } from './model.js?v=20261217-jlu7';
+import { loadCampus, LIBRARY_PLAZA_LAWN } from './model.js?v=20261217-jlu17';
 import { applyRoadSurfaces } from './road-surfaces.js?v=20261216-midsummer4';
 import { loadGroundMaps } from './pureNatureAssets.js?v=20261211-lakeside';
 import { applyPureSurfaces, PURE_WATER, shapeCampusLake } from './pureNatureSurfaces.js?v=20261216-midsummer3';
 import { createPlantGround } from './plantGround.js?v=20261215-snow2';
 import { looksLawn } from './lawn-surface.mjs?v=20261215-snow';
-import { fx } from './materialFx.js?v=20261217-jlu7';
+import { fx } from './materialFx.js?v=20261217-jlu17';
 import { createTrees } from './trees.js';
 import { spaceCampusTrees } from './tree-spacing.mjs';
 import { addCampusHedges, isHedgePlaceholder } from './campusHedges.js?v=20261215-snow';
 import { createNight, createSurfaceHeight } from './night.js?v=20261215-snow2';
 import { createGrass } from './grass.js';
 import { isPlaygroundInfieldMesh } from './playground-surfaces.mjs';
-import { makeContentModel } from './echo/campus-content-model.js';
+import { makeContentModel } from './echo/campus-content-model.js?v=20261217-jlu17';
 // 和游戏前端同一套「内部像素预算」：编辑器不再按 devicePixelRatio×2 出图，
 // 否则 Retina 上一帧就是 5MP＋，改一个投放点都要重画整张地图。
 import { drawScaleFor } from './render-scale.mjs?v=20261215-snow';
 import { bikeModel } from './echo/bicycle-model.js';
 import { makeElectricScooter } from './echo/electric-scooter.js';
-import { createTextDecalMesh } from './text-decal.js';
+import { createTextDecalMesh } from './text-decal.js?v=20261217-jlu17';
 
 const DEFAULT_MANIFEST = './models/campus-blocks/manifest-campus-stream-original.json';
 const DEFAULT_TREES = './js/data/trees.json';

@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import {fx} from './materialFx.js?v=20261217-jlu7';
+import {fx} from './materialFx.js?v=20261217-jlu17';
 
 // 岸景只读初始模型的几何，避免流式立面加载/卸载时倒影切换。
 // 建筑和山体合批，树冠按游戏里的种植点实例化，天空复用当前天气。
@@ -23,9 +23,9 @@ export function createLakeSilhouette(model, bounds, trees, sky, terrain, roadMir
     if (!g.boundingBox) g.computeBoundingBox();
     box.copy(g.boundingBox).applyMatrix4(matrixWorld);
     if (!box.intersectsBox(limit) || box.max.y < bounds.max.y + 3 * model.scale.y) return;
-    const isGlass = glassMat ? 1 : 0;
+    const isGlass = glassMat ? 1 : hill ? -1 : 0;
     const brickTex = m.map && /陶砖|砖墙|陶板/.test(m.name);
-    const color = hill ? green : isGlass ? glass : brickTex ? brick : m.color;
+    const color = hill ? green : glassMat ? glass : brickTex ? brick : m.color;
     const pos = g.attributes.position, index = g.index?.array;
     const remap = new Int32Array(pos.count).fill(-1);
     const vertex = (i,v) => {
@@ -59,7 +59,7 @@ export function createLakeSilhouette(model, bounds, trees, sky, terrain, roadMir
   const scale = model.scale.x || 1;
   const material = new THREE.ShaderMaterial({
     vertexColors:true, side:THREE.DoubleSide,
-    uniforms:{day:fx.uDay, night:fx.uNight, tint:fx.uLightTint, sun:fx.uBuildingSunDir, mist:fx.uWindowHorizon, uScale:{value:scale}},
+    uniforms:{cure:fx.uGrassCure, snow:fx.uSnow, day:fx.uDay, night:fx.uNight, tint:fx.uLightTint, sun:fx.uBuildingSunDir, mist:fx.uWindowHorizon, uScale:{value:scale}},
     vertexShader: /* glsl */ `
       attribute float aKind;
       varying vec3 shade, place;
@@ -71,7 +71,7 @@ export function createLakeSilhouette(model, bounds, trees, sky, terrain, roadMir
         #ifdef USE_INSTANCING
           place = (instanceMatrix * vec4(position,1.)).xyz;
           shade = instanceColor;
-          vKind = 0.;
+          vKind = -2.;
         #endif
         gl_Position = projectionMatrix * viewMatrix * vec4(place,1.);
       }`,
@@ -79,11 +79,16 @@ export function createLakeSilhouette(model, bounds, trees, sky, terrain, roadMir
       varying vec3 shade, place;
       varying float vKind;
       uniform vec3 tint, sun, mist;
-      uniform float day, night, uScale;
+      uniform float day, night, uScale, cure, snow;
       void main() {
         vec3 n = normalize(cross(dFdx(place),dFdy(place)));
         float lit = max(0.,dot(n,sun));
-        vec3 c = shade * tint * (.12 + day * (.50 + .72 * lit));
+        vec3 base = shade;
+        if (vKind < -.5) {
+          base = mix(base, vKind < -1.5 ? vec3(.43,.18,.038) : vec3(.42,.31,.105),cure);
+          base = mix(base,vec3(.82,.89,.97),smoothstep(.02,.8,snow)*(vKind < -1.5 ? .52 : 1.));
+        }
+        vec3 c = base * tint * (.12 + day * (.50 + .72 * lit));
         ${roadMirror ? 'c += (vec3(.023,.027,.057) + shade*vec3(.30,.25,.28))*night;' : ''}
         if (vKind > .5) {
           // 夜晚倒影窗户与上方真实楼体保持一致：未亮灯玻璃压暗，仅约 32% 房间柔和亮灯，不再整面反白发亮

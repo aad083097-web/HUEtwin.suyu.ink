@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { FBXLoader } from 'three/addons/loaders/FBXLoader.js';
-import { fx, patchMaterial } from './materialFx.js?v=20261217-jlu7';
-import { fadeWithDistance } from './pureNaturePlants.js?v=20261217-jlu7';
+import { fx, patchMaterial } from './materialFx.js?v=20261217-jlu17';
+import { fadeWithDistance } from './pureNaturePlants.js?v=20261217-jlu17';
 
 const ROOT = new URL('../assets/meadow/', import.meta.url);
 // 只留红花（Flower01）与黄花（Flower07）：白雏菊/白穗（Flower05、Flower09）和蓝紫的兰花（Flower03）都去掉了

@@ -29,7 +29,7 @@
   <link rel="preload" as="image" href="./assets/campus-echo-cover-v2.jpg" fetchpriority="high" />
   <link rel="stylesheet" href="./css/style.css?v=20261202r" />
   <link rel="stylesheet" href="./css/echo.css?v=20261217-graphics3" />
-  <link rel="stylesheet" href="./css/echo-jlu.css?v=20261217-jlu7" />
+  <link rel="stylesheet" href="./css/echo-jlu.css?v=20261217-jlu17" />
   <link rel="stylesheet" href="./css/opening.css?v=20261206-scene-fixes" />
   <script>
     const mobileControls = /Android|iPhone|iPad|iPod/i.test(navigator.userAgent) ||
@@ -158,7 +158,7 @@
       document.getElementById('opening-rotate').hidden=!landscape;
       if(entryMode==='play') openingAudio();
       announce(landscape?'campus-rotation-guide-visible':'campus-entry-visible');
-      import('./js/main.js?v=20261217-graphics3').catch(error=>{
+      import('./js/main.js?v=20261217-winter1').catch(error=>{
         console.error('[校园入口]',error);
         if(!document.querySelector('.fatal')) showOpeningError();
       });

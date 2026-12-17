@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url';
 const ROOT = fileURLToPath(new URL('../', import.meta.url));
 const file = path => join(ROOT, path);
 
-test('JLU 学生模型是含 21 根骨骼的原始导出网格', () => {
+test('JLU 学生模型是含 21 根骨骼的减面导出网格', () => {
   const path = file('assets/jlu/npc/jlu-student.glb');
   assert.ok(existsSync(path), '缺少 assets/jlu/npc/jlu-student.glb');
   const buf = readFileSync(path);
@@ -23,7 +23,9 @@ test('JLU 学生模型是含 21 根骨骼的原始导出网格', () => {
   }
   const attrs = json.meshes[0].primitives[0].attributes;
   assert.ok(attrs.POSITION !== undefined && attrs.COLOR_0 !== undefined && attrs.JOINTS_0 !== undefined);
-  assert.ok(statSync(path).size > 2_000_000, 'GLB 体积异常，可能不是完整模型');
+  const triangles = json.accessors[json.meshes[0].primitives[0].indices].count / 3;
+  assert.ok(triangles >= 5_000 && triangles <= 10_000, '减面后三角面数应约为 7 千级');
+  assert.ok(statSync(path).size > 200_000, 'GLB 体积异常，可能不是完整模型');
 });
 
 test('JLU 素材包齐全（草地 / 路面 / 天空 / 天鹅声）', () => {

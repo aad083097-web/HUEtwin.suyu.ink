@@ -1,5 +1,5 @@
 import * as T from 'three';
-import { nameTag } from './scene.js';
+import { nameTag } from './scene.js?v=20261217-jlu16';
 import { releaseWorldLabel } from './screen-labels.js';
 import { ANIMAL_SIZE_MULTIPLIER, makeCampusAnimal } from './campus-animal-model.js';
 import { createCatEncounters } from './cat-encounters.mjs';

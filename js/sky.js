@@ -17,7 +17,7 @@ void main() {
 
 const FRAG = /* glsl */ `
 varying vec3 vWorldPosition;
-uniform float uCampusArt;
+uniform float uCampusArt, uWinterSky, uSnowfall;
 uniform vec3 uSunDir, uMoonDir, uSunColor;
 uniform vec3 uZenith, uMid, uHorizon, uGlow, uFogColor;
 uniform vec3 uCloudLit, uCloudLitHigh, uCloudShade;
@@ -198,7 +198,7 @@ void main() {
   // 云放在一个平面上：dir.xz / dir.y 就是透视，越靠地平线云越小越密。风向固定，慢慢飘
   float fadeH = smoothstep(0.012, 0.11, y);
   float cloudAmount = 0.0;
-  bool paintedDay = (uCampusArt>1.5 && uCampusArt<2.5) && uSunDir.y > .36 && uNight+uOvercast+uDenseFog < .01;
+  bool paintedDay = (uCampusArt>1.5 && uCampusArt<2.5) && uSunDir.y > .36 && uNight+uOvercast+uDenseFog+uWinterSky+uSnowfall < .01;
   if (!paintedDay && y > 0.004 && (uCover > 0.01 || uHigh > 0.01 || uOvercast > 0.05)) {
     vec2 pl = dir.xz / max(y, 0.03);
     vec2 wind = vec2(time * 0.0030, time * 0.0011);
@@ -275,6 +275,12 @@ void main() {
   col = mix(col, uFogColor, 1.0 - smoothstep(-0.06, 0.0, y));
 
   ${skyLook}
+  if (uCampusArt > 1.5 && uCampusArt < 2.5) {
+    float winter = max(uWinterSky,uSnowfall)*smoothstep(.0,.21,uSunDir.y)*(1.-uDenseFog);
+    vec3 frost = mix(vec3(.63,.77,.93),vec3(.19,.43,.78),smoothstep(.0,.55,y));
+    frost = mix(frost,vec3(.61,.71,.84),uOvercast);
+    col = mix(col,frost,winter*.38*smoothstep(.0,.08,y)*(1.-smoothstep(.93,1.,cs)));
+  }
   if (uCampusArt > 2.5) {
     vec3 violet = mix(vec3(.158,.095,.173),vec3(.017,.028,.093),smoothstep(.0,.39,up));
     col += .43*violet*(1.-smoothstep(-.14,.02,uSunDir.y))*(1.-uDenseFog*.84);
@@ -305,7 +311,7 @@ export function createSky() {
   const emptyPano = new THREE.DataTexture(new Uint8Array([60, 90, 130, 255]), 1, 1);
   emptyPano.needsUpdate = true;
   const uniforms = {
-    uCampusArt: artMode,
+    uCampusArt: artMode, uWinterSky:{value:0}, uSnowfall:{value:0},
     uNoise: { value: noise }, uDetail: { value: 1 },
     uSkyPano: { value: emptyPano }, uSkyPanoMix: { value: 0 },
     uSunDir: v3(), uMoonDir: { value: new THREE.Vector3(0, -1, 0) }, uSunColor: col(),

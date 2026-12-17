@@ -266,6 +266,12 @@ export function createSceneVisibility(scene, {mobile, shadow}) {
   }
 
   scene.onBeforeRender = (renderer, _, camera, target) => {
+    // 上一帧如果有一趟渲染（阴影/倒影之类的嵌套渲染）没走到 onAfterRender，
+    // 被隐藏的网格会一直 invisible：表现就是墙面、铺装突然整块不见。这里兜底恢复一次。
+    if (hidden.length) {
+      for (const mesh of hidden) mesh.visible = true;
+      hidden.length = 0;
+    }
     prepare(camera, target?.width ?? renderer.domElement.width, target?.height ?? renderer.domElement.height);
     const shadowPass = renderer.shadowMap.enabled && shadow.castShadow &&
       (shadow.shadow.autoUpdate || shadow.shadow.needsUpdate);

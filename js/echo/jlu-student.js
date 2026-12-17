@@ -1,5 +1,5 @@
 // JLU Campus 学生 NPC：模型直接用原游戏导出的 assets/jlu/npc/jlu-student.glb
-// （Godot 4.7.2 从 game/actor/student.res 导出，21 根骨骼、36,811 顶点、70,936 三角面），
+// （Godot 4.7.2 从 game/actor/student.res 导出，21 根骨骼、36,811 顶点、70,936 三角面（运行时使用顶点聚类减面版：14,625 顶点、34,064 三角面）），
 // 姿态算法移植自 game/actor/student.gd 的 pose()（GPL-3.0-only，见 assets/jlu/CREDITS.md）。
 // 支持：walk / run（由速度驱动）、scan（手机扫码）、sit（坐下）、ride / mount（上下车）。
 import * as THREE from 'three';
@@ -76,7 +76,7 @@ function loadTemplate(url) {
       root.traverse(node => {
         if (node.isMesh) {
           node.material = mat;
-          node.frustumCulled = false;
+          node.frustumCulled = true;
           node.castShadow = true;
           node.receiveShadow = false;
         }
@@ -107,6 +107,12 @@ export class JluStudent {
     const tint = new THREE.Color(pal[0]).lerp(new THREE.Color(0xffffff), .72);
     cloth.color.copy(tint);
     this.mesh.material = cloth;
+    this.mesh.frustumCulled = true;
+    if (!this.mesh.geometry.boundingSphere) this.mesh.geometry.computeBoundingSphere();
+    if (this.mesh.boundingSphere == null) {
+      this.mesh.boundingSphere = this.mesh.geometry.boundingSphere.clone();
+      this.mesh.boundingSphere.radius += .55;
+    }
     this.mesh.skeleton.pose();
     this.root.add(this.figure);
     this.figure.scale.setScalar(options.scale ?? .95);
@@ -172,6 +178,12 @@ export class JluStudent {
   /** 与 student.gd 同名的姿态入口：mode 支持 idle/walk/scan/sit/ride/mount */
   pose(mode = 'idle', phase = 0, gait = 0, speed = 0, steer = 0, lean = 0, clock = 0) {
     this.mode = mode;
+    if (!Number.isFinite(clock)) clock = 0;
+    if (!Number.isFinite(gait)) gait = 0;
+    if (!Number.isFinite(phase)) phase = 0;
+    if (!Number.isFinite(speed)) speed = 0;
+    if (!Number.isFinite(steer)) steer = 0;
+    if (!Number.isFinite(lean)) lean = 0;
     phase = clamp(phase, 0, 1);
     const walk = mode === 'walk' || mode === 'idle';
     const run = walk ? smooth(2.25, 4.35, speed) : 0;

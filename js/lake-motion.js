@@ -1,9 +1,10 @@
 import * as T from 'three';
 
 // Only the drawing indices change. Rapier and bank queries already hold the original geometry.
+// 地底那层平的兜底底板整块丢掉：它只在相机贴地/看穿地面时露出来，留着既占显存又会被面板重新打开。
 export function separateUnderlay(model) {
   const bottom=new T.Group();
-  bottom.name='地下兜底面 · 测试';
+  bottom.name='地下兜底面 · 已移除';
   bottom.visible=false;
   let count=0;
   model.updateWorldMatrix(true,true);
@@ -21,11 +22,11 @@ export function separateUnderlay(model) {
     const low=[];
     for(let i=0;i<n;i+=3) if(flat(at(i))&&flat(at(i+1))&&flat(at(i+2))) low.push(i);
     if(!low.length) return;
-    const base=[],rest=[];
+    const rest=[];
     for(let i=0,k=0;i<n;i+=3) {
       const off=i===low[k];
-      if(off) k++;
-      (off?base:rest).push(at(i),at(i+1),at(i+2));
+      if(off) { k++; continue; }
+      rest.push(at(i),at(i+1),at(i+2));
     }
     const slice=indices=>{
       const part=new T.BufferGeometry();
@@ -35,17 +36,12 @@ export function separateUnderlay(model) {
       part.boundingSphere=g.boundingSphere?.clone()??null;
       return part;
     };
-    const layer=new T.Mesh(slice(base),o.material);
-    layer.applyMatrix4(local);
-    layer.userData.skipBatch=true;
-    layer.raycast=()=>{};
-    bottom.add(layer);
     count+=low.length;
     o.geometry=slice(rest);
     if(!rest.length) o.visible=false;
   });
-  bottom.userData.triangles=count;
-  model.add(bottom);
+  bottom.userData.triangles=0;
+  bottom.userData.removed=count;
   return bottom;
 }
 
@@ -90,14 +86,68 @@ function refine(g,step) {
   return out;
 }
 
-export function animateLake(model,mobile) {
+// 水面多边形比岸线内收了一圈，近看会露出一条湖底。把水面边界顶点沿水平外法线推出去，
+// 让水压进岸坡下面（岸比水面高，多出来的一圈藏在草坡里，不会盖到岸上）。
+const SHORE_OVERLAP = .45;
+function pushShoreOut(source, distance) {
+  const position = source.attributes.position;
+  if (!position || position.count < 3) return source;
+  const index = source.index;
+  const at = i => (index ? index.getX(i) : i);
+  const total = index ? index.count : position.count;
+  const base = position.count + 1;
+  const edges = new Map();
+  for (let i = 0; i + 2 < total; i += 3) {
+    for (let k = 0; k < 3; k++) {
+      const a = at(i + k), b = at(i + (k + 1) % 3);
+      const key = a < b ? a * base + b : b * base + a;
+      edges.set(key, (edges.get(key) || 0) + 1);
+    }
+  }
+  let cx = 0, cz = 0;
+  for (let i = 0; i < position.count; i++) { cx += position.getX(i); cz += position.getZ(i); }
+  cx /= position.count; cz /= position.count;
+  const ox = new Float32Array(position.count), oz = new Float32Array(position.count);
+  const nudge = (a, x, z) => { ox[a] += x; oz[a] += z; };
+  for (const [key, count] of edges) {
+    if (count !== 1) continue;               // 只动海岸线（只被一个三角用到的边）
+    const a = Math.floor(key / base), b = key % base;
+    const tx = position.getX(b) - position.getX(a), tz = position.getZ(b) - position.getZ(a);
+    const len = Math.hypot(tx, tz);
+    if (len < 1e-6) continue;
+    let nx = tz / len, nz = -tx / len;
+    const mx = (position.getX(a) + position.getX(b)) * .5 - cx;
+    const mz = (position.getZ(a) + position.getZ(b)) * .5 - cz;
+    if (nx * mx + nz * mz < 0) { nx = -nx; nz = -nz; }
+    nudge(a, nx, nz);
+    nudge(b, nx, nz);
+  }
+  const widened = source.clone();
+  const out = widened.attributes.position;
+  let touched = 0;
+  for (let i = 0; i < out.count; i++) {
+    if (!ox[i] && !oz[i]) continue;
+    const len = Math.hypot(ox[i], oz[i]);
+    if (len < 1e-6) continue;
+    out.setX(i, out.getX(i) + (ox[i] / len) * distance);
+    out.setZ(i, out.getZ(i) + (oz[i] / len) * distance);
+    touched++;
+  }
+  if (touched) out.needsUpdate = true;
+  return widened;
+}
+
+// simplify（可选）：把细划后的波面再做一次体素压缩。动画每帧会把 geometry 换回 wavy/flat，
+// 所以减面必须在建 surfaces 之前做，放在外面改 mesh.geometry 会被下一帧覆盖回去。
+export function animateLake(model,mobile,simplify) {
   const phase={value:0},strength={value:1};
   let triangles=0;
   const surfaces=[];
   model.traverse(o=>{
     if(!o.isMesh||!/(QGIS.*水面.*精工湖|lake__校园湖水)/.test(o.userData.name||o.name)) return;
-    const flat=o.geometry;
-    o.geometry=refine(flat,mobile?2.55:1.9);
+    const flat=pushShoreOut(o.geometry,SHORE_OVERLAP);
+    const wavy=refine(flat,mobile?2.55:1.9);
+    o.geometry=simplify?simplify(wavy,2.4):wavy;
     surfaces.push({o,flat,wavy:o.geometry});
     triangles+=o.geometry.index.count/3;
     o.userData.skipBatch=true;

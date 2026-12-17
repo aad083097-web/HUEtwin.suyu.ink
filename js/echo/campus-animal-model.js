@@ -1,4 +1,4 @@
-import { makeContentModel } from './campus-content-model.js';
+import { makeContentModel } from './campus-content-model.js?v=20261217-jlu16';
 import * as T from 'three';
 import { FBXLoader } from 'three/addons/loaders/FBXLoader.js';
 import { clone } from 'three/addons/utils/SkeletonUtils.js';

@@ -147,3 +147,31 @@ test('分档倒影：流畅关闭、均衡 256 每 2 帧无树、高画质 512 �
   assert.equal(renderer.target, null);
   assert.equal(wall.parent, model);
 });
+
+test('日漫描边取水面深度，切回后恢复透明水面的原设置', () => {
+  const {reflection,water}=setup();
+  water.material.transparent=true;
+  water.material.depthWrite=false;
+  reflection.setAnimeDepth(true);
+  reflection.setAnimeDepth(true);
+  assert.equal(water.material.depthWrite,true);
+  assert.equal(water.material.transparent,true);
+  reflection.setAnimeDepth(false);
+  assert.equal(water.material.depthWrite,false);
+});
+
+test('冬季积雪和枯黄不让开放水面结冰', async () => {
+  const {SeasonSystem}=await import('../js/season.js');
+  const {WeatherSystem}=await import('../js/weather.js');
+  const {composeClimate}=await import('../js/climate.js');
+  const season=new SeasonSystem(), weather=new WeatherSystem();
+  for (const [key,sky] of [['autumn','clear'],['winter','clear'],['winter','snowy']]) {
+    season.set(key); season.blend.jump();
+    weather.set(sky); weather.blend.jump();
+    const p=composeClimate(season.values,weather.values,12);
+    assert.equal(p.ice,0);
+    assert.ok(p.grassCure>.8);
+    if(key==='winter') assert.ok(p.snowCover>=.75);
+    if(sky==='snowy') assert.ok(p.snow>0);
+  }
+});

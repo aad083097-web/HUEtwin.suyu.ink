@@ -4,7 +4,7 @@ import {
   PLAYGROUND_SPOTS, CAMPUS_RUN_GATES, CAMPUS_RUN_QUIPS, SNACK_BUFFS, SEED_DRIFT_BOTTLES,
   readActivitiesState, writeActivitiesState, pickDriftBottle,
 } from './campus-activities-data.mjs';
-import { createActivitiesWorld } from './campus-activities-world.js';
+import { createActivitiesWorld } from './campus-activities-world.js?v=20261217-jlu16';
 import { createStageMusic } from './stage-music.js';
 import { uiIcon } from './ui-icons.mjs';
 

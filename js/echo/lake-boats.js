@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { mergeStaticGroup, mergeBakedStatic } from '../static-merge.js?v=20261217-jlu16';
 
 export const BOAT_DECK = .16;
 export const BOAT_SEAT = {z:.20, top:.55};
@@ -80,6 +81,10 @@ function hullModel(color) {
     boat.add(pivot);
     return {pivot,oar,side,grip:new THREE.Vector3()};
   });
+  // 船体/甲板/长凳/桨架烘焙合并成一个网格，只保留左右船桨 pivot 可动；桨杆与桨叶同一 pivot 也合为一份
+  mergeBakedStatic(boat, { extraSkip: paddles.map(paddle => paddle.pivot) });
+  mergeStaticGroup(boat, { extraSkip: paddles.map(paddle => paddle.pivot) });
+  for (const paddle of paddles) mergeBakedStatic(paddle.oar);
   return {boat,paddles};
 }
 
@@ -235,7 +240,17 @@ export function createLakeBoats({scene,walk,requestRender}, say, audio) {
     walk.enterWater();
     requestRender();
   }
+  let boatCullAt=0, boatsNear=true;
   function tick(dt,paused) {
+    const nowTick=performance.now();
+    if(nowTick>=boatCullAt){
+      boatCullAt=nowTick+160;
+      const p=walk?.pose?.();
+      boatsNear=!p||!Number.isFinite(p.x)||Math.hypot(p.x+37,p.z+26)<130;
+      wakeGroup.visible=boatsNear;
+      for(const b of boats) b.boat.visible=boatsNear;
+    }
+    if(!boatsNear) return;
     const wakesAlive=tickWakes(dt);
     if(!aboard) { if (wakesAlive) requestRender(); return; }
     const b=aboard;

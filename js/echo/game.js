@@ -4,14 +4,14 @@ import { assignInteractionKeys, INTERACTION_KEYS, rankNearbyInteractions } from 
 import { createAccountProgress } from './account-progress.js';
 import * as THREE from 'three';
 import { PLACES, PLACE, KINDS, CHALLENGE, STORY_SITES } from './world.mjs';
-import { createWorld } from './scene.js';
-import { createLakeBoats } from './lake-boats.js';
-import { createActors } from './actors.js?v=20261217-jlu7';
-import { registerExtraLight } from '../quality-lights.js?v=20261217-jlu7';
-import { createJluSwans } from './jlu-swans.js?v=20261217-jlu7';
-import { createJluCrowd } from './jlu-crowd.js?v=20261217-jlu7';
-import { createJluFolio } from './jlu-folio.js?v=20261217-jlu7';
-import { createJluRideUI } from './jlu-ride-ui.js?v=20261217-jlu7';
+import { createWorld } from './scene.js?v=20261217-jlu17';
+import { createLakeBoats } from './lake-boats.js?v=20261217-jlu17';
+import { createActors } from './actors.js?v=20261217-jlu17';
+import { registerExtraLight } from '../quality-lights.js?v=20261217-jlu17';
+import { createJluSwans } from './jlu-swans.js?v=20261217-jlu17';
+import { createJluCrowd } from './jlu-crowd.js?v=20261217-jlu17';
+import { createJluFolio } from './jlu-folio.js?v=20261217-jlu17';
+import { createJluRideUI } from './jlu-ride-ui.js?v=20261217-jlu17';
 import { createMinimap } from './minimap.js?v=model-7d2b17d1';
 import { createMenus } from './menus.js?v=20261216-midsummer1';
 import { createLife, lakeBank } from './life.js';
@@ -30,7 +30,7 @@ import { createStoryPoints } from './story-points.js';
 import { POINTER_LOCK_FAILURE } from './wechat.js';
 import { createFreeCamera } from './free-camera.js?v=20261216-drone1';
 import { bindTouchControls } from './touch-controls.js';
-import { createServices } from './services.js';
+import { createServices } from './services.js?v=20261217-jlu17';
 import { createLive } from './live.js?v=20261216-lakefix1';
 import { confirmWorldSwitch, entryWorldMode } from './world-mode.mjs';
 import { saveProfile, loadProfile } from './appearance.js';
@@ -56,7 +56,6 @@ const initialWorld=entryWorldMode(installed);
 const loginEntry=installed.get('login')==='1';
 const OFFLINE_SESSION_KEY='campus-echo-replaced';
 const OFFLINE_NOTICE='账号已在另一台设备或窗口进入公共世界。本页已切换到离线模式，离线进度不会保存，本页无法进入公共世界。';
-const seed={id:'intro',place:'lake',kind:'clue',...STORY_SITES.lakeBoard,angle:180,title:'试游路标',text:'找见倒映在水里的那一小片天空。下一站去有红砖步桥的教学楼。',author:'校园回声 · 试玩',type:'board'};
 const byId=id=>document.getElementById(id);
 const mapCategories=new Set(['图书馆','教学科研','学生宿舍','综合服务','食堂','浴室','校门']);
 const mapFacilities=new Set(['08_gym','sizheng_pavilion','zhixin_pavilion','wetland_service_building']);
@@ -153,7 +152,7 @@ export async function startEcho(twin, { beginStory: startOnEntry = true } = {}) 
     return adopting;
   }
   let folio=null, rideUI=null;
-  const state={visitor:null,boards:[seed],routes:[],journal:[],quest:null,route:null,ai:false,
+  const state={visitor:null,boards:[],routes:[],journal:[],quest:null,route:null,ai:false,
     bike:null,closest:PLACE.gate,resources:{wood:0,parts:0},collected:new Set(),visited:new Set(),
     best:0,challengeRecords:{},photos:[],routeDraft:null,conversation:[],life:{},fieldwork:{},utility:false};
   function loadPlay() {
@@ -274,7 +273,7 @@ export async function startEcho(twin, { beginStory: startOnEntry = true } = {}) 
   // JLU 校园人流：步行上学 / 骑车 / 看手机 / 长椅读书 / 食堂人流 / 操场跑步
   const jluCrowd = createJluCrowd({
     scene, model: walk.model, walk, requestRender, seats: twin.seats, content: twin.content, time,
-    mode: twin.performance?.mode,
+    mode: twin.performance?.mode, mobile: Boolean(twin.touchMode),
   });
   twin.jluCrowd = jluCrowd;
   const minimap=createMinimap(()=>menus.open('explore'),byId('echo-mobile-left'));
@@ -616,7 +615,6 @@ export async function startEcho(twin, { beginStory: startOnEntry = true } = {}) 
       state.visitor=data.visitor;
       syncedAt=data.serverTime||Date.now();
       clock.synchronize(data.serverTime,performance.now()-started);
-      state.boards=[seed,...state.boards.filter(board=>board.id!==seed.id)];
       world.updateBoards(state.boards);
       return state;
     })().finally(()=>{syncing=null;});
@@ -1249,7 +1247,7 @@ export async function startEcho(twin, { beginStory: startOnEntry = true } = {}) 
         const list=[PLACE.library,PLACE.lake,PLACE.j01];
         return {...list[q.index-1],objective:'骑到'+list[q.index-1].name+'打卡'};
       }
-      if(q.index===1) return {...PLACE.lake,x:seed.x,z:seed.z,objective:'到精工湖读路标，选择下一段路线'};
+      if(q.index===1) return {...PLACE.lake,objective:'到精工湖，选择下一段路线'};
       if(q.index===2&&!q.checkpoint) return {...FORKS[q.choice],
         objective:q.choice==='shortcut'?'经过樱花大道岔口':'到路灯大道补充体力和电量'};
       return {...PLACE[CHALLENGE[q.index]],objective:q.index===2?'到 J01 取件':'到图书馆交付包裹'};

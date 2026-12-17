@@ -1,4 +1,4 @@
-import { patchMaterial } from './materialFx.js?v=20261217-jlu7';
+import { patchMaterial } from './materialFx.js?v=20261217-jlu17';
 
 export const LIBRARY_PREVIEW_POSE = { x: 111, z: 418, height: 91, bearing: 332, pitch: -15.5 };
 

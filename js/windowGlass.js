@@ -4,9 +4,71 @@ const GLAZING = /玻璃|蓝灰幕墙|航拍窗扇|门卫窗|^校园材质 63$|^�
 export const isWindowGlass = material => GLAZING.test(material.name)
   && !/窗框|压条|窗台|百叶|护栏/.test(material.name);
 
+// 玻璃比窗框小一圈时，四周会透出一条暗缝。按「单片玻璃」把玻璃在立面方向撑大一点，
+// 顶到窗框里侧把缝盖住；进深方向（法线方向）保持不动，避免玻璃穿出墙面。
+const PANE_GROW = .045;
+function widenPanes(geometry) {
+  if (geometry.userData.paneWidened) return;
+  geometry.userData.paneWidened = true;
+  const position = geometry.attributes.position;
+  if (!position || position.count < 3) return;
+  const index = geometry.index?.array;
+  const count = position.count;
+  const roots = new Int32Array(count);
+  for (let i = 0; i < count; i++) roots[i] = i;
+  const find = i => {
+    while (roots[i] !== i) {
+      roots[i] = roots[roots[i]];
+      i = roots[i];
+    }
+    return i;
+  };
+  const total = index ? index.length : count;
+  for (let i = 0; i + 2 < total; i += 3) {
+    const root = find(index ? index[i] : i);
+    roots[find(index ? index[i + 1] : i + 1)] = root;
+    roots[find(index ? index[i + 2] : i + 2)] = root;
+  }
+  const panes = new Map();
+  for (let i = 0; i < count; i++) {
+    const root = find(i), x = position.getX(i), y = position.getY(i), z = position.getZ(i);
+    let pane = panes.get(root);
+    if (!pane) panes.set(root, pane = {
+      x0: Infinity, x1: -Infinity, y0: Infinity, y1: -Infinity, z0: Infinity, z1: -Infinity, verts: [],
+    });
+    pane.verts.push(i);
+    if (x < pane.x0) pane.x0 = x;
+    if (x > pane.x1) pane.x1 = x;
+    if (y < pane.y0) pane.y0 = y;
+    if (y > pane.y1) pane.y1 = y;
+    if (z < pane.z0) pane.z0 = z;
+    if (z > pane.z1) pane.z1 = z;
+  }
+  for (const pane of panes.values()) {
+    const dx = pane.x1 - pane.x0, dy = pane.y1 - pane.y0, dz = pane.z1 - pane.z0;
+    const alongX = dx >= dz;
+    const wide = alongX ? dx : dz;
+    if (wide < .08 || dy < .08) continue;
+    // 每边最多外扩 PANE_GROW 米，且不超过该方向尺寸的 8%：邻近窗格不会互相吃掉。
+    const grow = Math.min(PANE_GROW, wide * .08), growY = Math.min(PANE_GROW, dy * .08);
+    if (grow < .003 && growY < .003) continue;
+    const sx = (wide + grow * 2) / wide, sy = (dy + growY * 2) / dy;
+    const cx = (pane.x0 + pane.x1) * .5, cy = (pane.y0 + pane.y1) * .5, cz = (pane.z0 + pane.z1) * .5;
+    for (const i of pane.verts) {
+      const x = position.getX(i), y = position.getY(i), z = position.getZ(i);
+      position.setXYZ(i,
+        alongX ? cx + (x - cx) * sx : x,
+        cy + (y - cy) * sy,
+        alongX ? z : cz + (z - cz) * sx);
+    }
+    position.needsUpdate = true;
+  }
+}
+
 // Draco preserves each flat pane as connected triangles. Give that pane its
 // own coordinates for the shallow room seen through it, even without GLB UVs.
 export function addWindowCharts(geometry) {
+  widenPanes(geometry);
   if (geometry.hasAttribute('aWindowChart')) return;
   const { position, normal } = geometry.attributes;
   const index = geometry.index?.array;

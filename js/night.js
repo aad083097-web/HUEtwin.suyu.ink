@@ -4,7 +4,7 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
-import { patchMaterial } from './materialFx.js?v=20261217-jlu7';
+import { patchMaterial } from './materialFx.js?v=20261217-jlu17';
 
 const DUAL_LAMP_URL = './assets/lamps/inner-ring-dual-arm.glb?v=20261208-3';
 const GLOBE_LAMP_URL = './assets/lamps/south-gate-globe-lamp.glb?v=20261208-3';
@@ -55,6 +55,8 @@ function buildSurfaceIndex(model) {
     let id = meshIds.get(mesh);
     if (id === undefined) { id = meshes.length; meshes.push(mesh); meshIds.set(mesh, id); }
     m.multiplyMatrices(toModel, mesh.matrixWorld);
+    // 部分湖面整片反绕序，双面水域从两侧都要计入禁种范围。
+    const lake = /^湖水(?:\s+\d+)?$/.test(mesh.material?.name || '');
     const total = index ? index.count : position.count;
     for (let i = 0; i + 2 < total; i += 3) {
       a.fromBufferAttribute(position, index ? index.getX(i) : i).applyMatrix4(m);
@@ -63,7 +65,7 @@ function buildSurfaceIndex(model) {
       n.crossVectors(e1.subVectors(b, a), e2.subVectors(c, a));
       const len = n.length();
       if (len < 1e-9) continue;
-      const up = n.y / len;
+      const up = (lake ? Math.abs(n.y) : n.y) / len;
       if (up <= MIN_UP) continue;                            // 只留朝上的面（竖直的墙、立面都不进来）
       const triMinX = Math.min(a.x, b.x, c.x), triMaxX = Math.max(a.x, b.x, c.x);
       if (triMaxX < INDEX_MIN_X || triMinX > INDEX_MAX_X) continue;
@@ -479,6 +481,9 @@ export function createNight(data, surfaceAt, { mobile = false, lampGround = surf
       }
       if (batch?.mesh.count) uploadFixture(batch.mesh);
       if (coarse.mesh.count) uploadFixture(coarse.mesh);
+      // 0 实例的 InstancedMesh 也会占一次绘制调用，视锥里没有灯就藏起来
+      coarse.mesh.visible = coarse.mesh.count > 0;
+      if (batch) batch.mesh.visible = batch.mesh.count > 0;
     }
   });
   function uploadFixture(mesh) {

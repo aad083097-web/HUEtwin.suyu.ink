@@ -112,8 +112,8 @@ function vertexColor(out, i, x, z, d, h, ny) {
 export function createTerrain(box, { mobile = false } = {}) {
   const distance = campusDistance(box);
   // 提高太行山脉方向与径向细分，让远山轮廓摆脱锯齿三角、呈现自然峰峦起伏
-  const k = mobile ? .32 : .48;
-  const A = mobile ? 128 : 240;
+  const k = mobile ? .24 : .30;
+  const A = mobile ? 104 : 148;
 
   const radii = [0];
   let prev = 0;

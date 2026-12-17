@@ -2,7 +2,7 @@
 // 载入原版草簇的近景和中景网格，再为远景烘焙同一草簇的外形。
 import * as THREE from 'three';
 import { FBXLoader } from 'three/addons/loaders/FBXLoader.js';
-import { patchMaterial } from './materialFx.js?v=20261217-jlu7';
+import { patchMaterial } from './materialFx.js?v=20261217-jlu17';
 
 const ROOT = new URL('../assets/meadow/', import.meta.url);
 

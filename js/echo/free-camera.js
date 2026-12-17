@@ -1,6 +1,6 @@
 import * as T from 'three';
 import { POINTER_LOCK_FAILURE } from './wechat.js';
-import { WORLD_HUD_LAYER } from './scene.js';
+import { WORLD_HUD_LAYER } from './scene.js?v=20261217-jlu16';
 import { createCinematicTour } from './cinematic-tour.js';
 
 const KEY = {
@@ -49,7 +49,6 @@ export function createFreeCamera(twin,hud,capturePhoto,actors) {
   const reelList=reelPanel.querySelector('ol');
   const reel=[];
   const presetIds=['01_library','06_service','05_conference','lovers_hill','j01','j02'];
-  const reticle=document.getElementById('echo-film-reticle');
   const phone=document.getElementById('echo-phone');
   const viewfinder=phone.querySelector('.echo-phone-view');
   const photoStatus=phone.querySelector('output');
@@ -113,7 +112,7 @@ export function createFreeCamera(twin,hud,capturePhoto,actors) {
     camera.updateProjectionMatrix();
     orientation.setFromQuaternion(camera.quaternion,'YXZ');
     document.body.classList.add('echo-filming');
-    toolbar.hidden=reticle.hidden=false;
+    toolbar.hidden=false;
     canvas.focus();
     hint(twin.touchMode?'拖动视角 · 点按建筑选运镜 · 电影巡游':'M 电影巡游 · R 录制短片 · 点建筑选目标 · H 隐藏界面 · I 退出');
     requestRender();
@@ -142,7 +141,7 @@ export function createFreeCamera(twin,hud,capturePhoto,actors) {
     input.clear();
     clearPrompt();
     hidePhone();
-    toolbar.hidden=reticle.hidden=true;
+    toolbar.hidden=true;
     document.body.classList.remove('echo-filming','echo-camera-hidden','echo-camera-shot');
     canvas.focus();
     requestRender();

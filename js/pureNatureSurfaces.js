@@ -1,6 +1,6 @@
 import * as THREE from 'three';
-import { createLakeReflection } from './lake-reflection.js?v=20261217-jlu7';
-import { patchMaterial } from './materialFx.js?v=20261217-jlu7';
+import { createLakeReflection } from './lake-reflection.js?v=20261217-jlu17';
+import { patchMaterial } from './materialFx.js?v=20261217-jlu17';
 import { looksLawn } from './lawn-surface.mjs?v=20261215-snow';
 
 // 整校模型的湖面名（QGIS 水面 · 精工湖 / 校园水面 · ... / 校外河水 · ...）全部认作反光水体。
@@ -103,6 +103,7 @@ export function shapeCampusLake(model) {
   bed.name=bed.userData.name=LAKE_BED;
   bed.material=new THREE.MeshStandardMaterial({color:'#4d5541',roughness:.96,side:THREE.DoubleSide});
   bed.castShadow=false;
+  bed.material.defines = {...bed.material.defines, IS_LAKE_BED:''};
   patchMaterial(bed.material);
   changeHeights(bed,()=>level-.91*scale);
   lake.parent.add(bed);

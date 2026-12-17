@@ -2,11 +2,11 @@
 // 只负责：连上、报位置、把别人画出来、做动作。断线不影响单机剧情。
 import * as T from 'three';
 import { makePackCharacter } from './packCharacter.js';
-import { nameTag } from './scene.js';
+import { nameTag } from './scene.js?v=20261217-jlu16';
 import { setWorldLabelText, setWorldLabelColor, releaseWorldLabel } from './screen-labels.js';
 import { bikeModel } from './bicycle-model.js';
 import { makeElectricScooter } from './electric-scooter.js';
-import { createPeerBoat, BOAT_DECK, BOAT_SEAT } from './lake-boats.js';
+import { createPeerBoat, BOAT_DECK, BOAT_SEAT } from './lake-boats.js?v=20261217-jlu16';
 import { AVATAR_MODES, localVehicleMode, resolveAvatarAction, computeAvatarPositionY, buildAnimateOptions } from './avatar-pose.mjs';
 import { createFishingGear } from './fishing-gear.js';
 import { SCOOTER_RIG } from '../ride-tuning.mjs';

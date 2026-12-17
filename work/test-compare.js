@@ -1,0 +1,14 @@
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+const fw = document.getElementById('game').contentWindow;
+const root = fw.document.getElementById('campus-monitor').shadowRoot;
+const q = s => root.querySelector(s);
+const log = [];
+const snap = (tag) => log.push({ tag, t: +(performance.now() / 1000).toFixed(1), state: q('#state').textContent, sync: q('#sync').textContent, disabled: q('#compare').disabled, results: q('#results').textContent });
+q('#compare').click();
+snap('after-click');
+await sleep(800); snap('800ms');
+await sleep(2000); snap('2.8s');
+await sleep(3000); snap('5.8s');
+await sleep(3000); snap('8.8s');
+await sleep(3000); snap('11.8s');
+return log;

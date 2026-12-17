@@ -1,0 +1,10 @@
+const twin = globalThis.__twin;
+const out = {};
+out.twinKeys = Object.keys(twin).slice(0, 80);
+const scene = twin.scene;
+out.sceneChildren = scene.children.map(o => o.name + '|' + o.type).slice(0, 60);
+const night = scene.getObjectByName('night');
+out.night = night ? night.children.map(o => o.name + '|' + o.type + '|' + (o.count ?? '') ) : null;
+const pq = globalThis.__plantQuery;
+out.plantQueryKeys = pq ? Object.keys(pq) : null;
+return out;

@@ -2,7 +2,7 @@ import { SCOOTER_RIG } from '../ride-tuning.mjs';
 import * as T from 'three';
 import { NPCS, PLACE } from './world.mjs';
 import { whereIs, shiftOf } from './schedule.mjs';
-import { nameTag, WORLD_HUD_LAYER } from './scene.js';
+import { nameTag, WORLD_HUD_LAYER } from './scene.js?v=20261217-jlu16';
 import { makePackCharacter } from './packCharacter.js';
 import { releaseWorldLabel, setWorldLabelLines, setWorldLabelSubColor } from './screen-labels.js';
 import { addContactShadow, SHADOW_LIFT } from './contact-shadow.js';
@@ -15,8 +15,8 @@ import { addDevelopingAccessory } from './developing-set.js';
 import { createCompanionDog } from './companion-dog.js';
 import { createPlacedNpcRoutes } from './campus-npc-route.js';
 import { localVehicleMode, buildAnimateOptions } from './avatar-pose.mjs';
-import { loadJluStudentTemplate, JluStudent } from './jlu-student.js?v=20261217-jlu7';
-import { rideScanState } from './jlu-ride-ui.js?v=20261217-jlu7';
+import { loadJluStudentTemplate, JluStudent } from './jlu-student.js?v=20261217-jlu16';
+import { rideScanState } from './jlu-ride-ui.js?v=20261217-jlu16';
 
 const npcModels={he:'man-cyclist',lin:'woman-casual',zhao:'woman-business',wen:'man-skate',
   xu:'man-basketball-player',lan:'woman-cyclist',song:'woman-skate',qiao:'man-lumberjack'};
@@ -51,7 +51,7 @@ function makeStoryMarker() {
 const distance=(a,b)=>Math.hypot(a.x-b.x,a.z-b.z);
 // 有名字的剧情 NPC 也换成 JLU 学生模型：旧打包人模只保留动画/交互逻辑并隐藏，
 // 视觉交给同一份 assets/jlu/npc/jlu-student.glb，与路上人流保持统一画风。
-const jluNpcTemplate=loadJluStudentTemplate(new URL('../../assets/jlu/npc/jlu-student.glb',import.meta.url).href).catch(error=>{console.warn('[JLU NPC] 模型加载失败',error);return null;});
+const jluNpcTemplate=loadJluStudentTemplate(new URL('../../assets/jlu/npc/jlu-student.glb?v=20261217-jlu16',import.meta.url).href).catch(error=>{console.warn('[JLU NPC] 模型加载失败',error);return null;});
 let jluNpcTemplateReady=null;
 const pendingJluSwaps=[];
 function swapToJlu(actor,look){
@@ -62,7 +62,6 @@ function swapToJlu(actor,look){
   student.root.position.y=.006;
   actor.root.add(student.root);
   actor.jluVisual=student;
-  addContactShadow(actor.root,1.24,1.04);
   return true;
 }
 jluNpcTemplate.then(template=>{

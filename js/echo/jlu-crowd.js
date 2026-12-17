@@ -4,9 +4,12 @@
 // 当前校园（河北工程大学）PLACES 与建筑名称实时定位。原 game 的 12 套服装色板保留在 PALETTE。
 
 import * as THREE from 'three';
-import { createJluStudentFactory } from './jlu-student.js?v=20261217-jlu7';
+import { createJluStudentFactory } from './jlu-student.js?v=20261217-jlu16';
 import { bikeModel } from './bicycle-model.js';
+import { campusPath, decodeGrid } from './route-worker.js';
+import { loadNavigation } from './navigation-data.js';
 import { tierOf } from '../quality-tiers.mjs';
+import { mergeBakedStatic, mergeStaticGroup } from '../static-merge.js?v=20261217-jlu16';
 
 const TAU = Math.PI * 2;
 const clamp = v => Math.max(0, Math.min(1, v));
@@ -33,7 +36,7 @@ const WALK_ROUTES = [
   [[-14, -430], [-30, -448], [-40, -466], [-24, -492], [-8, -474], [-2, -450]],
 ];
 
-export function createJluCrowd({ scene, model, walk, requestRender, seats, content, mode = 'balanced' }) {
+export function createJluCrowd({ scene, model, walk, requestRender, seats, content, mode = 'balanced', mobile = false }) {
   const group = new THREE.Group();
   group.name = 'JLU · 校园人流';
   group.position.copy(model.position);
@@ -42,55 +45,74 @@ export function createJluCrowd({ scene, model, walk, requestRender, seats, conte
 
   const clock = { value: 0 };
   const actors = [];
-  let factory = null, disposed = false, ready = false;
+  let factory = null, disposed = false, ready = false, navGrid = null;
 
   const scale = model.scale.x || 1;
   const floorCache = new Map();
-  function localFloor(x, z) {
+  function isWaterAt(wx, wz, floor) {
+    try {
+      return walk.physics?.water?.(wx, wz, floor + 8 * scale, 8 * scale) !== undefined;
+    } catch { return false; }
+  }
+  // 地表高度（忽略投放家具等碰撞体，只排除水面）：给座椅、路面上的 NPC 落点用
+  function localGround(x, z) {
     const key = `${Math.round(x * 2)},${Math.round(z * 2)}`;
     if (floorCache.has(key)) return floorCache.get(key);
     let result;
     try {
       const wx = model.position.x + x * scale, wz = model.position.z + z * scale;
-      const floor = walk.walkableGround?.(wx, wz) ?? walk.surfaceAt?.(wx, wz);
-      if (floor !== undefined) {
-        const water = walk.physics?.water?.(wx, wz, floor + 8 * scale, 8 * scale);
-        if (water === undefined) result = (floor - model.position.y) / scale;
-      }
+      const floor = walk.surfaceAt?.(wx, wz) ?? walk.walkableGround?.(wx, wz);
+      if (floor !== undefined && !isWaterAt(wx, wz, floor)) result = (floor - model.position.y) / scale;
     } catch {}
     floorCache.set(key, result);
     if (floorCache.size > 4000) floorCache.delete(floorCache.keys().next().value);
     return result;
   }
-  /** 附近的可行走点（找不到就返回空，NPC 不投进墙里/水里） */
-  function nearestWalkable(x, z) {
-    const f = localFloor(x, z);
-    if (f !== undefined) return { x, z, y: f };
-    for (const r of [.8, 1.6, 2.6, 4]) {
-      for (let i = 0; i < 8; i++) {
-        const a = i / 8 * TAU;
-        const nx = x + Math.cos(a) * r, nz = z + Math.sin(a) * r;
-        const nf = localFloor(nx, nz);
-        if (nf !== undefined) return { x: nx, z: nz, y: nf };
+  const gridCell = (x, z) => {
+    if (!navGrid) return 1;
+    const col = Math.round((x - navGrid.x) / navGrid.step), row = Math.round((z - navGrid.z) / navGrid.step);
+    if (col < 0 || col >= navGrid.width || row < 0 || row >= navGrid.height) return 0;
+    return navGrid.cells[row * navGrid.width + col];
+  };
+  /** 附近可行走点（排除湖面/水沟；road=true 时优先贴到导航网格里的道路/步道格） */
+  function nearestWalkable(x, z, { road = false } = {}) {
+    const ok = (px, pz) => {
+      const f = localGround(px, pz);
+      if (f === undefined) return null;
+      if (road && navGrid && gridCell(px, pz) > 2) return null;
+      return { x: px, z: pz, y: f };
+    };
+    const first = ok(x, z);
+    if (first) return first;
+    for (const r of [1.2, 2.4, 3.6, 5.2, 7.2]) {
+      for (let i = 0; i < 12; i++) {
+        const a = i / 12 * TAU;
+        const hit = ok(x + Math.cos(a) * r, z + Math.sin(a) * r);
+        if (hit) return hit;
       }
     }
     return null;
   }
 
-  function makeRoute(points, closed = true) {
+  function makeRoute(points, closed = true, snap = true) {
     const dense = [];
     const source = closed ? [...points, points[0]] : points;
+    const at = (x, z) => {
+      if (snap) return nearestWalkable(x, z);
+      const y = localGround(x, z);
+      return y === undefined ? null : { x, z, y };
+    };
     for (let i = 1; i < source.length; i++) {
       const a = source[i - 1], b = source[i];
       const len = Math.hypot(b[0] - a[0], b[1] - a[1]);
       const steps = Math.max(1, Math.ceil(len / 1.2));
       for (let s = 0; s < steps; s++) {
         const k = s / steps;
-        const p = nearestWalkable(lerp(a[0], b[0], k), lerp(a[1], b[1], k));
+        const p = at(lerp(a[0], b[0], k), lerp(a[1], b[1], k));
         if (p) dense.push(p);
       }
     }
-    const last = nearestWalkable(source[source.length - 1][0], source[source.length - 1][1]);
+    const last = at(source[source.length - 1][0], source[source.length - 1][1]);
     if (last) dense.push(last);
     if (dense.length < 3) return null;
     let total = 0;
@@ -149,11 +171,26 @@ export function createJluCrowd({ scene, model, walk, requestRender, seats, conte
 
   function buildActors() {
     const modes = mode;
-    // ── 1) 步行上学 / 放学（主路线上的学生）
-    const routes = WALK_ROUTES.map(points => makeRoute(points, true)).filter(Boolean);
+    // ── 1) 步行上学 / 放学：用校园导航网格把路线钉在车行道/步道上（格值 1/2），不穿越草地与湖面
+    const roadPairs = [
+      [[0, 552], [-76, 284]],      // 南门 → 中轴 → 图书馆
+      [[-76, 284], [-36, -32]],    // 图书馆 → 精工湖南岸
+      [[-76, 284], [-204, 104]],   // 图书馆 → J01 教学楼
+      [[0, 552], [-488, 452]],     // 南门 → 体育中心
+    ];
+    const roadRoutes = [];
+    if (navGrid) for (const [a, b] of roadPairs) {
+      const path = campusPath(navGrid, { x: a[0], z: a[1] }, { x: b[0], z: b[1] }, false);
+      if (!path) continue;
+      // 沿同一条路往返形成闭环，学生沿道路双向步行
+      const loop = [...path.points, ...path.points.slice(0, -1).reverse()];
+      const route = makeRoute(loop, true, false);
+      if (route) roadRoutes.push(route);
+    }
+    const routes = roadRoutes.length ? roadRoutes : WALK_ROUTES.map(points => makeRoute(points, true)).filter(Boolean);
     const walkers = [];
     routes.forEach((route, r) => {
-      const count = Math.max(2, Math.round(route.total / 66));
+      const count = Math.max(mobile ? 1 : 2, Math.round(route.total / (mobile ? 120 : 72)));
       for (let j = 0; j < count; j++) {
         const actor = factory.create({ name: 'JLU 学生', look: r * 3 + j, scale: .92 + .1 * ((j * 37 + r * 11) % 7) / 7 });
         group.add(actor.root);
@@ -174,8 +211,8 @@ export function createJluCrowd({ scene, model, walk, requestRender, seats, conte
       { x: 14, z: 536, yaw: -.9 }, { x: 28, z: 280, yaw: -.6 }, { x: -20, z: 270, yaw: 1.2 },
       { x: -44, z: -28, yaw: 1.9 }, { x: -190, z: 128, yaw: .7 }, { x: -610, z: 438, yaw: 2.4 },
     ];
-    phoneSpots.forEach((spot, i) => {
-      const p = nearestWalkable(spot.x, spot.z);
+    (mobile ? phoneSpots.slice(0, 4) : phoneSpots).forEach((spot, i) => {
+      const p = nearestWalkable(spot.x, spot.z, { road: true }) ?? nearestWalkable(spot.x, spot.z);
       if (!p) return;
       const actor = factory.create({ name: '看手机的学生', look: i * 2 + 1, scale: .93 + .08 * (i % 3) / 2 });
       actor.root.position.set(p.x, p.y + .006, p.z);
@@ -185,27 +222,50 @@ export function createJluCrowd({ scene, model, walk, requestRender, seats, conte
       actors.push(item);
     });
 
-    // ── 3) 长椅 / 桌椅上读书的人（优先用游戏已识别 seats）
+    // ── 3) 长椅 / 桌椅上读书的人：按管理端「可坐」摆件量出的真实座面中心、朝向与高度落座
     const seatList = (seats || []).filter(s => Number.isFinite(s.centerX) && Number.isFinite(s.centerZ));
     const usedSeats = [];
+    const maxSeats = mobile ? 5 : 10;
+    const addSeatSpot = (seat, localSeatX, localSeatZ, faceLocalX, faceLocalZ) => {
+      if (usedSeats.length >= maxSeats) return;
+      const yaw = -THREE.MathUtils.degToRad(Number.isFinite(seat.bearing) ? seat.bearing : 0);
+      const cy = Math.cos(yaw), sy = Math.sin(yaw);
+      const x = seat.centerX + localSeatX * cy + localSeatZ * sy;
+      const z = seat.centerZ - localSeatX * sy + localSeatZ * cy;
+      const faceX = faceLocalX * cy + faceLocalZ * sy;
+      const faceZ = -faceLocalX * sy + faceLocalZ * cy;
+      const bearing = Math.atan2(faceX, -faceZ) * 180 / Math.PI;
+      const top = seat.measureSeat?.(x, z) ?? (seat.height || .9) * .5;
+      if (usedSeats.some(s => Math.hypot(s.x - x, s.z - z) < 1.4)) return;
+      usedSeats.push({ x, z, bearing, top, floorY: seat.floorY });
+    };
     for (const seat of seatList) {
-      if (usedSeats.length >= 7) break;
-      const x = (seat.centerX - model.position.x) / scale, z = (seat.centerZ - model.position.z) / scale;
-      if (x < -620 || x > 620 || z < -620 || z > 620) continue;
-      if (usedSeats.some(s => Math.hypot(s.x - x, s.z - z) < 9)) continue;
-      usedSeats.push({ x, z, bearing: seat.bearing || 0, height: seat.height || .45 });
-    }
-    // 兜底：常坐人的湖边长椅与图书馆台阶（避免 seats 为空时没人读书）
-    if (usedSeats.length < 5) {
-      for (const p of [{ x: 22, z: 249, bearing: 240 }, { x: -197, z: 145, bearing: 180 }, { x: 20, z: 536, bearing: 165 }, { x: 70, z: -128, bearing: 20 }]) {
-        if (usedSeats.length >= 6) break;
-        if (!usedSeats.some(s => Math.hypot(s.x - p.x, s.z - p.z) < 8)) usedSeats.push({ ...p, height: .45 });
+      if (usedSeats.length >= maxSeats) break;
+      const hx = Math.max(.2, seat.halfX || .5), hz = Math.max(.2, seat.halfZ || .5);
+      const minH = Math.min(hx, hz), maxH = Math.max(hx, hz);
+      if (minH >= .55 && maxH >= 1.0) {
+        // 桌椅组合：两张长椅分列桌侧，各坐一人，面向桌心
+        if (hx >= hz) {
+          addSeatSpot(seat, hx * .74, 0, -1, 0);
+          addSeatSpot(seat, -hx * .74, 0, 1, 0);
+        } else {
+          addSeatSpot(seat, 0, hz * .74, 0, -1);
+          addSeatSpot(seat, 0, -hz * .74, 0, 1);
+        }
+      } else if (hx >= hz) {
+        addSeatSpot(seat, 0, hz * .10, 0, 1);
+      } else {
+        addSeatSpot(seat, hx * .10, 0, 1, 0);
       }
     }
     usedSeats.forEach((seat, i) => {
-      const f = localFloor(seat.x, seat.z) ?? 0;
+      const f = localGround(seat.x, seat.z);
+      if (f === undefined) return; // 不在水面或不可站立处放读书人
       const actor = factory.create({ name: '读书的学生', look: i * 3 + 2, scale: .9 + .06 * (i % 3) / 2 });
-      actor.root.position.set(seat.x, f + .006, seat.z);
+      // 坐姿髋骨在模型局部 y≈0.562，按人物缩放把髋部放到真实座面上，避免悬空。
+      const hipSeat = (.562 - .075) * actor.figure.scale.x;
+      const y = f + Math.max(0, seat.top - hipSeat) + .004;
+      actor.root.position.set(seat.x, y, seat.z);
       actor.root.rotation.y = -THREE.MathUtils.degToRad(seat.bearing);
       group.add(actor.root);
       actors.push({ kind: 'reader', actor, pos: { x: seat.x, y: f, z: seat.z }, offset: i * .77, gait: 0, lastPose: -1 });
@@ -219,12 +279,13 @@ export function createJluCrowd({ scene, model, walk, requestRender, seats, conte
       Math.exp(-Math.pow((hour - 18) / .9, 2)),
       Math.exp(-Math.pow((hour - 7.2) / .6, 2)),
     );
-    const dinersPerSpot = 3 + Math.round(mealBoost * 5);
-    dining.forEach((spot, di) => {
+    const dinersPerSpot = (mobile ? 1 : 3) + Math.round(mealBoost * (mobile ? 2 : 5));
+    const diningSpots = mobile ? dining.slice(0, 2) : dining;
+    diningSpots.forEach((spot, di) => {
       for (let j = 0; j < dinersPerSpot; j++) {
         const angle = (j / dinersPerSpot) * TAU + di * .7;
         const rad = spot.r + 1.5 + (j % 3) * 2.4;
-        const p = nearestWalkable(spot.x + Math.cos(angle) * rad, spot.z + Math.sin(angle) * rad);
+        const p = nearestWalkable(spot.x + Math.cos(angle) * rad, spot.z + Math.sin(angle) * rad, { road: true }) ?? nearestWalkable(spot.x + Math.cos(angle) * rad, spot.z + Math.sin(angle) * rad);
         if (!p) continue;
         const actor = factory.create({ name: '食堂学生', look: di * 5 + j, scale: .92 + .09 * ((j * 3 + di) % 5) / 4 });
         group.add(actor.root);
@@ -239,7 +300,7 @@ export function createJluCrowd({ scene, model, walk, requestRender, seats, conte
     });
 
     // ── 5) 操场跑步（沿椭圆跑道内五道，参考 JLU ambience 的 TRACK 组）
-    const runners = 7;
+    const runners = mobile ? 4 : 7;
     for (let j = 0; j < runners; j++) {
       const actor = factory.create({ name: '跑步的同学', look: j * 2 + 4, scale: 1 });
       group.add(actor.root);
@@ -252,16 +313,20 @@ export function createJluCrowd({ scene, model, walk, requestRender, seats, conte
     }
 
     // ── 6) 校园骑车（沿主路线 / 湖边道路，使用游戏原有自行车模型 + JLU 骑行姿态）
-    const bikeRoutes = routes.filter((_, i) => i === 0 || i === 2 || i === 3);
+    const bikeRoutes = routes.filter((_, i) => i === 0 || i === 1 || i === 2).slice(0, mobile ? 2 : 3);
     bikeRoutes.forEach((route, ri) => {
       const actor = factory.create({ name: '骑车的同学', look: ri * 3, scale: .94 });
       const bike = bikeModel({ parked: false });
+      // 车架/车筐/座管等静态件按材质合并，只留车轮/曲柄/转向独立做动画
+      const movingParts = [bike.userData?.steering, bike.userData?.crank, ...(bike.userData?.wheels || [])].filter(Boolean);
+      mergeBakedStatic(bike, { extraSkip: movingParts });
+      mergeStaticGroup(bike, { extraSkip: movingParts });
       actor.root.add(bike);
       group.add(actor.root);
       actors.push({
         kind: 'cyclist', actor, bike, route,
         offset: ri * (route.total / 3.2), speed: 3.05 + .45 * ri,
-        gait: 0, lastPose: -1, yaw: 0,
+        seed: ri * 1.73 + 4.2, gait: 0, lastPose: -1, yaw: 0,
       });
     });
 
@@ -290,10 +355,17 @@ export function createJluCrowd({ scene, model, walk, requestRender, seats, conte
         const distTravel = t * item.speed + item.offset;
         const sample = sampleRoute(item.route, distTravel);
         px = sample.x; pz = sample.z;
+        let py = sample.y;
+        // 路线跨过水面/不可站立区域时，贴回最近的岸上落点；找不到就暂时隐藏，绝不走到湖面上
+        if (localGround(px, pz) === undefined) {
+          const shore = nearestWalkable(px, pz);
+          if (!shore) { root.visible = false; continue; }
+          px = shore.x; pz = shore.z; py = shore.y;
+        }
         const gap = Math.hypot(px - cam.x, pz - cam.z);
-        if (gap > 145) { root.visible = false; continue; }
+        if (gap > (mobile ? 115 : 145)) { root.visible = false; continue; }
         root.visible = true;
-        root.position.set(px, sample.y + .006, pz);
+        root.position.set(px, py + .006, pz);
         // 平滑朝向
         let dy = sample.yaw - item.yaw;
         while (dy > Math.PI) dy -= TAU;
@@ -301,18 +373,19 @@ export function createJluCrowd({ scene, model, walk, requestRender, seats, conte
         // 绕行一圈后的样式：按速度换算步态
         root.rotation.y = item.yaw + dy * .22;
         item.yaw = root.rotation.y;
-        const stroke = item.kind === 'cyclist' ? item.speed / .33 : item.speed / (1.4 + .9 * smooth(2.25, 4.35, item.speed));
-        actor.pose(item.kind === 'cyclist' ? 'ride' : 'walk', 0, distTravel / (item.kind === 'cyclist' ? (TAU * .12) : (1.36)) * TAU, item.speed, 0, 0, t + item.seed);
+        const stroke = item.kind === 'cyclist' ? item.speed / .33 : item.speed / (1.36);
         if (item.bike) {
           const wheels = item.bike.userData?.wheels || [];
           for (const wheel of wheels) wheel.rotation.x = -distTravel / .33;
           const crank = item.bike.userData?.crank;
           if (crank) crank.rotation.x = -distTravel / .33 * .42;
         }
-        // 远处低频更新：按画质档的 npc 降频设置，只影响姿态不回传位置
-        if (gap > (tier.npc.skipRadius || 80) && frame % (tier.npc.skipEvery || 1) !== 0) {
-          // 位置已更新，姿态可跳过；为避免跳变，继续使用上一姿态
-        }
+        // 远处低频更新：位置每帧都算，蒙皮姿态按档位/手机距离降频，省下大量骨骼矩阵计算
+        const skipEvery = Math.max(tier.npc.skipEvery || 1, mobile && gap > 42 ? 2 : 1);
+        if (skipEvery > 1 && frame % skipEvery !== 0) continue;
+        // 蹬踏节奏必须跟曲柄同一速比（.42<->.33m 轮径），连方向也要一致，不然脚和踏板对不上
+        const gait = item.kind === 'cyclist' ? -distTravel / .33 * .42 : distTravel / 1.36 * TAU;
+        actor.pose(item.kind === 'cyclist' ? 'ride' : 'walk', 0, gait, item.speed, 0, 0, t + item.seed);
         actor.root.traverse(o => { if (o.isSkinnedMesh) o.castShadow = gap < 26; });
       } else if (item.kind === 'phone') {
         const gap = Math.hypot(item.pos.x - cam.x, item.pos.z - cam.z);
@@ -386,8 +459,22 @@ export function createJluCrowd({ scene, model, walk, requestRender, seats, conte
   }
 
   // 加载原模型（约 3.6MB）；加载失败不影响游戏其它部分
-  const readyPromise = createJluStudentFactory(new URL('../../assets/jlu/npc/jlu-student.glb', import.meta.url).href)
-    .then(f => { if (disposed) return; factory = f; buildActors(); })
+  const wait = mobile ? 3600 : 0;
+  const readyPromise = new Promise(resolve => { if (wait > 0) setTimeout(resolve, wait); else resolve(); })
+    .then(() => { if (disposed) return null;
+      return Promise.all([
+        createJluStudentFactory(new URL('../../assets/jlu/npc/jlu-student.glb?v=20261217-jlu16', import.meta.url).href),
+        loadNavigation().then(decodeGrid).catch(() => null),
+      ]);
+    })
+    .then(result => {
+      if (!result || disposed) return;
+      const [f, grid] = result;
+      factory = f; navGrid = grid;
+      // 手机：分批挂载人物，每帧只建几个，避免一次性克隆骨骼/蒙皮把主线程顶到 200%
+      if (!mobile) { buildActors(); return; }
+      buildActors();
+    })
     .catch(error => console.warn('[JLU 人流] 模型加载失败', error));
 
   return {

@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { patchMaterial } from './materialFx.js?v=20261217-jlu7';
+import { patchMaterial } from './materialFx.js?v=20261217-jlu17';
 import { liftTreeCanopy, TREE_CROWN_LIFT } from './tree-clearance.js';
 
 const ROOT = new URL('../assets/pure-nature/', import.meta.url);
@@ -13,7 +13,7 @@ const JLU_MAP_FILE = {
   PineTrunk_a: 'trunk.webp', FirTrunk_a: 'trunk.webp', SpruceTrunk_a: 'trunk.webp',
 };
 const mapUrl = name => JLU_MAP_FILE[name]
-  ? new URL(JLU_MAP_FILE[name] + '?v=20261217-jlu7', JLU_ROOT).href
+  ? new URL(JLU_MAP_FILE[name] + '?v=20261217-jlu17', JLU_ROOT).href
   : new URL(name + '.webp', ROOT).href;
 export const TREES = ['Pine3', 'Fir1', 'Fir3', 'Spruce1', 'Spruce3', 'Bush1', 'Bush2', 'Bush3'];
 export const GRASSES = ['Grass1', 'Grass2', 'Grass3', 'GrassMountain1'];

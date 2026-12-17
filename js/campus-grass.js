@@ -1,11 +1,11 @@
 import * as THREE from 'three';
 import {artMode} from './campus-art.js';
-import { fx, vegFx, GRASS_TINT_GLSL, patchMaterial } from './materialFx.js?v=20261217-jlu7';
+import { fx, vegFx, GRASS_TINT_GLSL, patchMaterial } from './materialFx.js?v=20261217-jlu17';
 import { SCENERY_PRESETS } from './render-range.mjs';
 
 // 布点间距（米）。SM_Env_Grass_01 缩到 0.7 后单丛约 1.3m 宽，
 // 0.9m 的间距刚好微微叠一层、连成草坪；再密（0.62）只会让实例翻倍而看不出区别。
-const STEP = .9;
+const STEP = 1.08;
 // 手机上株距放大到 1.15m：布点要逐点做地面查询（每点数十次射线），
 // 在手机上光这一步就几十秒，而且整套点集还要吃几十 MB 内存 —— 这是「手机端一直在加载」的主因之一。
 const STEP_MOBILE = 1.65;

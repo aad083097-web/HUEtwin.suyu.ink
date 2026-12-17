@@ -2,7 +2,7 @@
 // 近岸密、远海疏：越往东格子越大，远处反正落在雾里，省下几万个三角形。
 import * as THREE from 'three';
 import { coastX, SEA_LEVEL } from './terrain.js';
-import { patchMaterial } from './materialFx.js?v=20261217-jlu7';
+import { patchMaterial } from './materialFx.js?v=20261217-jlu17';
 
 const Z_NEAR = 20000;                 // 南北各铺 2 万单位（约 35 公里），足够糊满天边
 const X_FAR = 24000;                  // 往东铺到 2.4 万单位
@@ -12,7 +12,7 @@ const GROWTH = 1.42;                  // 圈距递增比例
 export function createSea({ mobile = false } = {}) {
   const group = new THREE.Group();
   group.name = 'sea';
-  const step = mobile ? 300 : 150;
+  const step = mobile ? 400 : 240;
   const columns = [];
   for (let z = -Z_NEAR; z <= Z_NEAR; z += step) {
     const start = coastX(z) - 24;       // 稍微压进岸里一点，接缝藏在沙滩下面

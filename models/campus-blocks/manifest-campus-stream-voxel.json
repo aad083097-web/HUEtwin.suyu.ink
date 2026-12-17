@@ -1,0 +1,24 @@
+{
+  "version": 2,
+  "style": "voxel",
+  "model": {
+    "file": "campus-9abe16c421e19b05.glb",
+    "revision": "9abe16c421e19b05",
+    "bytes": 13734044,
+    "gzip": {
+      "file": "campus-e6752121c3d74076.glb.gz",
+      "revision": "e6752121c3d74076",
+      "bytes": 9768431
+    }
+  },
+  "terrain": [],
+  "buildingZones": [],
+  "referenceBounds": [
+    -829,
+    -3.6,
+    -641.2,
+    840,
+    46.1,
+    645.5
+  ]
+}

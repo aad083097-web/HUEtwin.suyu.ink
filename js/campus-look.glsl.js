@@ -51,10 +51,10 @@ if (uCampusArt > .5) {
         float paint = smoothstep(.135,.235,artLight + .023*artSun);
       #endif
       vec3 gouache = mix(shade,light,paint);
-      outgoingLight = mix(outgoingLight,gouache,dayWeight*artGreen*.70*smoothstep(.012,.11,artLight));
+      outgoingLight = mix(outgoingLight,gouache,dayWeight*artGreen*.70*smoothstep(.012,.11,artLight)*(1.-uGrassCure)*(1.-fxSnowMask));
     #elif defined(IS_WINDOW_GLASS)
       vec3 glass = mix(vec3(.065,.178,.26),vec3(.51,.83,1.),bands);
-      outgoingLight = mix(outgoingLight,glass,.67*uDay);
+      outgoingLight = mix(outgoingLight,glass,.28*uDay);
     #elif defined(IS_WATER)
       vec3 lagoon = mix(vec3(.025,.295,.40),vec3(.37,.84,.89),bands);
       float sparkle = smoothstep(.82,.90,fxNoise(vWorldPosFx.xz*vec2(.8,5.)+uWaterSeconds*.35));
@@ -63,8 +63,16 @@ if (uCampusArt > .5) {
       vec3 paintColor = outgoingLight * ((.023 + .49*bands)/max(.05,artLight));
       paintColor = mix(paintColor,paintColor*vec3(1.05,.98,.92),skyKey);
       paintColor += mix(vec3(.009,.015,.029),vec3(.04,.032,.016),skyKey)*smoothstep(.009,.06,artLight);
-      outgoingLight = mix(outgoingLight,paintColor,.46*dayWeight);
+      float wall = 1. - smoothstep(.15,.6,abs(artN.y));
+      outgoingLight = mix(outgoingLight,paintColor,.46*dayWeight*(1.-wall));
+      outgoingLight *= mix(1.,mix(.66,.97,smoothstep(.02,.52,artSun)),wall*uDay*(1.-fxSnowMask));
     #endif
+    // 雪面沿用实际受光差异，保留阴影里的冷色，避免被草色和色阶覆盖。
+    if (fxSnowMask > .001) {
+      float sunlit = smoothstep(.09,.55,artLight);
+      vec3 white = mix(vec3(.66,.745,.86),vec3(.87,.92,.99),sunlit);
+      outgoingLight = mix(outgoingLight,white,smoothstep(.12,.86,fxSnowMask)*uDay);
+    }
   }
 }
 `;
@@ -113,6 +121,10 @@ if (uCampusArt > .5) {
     brightSky += vec3(1.,.9,.65)*pow(max(cs,0.),14.)*.43;
     float sunMask = 1.-smoothstep(.986,.9999,cs);
     float weight = (paint ? 1. : .77)*clearDay*sunMask*smoothstep(.01,.095,y);
+    if (paint) {
+      // 晴冬保留淡蓝天空；下雪时由真实天气云层接管，不叠盛夏白云。
+      weight *= (1.-smoothstep(.0,.58,uSnowfall))*(1.-smoothstep(.0,.70,uWinterSky));
+    }
     col = mix(col,brightSky,weight);
   }
 }

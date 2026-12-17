@@ -616,7 +616,15 @@ export function createJluSwans({ scene, model, walk, requestRender, camera, audi
     return true;
   }
 
+  let cullAt = 0, cullVisible = true;
   function tick(now, dt) {
+    if (now >= cullAt) {
+      cullAt = now + 160;
+      const pose = walk?.pose?.();
+      cullVisible = !pose || !Number.isFinite(pose.x) || Math.hypot(pose.x - layout.center.x, pose.z - layout.center.z) < 125;
+      group.visible = cullVisible;
+    }
+    if (!cullVisible) return;
     const t = now * .001;
     state.attention = Math.max(0, state.attention - dt);
     if (state.attention > 0) {

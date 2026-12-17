@@ -1,6 +1,6 @@
 import * as T from 'three';
 import { makePackCharacter } from './packCharacter.js';
-import { nameTag } from './scene.js';
+import { nameTag } from './scene.js?v=20261217-jlu16';
 import { DEVELOPING_CAST, DEVELOPING_SETS } from './developing-data.mjs';
 
 const palette=new Map();

@@ -1,10 +1,11 @@
 import * as T from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { nameTag } from './scene.js';
+import { nameTag } from './scene.js?v=20261217-jlu16';
 import { makePackCharacter } from './packCharacter.js';
 import { addContactShadow } from './contact-shadow.js';
 import { CAMPUS_DRIVERS } from './world.mjs';
 import { HUBS, createLoopFleet } from './service-routes.mjs';
+import { mergeStaticGroup, mergeBakedStatic } from '../static-merge.js?v=20261217-jlu16';
 
 const hull = new T.MeshStandardMaterial({color:0x487d83,roughness:.52});
 const busPaint = new T.MeshStandardMaterial({color:0xf4f1eb,roughness:.42});
@@ -57,6 +58,8 @@ function workshopCart() {
     for (const z of [-depth*.36,depth*.34]) box(root,metal,side*width*.46,1.48,z,.08,1.12,.08);
   }
   box(root,paint,0,2.04,-.04,width + .1,.12,depth * .78);
+  // 车体静态件按材质合并；方向盘与四轮 pivot 保持独立动画
+  mergeStaticGroup(root, { extraSkip: [steering, ...wheels.map(w => w.pivot)] });
   return {root,steering,wheels};
 }
 
@@ -199,6 +202,8 @@ export function createServices(twin, state, tools) {
     const badge = nameTag(hub.label,{compact:true});badge.position.y=signHeight;badge.scale.multiplyScalar(.67);node.add(badge);
     place(node,hub);group.add(node);markers.push({hub,badge,node});
   }
+  // 服务点标牌静态部分烘焙成少量顶点色网格，再合并剩余同材质件
+  for (const {node} of markers) { mergeBakedStatic(node); mergeStaticGroup(node); }
   let markersVisible = true;
   let vehiclesVisible = true;
 
@@ -235,13 +240,22 @@ export function createServices(twin, state, tools) {
     }
     audio.cartDrive(walk.bikeSpeed||0,state.utility&&!paused);
     const point=walk.pose();
-    for(const {hub,badge} of markers) badge.visible=Math.hypot(point.x-hub.x,point.z-hub.z)<24;
+    const markerReach = twin.touchMode ? 34 : 50;
+    for(const {hub,badge,node} of markers) {
+      const gap=Math.hypot(point.x-hub.x,point.z-hub.z);
+      node.visible=markersVisible&&gap<markerReach;
+      badge.visible=markersVisible&&gap<24;
+    }
+    // 巡检车停在工坊：只有在使用中、或在 90m 内才绘制
+    const cartNear = Boolean(state.utility) || Math.hypot(point.x-cartParking.x,point.z-cartParking.z) < 90;
+    cart.visible = vehiclesVisible && cartNear;
     if (!fleet.length) return;
     let nearestGap=Infinity,nearestSpeed=0;
     for(const bus of fleet) {
       const {track,root}=bus;
       const pos=track.position;
       const gap=Math.hypot(point.x-pos.x,point.z-pos.z);
+      root.visible = vehiclesVisible && (gap < (twin.touchMode ? 85 : 130) || passenger === bus);
       const heading=T.MathUtils.degToRad(pos.bearing);
       const ahead=(x,z)=>(x-pos.x)*Math.sin(heading)-(z-pos.z)*Math.cos(heading);
       const forward=ahead(point.x,point.z);
@@ -379,15 +393,15 @@ export function createServices(twin, state, tools) {
         interact('archive',record.archiveDone?'查看声音档案':record.recording?'交回录音机':'领取录音机',()=>{
           if (record.archiveDone) {tools.say('已归档：精工湖与体育中心的校园声景');return;}
           if (!record.recording) {record.recording=true;reward('录音机已领取。去精工湖和体育中心各录一段。');return;}
-          if (!record.lake || !record.stadium) {tools.say('还缺'+(!record.lake?'精工湖 ':'')+(!record.stadium?'体育中心':'')+'的录音');return;}
+          if (!record.stadium) {tools.say('还缺体育中心的录音');return;}
           record.archiveDone=true;state.resources.parts++;
           tools.campusReward?.('声景归档',8,'fieldwork:archive');
           reward('声景已归档 · 零件 +1');
         });
       }
-      if ((id==='lake'||id==='stadium') && record.recording && !record[id] && !state.bike && !state.utility) {
-        interact('record-'+id,'用录音机采集'+(id==='lake'?'湖岸声景':'操场声景'),()=>{
-          record[id]=true;reward('记录成功 · '+(Number(record.lake||false)+Number(record.stadium||false))+'/2');
+      if (id==='stadium' && record.recording && !record.stadium && !state.bike && !state.utility) {
+        interact('record-stadium','用录音机采集操场声景',()=>{
+          record.stadium=true;reward('记录成功 · 1/1');
         });
       }
       if (id==='workshop' && vehiclesVisible && !state.bike) {

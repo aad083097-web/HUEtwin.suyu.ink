@@ -3,7 +3,7 @@
 // 不参与剧情、对话和任务，免得和原有 NPC 的作息/剧情系统打架。
 import * as T from 'three';
 import { makePackCharacter } from './packCharacter.js';
-import { nameTag } from './scene.js';
+import { nameTag } from './scene.js?v=20261217-jlu16';
 import { addContactShadow } from './contact-shadow.js';
 import { tierOf, npcSkipEvery } from '../quality-tiers.mjs';
 

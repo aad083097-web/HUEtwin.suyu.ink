@@ -3,8 +3,9 @@ import * as THREE from 'three';
 import { crownMap } from './campus-art.js';
 import { tierOf } from './quality-tiers.mjs';
 import { Tree, TreePreset, Billboard } from '../libs/ez-tree/ez-tree.es.js';
-import { patchMaterial } from './materialFx.js?v=20261217-jlu7';
+import { patchMaterial } from './materialFx.js?v=20261217-jlu17';
 import { liftTreeCanopy, TREE_CROWN_LIFT } from './tree-clearance.js';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 
 // 树形保留校园树种差异。春夏用自然绿，秋季按树种转为金黄或铜橙。
 const SPECIES = {
@@ -47,11 +48,11 @@ function generate(sp, seed, detail) {
     t.generate();
     return t;
   }
-  b.levels = detail ? 3 : 2;
+  b.levels = detail ? 2 : 1;
   b.start = { 1: sp.shrub ? 0.12 : 0.46, 2: 0.28, 3: 0.24 };
   b.children = { 0: detail ? 6 : 4, 1: detail ? 3 : 2, 2: 2 };
-  b.sections = { 0: detail ? 8 : 3, 1: detail ? 5 : 2, 2: detail ? 3 : 1, 3: 2 };
-  b.segments = { 0: detail ? 8 : 4, 1: detail ? 5 : 3, 2: 3, 3: 3 };
+  b.sections = { 0: detail ? 6 : 3, 1: detail ? 4 : 2, 2: detail ? 2 : 1, 3: 2 };
+  b.segments = { 0: detail ? 6 : 4, 1: detail ? 4 : 3, 2: 3, 3: 3 };
   b.length = { 0: sp.shrub ? 1.5 : 4.3, 1: sp.lobed ? 2.3 : 2.7, 2: 1.5, 3: 0.85 };
   b.radius = { 0: 0.28, 1: 0.73, 2: 0.60, 3: 0.49 };
   b.angle = { 1: sp.droop ? 67 : 48, 2: 40, 3: 42 };
@@ -61,8 +62,8 @@ function generate(sp, seed, detail) {
     : { direction: { x: 0, y: 1, z: 0 }, strength: 0.005 };
   b.gnarliness = { 0: 0.035, 1: 0.075, 2: 0.12, 3: 0.17 };
   const leaves = t.options.leaves;
-  leaves.count = detail ? 4 : 2;
-  leaves.size = detail ? 1.70 : 2.75;
+  leaves.count = detail ? 3 : 2;
+  leaves.size = detail ? 1.85 : 2.75;
   leaves.sizeVariance = 0.38;
   leaves.angle = sp.droop ? 68 : 48;
   leaves.start = 0.06;
@@ -96,6 +97,77 @@ function geometryOf(t, species, referenceHeight) {
   }
   const trunkIndexCount = t.options.branch.sections[0] * t.options.branch.segments[0] * 6;
   return {branches, leaves, height, width, trunkIndexCount};
+}
+
+// 远景树轮廓替身：低模树干 + 几团多面体树冠，顶点色区分树皮与树冠，保证远距离仍有完整剪影，
+// 不会因稀疏叶片卡片缩小到像素以下后消失而露出后方建筑/地面。
+function silhouetteGeometry(sp, detail) {
+  const box = detail.branches.boundingBox.clone().union(detail.leaves.boundingBox);
+  const height = Math.max(.5, box.max.y);
+  const width = Math.max(.4, box.max.x - box.min.x, box.max.z - box.min.z);
+  const green = new THREE.Color(sp.green), bark = new THREE.Color(sp.bark);
+  const trunkColor = [bark.r / green.r, bark.g / green.g, bark.b / green.b]
+    .map(v => Math.min(2.3, Math.max(.15, v)));
+  const pieces = [];
+  const add = (base, x, y, z, sx, sy, sz, color) => {
+    const g = base.index ? base.toNonIndexed() : base.clone();
+    for (const key of Object.keys(g.attributes)) {
+      if (key !== 'position' && key !== 'normal') g.deleteAttribute(key);
+    }
+    g.scale(sx, sy, sz);
+    g.translate(x, y, z);
+    const count = g.attributes.position.count;
+    const colors = new Float32Array(count * 3);
+    for (let i = 0; i < count; i++) {
+      colors[i * 3] = color[0];
+      colors[i * 3 + 1] = color[1];
+      colors[i * 3 + 2] = color[2];
+    }
+    g.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+    pieces.push(g);
+  };
+  const ico = new THREE.IcosahedronGeometry(1, 0);
+  const low = new THREE.OctahedronGeometry(1, 0);
+  const crown = (x, y, z, sx, sy, sz, shade = 1) => add(ico, x, y, z, sx, sy, sz, [shade, shade, shade]);
+  // 侧团树冠用八角体：远处只是轮廓里的一块明暗，20 面降到 8 面几乎看不出
+  const lobe = (x, y, z, sx, sy, sz, shade = 1) => add(low, x, y, z, sx, sy, sz, [shade, shade, shade]);
+  // 树干：低段圆柱（灌木只留很短的根颈）
+  const trunkH = height * (sp.shrub ? .24 : .5);
+  const radius = Math.max(.055, width * .032);
+  const trunk = new THREE.CylinderGeometry(radius * .55, radius, trunkH, 4, 1, true);
+  add(trunk, 0, trunkH * .5, 0, 1, 1, 1, trunkColor);
+  trunk.dispose();
+  if (sp.shrub) {
+    crown(0, height * .46, 0, width * .5, height * .46, width * .5, 1);
+    lobe(-width * .15, height * .42, width * .06, width * .33, height * .3, width * .33, .9);
+  } else if (sp.bamboo) {
+    crown(0, height * .56, 0, width * .36, height * .36, width * .36, .98);
+    lobe(width * .09, height * .76, -width * .04, width * .28, height * .26, width * .28, 1.04);
+  } else if (sp.droop) {
+    crown(0, height * .64, 0, width * .48, height * .35, width * .48, 1);
+    lobe(width * .2, height * .54, -width * .04, width * .3, height * .25, width * .3, .89);
+  } else {
+    crown(0, height * .68, 0, width * .46, height * .34, width * .46, 1);
+    lobe(width * .2, height * .58, -width * .05, width * .3, height * .22, width * .3, .87);
+  }
+  ico.dispose();
+  low.dispose();
+  const merged = mergeGeometries(pieces, false);
+  for (const piece of pieces) piece.dispose();
+  merged.computeBoundingBox();
+  merged.computeBoundingSphere();
+  return merged;
+}
+
+function silhouetteMaterial(sp) {
+  const color = new THREE.Color(sp.green);
+  const material = new THREE.MeshStandardMaterial({
+    color, vertexColors: true, roughness: .95, metalness: 0, flatShading: true,
+    transparent: true, depthWrite: true,
+  });
+  patchMaterial(material, 'base');
+  material.emissive.copy(color).multiplyScalar(.1);
+  return material;
 }
 
 /**
@@ -216,24 +288,33 @@ export function createTrees(data, heightAt, {renderView,mobile=false} = {}) {
       return { branch: nb, leaves: nl, instances: [], firstChange: Infinity };
     };
     const sprite = distantTree(k.detail);
-    // 远景替身：叶簇只留 1/6 的卡片。原模型树叶在 300m 外只剩几十像素，
-    // 之前远景那级只砍掉 1/3 卡片（1680 → 1120 面），等于全校 2100 棵树
-    // 每棵都还在画一千多个三角，是整帧几何量的主要来源。
-    const impostor = distantTree(k.detail, { keepEvery: 12 });
+    // 远景替身：不再是会缩小消失的稀疏叶片卡片，而是低模树干 + 多面体树冠的实心剪影，
+    // 保留树干轮廓和几团树冠明暗层次，远距离也能挡住后方建筑/地面。
+    const silhouette = silhouetteGeometry(k.sp, k.detail);
+    const silMaterial = silhouetteMaterial(k.sp);
+    fadeTree(silMaterial, 2);
+    const sil = new THREE.InstancedMesh(silhouette, silMaterial, list.length);
+    sil.frustumCulled = !renderView;
+    sil.receiveShadow = true;
+    sil.castShadow = false;
+    sil.count = 0;
+    sil.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    group.add(sil);
     const entry = {
       list, sp: k.sp,
       near: mk(k.detail, true, 0),
       far: mk(sprite, false, 1),
-      impostor: mk(impostor, false, 2),
+      impostor: { branch: sil, leaves: sil, instances: [], firstChange: Infinity },
     };
     if (renderView) {
       const envelope = new THREE.Box3();
-      for (const shape of [k.detail,sprite,impostor]) {
-        for (const geometry of [shape.branches,shape.canopy ?? shape.leaves]) {
+      for (const shape of [k.detail, sprite]) {
+        for (const geometry of [shape.branches, shape.canopy ?? shape.leaves]) {
           if (!geometry.boundingBox) geometry.computeBoundingBox();
           envelope.union(geometry.boundingBox);
         }
       }
+      envelope.union(silhouette.boundingBox);
       for (const tree of list) {
         tree.crown = envelope.clone().applyMatrix4(tree.mat).getBoundingSphere(new THREE.Sphere());
         tree.crown.radius *= 1.1;
@@ -248,9 +329,10 @@ export function createTrees(data, heightAt, {renderView,mobile=false} = {}) {
   let lodFactor = 1;   // 树木 LOD 距离系数：流畅 0.5 / 均衡 0.7 / 高画质 1.0 / 电影 1.2
   function setQuality(level, mode) {
     lodFactor = mode ? tierOf(mode).treeLod ?? 1 : (level === 2 ? 1 : 0.7);
-    const base = mobile ? 64 : 80;
+    const base = mobile ? 34 : 42;
     const start = Math.max(12, Math.round(base * lodFactor));
-    transition.value.set(start,start+18,start+(mobile?58:100),start+(mobile?82:128));
+    // 近景高模只在 42m 内使用；中间一层短距离过渡，其余直接交给低成本实心轮廓
+    transition.value.set(start,start+14,start+20,start+32);
     last.x = Infinity;
   }
 
@@ -259,6 +341,11 @@ export function createTrees(data, heightAt, {renderView,mobile=false} = {}) {
     if (target.instances[i] === tree) return;
     target.instances[i] = tree;
     target.firstChange = Math.min(i, target.firstChange);
+    if (target.branch === target.leaves) {
+      target.branch.setMatrixAt(i, tree.mat);
+      target.branch.setColorAt(i, shade.setScalar(tree.color));
+      return;
+    }
     target.branch.setMatrixAt(i, tree.branchMat);
     target.leaves.setMatrixAt(i, tree.mat);
     target.leaves.setColorAt(i, shade.setScalar(tree.color));
@@ -275,7 +362,8 @@ export function createTrees(data, heightAt, {renderView,mobile=false} = {}) {
       near.branch.count = far.branch.count = impostor.branch.count = 0;
       for (const t of list) {
         const d2 = t.pos.distanceToSquared(p);
-        if(d2>((mobile?420:760)*lodFactor)**2)continue;
+        // 实心轮廓替身代价很低：把可见距离放到覆盖整座校园，避免远处树被裁掉后露出后方建筑。
+        if (d2 > (mobile ? 1400 : 2200) ** 2) continue;
         if (view && d2 > 19**2) {
           if (!view.frustum.intersectsSphere(t.worldCrown) || view.occluded(t.worldBounds)) continue;
         }
@@ -294,7 +382,8 @@ export function createTrees(data, heightAt, {renderView,mobile=false} = {}) {
         leaves.visible = branch.visible && leaves.material.opacity > .009;
         if (!branch.visible || !Number.isFinite(firstChange)) continue;
         layer.firstChange = Infinity;
-        branch.instanceMatrix.needsUpdate = leaves.instanceMatrix.needsUpdate = true;
+        branch.instanceMatrix.needsUpdate = true;
+        leaves.instanceMatrix.needsUpdate = leaves.instanceMatrix.needsUpdate || branch !== leaves;
         leaves.instanceColor.needsUpdate = true;
         if (view) {
           const start = leaves.instanceMatrix.updateRanges.length ? 0 : firstChange;
@@ -303,11 +392,11 @@ export function createTrees(data, heightAt, {renderView,mobile=false} = {}) {
           leaves.instanceColor.clearUpdateRanges();
           const count = branch.count - start;
           branch.instanceMatrix.addUpdateRange(start * 16, count * 16);
-          leaves.instanceMatrix.addUpdateRange(start * 16, count * 16);
+          if (leaves !== branch) leaves.instanceMatrix.addUpdateRange(start * 16, count * 16);
           leaves.instanceColor.addUpdateRange(start * 3, count * 3);
         } else {
           branch.computeBoundingSphere();
-          leaves.computeBoundingSphere();
+          if (leaves !== branch) leaves.computeBoundingSphere();
         }
       }
     }
@@ -382,7 +471,8 @@ function distantTree(tree, { keepEvery = 0 } = {}) {
   const cardIndices = 12; // ez-tree uses two crossed quads per card.
   for (let offset = 0; offset < source.length; offset += cardIndices) {
     const card = Math.floor(offset / cardIndices);
-    if (keepEvery > 1 ? card % keepEvery !== 0 : card % 3 === 1) continue;
+    // 中景树保留低模树的全部叶片卡片（以前隔一张丢一张，远处树冠看着太空太方）。
+    if (keepEvery > 1 && card % keepEvery !== 0) continue;
     for (let i = offset; i < Math.min(source.length, offset + cardIndices); i++) indices.push(source[i]);
   }
   leaves.setIndex(indices);

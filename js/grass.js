@@ -2,7 +2,7 @@ import { CAMPUS_DETAIL_RANGE } from './render-range.mjs';
 // 草坪细节和远景草簇共用原有校园地表查询。
 import * as THREE from 'three';
 import { bladeTuft } from './campus-art.js';
-import { patchMaterial } from './materialFx.js?v=20261217-jlu7';
+import { patchMaterial } from './materialFx.js?v=20261217-jlu17';
 import { tierOf } from './quality-tiers.mjs';
 
 /** 一丛草：6 片低矮的草叶，共 6 个三角面 */

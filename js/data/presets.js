@@ -35,12 +35,12 @@ export const SEASONS = {
   },
   winter: {
     dormancy: 1, grassCure: 1, bloom: 0, fireflies: 0, crickets: 0,
-    label: '冬', hint: '地面积雪 · 湖面结冰 · 光影柔和',
+    label: '冬', hint: '地面积雪 · 湖水流动 · 光影柔和',
     declination: -23.44,                        // 冬至
     sunIntensity: 2.0,
     tint: '#eef3ff',
     vegColor: '#9a8462', vegMix: 0.9, grassColor: '#b79b53', grassMix: 0.92,
-    groundSnow: .75, leaves: 0, snowFall: 0, ice: 1,   // ice：湖面结冰程度
+    groundSnow: .75, leaves: 0, snowFall: 0, ice: 0,   // 与漫游物理一致，冬季湖水仍流动
   },
 };
 

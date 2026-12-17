@@ -1,7 +1,7 @@
 import * as T from 'three';
-import {createLakeSilhouette} from './lake-silhouette.js?v=20261217-jlu7';
+import {createLakeSilhouette} from './lake-silhouette.js?v=20261217-jlu17';
 import {rainUniforms as u} from './rain-finish.js';
-import {fx} from './materialFx.js?v=20261217-jlu7';
+import {fx} from './materialFx.js?v=20261217-jlu17';
 
 // A single lightweight campus capture for all panes plus a projected road
 // mirror. Neither pass renders the reflective materials themselves.

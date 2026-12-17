@@ -1,12 +1,12 @@
 // 材质效果：给模型所有标准材质注入同一组 uniform，用来做积雪覆盖、地面湿润、植被季节染色、饱和度调节。
 // 所有材质共享同一个 uniform 对象，天气/季节模块只改这里的数值，就能平滑地影响整个场景，不需要逐个改材质。
 import * as THREE from 'three';
-import { FACADE_FLOORS, civicFloorLights, facadeFloorShader } from './facadeFloors.js?v=20261217-jlu7';
-import { WINDOW_GLASS_GLSL, APPLY_WINDOW_GLASS_GLSL } from './windowGlass.js?v=20261217-jlu7';
+import { FACADE_FLOORS, civicFloorLights, facadeFloorShader } from './facadeFloors.js?v=20261217-jlu17';
+import { WINDOW_GLASS_GLSL, APPLY_WINDOW_GLASS_GLSL } from './windowGlass.js?v=20261217-jlu17';
 
 import { rainUniforms, rainDecl, rainFinish, isReflector } from './rain-finish.js';
 import { artMode } from './campus-art.js';
-import { surfaceLook } from './campus-look.glsl.js';
+import { surfaceLook } from './campus-look.glsl.js?v=20261217-winter1';
 export const fx = {
   ...rainUniforms,
   uCampusArt: artMode,
@@ -130,6 +130,7 @@ float fxTurfPattern(vec2 ground) {
 `;
 
 const APPLY_GLSL = /* glsl */ `
+float fxSnowMask = 0.;
 {
   // 视空间里的“世界向上”方向，用来判断表面朝向
   vec3 upV = normalize((viewMatrix * vec4(0.0, 1.0, 0.0, 0.0)).xyz);
@@ -303,7 +304,8 @@ const APPLY_GLSL = /* glsl */ `
     // 1) 模型里的铺装、墙面偏“白”（亮度 0.75 以上），真实混凝土、砖石的反照率多在 0.2~0.5：软膝盖把过亮的底色压回去
     float lumA = dot(diffuseColor.rgb, vec3(0.2126, 0.7152, 0.0722));
     diffuseColor.rgb *= 1.0 - 0.46 * smoothstep(0.18, 0.78, lumA);
-    // 细颗粒只在近处有可见收益，远处保留材质底色和贴图。
+    #ifndef IS_DIRT
+    // 细颗粒只在近处有可见收益，远处保留材质底色和贴图。泥土不走颗粒噪声，保持干净的泥色。
     float dist = distance(vWorldPosFx, cameraPosition);
     if (uDetail > 0.0 && dist < 120.0) {
       vec3 wnG = inverseTransformDirection(normal, viewMatrix);
@@ -315,6 +317,7 @@ const APPLY_GLSL = /* glsl */ `
       float dirt = (1.0 - smoothstep(0.0, 3.2, heightAbove)) * (1.0 - smoothstep(0.35, 0.8, abs(wnG.y)));
       diffuseColor.rgb *= 1.0 + (grain - dirt * 0.33) * fade;
     }
+    #endif
   }
 #endif
 
@@ -349,12 +352,19 @@ const APPLY_GLSL = /* glsl */ `
   #endif
   // 积雪：平滑噪声做阈值，uSnow 越大覆盖越多；阈值整体下移 0.12，保证 uSnow = 0 时一点雪都不剩
   float snow = 0.0;
+  #ifndef IS_LAKE_BED
   if (uSnow > 0.001 || uWinterCover > 0.001) {
   float n = fxNoise(vWorldPosFx.xz * 0.06) * 0.65 + fxNoise(vWorldPosFx.xz * 0.25) * 0.35;
   n = clamp((n - 0.5) * 1.6 + 0.5, 0.02, 0.98);
   n = mix(n, 0.45, smoothstep(400.0, 2500.0, distance(vWorldPosFx, cameraPosition)));   // 远处斑点会闪成雪花噪点，渐变成均匀覆盖
   snow = smoothstep(0.45, 0.85, upness) * smoothstep(n - 0.12, n + 0.12, uSnow * 1.24 - 0.12);
-  #ifdef IS_BARK
+  #ifdef IS_BLOCK_SOIL
+    // 同一列裸露侧土沿用顶面的积雪阈值，垂直面也能显出雪层。
+    snow = max(uWinterCover, smoothstep(n - .12, n + .12, uSnow * 1.24 - .12));
+  #elif defined(IS_BLOCK_CROWN) && defined(USE_MAP)
+    float rim = (1. - abs(dot(normal, upV))) * smoothstep(.74,.80,vMapUv.y);
+    snow = max(snow, rim * max(uWinterCover,uSnow));
+  #elif defined(IS_BARK)
     // 枝条上侧堆雪，竖直树皮保留斑驳的附着雪。
     vec2 barkPos = vec2(vWorldPosFx.x + vWorldPosFx.z * 0.7, vWorldPosFx.y);
 
@@ -366,6 +376,8 @@ const APPLY_GLSL = /* glsl */ `
     snow = max(snow, uWinterCover * smoothstep(0.05, 0.45, upness));
   #endif
   }
+  #endif
+  fxSnowMask = snow;
   diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.9, 0.93, 0.97), snow);
   #ifndef FX_LAMBERT
     roughnessFactor = mix(roughnessFactor, 0.85, snow);
@@ -388,7 +400,8 @@ const APPLY_GLSL = /* glsl */ `
     vec3 wallNormal = inverseTransformDirection(normal, viewMatrix);
     float upright = 1.0 - smoothstep(.22, .78, abs(wallNormal.y));
     float facing = smoothstep(-.18, .55, dot(wallNormal, uBuildingSunDir));
-    totalEmissiveRadiance += diffuseColor.rgb * uDay * upright * mix(.30, .049, facing) * (1.0 - snow);
+    float fill = (uCampusArt > 1.5 && uCampusArt < 2.5) ? .035 : mix(.30, .049, facing);
+    totalEmissiveRadiance += diffuseColor.rgb * uDay * upright * fill * (1.0 - snow);
   }
 #endif
 
@@ -460,12 +473,13 @@ const NIGHT_SURFACE_GLSL = /* glsl */ `
 
 const DEFINES = {
   matteCurb: ['IS_DRY_FINISH'], hedge: ['IS_VEG', 'IS_DRY_FINISH'], verge: ['IS_VEG', 'IS_GRASS', 'IS_LAWN', 'IS_DRY_FINISH'],
-  plaza: ['IS_PLAZA'], asphalt: ['IS_ASPHALT'], paving: ['IS_PAVING'], cobblestone: ['IS_COBBLESTONE'], graySidewalk: ['IS_PAVING'], treeImpostor: ['IS_VEG', 'IS_FOLIAGE', 'IS_TREE_IMPOSTOR'], meadow: ['IS_VEG', 'IS_GRASS', 'IS_LAWN'], lawn: ['IS_VEG', 'IS_GRASS', 'IS_LAWN'], glass: ['IS_WINDOW_GLASS'], residentialGlass: ['IS_WINDOW_GLASS', 'IS_RESIDENTIAL_GLASS'], civicGlass: ['IS_CIVIC_GLASS', 'IS_WINDOW_GLASS'], libraryGlass: ['IS_FLOOR_GLASS', 'IS_WINDOW_GLASS'], administrationGlass: ['IS_FLOOR_GLASS', 'IS_WINDOW_GLASS'], conferenceGlass: ['IS_FLOOR_GLASS', 'IS_WINDOW_GLASS'], teachingGlass: ['IS_FLOOR_GLASS', 'IS_WINDOW_GLASS'], foliage: ['IS_VEG', 'IS_FOLIAGE'], bark: ['IS_BARK'], veg: ['IS_VEG'], grass: ['IS_VEG', 'IS_GRASS'], water: ['IS_WATER'] };
+  dirt: ['IS_DIRT'], plaza: ['IS_PLAZA'], asphalt: ['IS_ASPHALT'], paving: ['IS_PAVING'], cobblestone: ['IS_COBBLESTONE'], graySidewalk: ['IS_PAVING'], treeImpostor: ['IS_VEG', 'IS_FOLIAGE', 'IS_TREE_IMPOSTOR'], meadow: ['IS_VEG', 'IS_GRASS', 'IS_LAWN'], lawn: ['IS_VEG', 'IS_GRASS', 'IS_LAWN'], glass: ['IS_WINDOW_GLASS'], residentialGlass: ['IS_WINDOW_GLASS', 'IS_RESIDENTIAL_GLASS'], civicGlass: ['IS_CIVIC_GLASS', 'IS_WINDOW_GLASS'], libraryGlass: ['IS_FLOOR_GLASS', 'IS_WINDOW_GLASS'], administrationGlass: ['IS_FLOOR_GLASS', 'IS_WINDOW_GLASS'], conferenceGlass: ['IS_FLOOR_GLASS', 'IS_WINDOW_GLASS'], teachingGlass: ['IS_FLOOR_GLASS', 'IS_WINDOW_GLASS'], foliage: ['IS_VEG', 'IS_FOLIAGE'], bark: ['IS_BARK'], veg: ['IS_VEG'], grass: ['IS_VEG', 'IS_GRASS'], water: ['IS_WATER'] };
 
 /** 给一个材质挂上效果补丁。kind：base 普通 / bark 树皮 / veg 树冠 / grass 草地 / water 水面 / glass 建筑玻璃 */
 export function patchMaterial(material, kind = 'base') {
   if (material.userData.fxPatched) return;
   material.userData.fxPatched = true;
+  if (/^方块 · (侧土|泥土)$/.test(material.name)) material.defines = {...material.defines, IS_BLOCK_SOIL:''};
   if (isReflector(material.name)) material.defines = {...material.defines, IS_RAIN_GLASS:''};
   const isVeg = kind === 'veg' || kind === 'grass' || kind === 'foliage' || kind === 'lawn' || kind === 'meadow' || kind === 'treeImpostor' || kind === 'hedge' || kind === 'verge';
   material.defines = { ...(material.defines || {}) };

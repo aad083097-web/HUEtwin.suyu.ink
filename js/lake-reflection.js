@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import {createLakeSilhouette} from './lake-silhouette.js?v=20261217-jlu7';
+import {createLakeSilhouette} from './lake-silhouette.js?v=20261217-jlu17';
 import {tierOf} from './quality-tiers.mjs';
 
 // 分档倒影（参数见 quality-tiers.mjs）：
@@ -74,6 +74,16 @@ export function createLakeReflection() {
     if (isCampus) campusLake = campusLake ? campusLake.clone().union(box) : box.clone();
   }
 
+  // 日漫描边读取深度。透明湖水仍混合湖床颜色，但深度必须来自水面。
+  const originalDepth = new WeakMap();
+  function setAnimeDepth(enabled) {
+    for (const mesh of water) {
+      const mat = mesh.material;
+      if (!mat?.transparent) continue;
+      if (!originalDepth.has(mat)) originalDepth.set(mat,mat.depthWrite);
+      mat.depthWrite = enabled || originalDepth.get(mat);
+    }
+  }
   function patch(material) {
     material.defines.PN_LAKE_MIRROR = '';
     const compile = material.onBeforeCompile;
@@ -221,5 +231,5 @@ export function createLakeReflection() {
       hidden.length = 0;
     }
   }
-  return {uniforms, attachLights, add, patch, prepare, render, stats};
+  return {uniforms, setAnimeDepth, attachLights, add, patch, prepare, render, stats};
 }

@@ -3,7 +3,7 @@ import { CAMPUS_DETAIL_RANGE } from './render-range.mjs';
 // 雾（朝日一侧染色）、随天色变化的环境反射。
 // 坐标约定：+x = 东，-z = 北，+z = 南（见 daytime.js）
 import * as THREE from 'three';
-import { fx, vegFx, patchMaterial } from './materialFx.js?v=20261217-jlu7';
+import { fx, vegFx, patchMaterial } from './materialFx.js?v=20261217-jlu17';
 import { createSky } from './sky.js';
 import { createTerrain, grassDetail } from './terrain.js?v=20261216-snow9';
 import { skyPalette } from './skyPalette.js';
@@ -318,6 +318,8 @@ export class Environment {
     u.uCloudLit.value.copy(sky.cloudLit);
     u.uCloudLitHigh.value.copy(sky.cloudLitHigh);
     u.uCloudShade.value.copy(sky.cloudShade);
+    u.uWinterSky.value = p.winterCover;
+    u.uSnowfall.value = p.snow;
     u.uCover.value = p.cloud;
     u.uHigh.value = p.cloudHigh;
     u.uDensity.value = p.cloudDensity;

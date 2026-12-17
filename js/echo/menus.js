@@ -245,7 +245,7 @@ export function createMenus(game) {
     return url.href;
   }
   function shareField(item) {
-    return copyLink(share(item),'试玩分享链接');
+    return copyLink(share(item),'分享链接');
   }
   function copyLink(url,label) {
     const input=entry('input',500,url);
@@ -540,7 +540,7 @@ export function createMenus(game) {
     });
     const fields=el('div',undefined,'echo-pause-fields');
     fields.append(field('画质',quality),field('类型',style),ink);
-    // 校园模型：同一份几何、四套材质（改造版 / 原版实拍 / CG / MG）。
+    // 校园模型由加载器登记，独立于画质和渲染风格。
     // 切换会写存档并刷新页面重载模型，所以单独给一行，旁边注明当前是哪套。
     if(twin.campusVariants?.length){
       const models=el('select');
@@ -599,7 +599,7 @@ export function createMenus(game) {
     colorRow.append(custom);
     paintColors();
     fields.append(field('称号颜色',colorRow));
-    // 活动道具：地标打卡、试游路标、湖畔观察点、漂流瓶、小吃车、公告板、集市摊位等全部一起显隐
+    // 活动道具：地标打卡、漂流瓶、小吃车、公告板、集市摊位等全部一起显隐
     const activityPropsOn=()=>{
       try{return localStorage.getItem('campus-echo-activity-props')!=='0';}catch{return true;}
     };
@@ -615,7 +615,7 @@ export function createMenus(game) {
     });
     const propRow=el('div');
     Object.assign(propRow.style,{display:'flex',alignItems:'center',gap:'8px'});
-    const propLabel=el('span','地标 / 路标 / 观察点 / 漂流瓶 / 摊位');
+    const propLabel=el('span','地标 / 路标 / 漂流瓶 / 摊位');
     propLabel.style.fontSize='12.5px';
     propLabel.style.color='#425466';
     propRow.append(propToggle,propLabel);
@@ -2047,7 +2047,7 @@ export function createMenus(game) {
       history.push({role:'assistant',content:PLACE[character.place].hint});draw();
       dialogueButtonsForReply();
     });
-    const work={an:['archive','追踪录音机'],lu:['lake','追踪湖畔采样点'],ran:['stadium','追踪操场采样点'],gu:['workshop','追踪巡检车']};
+    const work={an:['archive','追踪录音机'],ran:['stadium','追踪操场采样点'],gu:['workshop','追踪巡检车']};
     const help=work[character.id];
     const waypoint=help&&button(help[1],()=>game.markHub(help[0]));
     const actions=[greet,askRoute,waypoint,bye].filter(Boolean);
@@ -2306,11 +2306,11 @@ export function createMenus(game) {
     if(!pause()) {
       const work=state.fieldwork;
       const panel=el('section',undefined,'echo-task-card');
-      const recordings=Number(work.lake||false)+Number(work.stadium||false);
-      const recordTarget=!work.recording||recordings===2?'archive':!work.lake?'lake':'stadium';
+      const recordings=Number(work.stadium||false);
+      const recordTarget=!work.recording||recordings===1?'archive':'stadium';
       const deliverTarget=state.utility?'delivery':'workshop';
       panel.append(subhead('校园委托'),
-        caption(work.archiveDone?'校园声音档案 · 已归档':`校园声音档案 · ${recordings}/2 处录音`),
+        caption(work.archiveDone?'校园声音档案 · 已归档':`校园声音档案 · ${recordings}/1 处录音`),
         caption(work.deliveryDone?'工坊补给 · 已签收':'工坊补给 · 借巡检车把器材送到图书馆'),
         row(!work.archiveDone&&button(HUBS[recordTarget].label,()=>game.markHub(recordTarget)),
           !work.deliveryDone&&button(HUBS[deliverTarget].label,()=>game.markHub(deliverTarget))));

@@ -4,9 +4,8 @@
 export const QUALITY = {
   low: {
     key: 'low', name: '流畅',
-    shortSide: 400,          // 目标短边（内部像素预算）
-    maxLong: 866,            // 长边上限
-    minScale: 0.55,          // 自适应分辨率下限
+    shortSide: 480,          // 目标短边（内部像素预算）
+    minEffectBudget: 0.55,          // 后处理预算下限
     fpsCap: 60,
     // 连续 10 秒低于 40 帧且分辨率已到下限 → 锁 30 帧兜底
     lowFpsFallback: { below: 40, seconds: 10, fpsCap: 30 },
@@ -29,9 +28,8 @@ export const QUALITY = {
   },
   balanced: {
     key: 'balanced', name: '均衡',
-    shortSide: 480,
-    maxLong: 1040,
-    minScale: 0.65,
+    shortSide: 720,
+    minEffectBudget: 0.65,
     fpsCap: 60,
     lowFpsFallback: null,
     fogMul: 0.0002 / 0.00012,   // 雾密度 0.0002
@@ -53,9 +51,8 @@ export const QUALITY = {
   },
   high: {
     key: 'high', name: '高清',
-    shortSide: 576,
-    maxLong: 1248,
-    minScale: 0.65,
+    shortSide: 1080,
+    minEffectBudget: 0.65,
     fpsCap: 60,
     lowFpsFallback: null,
     fogMul: 1,
@@ -77,9 +74,8 @@ export const QUALITY = {
   },
   uhd: {
     key: 'uhd', name: '超高清',
-    shortSide: 720,
-    maxLong: 1560,
-    minScale: 0.8,
+    shortSide: 1440,
+    minEffectBudget: 0.8,
     fpsCap: 30,
     lowFpsFallback: null,
     fogMul: 1,
