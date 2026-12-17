@@ -1,0 +1,137 @@
+name: Campus preview
+
+on:
+  workflow_dispatch:
+    inputs:
+      operation:
+        description: Probe connectivity or publish to preview
+        type: choice
+        options: [probe, publish]
+        default: probe
+      source_branch:
+        description: Candidate branch
+        type: choice
+        options: [main, feat/jlu-borrow]
+        default: main
+      sha:
+        description: Exact lowercase 40-character candidate commit for publication
+        type: string
+        required: false
+
+permissions: {}
+
+concurrency:
+  group: campus-preview
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    if: github.repository == 'aad083097-web/HUEtwin.suyu.ink' && github.ref == 'refs/heads/main' && inputs.operation == 'publish'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    outputs:
+      archive_sha: ${{ steps.source.outputs.archive_sha }}
+    steps:
+      - name: Fetch and record exact candidate
+        id: source
+        env:
+          BRANCH: ${{ inputs.source_branch }}
+          REV: ${{ inputs.sha }}
+        run: |
+          set -euo pipefail
+          case "$BRANCH" in main|feat/jlu-borrow) ;; *) exit 2 ;; esac
+          [[ "$REV" =~ ^[a-f0-9]{40}$ ]]
+          repo=aad083097-web/HUEtwin.suyu.ink
+          flags=(--fail --silent --show-error --proto '=https' --max-time 180 --max-filesize 402653184 --retry 2)
+          tip="$(curl "${flags[@]}" "https://api.github.com/repos/$repo/git/ref/heads/$BRANCH" | jq -er .object.sha)"
+          [[ "$tip" == "$REV" ]]
+          curl "${flags[@]}" -o "$RUNNER_TEMP/source.tar.gz" "https://codeload.github.com/$repo/tar.gz/$REV"
+          printf 'archive_sha=%s\n' "$(sha256sum "$RUNNER_TEMP/source.tar.gz" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+      - name: Test candidate without credentials or network
+        run: |
+          set -euo pipefail
+          d="$RUNNER_TEMP/node"
+          mkdir -p "$d"
+          archive="$RUNNER_TEMP/node.tar.xz"
+          curl --fail --silent --show-error --proto '=https' --max-time 180 -o "$archive" https://nodejs.org/dist/v24.24.0/node-v24.24.0-linux-x64.tar.xz
+          printf '%s  %s\n' e18f625c59096773a08eabc889e41a9b44a265478ca3ad36441b66f8216dde17 "$archive" | sha256sum -c -
+          tar -xJf "$archive" -C "$d" --strip-components=1
+          docker run --rm --network none --read-only --tmpfs /tmp:rw,nosuid,nodev --user 65534:65534 --cap-drop ALL --security-opt no-new-privileges \
+            --mount "type=bind,source=$d,target=/opt/node,readonly" \
+            --mount "type=bind,source=$RUNNER_TEMP/source.tar.gz,target=/candidate.tar.gz,readonly" \
+            ubuntu:24.04 bash -euc 'mkdir /tmp/src; tar -xzf /candidate.tar.gz --strip-components=1 -C /tmp/src; cd /tmp/src; PATH=/opt/node/bin:$PATH node --test tests/*.test.mjs'
+
+  preview:
+    if: >-
+      ${{ always() && !cancelled() && github.repository == 'aad083097-web/HUEtwin.suyu.ink'
+          && github.ref == 'refs/heads/main'
+          && ((inputs.operation == 'probe' && needs.verify.result == 'skipped')
+              || (inputs.operation == 'publish' && needs.verify.result == 'success')) }}
+    needs: [verify]
+    environment: preview
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    env:
+      HOST: ${{ secrets.CAMPUS_PREVIEW_HOST }}
+      PORT: ${{ vars.CAMPUS_PREVIEW_PORT }}
+      HOST_KEY: ${{ vars.CAMPUS_PREVIEW_HOST_KEY }}
+    steps:
+      - name: Verify TCP and host identity without authentication
+        run: |
+          set -euo pipefail
+          [[ "$HOST" =~ ^[a-zA-Z0-9][a-zA-Z0-9.-]*$ ]]
+          [[ "$PORT" =~ ^[1-9][0-9]{0,4}$ && "$PORT" -le 65535 ]]
+          [[ "$HOST_KEY" =~ ^ssh-ed25519\ [A-Za-z0-9+/]+={0,2}$ ]]
+          scan="$(ssh-keyscan -T 8 -p "$PORT" -t ed25519 "$HOST" 2>/dev/null)"
+          printf '%s\n' "$scan" | awk 'NF==3 {print $2 " " $3}' | grep -Fxq -- "$HOST_KEY"
+          umask 077
+          printf 'campus-preview %s\n' "$HOST_KEY" > "$RUNNER_TEMP/campus-preview-known-hosts"
+          printf 'Preview TCP and SSH host pin verified.\n'
+      - name: Publish exact tested archive
+        if: inputs.operation == 'publish'
+        env:
+          BRANCH: ${{ inputs.source_branch }}
+          REV: ${{ inputs.sha }}
+          ARCHIVE_SHA: ${{ needs.verify.outputs.archive_sha }}
+          DEPLOY_KEY: ${{ secrets.CAMPUS_PREVIEW_DEPLOY_KEY }}
+        run: |
+          set -euo pipefail
+          case "$BRANCH" in main|feat/jlu-borrow) ;; *) exit 2 ;; esac
+          [[ "$REV" =~ ^[a-f0-9]{40}$ && "$ARCHIVE_SHA" =~ ^[a-f0-9]{64}$ && -n "$DEPLOY_KEY" ]]
+          key=$DEPLOY_KEY
+          unset DEPLOY_KEY
+          repo=aad083097-web/HUEtwin.suyu.ink
+          flags=(--fail --silent --show-error --proto '=https' --max-time 180 --max-filesize 402653184 --retry 2)
+          tip="$(curl "${flags[@]}" "https://api.github.com/repos/$repo/git/ref/heads/$BRANCH" | jq -er .object.sha)"
+          [[ "$tip" == "$REV" ]]
+          archive="$RUNNER_TEMP/publish.tar.gz"
+          curl "${flags[@]}" -o "$archive" "https://codeload.github.com/$repo/tar.gz/$REV"
+          printf '%s  %s\n' "$ARCHIVE_SHA" "$archive" | sha256sum -c -
+          umask 077
+          eval "$(ssh-agent -s)" >/dev/null
+          trap 'ssh-agent -k >/dev/null' EXIT
+          printf '%s\n' "$key" | ssh-add - >/dev/null
+          unset key
+          ssh -F /dev/null -T -p "$PORT" \
+            -o BatchMode=yes -o StrictHostKeyChecking=yes -o HostKeyAlias=campus-preview \
+            -o "UserKnownHostsFile=$RUNNER_TEMP/campus-preview-known-hosts" -o GlobalKnownHostsFile=/dev/null \
+            -o PreferredAuthentications=publickey -o IdentityFile=none -o IdentitiesOnly=no \
+            -o HostKeyAlgorithms=ssh-ed25519 -o UpdateHostKeys=no -o ClearAllForwardings=yes -o ForwardAgent=no \
+            -o ConnectTimeout=10 "campus-preview-publish@$HOST" \
+            "publish $BRANCH $REV $ARCHIVE_SHA" < "$archive"
+      - name: Smoke-check public preview
+        if: inputs.operation == 'publish'
+        env:
+          REV: ${{ inputs.sha }}
+        run: |
+          set -euo pipefail
+          [[ "$REV" =~ ^[a-f0-9]{40}$ ]]
+          base=https://twin.suyu.ink/preview/
+          flags=(--fail --silent --show-error --proto '=https' --max-time 30 --retry 4)
+          curl "${flags[@]}" "${base}echo-api/health" | jq -e '.ok == true and .ai == false' >/dev/null
+          curl "${flags[@]}" "${base}?echo=1&world=personal" -o "$RUNNER_TEMP/preview.html"
+          grep -Fq -- "name=\"campus-preview-revision\" content=\"$REV\"" "$RUNNER_TEMP/preview.html"
+          grep -Fq -- 'preview-isolation.js' "$RUNNER_TEMP/preview.html"
+          curl "${flags[@]}" "${base}js/preview-isolation.js" -o "$RUNNER_TEMP/preview-isolation.js"
+          test -s "$RUNNER_TEMP/preview-isolation.js"
+          printf 'Preview: %s?echo=1&world=personal\n' "$base" >> "$GITHUB_STEP_SUMMARY"
