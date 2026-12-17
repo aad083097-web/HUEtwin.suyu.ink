@@ -55,8 +55,6 @@ export function registerBuildingTargets(model) {
 }
 
 export function createBuildingStream(zones, { cache, manifestUrl, model, targets, mobile, changed }) {
-  const prefetchRadius = mobile ? MOBILE_PREFETCH_RADIUS : PREFETCH_RADIUS;
-  const releaseRadius = mobile ? MOBILE_RELEASE_RADIUS : RELEASE_RADIUS;
   const decoder = new DRACOLoader().setDecoderPath('./libs/draco/').setWorkerLimit(mobile ? 1 : 2);
   const local = new Vector3(), previous = new Vector3(), projected = new Vector3();
   const direction = new Vector3(), velocity = new Vector3();
@@ -163,7 +161,7 @@ export function createBuildingStream(zones, { cache, manifestUrl, model, targets
       }
       if (!detailed) geometry.dispose();
     }
-    if (zone.shell) zone.shell.visible = !detailed;
+    if (zone.shell) zone.shell.visible = !detailed && !paused;
     stats.resident += detailed ? 1 : -1;
     stats.peakResident = Math.max(stats.peakResident, stats.resident);
     if (detailed) stats.loaded++;
@@ -174,9 +172,37 @@ export function createBuildingStream(zones, { cache, manifestUrl, model, targets
     changed();
   }
 
-  function update(camera, now) {
+  let paused = false;
+  function update(camera, now, mode) {
     if (now < nextUpdate) return;
     nextUpdate = now + 100;
+    if (paused !== (mobile && mode === 'low')) {
+      paused = mobile && mode === 'low';
+      for (const zone of list) if (zone.shell) zone.shell.visible = !paused && zone.state !== 'resident';
+      changed();
+    }
+    if (paused) {
+      // Discard any late decode and retire at most one resident cell per tick.
+      previousAt = undefined;
+      if (ready) {
+        for (const {geometry, sections} of ready.entries) {
+          geometry.dispose();
+          for (const tile of sections?.children ?? []) tile.geometry.dispose();
+        }
+        ready.entries = null;
+        ready.state = cache ? 'cached' : 'cold';
+        ready = null;
+      }
+      if (stats.resident) {
+        const zone = list.find(z => z.state === 'resident');
+        switchGeometry(zone, false);
+        zone.state = cache ? 'cached' : 'cold';
+      }
+      return;
+    }
+    const limited = mobile && (mode === 'cinematic' || mode === 'anime');
+    const prefetchRadius = limited ? 95 : mobile ? MOBILE_PREFETCH_RADIUS : PREFETCH_RADIUS;
+    const releaseRadius = limited ? 155 : mobile ? MOBILE_RELEASE_RADIUS : RELEASE_RADIUS;
     camera.getWorldPosition(local).sub(model.position).divide(model.scale);
     if (previousAt !== undefined) {
       velocity.subVectors(local, previous).multiplyScalar(1000 / Math.max(100, now - previousAt));
@@ -198,7 +224,7 @@ export function createBuildingStream(zones, { cache, manifestUrl, model, targets
       const score = Math.min(distance, ahead + 75);
       if (zone.state === 'resident') {
         if (distance < releaseRadius) zone.enteredAt = now;
-        else if (now - zone.enteredAt > RELEASE_DELAY && (!evict || distance > evict.distance)) evict = zone;
+        else if (now - zone.enteredAt > (limited ? 1500 : RELEASE_DELAY) && (!evict || distance > evict.distance)) evict = zone;
       } else if ((zone.state === 'cold' || zone.state === 'cached') && now >= zone.retryAt) {
         if (score < prefetchRadius && score < nearestScore) {
           nearest = zone;
@@ -210,22 +236,30 @@ export function createBuildingStream(zones, { cache, manifestUrl, model, targets
         }
       }
     }
-    if (ready) {
-      const zone = ready;
-      ready = null;
-      if (zone.distance < releaseRadius) {
-        zone.enteredAt = now;
-        zone.state = 'resident';
-        switchGeometry(zone,true);
-      } else {
-        for (const {geometry} of zone.entries) geometry.dispose();
-        zone.entries = null;
-        zone.state = cache ? 'cached' : 'cold';
-      }
+    if (limited && stats.resident >= 4) {
+      const far = list.filter(z => z.state === 'resident').sort((a,b) => b.distance-a.distance)[0];
+      if (stats.resident > 4 || (ready && ready.distance + 25 < far.distance)) evict = far;
+      if (nearest && nearest.distance + 25 >= far.distance) nearest = null;
     }
     if (evict) {
       switchGeometry(evict,false);
       evict.state = cache ? 'cached' : 'cold';
+    }
+    if (ready) {
+      const zone = ready;
+      ready = null;
+      if (zone.distance < releaseRadius && (!limited || stats.resident < 4)) {
+        zone.enteredAt = now;
+        zone.state = 'resident';
+        switchGeometry(zone,true);
+      } else {
+        for (const {geometry, sections} of zone.entries) {
+          geometry.dispose();
+          for (const tile of sections?.children ?? []) tile.geometry.dispose();
+        }
+        zone.entries = null;
+        zone.state = cache ? 'cached' : 'cold';
+      }
     }
     if (!decoding && nearest) {
       nearest.state = 'decoding';

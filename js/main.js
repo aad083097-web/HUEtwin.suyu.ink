@@ -5,6 +5,7 @@ import { createObstacleField } from './echo/campus-obstacles.js';
 import { createTextDecalMesh } from './text-decal.js';
 // 入口：创建渲染器/相机 → 加载模型 → 搭环境 → 接天气/季节/交互/UI → 按需渲染循环
 import * as THREE from 'three';
+import {artMode, styleIndex, styleResolution} from './campus-art.js';
 import './fog.js?v=20261212-lights';                      // 必须最先执行：替换 three 内置的雾着色器（朝日染色），所有材质编译前生效
 import { loadCampus, createLibraryFlagWind, nodePath, LIBRARY_MEADOW, LIBRARY_PLAZA_LAWN, CAMPUS_VARIANTS, CAMPUS_VARIANT, CAMPUS_VARIANT_KEY } from './model.js?v=20261215-snow6';
 import { applyRoadSurfaces } from './road-surfaces.js';
@@ -1136,13 +1137,10 @@ async function start() {
   }
 
   const qualitySelect = document.getElementById('quality-mode');
-  if (isMobile) {
-    qualitySelect?.querySelector('option[value="cinematic"]')?.remove();
-  }
+  let previousStyle = -1;
   let currentQuality, currentCheap;
   let shadowStride = 66;                          // 阴影刷新间隔（ms），自适应降级时放宽到 100
-  // v2：档位改成「流畅/均衡/高画质」三档，旧的 v1 值（自动/1080p/720p 等）不再沿用，
-  // 否则老玩家会被旧存档锁在旧档位上，看不到新的默认档。
+  // 继续使用 v2 的画质存档，已有用户保留原来的选择。
   const qualityKey='campus-render-quality-v2';
   let savedQuality;
   try { savedQuality=localStorage.getItem(qualityKey); } catch {}
@@ -1150,10 +1148,17 @@ async function start() {
     mobile: isMobile, mode: q.get('quality') || savedQuality || undefined,   // 没存过就按设备默认：手机流畅 / 电脑均衡
     apply: (level, resolution, mode) => {
       requestResize();
+      const style = styleIndex(mode);
+      if (previousStyle !== style) {
+        previousStyle = artMode.value = style;
+        for (const layer of plants) layer.setArt?.(style);
+        env.sun.shadow.needsUpdate = true;
+        visibility.invalidate();
+      }
       const balanced = mode === 'balanced';
       const scenery = SCENERY_PRESETS[balanced ? 'balanced' : mode];
       night?.setScenery(scenery);
-      campusGrass?.setScenery(scenery);
+      campusGrass?.setScenery(isMobile && style ? SCENERY_PRESETS.high : scenery);
       visibility.setDetail(!libraryPreview && mode !== 'cinematic');
       // 只有最低渲染等级（流畅/均衡）走「每像素便宜」的路子：不采样环境反射 + 关凹凸贴图。
       const cheapSurface = level === 0;
@@ -1168,26 +1173,29 @@ async function start() {
         // 阴影 pass 的三角形也少一大截；52m 外的影子本来就被雾压没了。
 
         // 流畅/均衡：不采样环境反射 + 关凹凸贴图，这是手机上每像素最贵的两项
-        env.setReflectionsEnabled(level > 0 && !cheapSurface);
         setLowCostMaterials(scene, cheapSurface);
         for (const layer of plants) layer.setQuality?.(level);
         night?.setQuality(level);
       }
+      env.setReflectionsEnabled(!cheapSurface && !(isMobile && style) && mode !== 'anime');
       // 辉光是「锦上添花」，锐化和抗锯齿才是 1080p 内部渲染放大后不糊的关键。
       // 自适应分辨率退到 0.8 以下说明这台机器已经吃紧：先关辉光把帧率抢回来，
       // 而不是继续降分辨率把画面弄糊。
       if (!forcedFx) {
-        if (isMobile || mode === 'low' || balanced) postfx.setMode('off');
-        else if (mode === 'cinematic') postfx.setMode('cinematic');
+        if (style) {
+          const budget = isMobile || resolution <= .82;
+          postfx.setMode(mode + (budget ? '-lite' : ''));
+        }
+        else if (isMobile || mode === 'low' || balanced) postfx.setMode('off');
         else if (resolution <= .8) postfx.setMode('light');
         else postfx.setMode('full');
       }
       // 阴影是「光影真实」的地基：除了「流畅」，其余档位一律有影子。
-      // 均衡给 1024，高画质 2048，电影画质拉满 4096 阴影贴图与 96m 覆盖半径。
-      const cap = isMobile || balanced ? 1024 : (mode === 'cinematic' ? 4096 : 2048);
-      const wanted = mode === 'low' ? 0 : Math.min(cap, mode === 'cinematic' ? 4096 : (resolution > .7 ? 2048 : 1024));
+      // 手机与均衡不超过 1024，桌面高画质、电影和动漫上限 2048。
+      const cap = isMobile || balanced ? 1024 : 2048;
+      const wanted = mode === 'low' ? 0 : Math.min(cap, resolution > .7 ? 2048 : 1024);
       env.setShadowSize(wanted);
-      const nextRadius = mode === 'low' ? 0 : (isMobile ? 40 : 44) + (mode === 'cinematic' ? 52 : 6);
+      const nextRadius = mode === 'low' ? 0 : (isMobile ? 40 : 44) + (mode === 'cinematic' && !isMobile ? 16 : 6);
       if (env.shadowRadius !== nextRadius) {
         env.shadowRadius = nextRadius;
         env.shadowFit.dirty = true;
@@ -1320,11 +1328,11 @@ async function start() {
   }
   // 手机上「流畅模式」不再流式加载远景建筑：26 个区块解码后是 160 万面、上百 MB 显存，
   // iOS / 微信 WebView 一告警就整页重载。主包里本来就留了 12% 替身，远景看着仍然有楼。
-  const streamBuildingsEnabled = !(touchMode && performanceSettings.mode === 'low');
-  const buildingStream = streamBuildingsEnabled ? campus.streamBuildings?.(() => {
+  const startBuildingStream = () => campus.streamBuildings?.(() => {
     visibility.invalidate();
     requestRender(2);
-  }) : null;
+  });
+  let buildingStream = touchMode && performanceSettings.mode === 'low' ? null : startBuildingStream();
   const twin = { scene, camera, renderer, weather, season, time,
     clock:echoMode ? clock : null, audio:gameAudio, interaction, env, particles, plants, insects,prepareArrival,
     // 校园模型变体（同一份几何、四套材质）：暂停菜单里选，写存档后刷新页面重载
@@ -1359,7 +1367,7 @@ async function start() {
   if (isDebug) {
     twin.lakeReflection=lakeReflection;
     twin.campusGrass=campusGrass;
-    twin.buildingStream = buildingStream;
+    Object.defineProperty(twin, 'buildingStream', { get: () => buildingStream });
     twin.grassAsset=grassAsset;
     window.twin=twin;
   }
@@ -1530,7 +1538,16 @@ async function start() {
     const cameraMoving = walking || lookSettling;
     const now = performance.now();
     const view=game?.viewCamera()??camera;
-    if (!firstFrame) buildingStream?.update(view, now);
+    if (!firstFrame) {
+      const mode = performanceSettings.mode;
+      // Phones normally boot in low. Start the stream on first use of either
+      // art preset without requiring a page reload or changing low startup.
+      if (!buildingStream && styleIndex(mode) && campus.streamBuildings) {
+        buildingStream = startBuildingStream();
+        buildingStream?.setQuality?.(mode);
+      }
+      buildingStream?.update(view, now, mode);
+    }
     if(cameraMoving||view.position.distanceToSquared(lastViewPosition)>1e-6||view.quaternion.angleTo(lastViewRotation)>.001) {
       lastMotion=now;
       lastViewPosition.copy(view.position);
@@ -1618,7 +1635,7 @@ async function start() {
         // 高画质原先跟 dpr 走，1440×900@2x 是 3.5MP、4K 屏能到 8MP，屏幕越大越卡。
         // 待机高清（idle）不再抬高分辨率：站着不动反而变成最卡的时刻。
         resizeRenderer(renderer, performanceSettings.level, performanceSettings.resolution * idleScale, isMobile, fullMobileResolution,
-          false, debugSide || MODE_SHORT_SIDE[mode] || 720, isMobile ? mode !== 'high' : true,
+          false, debugSide || styleResolution(mode,isMobile,MODE_SHORT_SIDE[mode] || 720), isMobile ? mode !== 'high' : true,
           DESKTOP_RATIO_CAP, false);
         updateResolutionHud();
       }
@@ -1646,6 +1663,7 @@ async function start() {
       const liveCamera = game?.viewCamera() ?? camera;
       env.follow(liveCamera, { walking: Boolean(walk?.active && !walk.cameraMode), flying: Boolean(walk?.flying || walk?.cameraMode), target: interaction.controls.target });
       // 太阳洒射要的是「指向太阳」的方向，光柱只在电影档真正启用（其余档 shafts=0）
+      postfx.daylight = 1 - currentClimate.night;
       postfx.sunDir.copy(env.lightDir);
       for (const layer of plants) layer.update?.(liveCamera.position, performance.now());
       night?.update(liveCamera.position, performance.now());
@@ -1669,7 +1687,7 @@ async function start() {
           env.sky.visible=sky;
         }
       } else {
-        lakeReflection.render(renderer, scene, liveCamera, env.sky, performanceSettings.mode, currentClimate.ice);
+        lakeReflection.render(renderer, scene, liveCamera, env.sky, isMobile && styleIndex(performanceSettings.mode) ? 'balanced' : performanceSettings.mode, currentClimate.ice);
         postfx.render(scene, liveCamera);
       }
       // 世界内的名字/牌子：用刚渲染这一帧的相机矩阵投影，避免文字比画面落后一帧（会看着偏）

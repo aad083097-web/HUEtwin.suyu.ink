@@ -4,7 +4,10 @@ import * as THREE from 'three';
 import { FACADE_FLOORS, civicFloorLights, facadeFloorShader } from './facadeFloors.js';
 import { WINDOW_GLASS_GLSL, APPLY_WINDOW_GLASS_GLSL } from './windowGlass.js';
 
+import { artMode } from './campus-art.js';
+import { surfaceLook } from './campus-look.glsl.js';
 export const fx = {
+  uCampusArt: artMode,
   uSnow: { value: 0 },          // 积雪覆盖程度 0~1（只盖朝上的面）
   uGrassCure: { value: 0 },
   uBloom: { value: 0 },
@@ -64,6 +67,7 @@ uniform float uSnow, uWinterCover, uGrassCure, uBloom;
 uniform float uWet;
 uniform float uDesat;
 uniform float uEmissive;
+uniform float uCampusArt;
 uniform vec3 uTint, uLightTint, uBuildingSunDir;
 uniform float uDay, uNight, uIce, uGround, uDetail;
 #ifdef IS_VEG
@@ -416,7 +420,7 @@ export function patchMaterial(material, kind = 'base') {
           #endif
         #endif`)
       .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\n' + APPLY_GLSL)
-      .replace('#include <opaque_fragment>', NIGHT_SURFACE_GLSL + APPLY_WINDOW_GLASS_GLSL + floorShader + '\n#include <opaque_fragment>');
+      .replace('#include <opaque_fragment>', NIGHT_SURFACE_GLSL + APPLY_WINDOW_GLASS_GLSL + floorShader + surfaceLook + '\n#include <opaque_fragment>');
   };
   // 让 three 区分打过补丁的程序缓存（每种 kind 一份）
   material.customProgramCacheKey = () => 'fx-' + kind;

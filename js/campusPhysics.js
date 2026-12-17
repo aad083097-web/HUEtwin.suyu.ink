@@ -128,7 +128,19 @@ export async function createCampusPhysics(campus, treeRows = [], groundAt, onIce
         map[i/3]=index;
       }
       vertices=vertices.subarray(0,count*3);
-      indices=indices.map(i=>map[i]);
+      // Welding can collapse UV seams onto one point. Discard only triangles
+      // with a repeated vertex, keeping every non-zero walkable face intact.
+      const welded = new Uint32Array(indices.length);
+      let used = 0;
+      for (let i = 0; i < indices.length; i += 3) {
+        const a = map[indices[i]], b = map[indices[i+1]], c = map[indices[i+2]];
+        if (a === b || b === c || c === a) continue;
+        welded[used++] = a;
+        welded[used++] = b;
+        welded[used++] = c;
+      }
+      if (!used) return;
+      indices = welded.subarray(0, used);
     }
     const desc = RAPIER.ColliderDesc.trimesh(vertices, indices, mobile?0:RAPIER.TriMeshFlags.FIX_INTERNAL_EDGES_TWO_SIDED);
     if (isWater) desc.setSensor(true);

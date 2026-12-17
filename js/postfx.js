@@ -86,6 +86,70 @@ vec3 encode(vec3 c){
   c = clamp(c, 0.0, 1.0);
   return mix(c * 12.92, 1.055 * pow(c, vec3(1.0 / 2.4)) - 0.055, step(0.0031308, c));
 }
+uniform float uArt;
+uniform sampler2D tDepth;
+uniform vec2 uClip;
+uniform float uDaylight;
+float metersAt(vec2 uv) {
+  float z = texture2D(tDepth, uv).r;
+  return uClip.x*uClip.y / max(.00001, uClip.x+(1.-z)*(uClip.y-uClip.x));
+}
+float inkOrContact(vec2 uv, float d, float radius) {
+  vec2 x = vec2(radius*uTexel.x,0.);
+  vec2 y = vec2(0.,radius*uTexel.y);
+  vec4 adjacent = vec4(metersAt(uv-x),metersAt(uv+x),metersAt(uv-y),metersAt(uv+y));
+  // Opposite pairs cancel the gradient of a smooth slope.
+  vec4 delta = (d-adjacent) / max(.1,d);
+  if (uArt>1.5) {
+    vec2 edge = abs(delta.xz+delta.yw);
+    return smoothstep(.027,.14,max(edge.x,edge.y));
+  }
+  vec4 contact = smoothstep(vec4(.0015),vec4(.018),delta) *
+                 (1.-smoothstep(vec4(.04),vec4(.16),delta));
+  return dot(contact,vec4(.25))*smoothstep(.001,.022,max(delta.x+delta.y,delta.z+delta.w));
+}
+vec3 artGrade(vec3 light,vec2 uv) {
+  float d = metersAt(uv);
+  float foreground = 1.-smoothstep(.85*uClip.y,.99*uClip.y,d);
+  float haze = smoothstep(13.,320.,d)*foreground*uDaylight;
+  vec3 color = max(light,vec3(0.));
+  if (uArt<1.5) {
+    float contact = inkOrContact(uv,d,2.4);
+    color *= 1.-.49*contact*foreground;
+    // Soft photographic shoulder. Scale all channels by the same luminance
+    // before compressing residual specular peaks to avoid clipped sunsets.
+    float l = luma(color);
+    color *= (1.16+.16*l)/(1.+.52*l);
+    color = min(color,.78+.22*(1.-exp(-max(color-.78,0.)*4.55)));
+    color = mix(color,vec3(.35,.55,.70),.055*haze);
+    color = encode(color);
+    float tone = luma(color);
+    color = mix(vec3(tone),color,1.085);
+    // Preserve deep shadows at night. Increase daylight contrast around mid grey.
+    color += (smoothstep(.16,.76,tone)-.46)*.111*uDaylight;
+    color += vec3(-.013,.008,.023)*(1.-smoothstep(.0,.6,tone));
+    color += vec3(.038,.020,-.012)*smoothstep(.33,.9,tone);
+    color *= 1.-.145*smoothstep(.08,.55,dot(uv-.5,uv-.5));
+  } else {
+    float ink = inkOrContact(uv,d,.94) * foreground;
+    // Soft ink on depth breaks, pastel reflected sky in the shade.
+    vec3 s = encode(color);
+    float l = luma(s);
+    float quantized = floor(l*8.+.5)/8.;
+    float shade = 1.-smoothstep(.15,.68,l);
+    s += (quantized-l)*.46*foreground*smoothstep(.13,.33,l);
+    s = mix(vec3(l),s,1.13);
+    s = mix(s,vec3(.27,.42,.60),shade*.32*uDaylight*foreground*smoothstep(.07,.25,l));
+    s += vec3(.068,.055,.039)*uDaylight*foreground*smoothstep(.065,.19,l);
+    s = mix(s,vec3(.66,.85,.99),haze*.38);
+    // Keep shaded facades legible against indigo water after sunset.
+    float blueHour = 1.-smoothstep(.0,.7,uDaylight);
+    s += blueHour * mix(vec3(.046,.068,.13)*shade,vec3(.105,.055,.016),smoothstep(.25,.7,l));
+    color = mix(s,s*vec3(.46,.57,.70)+vec3(.02,.044,.071),.79*ink);
+  }
+  return color;
+}
+
 vec3 tap(vec2 uv){ return texture2D(tBase, uv).rgb; }
 
 void main(){
@@ -125,12 +189,16 @@ void main(){
   }
 
   // 轻微的胶片对比度和边缘压光，保持 HUD 与暗部细节。
+  if (uArt > .5) {
+    c = artGrade(c,vUv);
+  } else {
   c = encode(c);
   vec2 center = vUv - .5;
   float luminance = dot(c, vec3(.2126,.7152,.0722));
   c += (c - luminance) * .075;
   c += .19 * c * (1. - c) * (2. * c - 1.);
   c *= 1. - .10 * smoothstep(.06, .52, dot(center,center));
+  }
   if (uDither > 0.0) {
     // 电影画质：交错梯度噪声（IGN），比 sin hash 更不容易出条纹；普通档保留旧噪声以免观感漂移
     float n = uDitherIgn > 0.5
@@ -163,9 +231,12 @@ export const MODES = {
   off: { enabled: false, ...STANDARD, bloom: 0, threshold: 0.95, sharpen: 0, fxaa: 0 },
   light: { enabled: true, bloom: 0, threshold: 0.95, sharpen: 0.45, fxaa: 1, ...STANDARD },
   full: { enabled: true, bloom: 0.35, threshold: 0.95, sharpen: 0.45, fxaa: 1, ...STANDARD },
-  // strong 保留给 ?fx=strong / 旧映射；与 cinematic 同一套真抗锯齿设定
+  // strong 保留旧版 MSAA。新风格用单采样深度纹理和 FXAA，共用一次合成。
   strong: { ...CINEMATIC_PRESET },
-  cinematic: { ...CINEMATIC_PRESET },
+  cinematic: { ...CINEMATIC_PRESET, samples: 0, bloom: .20, shafts: .16, sharpen: .09, art: 1 },
+  'cinematic-lite': { ...STANDARD, enabled: true, bloom: .10, threshold: .86, fxaa: 1, sharpen: .08, art: 1 },
+  anime: { ...STANDARD, enabled: true, bloom: .14, threshold: .84, fxaa: 1, sharpen: 0, art: 2 },
+  'anime-lite': { ...STANDARD, enabled: true, bloom: 0, threshold: .84, fxaa: 1, sharpen: 0, art: 2 },
 };
 
 /** 纯逻辑：某后处理档位期望的场景 RT 与合成参数（不依赖 WebGL，方便单测）。 */
@@ -227,6 +298,7 @@ export class PostFX {
       uDensity: { value: 0.55 }, uDecay: { value: 0.96 },
     });
     this.compositeMat = make(COMPOSITE, {
+      tDepth:{value:null}, uArt:{value:0}, uDaylight:{value:1}, uClip:{value:new T.Vector2()},
       tBase: { value: null }, tBloom: { value: null }, uTexel: { value: new T.Vector2() },
       uBloom: { value: 0.55 }, uSharpen: { value: 0.32 }, uFxaa: { value: 1 },
       uDither: { value: 0.004 }, uDitherIgn: { value: 0 },
@@ -266,6 +338,15 @@ export class PostFX {
       && this.targetHalfFloat === halfFloat
     ) return;
     this.mode = mode;
+    this.art = preset.art ?? 0;
+    if (!preset.enabled && this.sceneRT) {
+      this.#disposeSceneRT();
+      this.bloomRT.forEach(rt=>rt?.dispose());
+      this.bloomRT = [null,null];
+      this.shaftRT?.dispose();
+      this.shaftRT = null;
+      for (const name of ['tBase','tBloom','tDepth','tShaft']) this.compositeMat.uniforms[name].value=null;
+    }
     this.enabled = !!preset.enabled;
     this.packedHDR = packedHDR;
     this.targetSamples = samples;
@@ -296,6 +377,7 @@ export class PostFX {
       format: packed ? T.RGBFormat : T.RGBAFormat,
     });
     rt.texture.colorSpace = T.NoColorSpace;
+    if (this.art) rt.depthTexture = new T.DepthTexture(w,h,T.UnsignedIntType);
     const previous = this.renderer.getRenderTarget();
     try {
       this.renderer.setRenderTarget(rt);
@@ -398,6 +480,11 @@ export class PostFX {
     }
     const size = renderer.getDrawingBufferSize(new T.Vector2());
     this.#ensureTargets(size.x, size.y);
+    const grade = this.compositeMat.uniforms;
+    grade.tDepth.value = this.sceneRT.depthTexture ?? this.sceneRT.texture;
+    grade.uClip.value.set(camera.near,camera.far);
+    grade.uDaylight.value = this.daylight ?? 1;
+    grade.uArt.value = this.sceneRT.depthTexture ? this.art : 0;
     renderer.setRenderTarget(this.sceneRT);
     renderer.render(scene, camera);
     // three 在 render() 末尾对非空 currentRenderTarget 调用 updateMultisampleRenderTarget，
@@ -437,6 +524,7 @@ export class PostFX {
         this.compositeMat.uniforms.tShaft.value = this.shaftRT.texture;
       }
     }
+    if (shafts <= .001) this.compositeMat.uniforms.tShaft.value = this.sceneRT.texture;
     this.compositeMat.uniforms.uShafts.value = shafts;
     this.compositeMat.uniforms.tBase.value = this.sceneRT.texture;
     this.compositeMat.uniforms.tBloom.value = blooms ? this.bloomRT[0].texture : this.sceneRT.texture;

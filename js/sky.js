@@ -3,6 +3,8 @@
 // 云分两层——低层积云（有自阴影和边缘亮边）、高层条状云（日落后仍被照亮 = 火烧云）；阴天时低层云铺满成层云。
 // 另外有闪电、星空和月亮。输出前和场景一起过色调映射，所以雾色 = 天边色时，远山能和天空无缝接上。
 import * as THREE from 'three';
+import { artMode } from './campus-art.js';
+import { skyLook } from './campus-look.glsl.js';
 
 const VERT = /* glsl */ `
 varying vec3 vWorldPosition;
@@ -15,6 +17,7 @@ void main() {
 
 const FRAG = /* glsl */ `
 varying vec3 vWorldPosition;
+uniform float uCampusArt;
 uniform vec3 uSunDir, uMoonDir, uSunColor;
 uniform vec3 uZenith, uMid, uHorizon, uGlow, uFogColor;
 uniform vec3 uCloudLit, uCloudLitHigh, uCloudShade;
@@ -184,7 +187,8 @@ void main() {
   // 云放在一个平面上：dir.xz / dir.y 就是透视，越靠地平线云越小越密。风向固定，慢慢飘
   float fadeH = smoothstep(0.012, 0.11, y);
   float cloudAmount = 0.0;
-  if (y > 0.004 && (uCover > 0.01 || uHigh > 0.01 || uOvercast > 0.05)) {
+  bool paintedDay = uCampusArt > 1.5 && uSunDir.y > .36 && uNight+uOvercast+uDenseFog < .01;
+  if (!paintedDay && y > 0.004 && (uCover > 0.01 || uHigh > 0.01 || uOvercast > 0.05)) {
     vec2 pl = dir.xz / max(y, 0.03);
     vec2 wind = vec2(time * 0.0030, time * 0.0011);
     float px = length(fwidth(pl));
@@ -238,7 +242,7 @@ void main() {
       }
       cc = mix(cc, uCloudShade * 0.55, smoothstep(0.6, 1.0, uDensity) * uOvercast * 0.35);
       float a = clamp(d * uDensity, 0.0, 1.0) * fadeH;
-      float towers = uDetail < 0.0 ? 0.0 : uTowers;
+      float towers = (uDetail < 0.0 || uCampusArt > .5) ? 0.0 : uTowers;
       vec3 sheet = mix(col,cc,a);
       if (towers > .001) {
         vec4 volume = towerClouds(dir,wind,cs,smoothstep(.018,.12,y));
@@ -259,6 +263,7 @@ void main() {
   col = mix(col, uFogColor, clamp(haze * 0.85 + uFog * 0.55, 0.0, 1.0));
   col = mix(col, uFogColor, 1.0 - smoothstep(-0.06, 0.0, y));
 
+  ${skyLook}
   gl_FragColor = vec4(col * uGain, 1.0);
   #include <tonemapping_fragment>
   #include <colorspace_fragment>
@@ -282,6 +287,7 @@ export function createSky() {
   noise.magFilter = noise.minFilter = THREE.LinearFilter;
   noise.needsUpdate = true;
   const uniforms = {
+    uCampusArt: artMode,
     uNoise: { value: noise }, uDetail: { value: 1 },
     uSunDir: v3(), uMoonDir: { value: new THREE.Vector3(0, -1, 0) }, uSunColor: col(),
     uZenith: col(), uMid: col(), uHorizon: col(), uGlow: col(), uFogColor: col(),

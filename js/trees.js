@@ -1,5 +1,6 @@
 // 网页端树木：用 ez-tree 生成树形，再把每棵树按原模型位置复制摆放（InstancedMesh），远树自动降级
 import * as THREE from 'three';
+import { crownMap } from './campus-art.js';
 import { Tree, TreePreset, Billboard } from '../libs/ez-tree/ez-tree.es.js';
 import { patchMaterial } from './materialFx.js';
 import { liftTreeCanopy, TREE_CROWN_LIFT } from './tree-clearance.js';
@@ -118,6 +119,12 @@ export function createTrees(data, heightAt, {renderView} = {}) {
     return material;
   };
   const foliageMaps = [leafCluster(false), leafCluster(true)];
+  const crowns = [];
+  function setArt(style) {
+    for (const {material, broad} of crowns) {
+      material.map = crownMap(style, broad, foliageMaps[Number(broad)]);
+    }
+  }
   const leafMat = sp => {
     const color = new THREE.Color(sp.green);
     const material = new THREE.MeshStandardMaterial({
@@ -125,6 +132,7 @@ export function createTrees(data, heightAt, {renderView} = {}) {
       side: THREE.DoubleSide, roughness: .96, envMapIntensity: .36,
       emissive: color.clone().multiplyScalar(0.14),
     });
+    crowns.push({ material, broad: Boolean(sp.lobed) });
     patchMaterial(material, 'foliage');
     return material;
   };
@@ -354,7 +362,7 @@ export function createTrees(data, heightAt, {renderView} = {}) {
     return shadowChanged;
   }
 
-  return { group, update: renderView ? undefined : update, attach, setSeason, setQuality, count: entries.reduce((count, entry) => count + entry.list.length, 0), kinds };
+  return { group, setArt, update: renderView ? undefined : update, attach, setSeason, setQuality, count: entries.reduce((count, entry) => count + entry.list.length, 0), kinds };
 }
 
 // 把简化树的枝干投影和叶簇烘成两张透明贴图，远处每棵树只画少量三角形。

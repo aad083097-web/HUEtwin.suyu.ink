@@ -1,38 +1,36 @@
 // 档位 + 自适应分辨率的纯逻辑（不依赖 three，方便单测）。
 // 这里只回答两个问题：现在该用哪个渲染等级？内部渲染比例要不要退？
-export const QUALITY_MODES = ['low', 'balanced', 'high', 'cinematic'];
+export const QUALITY_MODES = ['low', 'balanced', 'high', 'cinematic', 'anime'];
 export const MODE_NAMES = {
   low: '流畅',
   balanced: '均衡',
   high: '高画质',
-  cinematic: '电影画质',
+  cinematic: '电影画质 · 写实',
+  anime: '动漫画质 · 日漫',
 };
-// 四档短边（内部渲染像素预算）：540 / 720 / 1080 / 1080。
-// 超高清的上限同样是 1080p —— 它和「高画质」的差别只在光影与后期（辉光、太阳洒射、
+// 五档短边（内部渲染像素预算）：480 / 720 / 1080 / 1080 / 960。
+// 电影画质的上限同样是 1080p —— 它和「高画质」的差别只在光影与后期（辉光、太阳洒射、
 // 阴影 2048、远景细节全部保留），不再靠超采样堆像素，4K 屏也不会按原生像素出图。
 export { MODE_SHORT_SIDE } from './render-scale.mjs?v=20261215-snow';
-export const MODE_LEVEL = { low: 0, balanced: 0, high: 2, cinematic: 2 };
+export const MODE_LEVEL = { low: 0, balanced: 0, high: 2, cinematic: 2, anime: 2 };
 export const DEFAULT_MODE = mobile => (mobile ? 'low' : 'balanced');
 export const RESOLUTION_FLOOR = 0.65;
 // 电影档后期跟阴影更贵，60 帧要靠更低的内部分辨率兜底：退到底还有 864p，再低就真的糊了。
-export const MODE_RESOLUTION_FLOOR = { cinematic: 0.8 };
+export const MODE_RESOLUTION_FLOOR = { cinematic: 0.8, anime: .7 };
 
-// 兼容旧存档与旧链接里的档位名（smooth/high720/auto/uhd），统一收进新的四档。
-// uhd（原 4K 画质）已下线，老存档直接落到超高清，玩家不会突然掉到低画质。
+// 兼容旧存档与旧链接里的档位名（smooth/high720/auto/uhd），统一收进新的五档。
+// uhd（原 4K 画质）已下线，老存档直接落到电影画质，玩家不会突然掉到低画质。
 const LEGACY_MODES = { smooth: 'balanced', high720: 'high', auto: null, native: 'cinematic', uhd: 'cinematic', '4k': 'cinematic' };
-
-/** 电影档只给电脑端；手机落到高画质。 */
-const DESKTOP_ONLY = new Set(['cinematic']);
 
 export function normalizeMode(value, mobile) {
   let mode = DEFAULT_MODE(mobile);
   if (typeof value === 'string') {
     const key = value.trim().toLowerCase();
-    // 旧名映射出来的档位同样要过手机端检查（老存档 uhd → 超高清，手机上必须落到高画质）
+    // 保留旧手机存档原有的高画质，显式选择的电影与动漫可在任意设备恢复。
+    if (mobile && LEGACY_MODES[key] === 'cinematic') return 'high';
     if (Object.prototype.hasOwnProperty.call(LEGACY_MODES, key)) mode = LEGACY_MODES[key] ?? mode;
     else if (QUALITY_MODES.includes(key)) mode = key;
   }
-  if (mobile && DESKTOP_ONLY.has(mode)) return 'high';
   return mode;
 }
 
@@ -48,7 +46,7 @@ export function createPerformance({ mobile, mode, apply }) {
   function change(next, nextMode = manual) {
     level = next;
     manual = nextMode;
-    // 四档内部一律从满额起步（上限就是 1080p，不需要提前降）。
+    // 五档内部一律从满额起步（上限就是 1080p，不需要提前降）。
     resolution = 1;
     slow = fast = 0;
     calm = 3;

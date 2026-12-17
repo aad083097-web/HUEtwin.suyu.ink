@@ -1,6 +1,7 @@
 import { CAMPUS_DETAIL_RANGE } from './render-range.mjs';
 // 草坪细节和远景草簇共用原有校园地表查询。
 import * as THREE from 'three';
+import { bladeTuft } from './campus-art.js';
 import { patchMaterial } from './materialFx.js';
 
 /** 一丛草：6 片低矮的草叶，共 6 个三角面 */
@@ -93,6 +94,35 @@ export function createGrass(heightAt, surfaceAt, meadowAt, waterAt, { mobile = f
   const reduceMotion=matchMedia('(prefers-reduced-motion: reduce)');
   if (mobile || grass) addPlantSway(mat,wind);
   const mesh = new THREE.InstancedMesh(grass?.geometry ?? tuftGeometry(), mat, capacity);
+  // Only the nearest clumps need curved blades. Keep the original six
+  // triangles and material for everything beyond them and for legacy modes.
+  const artRadius = mobile ? 12 : 18;
+  const styledTufts = new Map();
+  let nearBlades;
+  function setArt(style) {
+    if (grass || (!style && !nearBlades)) return;
+    if (!nearBlades) {
+      const bladeMaterial = new THREE.MeshStandardMaterial({
+        color: '#749849', roughness: .92, side: THREE.DoubleSide, vertexColors: true,
+      });
+      patchMaterial(bladeMaterial,'grass');
+      addPlantSway(bladeMaterial,wind);
+      const maxClumps = 2 * (Math.ceil(2*artRadius/STEP)+4)**2;
+      styledTufts.set(style, bladeTuft(style===2,mobile));
+      nearBlades = new THREE.InstancedMesh(styledTufts.get(style), bladeMaterial, maxClumps);
+      nearBlades.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+      nearBlades.frustumCulled = false;
+      nearBlades.receiveShadow = !mobile;
+      nearBlades.count = 0;
+      group.add(nearBlades);
+    }
+    if (style && !styledTufts.has(style)) styledTufts.set(style, bladeTuft(style===2,mobile));
+    if (style) nearBlades.geometry = styledTufts.get(style);
+    nearBlades.visible = Boolean(style);
+    nearBlades.count = 0;
+    lastX = Infinity;
+    lastBuild = -Infinity;
+  }
   mesh.frustumCulled = false;
   // 草叶是双面透明裁切的卡片，收阴影等于每个片元多采样一次 shadow map，手机上直接关掉
   mesh.receiveShadow = !mobile;
@@ -172,6 +202,7 @@ export function createGrass(heightAt, surfaceAt, meadowAt, waterAt, { mobile = f
     // 俯瞰时细草叶不足一个像素，草坪底纹继续显示。
     if (p.y > (heightAt(p.x, p.z) ?? 2) + 43*CAMPUS_DETAIL_RANGE) {
       mesh.count = 0;
+      if (nearBlades) nearBlades.count = 0;
       if (flowers) flowers.count=0;
       for (const {meshes} of detail) for (const batch of meshes) batch.count=0;
       lastX = Infinity;
@@ -181,6 +212,7 @@ export function createGrass(heightAt, surfaceAt, meadowAt, waterAt, { mobile = f
     if (now - lastBuild < MIN_INTERVAL) return;
     lastX = p.x; lastZ = p.z; lastBuild = now;
     let count = 0, flowerCount = 0;
+    if (nearBlades) nearBlades.count = 0;
     for (const variant of detail) variant.count=0;
 
     function place(x, z, hash, nearby, detailed=false) {
@@ -201,6 +233,8 @@ export function createGrass(heightAt, surfaceAt, meadowAt, waterAt, { mobile = f
           for (const batch of variation.meshes) batch.setMatrixAt(variation.count,matrix);
           variation.count++;
         }
+      } else if (nearBlades?.visible && (x-p.x)**2+(z-p.z)**2 <= artRadius**2) {
+        nearBlades.setMatrixAt(nearBlades.count++, matrix);
       } else mesh.setMatrixAt(count++, matrix);
       if (flowers && flowerCount < flowers.instanceMatrix.count && nearby && (hash >>> 6 & 255) < (meadowAt?.(x,z)===undefined ? 33 : 157)) {
         matrix.elements[5]=height+.38;
@@ -235,6 +269,7 @@ export function createGrass(heightAt, surfaceAt, meadowAt, waterAt, { mobile = f
       batch.count=variant.count;
       batch.instanceMatrix.needsUpdate=true;
     }
+    if (nearBlades?.count) nearBlades.instanceMatrix.needsUpdate = true;
     mesh.count = count;
     mesh.instanceMatrix.needsUpdate = true;
     if (flowers) {
@@ -267,7 +302,7 @@ export function createGrass(heightAt, surfaceAt, meadowAt, waterAt, { mobile = f
     return true;
   }
 
-  return { group, update, attach, setQuality, setSeason, setDetail, tickWind, get count() { return mesh.count+detail.reduce((sum,variant)=>sum+variant.count,0); } };
+  return { group, update, attach, setArt, setQuality, setSeason, setDetail, tickWind, get count() { return mesh.count+(nearBlades?.count ?? 0)+detail.reduce((sum,variant)=>sum+variant.count,0); } };
 }
 
 function mulberry(a) {

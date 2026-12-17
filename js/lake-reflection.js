@@ -55,7 +55,7 @@ export function createLakeReflection() {
 
   function render(renderer, scene, camera, sky, mode, ice) {
     const full = mode === 'cinematic';
-    const width = full ? 640 : mode === 'high' ? 512 : mode === 'balanced' ? 384 : 256;
+    const width = full ? 640 : mode === 'high' ? 512 : (mode === 'balanced' || mode === 'anime') ? 384 : 256;
     if (target && target.width !== width) {
       target.dispose();
       target = uniforms.pnMirror.value = null;

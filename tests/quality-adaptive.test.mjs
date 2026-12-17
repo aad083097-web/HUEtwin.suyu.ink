@@ -60,14 +60,17 @@ test('换档会重置自适应比例', () => {
   assert.equal(applied.at(-1)[0], 0);                  // 均衡 → level 0（关反射/凹凸）
 });
 
-test('超高清只在电脑端保留，手机上落到高画质', () => {
+test('电影和动漫画质在电脑和手机上均可选', () => {
   assert.equal(normalizeMode('cinematic', false), 'cinematic');
-  assert.equal(normalizeMode('cinematic', true), 'high');
+  assert.equal(normalizeMode('cinematic', true), 'cinematic');
   assert.equal(MODE_LEVEL.cinematic, 2);
+  assert.equal(normalizeMode('anime', true), 'anime');
+  assert.equal(normalizeMode('anime', false), 'anime');
+  assert.equal(MODE_LEVEL.anime, 2);
 });
 
 test('移除原生档，旧设置回落到超高清，手机沿用高画质', () => {
-  assert.deepEqual(QUALITY_MODES, ['low','balanced','high','cinematic']);
+  assert.deepEqual(QUALITY_MODES, ['low','balanced','high','cinematic','anime']);
   assert.equal(normalizeMode('native', false), 'cinematic');
   assert.equal(normalizeMode('native', true), 'high');
   assert.equal(Math.max(...Object.values(MODE_SHORT_SIDE)), 1080);
@@ -78,7 +81,7 @@ test('旧 uhd 存档与链接仍落到超高清', () => {
   assert.equal(MODE_SHORT_SIDE.uhd, undefined);
   assert.equal(normalizeMode('uhd', false), 'cinematic');
   assert.equal(normalizeMode('4K', false), 'cinematic');
-  assert.equal(normalizeMode('uhd', true), 'high');      // 手机端电影档也降到高画质
+  assert.equal(normalizeMode('uhd', true), 'high');      // 手机保留旧链接对应的高画质
 });
 
 test('超高清的内部上限与高画质同为 1080p，不再超采样', () => {
@@ -101,4 +104,17 @@ test('电影档跑满 60 帧时能自己抬回满额 1080p', () => {
   for (let i = 0; i < 4; i++) perf.sample(60, true);    // 冷静期
   for (let i = 0; i < 200; i++) perf.sample(60, true);
   assert.ok(perf.resolution > .9, `应抬回接近满额，实际 ${perf.resolution}`);
+});
+
+test('手机和桌面都能来回切换两种风格，保留原三档', () => {
+  for(const mobile of [false,true]){
+    const updates=[];
+    const perf=createPerformance({mobile,mode:'high',apply:(level,scale,mode)=>updates.push(mode)});
+    for (const mode of ['cinematic','anime','low','balanced','high']) {
+      perf.setMode(mode);
+      assert.equal(perf.mode,mode);
+      assert.equal(updates.at(-1),mode);
+      assert.ok(MODE_SHORT_SIDE[mode]>0);
+    }
+  }
 });

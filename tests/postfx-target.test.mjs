@@ -20,19 +20,19 @@ const { facadeFloorShader } = await import('../js/facadeFloors.js');
 
 const root = join(import.meta.dirname, '..');
 
-test('电影画质后处理：半浮点 + 4x MSAA，锐化很低，IGN 抖动', () => {
+test('电影画质后处理：半浮点 + 深度采样与 FXAA，锐化很低，IGN 抖动', () => {
   const plan = postfxTargetPlan('cinematic');
   assert.equal(plan.enabled, true);
-  assert.equal(plan.samples, 4);
+  assert.equal(plan.samples, 0);
   assert.equal(plan.halfFloat, true);
   assert.equal(plan.ditherIgn, true);
   assert.ok(plan.sharpen < 0.1, `cinematic sharpen should be near 0, got ${plan.sharpen}`);
   // IGN 抖动按 3 个 LSB 抖：半浮点 RT 落到 8bit 帧缓冲时它才压得住天空渐变的条带
   assert.ok(plan.dither >= 1 / 255 && plan.dither <= 3 / 255, `dither ${plan.dither}`);
-  // 辉光从 0.7 收到 0.5：太阳本体是 HDR 一大块亮面，0.7 会把它糊成一整块白盘。
-  assert.equal(plan.bloom, 0.5);
+  // 限制日间强光的辉光范围，保留云层细节。
+  assert.equal(plan.bloom, .20);
   assert.equal(plan.fxaa, 1);
-  assert.deepEqual(postfxTargetPlan('strong'), plan);
+  assert.equal(postfxTargetPlan('anime-lite').bloom, 0);
 });
 
 test('高画质/均衡后处理仍是 8bit、无 MSAA、旧锐化与抖动', () => {

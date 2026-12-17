@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import {artMode} from './campus-art.js';
 import { fx, vegFx, GRASS_TINT_GLSL, patchMaterial } from './materialFx.js';
 import { SCENERY_PRESETS } from './render-range.mjs';
 
@@ -51,6 +52,7 @@ function grassMaterial(tier, bands, wind, asset, atlas, mobile) {
   const compile=material.onBeforeCompile;
   material.onBeforeCompile=(shader,renderer)=>{
     compile(shader,renderer);
+    shader.uniforms.uCampusArt=artMode;
     shader.uniforms.uGrassBands=bands;
     shader.uniforms.uGrassWind=wind;
     if (far) {
@@ -63,6 +65,7 @@ function grassMaterial(tier, bands, wind, asset, atlas, mobile) {
       .replace('#include <common>', `#include <common>
         attribute vec4 aGrassRoot;
         uniform vec4 uGrassBands;
+        uniform float uCampusArt;
         uniform vec2 uGrassWind;
         ${far?'attribute vec2 aGrassAtlasUV; uniform float uAtlasCenter; varying vec2 vGrassUV; varying float vGrassOverhead;':''}
         varying vec2 vGrassTransition;`)
@@ -109,6 +112,11 @@ function grassMaterial(tier, bands, wind, asset, atlas, mobile) {
         `:`
           transformed.xz=grassRotation*transformed.xz;
           transformed.y*=heightScale;
+          if (uCampusArt>.5) {
+            float sway=sin(dot(aGrassRoot.xz,vec2(.29,.47)) + uGrassWind.x*1.7);
+            transformed.xz+=vec2(.18,.08)*sway*transformed.y*near*uGrassWind.y;
+            transformed.y*=uCampusArt>1.5 ? .76 : .82+seed*.23;
+          }
           // 中远景的草株随距离收细：不缩的话，20~45m 那一段每丛都是一颗
           // 边界清楚的圆团，从高处俯视就是一片「点阵」。收到 0.4 之后它们
           // 融进地面的程序化草纹里，看着才是连片草坪。

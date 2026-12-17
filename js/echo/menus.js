@@ -528,9 +528,7 @@ export function createMenus(game) {
     const quality=el('select');
     quality.setAttribute('aria-label','画质');
     const qualityModes=[['low','流畅'],['balanced','均衡'],['high','高画质']];
-    if(!twin.touchMode){
-      qualityModes.push(['cinematic','电影画质']);
-    }
+    qualityModes.push(['cinematic','电影画质 · 写实'],['anime','动漫画质 · 日漫']);
     for(const [value,label] of qualityModes) {
       quality.add(new Option(label,value,value===twin.performance.mode,value===twin.performance.mode));
     }
