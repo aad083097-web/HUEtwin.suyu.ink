@@ -70,7 +70,7 @@ test('电影和动漫画质在电脑和手机上均可选', () => {
 });
 
 test('移除原生档，旧设置回落到超高清，手机沿用高画质', () => {
-  assert.deepEqual(QUALITY_MODES, ['low','balanced','high','cinematic','anime']);
+  assert.deepEqual(QUALITY_MODES, ['low','balanced','high','cinematic','anime','rainnight']);
   assert.equal(normalizeMode('native', false), 'cinematic');
   assert.equal(normalizeMode('native', true), 'high');
   assert.equal(Math.max(...Object.values(MODE_SHORT_SIDE)), 720);
@@ -84,8 +84,8 @@ test('旧 uhd 存档与链接仍落到超高清', () => {
   assert.equal(normalizeMode('uhd', true), 'high');      // 手机保留旧链接对应的高画质
 });
 
-test('四档短边预算为 400/480/576/720（长边 866/1040/1248/1560），不靠超采样', () => {
-  assert.deepEqual(MODE_SHORT_SIDE, { low: 400, balanced: 480, high: 576, cinematic: 720, anime: 720 });
+test('六档短边预算为 400/480/576/720（长边 866/1040/1248/1560），不靠超采样', () => {
+  assert.deepEqual(MODE_SHORT_SIDE, { low: 400, balanced: 480, high: 576, cinematic: 720, anime: 720, rainnight: 720 });
   const { perf } = make('cinematic');
   assert.equal(perf.resolution, 1);                      // 进档即满额
   assert.equal(perf.fpsCap, 30);                         // 电影档帧率上限 30
@@ -136,7 +136,7 @@ test('手机和桌面都能来回切换两种风格，保留原三档', () => {
   for(const mobile of [false,true]){
     const updates=[];
     const perf=createPerformance({mobile,mode:'high',apply:(level,scale,mode)=>updates.push(mode)});
-    for (const mode of ['cinematic','anime','low','balanced','high']) {
+    for (const mode of ['cinematic','anime','rainnight','low','balanced','high']) {
       perf.setMode(mode);
       assert.equal(perf.mode,mode);
       assert.equal(updates.at(-1),mode);

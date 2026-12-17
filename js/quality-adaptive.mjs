@@ -3,18 +3,19 @@
 // 具体参数都集中在 quality-tiers.mjs（五档唯一参数表）。
 import { QUALITY, tierOf } from './quality-tiers.mjs';
 
-export const QUALITY_MODES = ['low', 'balanced', 'high', 'cinematic', 'anime'];
+export const QUALITY_MODES = ['low', 'balanced', 'high', 'cinematic', 'anime', 'rainnight'];
 export const MODE_NAMES = {
   low: '流畅',
   balanced: '均衡',
   high: '高画质',
   cinematic: '电影画质 · 写实',
   anime: '动漫画质 · 日漫',
+  rainnight: '雨夜映光',
 };
 // 五档短边（内部渲染像素预算）：400 / 480 / 576 / 720（长边 866 / 1040 / 1248 / 1560）。
 // 电影档靠光影与后期拉质感，不再靠超采样堆像素。
 export { MODE_SHORT_SIDE, MODE_MAX_LONG } from './render-scale.mjs';
-export const MODE_LEVEL = { low: 0, balanced: 0, high: 2, cinematic: 2, anime: 2 };
+export const MODE_LEVEL = { low: 0, balanced: 0, high: 2, cinematic: 2, anime: 2, rainnight: 2 };
 export const DEFAULT_MODE = mobile => (mobile ? 'low' : 'balanced');
 export const RESOLUTION_FLOOR = QUALITY.balanced.minScale;
 // 低档位允许退得更狠一点：流畅 0.55、均衡/高画质 0.65、电影 0.80（≈576p）。
@@ -24,6 +25,7 @@ export const MODE_RESOLUTION_FLOOR = {
   high: QUALITY.high.minScale,
   cinematic: QUALITY.cinematic.minScale,
   anime: QUALITY.anime.minScale,
+  rainnight: QUALITY.rainnight.minScale,
 };
 
 // 兼容旧存档与旧链接里的档位名（smooth/high720/auto/uhd），统一收进新的五档。

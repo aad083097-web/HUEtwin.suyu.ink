@@ -11,8 +11,8 @@ test('渲染与分辨率：短边 400/480/576/720、长边上限 866/1040/1248/1
   assert.deepEqual(order.map(m => QUALITY[m].shortSide), [400, 480, 576, 720]);
   assert.deepEqual(order.map(m => QUALITY[m].maxLong), [866, 1040, 1248, 1560]);
   assert.deepEqual(order.map(m => QUALITY[m].minScale), [0.55, 0.65, 0.65, 0.80]);
-  assert.deepEqual(MODE_SHORT_SIDE, { low: 400, balanced: 480, high: 576, cinematic: 720, anime: 720 });
-  assert.deepEqual(MODE_MAX_LONG, { low: 866, balanced: 1040, high: 1248, cinematic: 1560, anime: 1560 });
+  assert.deepEqual(MODE_SHORT_SIDE, { low: 400, balanced: 480, high: 576, cinematic: 720, anime: 720, rainnight: 720 });
+  assert.deepEqual(MODE_MAX_LONG, { low: 866, balanced: 1040, high: 1248, cinematic: 1560, anime: 1560, rainnight: 1560 });
   // 帧率上限：流畅/均衡/高画质 60，电影 30
   assert.deepEqual(order.map(m => QUALITY[m].fpsCap), [60, 60, 60, 30]);
   // 流畅档兜底：分辨率到下限后连续 10 秒 <40 帧锁 30

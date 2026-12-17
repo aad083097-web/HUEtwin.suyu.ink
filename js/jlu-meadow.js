@@ -64,6 +64,7 @@ function tuftGeometry(bladeCount = 10, widthScale = 1, heightScale = 1) {
 // 各档近景草簇覆盖半径 / 网格步距（越大越密）：[radius, step]
 import { artMode } from './campus-art.js';
 const MEADOW_SHAPE = {
+  rainnight: { mobile: [18, .44], desktop: [25, .40] },
   anime: { mobile: [18, .44], desktop: [24, .42] },
   low:       { mobile: [17, .44], desktop: [22, .44] },
   balanced:  { mobile: [19, .40], desktop: [23, .42] },
@@ -161,7 +162,7 @@ export function createJluMeadow(heightAt, surfaceAt, waterAt, { mobile = false, 
           vColor.rgb = mix(vColor.rgb, mwFarGreen, mwFar * .72);`)
         .replace('#include <begin_vertex>', /* glsl */ `#include <begin_vertex>
           vGrassTip = aTip;
-          if (uCampusArt > 1.5) {
+          if ((uCampusArt>1.5 && uCampusArt<2.5)) {
             transformed.y *= .84;
             transformed.xz *= 1.12;
             vColor.rgb = mix(vec3(.028,.148,.098),vec3(.48,.74,.17),smoothstep(.28,.58,aTip));

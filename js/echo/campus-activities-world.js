@@ -1,6 +1,7 @@
 // 河工大活力校园活动 3D 轻量建模模块
 // 采用低多边形 + 多巴胺青春配色 + 柔和自发光 + 流畅动态动画，总面数极低、零加载卡顿。
 import * as THREE from 'three';
+import {coatGlass} from '../rain-finish.js';
 import {
   CHECKIN_STAMPS, CONCERT_STAGES, PLAYGROUND_SPOTS, THIEF_WAYPOINTS,
 } from './campus-activities-data.mjs';
@@ -561,7 +562,7 @@ function buildBottleStation() {
   const g = new THREE.Group();
   const skyMat = mat(PALETTE.sky, { roughness: 0.35, emissive: PALETTE.sky, emissiveIntensity: 0.18 });
   const whiteMat = mat(PALETTE.white, { roughness: 0.35 });
-  const glassMat = mat(0x99e9f2, { roughness: 0.18, transparent: true, opacity: 0.72, emissive: 0x3bc9db, emissiveIntensity: 0.38 });
+  const glassMat = coatGlass(mat(0x99e9f2, { roughness: 0.18, transparent: true, opacity: 0.72, emissive: 0x3bc9db, emissiveIntensity: 0.38 }));
   const corkMat = mat(PALETTE.wood, { roughness: 0.8 });
 
   addCyl(g, whiteMat, 0, 0.12, 0, 0.5, 0.56, 0.24, 14);

@@ -3,7 +3,7 @@ import * as T from 'three';
 // The same uniform is used by the sky, lake, buildings and both vegetation systems.
 // Changing its value keeps the compiled programs valid, including streamed meshes.
 export const artMode = { value: 0 };
-export const styleIndex = mode => mode === 'cinematic' ? 1 : mode === 'anime' ? 2 : 0;
+export const styleIndex = mode => mode === 'cinematic' ? 1 : mode === 'anime' ? 2 : mode === 'rainnight' ? 3 : 0;
 
 export function styleResolution(mode, mobile, fallback) {
   if (!mobile || !styleIndex(mode)) return fallback;

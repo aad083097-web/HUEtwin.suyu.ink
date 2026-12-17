@@ -4,9 +4,11 @@ import * as THREE from 'three';
 import { FACADE_FLOORS, civicFloorLights, facadeFloorShader } from './facadeFloors.js?v=20261217-jlu7';
 import { WINDOW_GLASS_GLSL, APPLY_WINDOW_GLASS_GLSL } from './windowGlass.js?v=20261217-jlu7';
 
+import { rainUniforms, rainDecl, rainFinish, isReflector } from './rain-finish.js';
 import { artMode } from './campus-art.js';
 import { surfaceLook } from './campus-look.glsl.js';
 export const fx = {
+  ...rainUniforms,
   uCampusArt: artMode,
   uSnow: { value: 0 },          // 积雪覆盖程度 0~1（只盖朝上的面）
   uGrassCure: { value: 0 },
@@ -464,6 +466,7 @@ const DEFINES = {
 export function patchMaterial(material, kind = 'base') {
   if (material.userData.fxPatched) return;
   material.userData.fxPatched = true;
+  if (isReflector(material.name)) material.defines = {...material.defines, IS_RAIN_GLASS:''};
   const isVeg = kind === 'veg' || kind === 'grass' || kind === 'foliage' || kind === 'lawn' || kind === 'meadow' || kind === 'treeImpostor' || kind === 'hedge' || kind === 'verge';
   material.defines = { ...(material.defines || {}) };
   for (const d of DEFINES[kind] || []) material.defines[d] = '';
@@ -514,7 +517,7 @@ export function patchMaterial(material, kind = 'base') {
         ${windowVertex}
         ${treeVertex}`);
     shader.fragmentShader = shader.fragmentShader
-      .replace('#include <common>', '#include <common>\nvarying vec3 vWorldPosFx;' + floorVarying + civicUniform + treeVarying + '\n' + COMMON_GLSL + WINDOW_GLASS_GLSL)
+      .replace('#include <common>', '#include <common>\nvarying vec3 vWorldPosFx;' + floorVarying + civicUniform + treeVarying + '\n' + COMMON_GLSL + rainDecl + WINDOW_GLASS_GLSL)
       .replace('#include <shadowmap_pars_fragment>', `#include <shadowmap_pars_fragment>
         #ifdef USE_SHADOWMAP
           uniform vec4 uShadowFade;
@@ -556,7 +559,7 @@ export function patchMaterial(material, kind = 'base') {
           reflectedLight.directSpecular = vec3(0.0);
           reflectedLight.indirectSpecular = vec3(0.0);
         #endif`)
-      .replace('#include <opaque_fragment>', NIGHT_SURFACE_GLSL + APPLY_WINDOW_GLASS_GLSL + floorShader + surfaceLook + '\n#include <opaque_fragment>');
+      .replace('#include <opaque_fragment>', NIGHT_SURFACE_GLSL + APPLY_WINDOW_GLASS_GLSL + floorShader + surfaceLook + rainFinish + '\n#include <opaque_fragment>');
   };
   // 让 three 区分打过补丁的程序缓存（每种 kind 一份）
   material.customProgramCacheKey = () => 'fx-' + kind;

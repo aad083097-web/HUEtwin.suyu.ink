@@ -84,7 +84,7 @@
     <header><h2 id="view-settings-title">视角与画质</h2><button type="button" id="gallery-settings-close">关闭</button></header>
     <div><label for="gallery-preset">镜头位置</label><select id="gallery-preset"></select>
       <label for="quality-mode">画质</label><select id="quality-mode">
-        <option value="auto">自动</option><option value="low">流畅</option><option value="balanced">均衡</option><option value="high">高画质</option><option value="cinematic">电影画质 · 写实</option><option value="anime">动漫画质 · 日漫</option>
+        <option value="auto">自动</option><option value="low">流畅</option><option value="balanced">均衡</option><option value="high">高画质</option><option value="cinematic">电影画质 · 写实</option><option value="anime">动漫画质 · 日漫</option><option value="rainnight">雨夜映光</option>
       </select></div>
   </dialog>
 
@@ -157,7 +157,7 @@
       document.getElementById('opening-rotate').hidden=!landscape;
       if(entryMode==='play') openingAudio();
       announce(landscape?'campus-rotation-guide-visible':'campus-entry-visible');
-      import('./js/main.js?v=20261217-jlu-art1').catch(error=>{
+      import('./js/main.js?v=20261217-jlu-rain1').catch(error=>{
         console.error('[校园入口]',error);
         if(!document.querySelector('.fatal')) showOpeningError();
       });

@@ -115,7 +115,7 @@ function grassMaterial(tier, bands, wind, asset, atlas, mobile) {
           if (uCampusArt>.5) {
             float sway=sin(dot(aGrassRoot.xz,vec2(.29,.47)) + uGrassWind.x*1.7);
             transformed.xz+=vec2(.18,.08)*sway*transformed.y*near*uGrassWind.y;
-            transformed.y*=uCampusArt>1.5 ? .76 : .82+seed*.23;
+            transformed.y*=(uCampusArt>1.5 && uCampusArt<2.5) ? .76 : .82+seed*.23;
           }
           // 中远景的草株随距离收细：不缩的话，20~45m 那一段每丛都是一颗
           // 边界清楚的圆团，从高处俯视就是一片「点阵」。收到 0.4 之后它们

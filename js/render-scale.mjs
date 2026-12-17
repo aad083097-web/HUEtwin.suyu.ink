@@ -15,6 +15,7 @@ export const MODE_SHORT_SIDE = {
   high: QUALITY.high.shortSide,
   cinematic: QUALITY.cinematic.shortSide,
   anime: QUALITY.anime.shortSide,
+  rainnight: QUALITY.rainnight.shortSide,
 };
 export const MODE_MAX_LONG = {
   low: QUALITY.low.maxLong,
@@ -22,6 +23,7 @@ export const MODE_MAX_LONG = {
   high: QUALITY.high.maxLong,
   cinematic: QUALITY.cinematic.maxLong,
   anime: QUALITY.anime.maxLong,
+  rainnight: QUALITY.rainnight.maxLong,
 };
 
 /** 按目标短边查到该档的长边预算上限（米/像素）；未知目标返回 Infinity。 */

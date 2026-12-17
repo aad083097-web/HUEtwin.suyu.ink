@@ -120,7 +120,15 @@ vec3 artGrade(vec3 light,vec2 uv) {
   float foreground = 1.-smoothstep(.85*uClip.y,.99*uClip.y,d);
   float haze = smoothstep(13.,320.,d)*foreground*uDaylight;
   vec3 color = max(light,vec3(0.));
-  if (uArt<1.5) {
+  if (uArt>2.5) {
+    float night = smoothstep(.0,.9,1.-uDaylight);
+    color *= vec3(1.08,1.08,1.12);
+    color = color / (1.+max(color-.52,0.)*.88);
+    color = encode(color);
+    color += night * (1.-smoothstep(.10,.68,luma(color))) * vec3(.056,.065,.117);
+    color = mix(color,vec3(.39,.36,.55),night*foreground*smoothstep(18.,430.,d)*.33);
+    color *= 1.-.17*smoothstep(.05,.56,dot(uv-.5,uv-.5));
+  } else if (uArt<1.5) {
     float contact = inkOrContact(uv,d,2.4);
     color *= 1.-.49*contact*foreground;
     // Soft photographic shoulder. Scale all channels by the same luminance
@@ -245,6 +253,8 @@ export const MODES = {
   strong: { ...CINEMATIC_PRESET },
   cinematic: { ...CINEMATIC_PRESET, samples: 0, bloom: .20, shafts: .16, sharpen: .09, art: 1 },
   'cinematic-lite': { ...STANDARD, enabled: true, bloom: .10, threshold: .86, fxaa: 1, sharpen: .08, art: 1 },
+  rainnight: { ...STANDARD, enabled:true, halfFloat:true, bloom:.46, threshold:.8, sharpen:.07, fxaa:1, art:3 },
+  'rainnight-lite': { ...STANDARD, enabled:true, bloom:.30, threshold:.82, sharpen:.05, fxaa:1, art:3 },
   anime: { ...STANDARD, enabled: true, bloom: .14, threshold: .84, fxaa: 1, sharpen: 0, art: 2 },
   'anime-lite': { ...STANDARD, enabled: true, bloom: 0, threshold: .84, fxaa: 1, sharpen: 0, art: 2 },
 };
@@ -488,6 +498,7 @@ export class PostFX {
       renderer.render(scene, camera);
       return;
     }
+    if (this.art === 3) this.rainReflections?.render(renderer,camera);
     const size = renderer.getDrawingBufferSize(new T.Vector2());
     this.#ensureTargets(size.x, size.y);
     const grade = this.compositeMat.uniforms;

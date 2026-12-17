@@ -20,6 +20,7 @@ export const SCENERY_PRESETS = {
   low:       { lampDetail: 26, grassBands: [16, 32, 6, 15] },
   balanced:  { lampDetail: 38, grassBands: [22, 44, 10, 22] },
   high:      { lampDetail: 52, grassBands: [26, 52, 12, 26] },
+  rainnight: { lampDetail: 84, grassBands: [26, 52, 12, 26] },
   anime:     { lampDetail: 60, grassBands: [29, 54, 13, 28] },
   cinematic: { lampDetail: 120, grassBands: [45, 88, 22, 46] },
 };

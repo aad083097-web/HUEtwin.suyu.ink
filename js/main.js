@@ -7,6 +7,7 @@ import { createObstacleField } from './echo/campus-obstacles.js';
 import { createTextDecalMesh } from './text-decal.js';
 // 入口：创建渲染器/相机 → 加载模型 → 搭环境 → 接天气/季节/交互/UI → 按需渲染循环
 import * as THREE from 'three';
+import {createRainReflections} from './rain-reflections.js';
 import {artMode, styleIndex} from './campus-art.js';
 import './fog.js?v=20261216-snow9';                      // 必须最先执行：替换 three 内置的雾着色器（朝日染色），所有材质编译前生效
 import { loadCampus, createLibraryFlagWind, nodePath, LIBRARY_MEADOW, LIBRARY_PLAZA_LAWN, CAMPUS_VARIANTS, CAMPUS_VARIANT, CAMPUS_VARIANT_KEY } from './model.js?v=20261217-jlu7';
@@ -1047,6 +1048,8 @@ async function start() {
     ? [...purePlants.woodlandTrees, ...treeRows]
     : treeRows;
   lakeReflection.prepare(model, reflectionTrees, env.sky, env.terrain);
+  const rainReflections = createRainReflections(model,reflectionTrees,env.sky,night,isMobile);
+  postfx.rainReflections = rainReflections;
   // 先让建筑和路面写入深度，最后绘制覆盖范围最大的草坪与校外地形。
   env.terrain.renderOrder = 60;
   model.traverse(mesh => {
@@ -1206,8 +1209,9 @@ async function start() {
       requestResize();
       const style = styleIndex(mode);
       if (previousStyle !== style) {
+        if (previousStyle === 3) rainReflections.release();
         previousStyle = artMode.value = style;
-        for (const layer of plants) layer.setArt?.(style);
+        for (const layer of plants) layer.setArt?.(style === 3 ? 1 : style);
         env.sun.shadow.needsUpdate = true;
         visibility.invalidate();
       }

@@ -20,7 +20,7 @@ test('原档位没有风格化合成，手机使用单采样的轻量后处理',
     assert.equal(styleResolution(mode,true,580),580);
   }
   for (const mode of ['off','light','full']) assert.ok(!MODES[mode].art);
-  for (const mode of ['cinematic','anime']) {
+  for (const mode of ['cinematic','anime','rainnight']) {
     const lite = MODES[mode+'-lite'];
     assert.equal(lite.art,styleIndex(mode));
     assert.equal(MODES[mode].art,lite.art);

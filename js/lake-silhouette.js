@@ -3,7 +3,7 @@ import {fx} from './materialFx.js?v=20261217-jlu7';
 
 // 岸景只读初始模型的几何，避免流式立面加载/卸载时倒影切换。
 // 建筑和山体合批，树冠按游戏里的种植点实例化，天空复用当前天气。
-export function createLakeSilhouette(model, bounds, trees, sky, terrain) {
+export function createLakeSilhouette(model, bounds, trees, sky, terrain, roadMirror = false) {
   const scene = new THREE.Scene();
   const limit = bounds.clone().expandByScalar(225 * model.scale.x);
   const box = new THREE.Box3(), p = new THREE.Vector3(), a = p.clone(), b = p.clone();
@@ -17,7 +17,9 @@ export function createLakeSilhouette(model, bounds, trees, sky, terrain) {
     const pavilion = /瓦面|立柱|朱红木构|亭顶|红棕木柱/.test(m.name);
     const glassMat = /^玻璃|^内嵌窗|学院楼 · .*玻璃|低反射中空玻璃|餐厅 · 天光玻璃|二餐 · 夹层玻璃/.test(m.name);
     const wallMat = /^(?:砖墙|校园材质 0$|学院楼 · 暖红陶砖|文法 · 陶砖|建艺 · 浅陶砖|建艺 · 陶板|餐厅 · 米白铝板|二餐 · 暖白干挂板|一餐 · 白色瓷板|三餐 · 暖米石材|二餐 · 石墨铝板|东孙庄村 · 哑光白模)/.test(m.name);
-    if (!hill && !pavilion && !glassMat && !wallMat) return;
+    if (roadMirror && hill) return;
+    if (!hill && !pavilion && !glassMat && !wallMat &&
+        !(roadMirror && /住宅|幕墙|远景建筑立面后衬|玻璃|天窗|采光板|陶砖|屋面/.test(m.name))) return;
     if (!g.boundingBox) g.computeBoundingBox();
     box.copy(g.boundingBox).applyMatrix4(matrixWorld);
     if (!box.intersectsBox(limit) || box.max.y < bounds.max.y + 3 * model.scale.y) return;
@@ -36,7 +38,7 @@ export function createLakeSilhouette(model, bounds, trees, sky, terrain) {
       return remap[i];
     };
     // 去掉细小构件，保留窗洞、屋脊和楼体的真实投影。
-    const threshold = (2 * (pavilion ? .018 : .28) * model.scale.x ** 2) ** 2;
+    const threshold = (2 * (pavilion ? .018 : roadMirror ? 1.2 : .28) * model.scale.x ** 2) ** 2;
     const ab = new THREE.Vector3(), ac = new THREE.Vector3();
     for (let j=0; j<(index?.length ?? pos.count); j+=3) {
       const i0 = index ? index[j] : j, i1 = index ? index[j+1] : j+1, i2 = index ? index[j+2] : j+2;
@@ -82,6 +84,7 @@ export function createLakeSilhouette(model, bounds, trees, sky, terrain) {
         vec3 n = normalize(cross(dFdx(place),dFdy(place)));
         float lit = max(0.,dot(n,sun));
         vec3 c = shade * tint * (.12 + day * (.50 + .72 * lit));
+        ${roadMirror ? 'c += (vec3(.023,.027,.057) + shade*vec3(.30,.25,.28))*night;' : ''}
         if (vKind > .5) {
           // 夜晚倒影窗户与上方真实楼体保持一致：未亮灯玻璃压暗，仅约 32% 房间柔和亮灯，不再整面反白发亮
           float nAmt = smoothstep(.18, .82, night);
@@ -108,7 +111,9 @@ export function createLakeSilhouette(model, bounds, trees, sky, terrain) {
   const crown = new THREE.InstancedMesh(crownGeo,material,trees.length);
   const transform = new THREE.Matrix4(), color = new THREE.Color();
   let count = 0;
+  let proxyTree = 0;
   for (const [x,z,y,w,h] of trees) {
+    if (roadMirror && (proxyTree++ % 3 || h < 2)) continue;
     const height = Math.min(18,Math.max(1,h)) * scale;
     const radius = Math.max(1.2,w || 4) * scale * .68;
     p.set(x,y,z).applyMatrix4(model.matrixWorld);

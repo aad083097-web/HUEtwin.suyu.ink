@@ -108,6 +108,14 @@ QUALITY.anime = {
   reflection: {enabled:true,width:384,every:2,trees:'half'},
   envMap: false, grassDensity: .85, treeLod: .93,
 };
+QUALITY.rainnight = {
+  ...QUALITY.high,
+  key: 'rainnight', name: '雨夜映光',
+  shortSide: 720, maxLong: 1560, minScale: .7, postfx: 'rainnight',
+  shadow: {...QUALITY.high.shadow, size: 1536},
+  reflection: {enabled:true,width:448,every:2,trees:'half'},
+  envMap:false, grassDensity:.9,
+};
 export function tierOf(mode) {
   return QUALITY[mode] || QUALITY.balanced;
 }

@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import {coatGlass} from './rain-finish.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 
 // 宿舍房间：在真实宿舍楼里按真实层高、真实窗洞位置生成一间房，窗外就是校园本身
@@ -30,10 +31,10 @@ const MATERIALS = {
   ceiling: new THREE.MeshStandardMaterial({ color: 0xe4e1d8, roughness: .97, emissive: 0x4f4a42, emissiveIntensity: .12 }),
   trim: new THREE.MeshStandardMaterial({ color: 0xdcd8cf, roughness: .85 }),
   frame: new THREE.MeshStandardMaterial({ color: 0xc7ccc7, roughness: .5, metalness: .35 }),
-  glass: new THREE.MeshPhysicalMaterial({
+  glass: coatGlass(new THREE.MeshPhysicalMaterial({
     color: 0xdce9f2, transparent: true, opacity: .1, roughness: .08, metalness: 0,
     side: THREE.DoubleSide, depthWrite: false,
-  }),
+  })),
   bedFrame: new THREE.MeshStandardMaterial({ color: 0xb9bfb9, roughness: .62, metalness: .22 }),
   green: new THREE.MeshStandardMaterial({ color: 0x74a162, roughness: .55, metalness: .18 }),
   greenDark: new THREE.MeshStandardMaterial({ color: 0x5a8a4c, roughness: .55, metalness: .18 }),

@@ -198,7 +198,7 @@ void main() {
   // 云放在一个平面上：dir.xz / dir.y 就是透视，越靠地平线云越小越密。风向固定，慢慢飘
   float fadeH = smoothstep(0.012, 0.11, y);
   float cloudAmount = 0.0;
-  bool paintedDay = uCampusArt > 1.5 && uSunDir.y > .36 && uNight+uOvercast+uDenseFog < .01;
+  bool paintedDay = (uCampusArt>1.5 && uCampusArt<2.5) && uSunDir.y > .36 && uNight+uOvercast+uDenseFog < .01;
   if (!paintedDay && y > 0.004 && (uCover > 0.01 || uHigh > 0.01 || uOvercast > 0.05)) {
     vec2 pl = dir.xz / max(y, 0.03);
     vec2 wind = vec2(time * 0.0030, time * 0.0011);
@@ -275,6 +275,10 @@ void main() {
   col = mix(col, uFogColor, 1.0 - smoothstep(-0.06, 0.0, y));
 
   ${skyLook}
+  if (uCampusArt > 2.5) {
+    vec3 violet = mix(vec3(.158,.095,.173),vec3(.017,.028,.093),smoothstep(.0,.39,up));
+    col += violet*(1.-smoothstep(-.14,.02,uSunDir.y))*(1.-uDenseFog*.84);
+  }
   gl_FragColor = vec4(col * uGain, 1.0);
   #include <tonemapping_fragment>
   #include <colorspace_fragment>

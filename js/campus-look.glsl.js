@@ -10,7 +10,7 @@ if (uCampusArt > .5) {
   #if defined(IS_VEG) || defined(PN_GROUND)
     float areaTone = fxNoise(vWorldPosFx.xz*.14 + vWorldPosFx.y*.28);
   #endif
-  if (uCampusArt < 1.5) {
+  if (uCampusArt < 1.5 || uCampusArt > 2.5) {
     #if defined(IS_FOLIAGE)
       // Light transmitted through a backlit canopy, plus cooler shaded leaves.
       float through = pow(max(dot(-artView,uBuildingSunDir),0.),3.);
@@ -75,7 +75,7 @@ export const skyLook = /* glsl */ `
 if (uCampusArt > .5) {
   float clearDay = smoothstep(.025,.36,uSunDir.y)*(1.-uNight)*(1.-uOvercast)*(1.-uDenseFog);
   if (y > .0 && clearDay > .0) {
-    bool paint = uCampusArt > 1.5;
+    bool paint = (uCampusArt>1.5 && uCampusArt<2.5);
     vec3 brightSky = mix(vec3(.76,.92,1.02),paint ? vec3(.051,.457,.98) : vec3(.127,.357,.64),smoothstep(.00,.32,y));
     brightSky = mix(brightSky,paint ? vec3(.014,.15,.64) : vec3(.03,.115,.32),smoothstep(.18,.83,y));
     // Project into a ring around the horizon, so the tops of the billows
