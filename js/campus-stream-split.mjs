@@ -23,11 +23,11 @@ const VEGETATION = /树冠|树[枝叶干]|竹叶|竹秆|绿篱|灌木|花[丛瓣
 // （这套模型里「补齐窗间百叶片」一项就 35 万三角），该切出去。
 const DECAL = /车位标线|车道黄|道路黄色虚线|斑马线|接缝|压缝|盲道凸|过街标线|踏步鼻口|球场线|雪|灯泡|国旗|校旗|校名字符|标牌文字/i;
 
-// 材质名里的「这就是地面/墙体/台阶/校园窗面」信号：
-// 物理碰撞体与遮挡剔除墙面直接从主包几何构建，墙体(砖墙/石材)、人行道(校园材质 32/65)、
-// 台阶基座(石材/校园材质 0/27)与校园玻璃(玻璃 2)必须原样留在主包，仅将百万三角级的金属窗框/栏杆、
-// 校外住宅玻璃与装饰细件拆入流式区块。
-const FLAT_MATERIAL = /paving|asphalt|road|sidewalk|ground|terrain|turf|grass|lawn|water|lake|^道路(?:\s+\d+)?$|^铺装(?:\s+\d+)?$|^湖水(?:\s+\d+)?$|^积雪(?:\s+\d+)?$|^标线(?:\s+\d+)?$|^砖墙(?:\s+\d+)?$|^石材(?:\s+\d+)?$|^玻璃(?:\s+\d+)?$|^屋面(?:\s+\d+)?$|^校园材质 (?:0|12|21|27|32|45|65)$|南门银色栅栏门|土质步道|自然缓坡|跑道|球场|操场/i;
+// 材质名里的「这就是地面/墙体/台阶/校园窗面/远景建筑外壳」信号：
+// 物理碰撞体与远景完整建筑轮廓（墙体/道路/公路/校外住宅楼/东孙庄白模/全部玻璃）原样留在主包，杜绝远楼简化粘连与公路锯齿闪面；
+// 仅将百万三角级的近景精细构件（金属 1 细窗框、深灰氧化铝、冷灰金属、窗台浅灰石、炭灰窗框、百叶横片、空调外机、遮阳格栅等）
+// 拆入流式分区按需加载，看不见/远处默认不加载、零替身三角开销。
+const FLAT_MATERIAL = /paving|asphalt|road|sidewalk|ground|terrain|turf|grass|lawn|water|lake|^道路(?:\s+\d+)?$|^铺装(?:\s+\d+)?$|^湖水(?:\s+\d+)?$|^积雪(?:\s+\d+)?$|^标线(?:\s+\d+)?$|^砖墙(?:\s+\d+)?$|^石材(?:\s+\d+)?$|^玻璃(?:\s+\d+)?$|^住宅玻璃(?:\s+\d+)?$|^住宅墙面(?:\s+\d+)?$|^屋面(?:\s+\d+)?$|^校园材质 (?:0|12|21|27|32|45|47|48|49|51|52|53|54|55|58|60|61|62|63|65)$|东孙庄村|南门银色栅栏门|土质步道|自然缓坡|跑道|球场|操场|石子路铺装|灰色人行道|航拍表面 · grass|图书馆北路 · 中性灰水泥石子|图书馆广场浅灰石砖|内环 · (?:浅砖红铺砖|黄色条形盲道|浅灰路缘)|停车区 · 混凝土|学院楼 · (?:暖红陶砖|烧面花岗岩|浅色屋面|屋面锌灰|暖白铝板|深色玻璃|烟灰蓝玻璃)|文法 · 陶砖|建艺 · (?:浅陶砖|陶板)|餐厅 · (?:米白铝板|淡砂屋面|天光玻璃)|一餐 · 白色瓷板|二餐 · (?:暖白干挂板|广场石阶|石墨铝板|入口红色饰面|夹层玻璃|弧面采光板)|三餐 · (?:暖米石材|深色防水卷材)|低反射中空玻璃|暗色楼梯玻璃|^天窗$|^内嵌窗(?:\s*·\s*\d+)?$|水岸亭_|思政亭|知心亭|海棠园方亭|亭 · |亭正面|连廊玻璃护栏/i;
 
 // 一律不许动的：踩上去的地方。碰撞体是从主包几何来的，差几厘米人就浮空。
 const UNTOUCHABLE = /栈道|栈桥|桥|亲水|码头|平台|台阶|踏步|楼梯|坐阶|坡道|盲道|水面|湖面|自然缓坡|思政亭|知心亭|boardwalk|deck|bridge|stair|water/i;
@@ -43,7 +43,9 @@ const UNTOUCHABLE = /栈道|栈桥|桥|亲水|码头|平台|台阶|踏步|楼梯
 export function isStreamableBuilding(name = '', materialNames = [], triangles = 0, options = {}) {
   const { minTriangles = 800 } = options;
   // 太小：切开只是把一次请求换成几十次，净亏。
+  // 图书馆立面窗框仅 6772 三角，留在主包保持 100% 原始精度，杜绝隔湖远看时窗框简化成大块黑影。
   if (!(triangles >= minTriangles)) return false;
+  if (/图书馆|仅渲染用窗洞收边/.test(name)) return false;
   if (FLAT_SURFACE.test(name) || VEGETATION.test(name) || DECAL.test(name)) return false;
   // 名字没给出语义时，退回看材质：拷了铺装/草地的材质就不是楼。
   if (materialNames.some(material => material && FLAT_MATERIAL.test(material))) return false;
@@ -65,6 +67,9 @@ const TERRAIN_SOFT = /草[坪坡地带面]|土坡|护岸|岸坡|景观|缓坡|�
  * @param {number} [ratio] 地形简化比例，默认 0.45
  */
 export function softenRatio(name = '', materialNames = [], triangles = 0, ratio = .45) {
+  // These tiles share shoreline vertices with the lake bed. Dropping the
+  // shallow shelf interpolates lawn roots down to the submerged base.
+  if (/^校区_0[56]-0[34]_/.test(name) && materialNames.some(m=>/grass/i.test(m))) return 1;
   if (UNTOUCHABLE.test(name) || DECAL.test(name)) return 1;
   if (!(triangles >= 3000)) return 1;   // 小件简化省不了几个字节，还容易缺胳膊
   const terrain = TERRAIN_SOFT.test(name)

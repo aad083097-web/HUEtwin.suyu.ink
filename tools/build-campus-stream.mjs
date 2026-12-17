@@ -53,6 +53,7 @@ const CELL = flag('cell') ?? 300;
 const RATIO = flag('ratio') ?? .12;
 const MIN_TRIS = flag('min-tris') ?? 800;
 const SOFTEN = flag('soften') ?? .45;
+const EMPTY_PROXY = args.includes('--empty-proxy');
 
 const t0 = Date.now();
 const stamp = () => `${((Date.now() - t0) / 1000).toFixed(1)}s`;
@@ -147,6 +148,7 @@ for (const node of root.listNodes()) {
     ...(node.getExtras() || {}),
     streamNode,
     streamParts: mask,
+    ...(EMPTY_PROXY ? { streamEmpty: mask } : {}),
   });
   for (const item of selected) {
     const key = `${Math.floor((item.bounds.min[0] + item.bounds.max[0]) / 2 / CELL)},${Math.floor((item.bounds.min[2] + item.bounds.max[2]) / 2 / CELL)}`;
@@ -244,8 +246,9 @@ function simplifyPrimitive(primitive, ratio = RATIO, weld = false) {
   try {
     // 第三个参数是「顶点位置的分量数」（3），不是字节 stride ——
     // glTF-Transform 内部也是这么传的，传 12 会在 wasm 堆上越界。
+    // 严格限制几何误差 0.0025 + LockBorder，防止窗户立面/金属窗框在远景替身里跨窗塌陷成错乱大三角（远近跳变）
     [simplified] = MeshoptSimplifier.simplify(
-      indexArray, new Float32Array(position.getArray()), 3, targetIndexCount, .02, [],
+      indexArray, new Float32Array(position.getArray()), 3, targetIndexCount, .0025, ['LockBorder'],
     );
   } catch {
     return null;
@@ -288,9 +291,30 @@ for (const zone of zones.values()) {
     }
   }
 }
+function emptyPrimitive(primitive, bounds) {
+  const cx = (bounds.min[0] + bounds.max[0]) * .5;
+  const cy = (bounds.min[1] + bounds.max[1]) * .5;
+  const cz = (bounds.min[2] + bounds.max[2]) * .5;
+  for (const semantic of primitive.listSemantics()) {
+    const accessor = primitive.getAttribute(semantic);
+    const size = accessor.getElementSize();
+    const out = new Float32Array(3 * size);
+    if (semantic === 'POSITION') {
+      for (let v = 0; v < 3; v++) { out[v * 3] = cx; out[v * 3 + 1] = cy; out[v * 3 + 2] = cz; }
+    } else if (semantic === 'NORMAL') {
+      for (let v = 0; v < 3; v++) { out[v * 3 + 1] = 1; }
+    }
+    accessor.setArray(out);
+  }
+  primitive.getIndices().setArray(new Uint16Array([0, 1, 2]));
+  return 0;
+}
+
 for (const zone of zones.values()) {
   for (const entry of zone.items) {
-    entry.trianglesAfter = simplifyPrimitive(entry.item.primitive, RATIO, true) ?? entry.trianglesBefore;
+    entry.trianglesAfter = EMPTY_PROXY
+      ? emptyPrimitive(entry.item.primitive, entry.item.bounds)
+      : (simplifyPrimitive(entry.item.primitive, RATIO, true) ?? entry.trianglesBefore);
     pieces.push(entry);
   }
 }

@@ -13,7 +13,7 @@ import { BUILDINGS } from './data/buildings.js';
 // 它带建筑区块流式分包，但和新三套是两套几何，维护两份没意义。
 // 默认用「原版 · 实拍材质」——最接近真实校园观感；老存档里的 `default` 认不出，自动回落到第一项。
 export const CAMPUS_VARIANTS = [
-  { id: 'original', label: '雪境巡游 · 档案馆修订版', manifest: 'manifest-campus-stream-original.json' },
+  { id: 'original', label: '盛夏版 · 土木院平台与北区院落（立面与湖岸修订）', manifest: 'manifest-campus-stream-original.json' },
 ];
 export const CAMPUS_VARIANT_KEY = 'campus-model-variant';
 const findVariant = id => CAMPUS_VARIANTS.find(variant => variant.id === id);

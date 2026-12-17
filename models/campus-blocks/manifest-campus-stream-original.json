@@ -1,1 +1,420 @@
-{"version":2,"style":"authored-materials","model":{"file":"campus-efbffbe8c649065f.glb","bytes":8008228,"revision":"efbffbe8c649065f","gzip":{"file":"campus-6d7ed8a7d7c7907b.glb.gz","bytes":5334126,"revision":"6d7ed8a7d7c7907b"}},"terrain":[],"deferred":[],"turf":null,"road":null,"buildingZones":[{"file":"building-fcef483deea5e4d7.bin","revision":"fcef483deea5e4d7","bytes":10818,"cell":"-6,-5","bounds":[-2465.573,-0.48,-1881.703,-939.479,42.777,-928.291]},{"file":"building-e59da8a6db14332c.bin","revision":"e59da8a6db14332c","bytes":3465,"cell":"-6,-3","bounds":[-2287.669,-0.24,-797.512,-1035.455,-0.24,-597.598]},{"file":"building-23b690b6e5206fd9.bin","revision":"23b690b6e5206fd9","bytes":7595,"cell":"-6,-2","bounds":[-2231.883,-0.48,-597.598,-1036.146,10.985,-196.148]},{"file":"building-e03f84251e7a1162.bin","revision":"e03f84251e7a1162","bytes":1786,"cell":"-4,8","bounds":[-973.5,-0.31,1200.749,-913.278,-0.31,3800.661]},{"file":"building-aaac7901bc288379.bin","revision":"aaac7901bc288379","bytes":1528,"cell":"-3,-3","bounds":[-625.196,0.87,-608.215,-600.327,2.98,-600.013]},{"file":"building-c26e9f2b9ff91ed9.bin","revision":"c26e9f2b9ff91ed9","bytes":13425,"cell":"-3,-2","bounds":[-790.942,-0.08,-632.94,-524.487,13.152,-59.57]},{"file":"building-8a345a6bd6fdaee1.bin","revision":"8a345a6bd6fdaee1","bytes":336126,"cell":"-3,-1","bounds":[-790.967,-0.08,-546.7,-528.581,23.255,190.1]},{"file":"building-8909c6fc66db291f.bin","revision":"8909c6fc66db291f","bytes":46016,"cell":"-3,0","bounds":[-790.942,-0.08,-29.3,-564.5,26.5,206.113]},{"file":"building-5ada1074d3158449.bin","revision":"5ada1074d3158449","bytes":129837,"cell":"-3,1","bounds":[-761,0.68,230,-558,47.231,558]},{"file":"building-96fb4d53f341cee6.bin","revision":"96fb4d53f341cee6","bytes":42061,"cell":"-3,2","bounds":[-796.667,0,642,-534,107,905.12]},{"file":"building-0c0e597690985c0e.bin","revision":"0c0e597690985c0e","bytes":349985,"cell":"-2,-2","bounds":[-788.813,-0.162,-632.965,143.301,23.255,-197.649]},{"file":"building-da77409f22faaa5c.bin","revision":"da77409f22faaa5c","bytes":27256,"cell":"-2,-1","bounds":[-587.38,-0.114,-397.175,-201.845,23.101,-28.746]},{"file":"building-7e648b4da28bae6a.bin","revision":"7e648b4da28bae6a","bytes":21336,"cell":"-2,0","bounds":[-631,-0.08,0.277,-200.475,23.75,350.014]},{"file":"building-fb2a105ed19dc77c.bin","revision":"fb2a105ed19dc77c","bytes":122369,"cell":"-2,1","bounds":[-608.733,-0.03,190.486,-375.983,47.231,555.81]},{"file":"building-012c6e2d255b3fa5.bin","revision":"012c6e2d255b3fa5","bytes":19049,"cell":"-2,2","bounds":[-599.75,0.765,686.51,-536.75,60.335,905.12]},{"file":"building-cc57193ee55b77c8.bin","revision":"cc57193ee55b77c8","bytes":24495,"cell":"-1,-3","bounds":[-524.499,-0.08,-807,191.013,13.152,-606.85]},{"file":"building-503917707d959d6a.bin","revision":"503917707d959d6a","bytes":20757,"cell":"-1,-1","bounds":[-401.528,-0.08,-199.329,-14.834,23.101,9]},{"file":"building-7c65c08e73df5be7.bin","revision":"7c65c08e73df5be7","bytes":39921,"cell":"-1,1","bounds":[-442.017,-0.08,349.985,34.482,13.424,592.727]},{"file":"building-26a53ec5cb14a837.bin","revision":"26a53ec5cb14a837","bytes":3573,"cell":"-1,-5","bounds":[-246.177,-0.48,-1887.23,51.012,10.929,-950.136]},{"file":"building-846334dde7b30e96.bin","revision":"846334dde7b30e96","bytes":36536,"cell":"-1,0","bounds":[-291.014,-0.08,-15.926,61.979,27.5,200.045]},{"file":"building-2ac5139a2c12683c.bin","revision":"2ac5139a2c12683c","bytes":11739,"cell":"1,-3","bounds":[43.955,0.66,-887.045,804.005,2.48,-799.947]},{"file":"building-a40bbf4232071bbc.bin","revision":"a40bbf4232071bbc","bytes":36121,"cell":"0,-1","bounds":[16.334,-0.08,-313.803,393.667,24.25,-2.5]},{"file":"building-e5221f9975d30586.bin","revision":"e5221f9975d30586","bytes":50071,"cell":"0,0","bounds":[-815,-0.14,-630,829,41.25,636]},{"file":"building-94812eaf3402438c.bin","revision":"94812eaf3402438c","bytes":41458,"cell":"0,1","bounds":[-17.043,-0.08,249.374,392.399,27.17,597.842]},{"file":"building-141142ecbe673784.bin","revision":"141142ecbe673784","bytes":6470,"cell":"0,-3","bounds":[200.069,0.66,-844.478,399.801,2.48,-823.403]},{"file":"building-2a3aee2691e4b798.bin","revision":"2a3aee2691e4b798","bytes":275805,"cell":"1,-2","bounds":[203.825,-0.08,-611.375,629.605,23.255,-204.1]},{"file":"building-291085b341579778.bin","revision":"291085b341579778","bytes":24022,"cell":"1,1","bounds":[76.5,-0.08,213.7,803.942,13.424,597.867]},{"file":"building-fb8d31cbc3e28cae.bin","revision":"fb8d31cbc3e28cae","bytes":62755,"cell":"1,2","bounds":[369.86,0.72,724.87,561.14,78.87,912.64]},{"file":"building-6209c5ffaf1237d8.bin","revision":"6209c5ffaf1237d8","bytes":96032,"cell":"1,3","bounds":[369.5,0.02,806.65,561.5,88.9,1018.64]},{"file":"building-ef59512156d7bc1e.bin","revision":"ef59512156d7bc1e","bytes":9704,"cell":"2,-3","bounds":[600.394,0.66,-887.045,804.045,2.48,-627]},{"file":"building-e026d5df0fdbcffc.bin","revision":"e026d5df0fdbcffc","bytes":29926,"cell":"2,-2","bounds":[587.9,0,-799.979,804.357,16.11,171]},{"file":"building-9933f51ffe6108ba.bin","revision":"9933f51ffe6108ba","bytes":433294,"cell":"2,-1","bounds":[603.719,-0.08,-627.7,804.342,23.255,171]},{"file":"building-8599e732d1f06a0b.bin","revision":"8599e732d1f06a0b","bytes":11144,"cell":"2,0","bounds":[602.325,-0.08,207.943,789.124,23.9,384.407]},{"file":"building-c23e7d91657cbe8d.bin","revision":"c23e7d91657cbe8d","bytes":25407,"cell":"2,1","bounds":[580.142,-0.08,204.409,803.966,17.939,596.952]},{"file":"building-3bd534dce0e69b15.bin","revision":"3bd534dce0e69b15","bytes":28338,"cell":"2,2","bounds":[708.86,0.72,724.87,773.14,84.97,743.64]},{"file":"building-55e4539698cb4570.bin","revision":"55e4539698cb4570","bytes":135575,"cell":"2,3","bounds":[610.5,0.02,816.65,773.5,91.95,1023.64]},{"file":"building-8db461e4c208fdea.bin","revision":"8db461e4c208fdea","bytes":49932,"cell":"3,2","bounds":[904.86,0.72,724.87,1181.14,84.97,743.64]},{"file":"building-3cd0761550f51bf1.bin","revision":"3cd0761550f51bf1","bytes":201912,"cell":"3,3","bounds":[904.86,0.02,816.65,1181.5,91.95,1023.64]},{"file":"building-db2245de08309086.bin","revision":"db2245de08309086","bytes":5423,"cell":"6,-7","bounds":[1198.34,-0.24,-3198.371,2457.139,-0.2,-998.821]},{"file":"building-cb3e7a1052c26c8f.bin","revision":"cb3e7a1052c26c8f","bytes":7887,"cell":"1,0","bounds":[313.897,0.187,253.474,479.86,20.494,338.202]},{"file":"building-f93f699a221ec84c.bin","revision":"f93f699a221ec84c","bytes":14587,"cell":"0,-2","bounds":[150.898,0.187,-409.771,254.577,21.535,-335.965]},{"file":"building-d0b32e1f9ce1e468.bin","revision":"d0b32e1f9ce1e468","bytes":37383,"cell":"1,-1","bounds":[318.31,0.187,-306.023,518.677,22.514,82.961]}],"referenceBounds":[-829,-3.6,-641.2,840,46.1,645.5]}
+{
+  "version": 2,
+  "style": "authored-materials",
+  "model": {
+    "file": "campus-95db1ba11a5f1f98.glb",
+    "bytes": 13507832,
+    "revision": "95db1ba11a5f1f98",
+    "gzip": {
+      "file": "campus-7e6aaec4af3cc40a.glb.gz",
+      "bytes": 8565688,
+      "revision": "7e6aaec4af3cc40a"
+    }
+  },
+  "terrain": [],
+  "deferred": [],
+  "turf": null,
+  "road": null,
+  "buildingZones": [
+    {
+      "file": "building-53e2dd095bbbb96f.bin",
+      "revision": "53e2dd095bbbb96f",
+      "bytes": 2622,
+      "cell": "-3,-3",
+      "bounds": [
+        -625.196,
+        0.87,
+        -608.215,
+        -600.327,
+        2.98,
+        -600.012
+      ]
+    },
+    {
+      "file": "building-c093e960e6fb08a6.bin",
+      "revision": "c093e960e6fb08a6",
+      "bytes": 26801,
+      "cell": "-3,-2",
+      "bounds": [
+        -790.942,
+        -0.01,
+        -632.94,
+        -524.503,
+        3.105,
+        -59.57
+      ]
+    },
+    {
+      "file": "building-e37b5cfbbb95e195.bin",
+      "revision": "e37b5cfbbb95e195",
+      "bytes": 435708,
+      "cell": "-3,-1",
+      "bounds": [
+        -790.967,
+        -0.08,
+        -546.7,
+        -528.574,
+        23.251,
+        190.1
+      ]
+    },
+    {
+      "file": "building-e46f3dcd44bf8564.bin",
+      "revision": "e46f3dcd44bf8564",
+      "bytes": 75052,
+      "cell": "-3,0",
+      "bounds": [
+        -790.942,
+        0.006,
+        -29.3,
+        -564.495,
+        26.503,
+        206.113
+      ]
+    },
+    {
+      "file": "building-20699d4e1f10590c.bin",
+      "revision": "20699d4e1f10590c",
+      "bytes": 3332,
+      "cell": "-3,2",
+      "bounds": [
+        -770,
+        0,
+        686.2,
+        -534,
+        98.387,
+        761.654
+      ]
+    },
+    {
+      "file": "building-848903c8801be77c.bin",
+      "revision": "848903c8801be77c",
+      "bytes": 455291,
+      "cell": "-2,-2",
+      "bounds": [
+        -788.813,
+        -0.001,
+        -632.965,
+        44.474,
+        23.257,
+        -197.649
+      ]
+    },
+    {
+      "file": "building-1f64b29eca28a948.bin",
+      "revision": "1f64b29eca28a948",
+      "bytes": 135103,
+      "cell": "-2,0",
+      "bounds": [
+        -631,
+        -0.003,
+        0.277,
+        -207.352,
+        23.748,
+        350.014
+      ]
+    },
+    {
+      "file": "building-76915ea8e7f65a94.bin",
+      "revision": "76915ea8e7f65a94",
+      "bytes": 42474,
+      "cell": "-2,1",
+      "bounds": [
+        -596.753,
+        -0.002,
+        190.486,
+        -375.986,
+        22.998,
+        423.515
+      ]
+    },
+    {
+      "file": "building-f7901e48c54fbf42.bin",
+      "revision": "f7901e48c54fbf42",
+      "bytes": 46211,
+      "cell": "-1,-3",
+      "bounds": [
+        -524.499,
+        0.662,
+        -807,
+        44.486,
+        2.984,
+        -625.01
+      ]
+    },
+    {
+      "file": "building-cfff1e55ec1fcd10.bin",
+      "revision": "cfff1e55ec1fcd10",
+      "bytes": 79300,
+      "cell": "-1,1",
+      "bounds": [
+        -442.017,
+        -0.006,
+        349.985,
+        34.482,
+        3.646,
+        592.721
+      ]
+    },
+    {
+      "file": "building-9f3285b91eb7cdce.bin",
+      "revision": "9f3285b91eb7cdce",
+      "bytes": 57753,
+      "cell": "-1,0",
+      "bounds": [
+        -291.014,
+        -0.001,
+        -15.926,
+        61.979,
+        27.505,
+        198.006
+      ]
+    },
+    {
+      "file": "building-c4dd01bbf5b63c11.bin",
+      "revision": "c4dd01bbf5b63c11",
+      "bytes": 34799,
+      "cell": "0,-1",
+      "bounds": [
+        148.2,
+        -0.035,
+        -313.341,
+        285.341,
+        24.25,
+        -2.504
+      ]
+    },
+    {
+      "file": "building-2522a062e0cd6f39.bin",
+      "revision": "2522a062e0cd6f39",
+      "bytes": 64230,
+      "cell": "0,0",
+      "bounds": [
+        -38.851,
+        -0.007,
+        -48.438,
+        266.072,
+        27.494,
+        198.012
+      ]
+    },
+    {
+      "file": "building-f11b8daf5a9b5599.bin",
+      "revision": "f11b8daf5a9b5599",
+      "bytes": 80828,
+      "cell": "0,1",
+      "bounds": [
+        -17.043,
+        0.02,
+        251.817,
+        392.399,
+        27.169,
+        597.839
+      ]
+    },
+    {
+      "file": "building-7d3118b8cf4004ca.bin",
+      "revision": "7d3118b8cf4004ca",
+      "bytes": 46550,
+      "cell": "1,1",
+      "bounds": [
+        76.5,
+        0.092,
+        213.7,
+        803.942,
+        3.589,
+        597.855
+      ]
+    },
+    {
+      "file": "building-24f460437d5f79a7.bin",
+      "revision": "24f460437d5f79a7",
+      "bytes": 86471,
+      "cell": "2,-2",
+      "bounds": [
+        587.9,
+        -0.01,
+        -799.979,
+        804.38,
+        16.111,
+        171
+      ]
+    },
+    {
+      "file": "building-40db48c18a61db9a.bin",
+      "revision": "40db48c18a61db9a",
+      "bytes": 80260,
+      "cell": "2,1",
+      "bounds": [
+        580.142,
+        0.091,
+        204.409,
+        803.974,
+        26.51,
+        596.949
+      ]
+    },
+    {
+      "file": "building-0dbf63cc48c88956.bin",
+      "revision": "0dbf63cc48c88956",
+      "bytes": 30793,
+      "cell": "2,-3",
+      "bounds": [
+        585.77,
+        -0.49,
+        -887.045,
+        804.037,
+        4.583,
+        -627
+      ]
+    },
+    {
+      "file": "building-454c0adebaa9fafe.bin",
+      "revision": "454c0adebaa9fafe",
+      "bytes": 511849,
+      "cell": "2,-1",
+      "bounds": [
+        591.813,
+        0.113,
+        -627.7,
+        804.36,
+        23.245,
+        171
+      ]
+    },
+    {
+      "file": "building-4e83dcaf316c1083.bin",
+      "revision": "4e83dcaf316c1083",
+      "bytes": 3854,
+      "cell": "1,0",
+      "bounds": [
+        313.897,
+        1.494,
+        253.474,
+        479.86,
+        20.498,
+        338.203
+      ]
+    },
+    {
+      "file": "building-cfff63e51492c8bf.bin",
+      "revision": "cfff63e51492c8bf",
+      "bytes": 6994,
+      "cell": "0,-2",
+      "bounds": [
+        150.898,
+        0.548,
+        -409.771,
+        254.577,
+        21.533,
+        -335.963
+      ]
+    },
+    {
+      "file": "building-d17887b0ff6ab49d.bin",
+      "revision": "d17887b0ff6ab49d",
+      "bytes": 70145,
+      "cell": "1,-1",
+      "bounds": [
+        317.645,
+        0,
+        -306.21,
+        517.926,
+        25.3,
+        82.961
+      ]
+    },
+    {
+      "file": "building-845fd86fd5b8da3f.bin",
+      "revision": "845fd86fd5b8da3f",
+      "bytes": 302640,
+      "cell": "1,-2",
+      "bounds": [
+        269.36,
+        0,
+        -610.934,
+        531.335,
+        23.259,
+        -305.293
+      ]
+    },
+    {
+      "file": "building-41cdabb1731c2aac.bin",
+      "revision": "41cdabb1731c2aac",
+      "bytes": 6400,
+      "cell": "-1,-2",
+      "bounds": [
+        -278.509,
+        1.659,
+        -559.317,
+        -205.263,
+        23.25,
+        -415.002
+      ]
+    },
+    {
+      "file": "building-df53b64da9b4ac60.bin",
+      "revision": "df53b64da9b4ac60",
+      "bytes": 181487,
+      "cell": "-2,-1",
+      "bounds": [
+        -502.886,
+        0.21,
+        -242.28,
+        -344.66,
+        24.962,
+        -56.52
+      ]
+    },
+    {
+      "file": "building-ff53fc6dc8ea2c49.bin",
+      "revision": "ff53fc6dc8ea2c49",
+      "bytes": 148396,
+      "cell": "-1,-1",
+      "bounds": [
+        -318.156,
+        0.16,
+        -243.18,
+        -160.762,
+        25.012,
+        -99.22
+      ]
+    },
+    {
+      "file": "building-19e5435ea6249132.bin",
+      "revision": "19e5435ea6249132",
+      "bytes": 7160,
+      "cell": "2,0",
+      "bounds": [
+        618.09,
+        0.38,
+        276.61,
+        660.698,
+        11.43,
+        319.238
+      ]
+    },
+    {
+      "file": "building-f87faf30ddb86aeb.bin",
+      "revision": "f87faf30ddb86aeb",
+      "bytes": 27451,
+      "cell": "1,-3",
+      "bounds": [
+        43.951,
+        0.66,
+        -946.991,
+        803.68,
+        2.475,
+        -807.32
+      ]
+    }
+  ],
+  "referenceBounds": [
+    -829,
+    -3.6,
+    -641.2,
+    840,
+    46.1,
+    645.5
+  ]
+}
